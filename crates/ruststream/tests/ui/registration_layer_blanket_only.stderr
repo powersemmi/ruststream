@@ -23,8 +23,9 @@ help: the trait `Layer<Typed<MemoryMessage, ruststream_runtime::input::Decoded<O
 note: required by a bound in `Router::<B, (ruststream_runtime::router::routes::SubscribeRoute<S, H, Cx>, Routes), RouteCodec, RouteLayers, RoutePipe>::layer`
   --> $WORKSPACE/crates/runtime/src/router/builder.rs
    |
+   | impl<B, S, H, Cx, Routes, RouteCodec, RouteLayers, RoutePipe>
+...
    |     pub fn layer<N>(
-   |            ----- required by a bound in this associated function
 ...
    |         N: Layer<H>,
    |            ^^^^^^^^ required by this bound in `Router::<B, (SubscribeRoute<S, H, Cx>, Routes), RouteCodec, RouteLayers, RoutePipe>::layer`

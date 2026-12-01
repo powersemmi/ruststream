@@ -9,8 +9,9 @@ error[E0277]: `.to(..)` has no destination to name here
 note: required by a bound in `RouterWith::<Mount, R, Def, Attach, Last>::to`
   --> $WORKSPACE/crates/runtime/src/router/builders.rs
    |
+   | impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
+...
    |     pub fn to(
-   |            -- required by a bound in this associated function
 ...
    |         Attach: DestinationLast<Last, Step: DestinationOpen>,
    |                                             ^^^^^^^^^^^^^^^ required by this bound in `RouterWith::<Mount, R, Def, Attach, Last>::to`

@@ -133,7 +133,6 @@ impl AppRuntime {
 /// }
 /// # }
 /// ```
-#[must_use]
 pub fn run_main<A, F>(build: F) -> ExitCode
 where
     A: App,
@@ -163,7 +162,6 @@ where
 /// }
 /// # }
 /// ```
-#[must_use]
 pub fn run_main_on<A, F>(runtime: AppRuntime, build: F) -> ExitCode
 where
     A: App,

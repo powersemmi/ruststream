@@ -535,7 +535,9 @@ pub trait BatchHandler<Slot, C = (), S = ()>: MaybeSendSync {
     fn taken(size: NonZeroUsize) -> Self::Taken;
 
     /// Takes the batch the broker filled `slot` with, leaving `slot` empty and ready to be filled
-    /// again. No storage is allocated: the deliveries move, or the two buffers trade places.
+    /// again. Nothing is allocated and no delivery moves: the slot hands its batch over
+    /// ([`BatchSlot::hand_over`]), which trades a `Vec` slot's storage with `taken`, or the
+    /// handler takes the slot whole where it lends the values the slot holds.
     fn load(taken: &mut Self::Taken, slot: &mut Slot);
 
     /// Consumes the batch `taken` holds, acknowledging each of its deliveries and leaving `taken`
@@ -688,7 +690,7 @@ where
     }
 
     fn load(taken: &mut BatchVec<M>, slot: &mut Slot) {
-        taken.extend(slot.drain());
+        slot.hand_over(taken);
     }
 
     async fn handle_batch<Host: SendHost<C>>(
@@ -781,7 +783,7 @@ where
     }
 
     fn load(taken: &mut BatchVec<M>, slot: &mut Slot) {
-        taken.extend(slot.drain());
+        slot.hand_over(taken);
     }
 
     async fn handle_batch<Host: SendHost<C>>(
@@ -914,10 +916,15 @@ pub(crate) async fn decode_batch<M, Input, DecodeCodec, C, S, Host>(
     }
     // A rejected element is settled before the handler runs, as it always was, and the accepted
     // remainder is put back on the way past it. A batch that has a rejection in it pays one
-    // allocation for the room of the accepted rest.
-    let all = mem::take(batch);
+    // allocation, for the room of a whole batch: the buffer goes back to the broker at the next
+    // hand-over, and a smaller one would make that fill allocate again.
     #[cfg(ruststream_alloc)]
-    batch.reserve(all.len() - rejected.len());
+    let all = {
+        let room = batch.capacity();
+        mem::replace(batch, BatchVec::with_capacity(room))
+    };
+    #[cfg(not(ruststream_alloc))]
+    let all = mem::take(batch);
     let mut rejected = rejected.into_iter().peekable();
     for (index, msg) in all.into_iter().enumerate() {
         if rejected.peek().is_some_and(|(at, _)| *at == index) {

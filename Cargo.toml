@@ -196,6 +196,15 @@ ffi_unwind_calls = "warn"
 non_ascii_idents = "warn"
 unstable_features = "warn"
 
+[workspace.lints.cargo]
+# A dependency of this workspace is used under the cfg of a feature or a variant (`alloc` or not, a
+# runner, `testing`), and the lint judges one build: in every other it reports the dependency as
+# unused.
+unused_dependencies = "allow"
+# The same for a workspace dependency that only dev-dependencies name: the each-feature lint pass
+# builds without them.
+unused_workspace_dependencies = "allow"
+
 [workspace.lints.clippy]
 correctness = { level = "deny", priority = -1 }
 suspicious = { level = "deny", priority = -1 }
@@ -204,6 +213,9 @@ pedantic = { level = "warn", priority = -1 }
 nursery = { level = "warn", priority = -1 }
 cargo = { level = "warn", priority = -1 }
 module_name_repetitions = "allow"
+# The marker types of the type-level wiring are uninhabited enums: they are named, never built, and
+# each is a type of its own, which the one never type the lint suggests cannot be.
+empty_enums = "allow"
 missing_const_for_fn = "allow"
 multiple_crate_versions = "allow"
 redundant_pub_crate = "allow"

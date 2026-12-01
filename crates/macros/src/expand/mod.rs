@@ -160,6 +160,9 @@ fn extractor_prelude(
             };
         }
         quote! {
+            // An extractor that never rejects (`Rejection = Infallible`) leaves the reject arm
+            // unreachable; the arm is generated, so the lint is not the user's to act on.
+            #[allow(unreachable_code)]
             let #pat = match <#ty as ::ruststream::runtime::FromContext<#ctx_ty, #state>>::from_context(
                 &mut *#ctx_param,
             )

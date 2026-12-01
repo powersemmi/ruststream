@@ -671,10 +671,13 @@ fn warn_at_cap(name: &str, attempt: u64, destination: Option<&str>) {
 #[cfg(ruststream_alloc)]
 fn harness_schedules<C>(delivery: &Delivery<C>) -> bool {
     #[cfg(feature = "testing")]
-    if delivery.hooks.coordinator().is_some() {
-        return true;
+    {
+        delivery.hooks.coordinator().is_some()
     }
-    false
+    #[cfg(not(feature = "testing"))]
+    {
+        false
+    }
 }
 
 /// Drops the original delivery and sends a copy of it to `destination`, now or after `delay`; a

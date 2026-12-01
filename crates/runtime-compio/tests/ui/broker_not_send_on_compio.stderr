@@ -20,8 +20,9 @@ help: the trait `BrokerRegistration` is implemented for `Bindable<B>`
 note: required by a bound in `RustStream::<Layers, State, Pipeline, Phase>::register_broker`
   --> src/app/service.rs
    |
+   | impl<Layers, State, Pipeline, Phase> RustStream<Layers, State, Pipeline, Phase> {
+...
    |     pub fn register_broker<R>(mut self, broker: R) -> Self
-   |            --------------- required by a bound in this associated function
    |     where
    |         R: BrokerRegistration,
    |            ^^^^^^^^^^^^^^^^^^ required by this bound in `RustStream::<Layers, State, Pipeline, Phase>::register_broker`

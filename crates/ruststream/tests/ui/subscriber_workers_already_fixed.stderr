@@ -14,8 +14,9 @@ help: the trait `WorkersStep` is implemented for `SubscriberBuilder<Def, Src, (O
 note: required by a bound in `workers`
   --> $WORKSPACE/crates/runtime/src/settings.rs
    |
+   | pub trait SubscriberSettings<Mk = AsDeclared>: IntoDeclared<Mk> {
+...
    |     fn workers(
-   |        ------- required by a bound in this associated function
 ...
    |         <Self::Decl as Declared>::Settings: WorkersStep,
    |                                             ^^^^^^^^^^^ required by this bound in `SubscriberSettings::workers`

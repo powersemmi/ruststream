@@ -18,8 +18,9 @@ help: the following other types implement trait `ruststream_runtime_embassy::bat
 note: required by a bound in `retry_capacity`
   --> $WORKSPACE/crates/runtime-embassy/src/workers.rs
    |
+   | pub trait MountSteps: Sized {
+...
    |     fn retry_capacity<const CAP: usize>(self) -> Self::WithCapacity<CAP>
-   |        -------------- required by a bound in this associated function
    |     where
    |         Room<CAP>: Holds<Self::Batch>;
    |                    ^^^^^^^^^^^^^^^^^^ required by this bound in `MountSteps::retry_capacity`

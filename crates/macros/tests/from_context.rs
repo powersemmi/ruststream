@@ -2,6 +2,11 @@
 //! shared state and handed to the handler as an argument, and an extractor whose rejection
 //! short-circuits the delivery before the body runs.
 
+// An extractor that never rejects (`State<T>`, `Rejection = Infallible`) next to a concrete
+// context leaves the generated reject arm unreachable; a service that denies warnings must still
+// build.
+#![deny(unreachable_code)]
+
 use std::convert::Infallible;
 use std::future::ready;
 use std::sync::Arc;
@@ -177,5 +182,51 @@ async fn derive_from_ref_injects_fields() {
         count.load(Ordering::Relaxed),
         1,
         "derived extractor handed the field to the handler"
+    );
+}
+
+// --- an extractor that never rejects, beside a context of a concrete state ---
+
+#[subscriber("tallied")]
+async fn tallied(
+    _order: &Order,
+    ctx: &mut Context<'_, (), DerivedState>,
+    State(tally): State<Tally>,
+) -> HandlerOutcome {
+    let _ = ctx.name();
+    tally.0.fetch_add(1, Ordering::Relaxed);
+    HandlerOutcome::ack()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn extractor_that_never_rejects_beside_a_concrete_context() {
+    let count = Arc::new(AtomicU32::new(0));
+    let tally = Tally(count.clone());
+    let app = RustStream::new(AppInfo::new("tallied", "0.1.0"))
+        .on_startup(async move |()| {
+            Ok::<_, Infallible>(DerivedState {
+                tally,
+                _label: Label,
+            })
+        })
+        .with_broker(MemoryBroker::new(), |b| b.include(tallied));
+
+    let tb = TestApp::start(app).await.expect("start");
+    tb.broker::<MemoryBroker>()
+        .message(&Order { id: 4 })
+        .to("tallied")
+        .publish()
+        .await
+        .expect("publish");
+
+    tb.broker::<MemoryBroker>()
+        .subscriber("tallied")
+        .assert_called_once()
+        .with(&Order { id: 4 })
+        .settled(HandlerOutcome::ack());
+    assert_eq!(
+        count.load(Ordering::Relaxed),
+        1,
+        "the state field reached the handler"
     );
 }
