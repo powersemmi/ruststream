@@ -12,7 +12,7 @@ use alloc::boxed::Box;
 #[cfg(feature = "alloc")]
 use alloc::string::String;
 use core::array;
-#[cfg(not(feature = "alloc"))]
+#[cfg(all(not(feature = "alloc"), not(feature = "send")))]
 use core::cell::{RefCell, RefMut};
 use core::fmt;
 #[cfg(feature = "alloc")]
@@ -23,6 +23,30 @@ use core::ops::{Deref, DerefMut};
 
 use crate::Headers;
 use crate::publisher::{KeptPayload, OutgoingFor, PayloadForm, PublishMessageError};
+
+// A place is borrowed for as long as a refusal holds it. On a single-thread runtime the storage
+// belongs to one task, so a `RefCell` is the whole lock; with `send` the publishing side is shared
+// between threads, so the place takes a lock that is `Sync`, tried once when a refusal holds it.
+#[cfg(all(not(feature = "alloc"), not(feature = "send")))]
+type PlaceCell = RefCell<Unsent>;
+#[cfg(all(not(feature = "alloc"), not(feature = "send")))]
+type PlaceGuard<'p> = RefMut<'p, Unsent>;
+#[cfg(all(not(feature = "alloc"), feature = "send"))]
+type PlaceCell = spin::Mutex<Unsent>;
+#[cfg(all(not(feature = "alloc"), feature = "send"))]
+type PlaceGuard<'p> = spin::MutexGuard<'p, Unsent>;
+
+/// The place's message, unless a refusal holds it already.
+#[cfg(all(not(feature = "alloc"), not(feature = "send")))]
+fn try_hold(cell: &PlaceCell) -> Option<PlaceGuard<'_>> {
+    cell.try_borrow_mut().ok()
+}
+
+/// The place's message, unless a refusal holds it already.
+#[cfg(all(not(feature = "alloc"), feature = "send"))]
+fn try_hold(cell: &PlaceCell) -> Option<PlaceGuard<'_>> {
+    cell.try_lock()
+}
 
 /// The room a refused publish gives the destination it returns, in bytes, in a build without
 /// `alloc`.
@@ -118,9 +142,9 @@ impl Unsent {
 #[doc(hidden)]
 pub struct Place {
     // Borrowed for as long as a refusal holds the place: the borrow is the lease, and its end
-    // gives the place back. The storage belongs to one task, so a `RefCell` is the whole lock.
+    // gives the place back.
     #[cfg(not(feature = "alloc"))]
-    unsent: RefCell<Unsent>,
+    unsent: PlaceCell,
 }
 
 impl Place {
@@ -129,7 +153,7 @@ impl Place {
     pub fn new() -> Self {
         Self {
             #[cfg(not(feature = "alloc"))]
-            unsent: RefCell::new(Unsent::empty()),
+            unsent: PlaceCell::new(Unsent::empty()),
         }
     }
 }
@@ -258,7 +282,7 @@ impl<'p> Places<'p> {
         let mut place = self
             .places
             .iter()
-            .find_map(|place| place.unsent.try_borrow_mut().ok())?;
+            .find_map(|place| try_hold(&place.unsent))?;
         place.sent = sent;
         place.payload = payload;
         place.headers.clone_from(headers);
@@ -285,7 +309,7 @@ pub struct Lease<'p> {
     #[cfg(feature = "alloc")]
     places: PhantomData<&'p Place>,
     #[cfg(not(feature = "alloc"))]
-    unsent: RefMut<'p, Unsent>,
+    unsent: PlaceGuard<'p>,
 }
 
 impl Lease<'_> {
