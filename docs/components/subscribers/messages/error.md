@@ -28,7 +28,7 @@ The handler never runs again because a runtime publish failed.
 
 Without `.error`, the failure is logged with the subscription, the destination, the message type and the error, the delivery stays acknowledged, and the message is lost.
 
-On a subscription whose broker moves deliveries itself ([`BrokerMoves`](api:ruststream::BrokerMoves)), the runtime publishes no copy, so the continuation never runs.
+On a subscription whose broker moves deliveries itself ([`BrokerMoves`](api:ruststream::BrokerMoves)), the runtime publishes no retry or dead-letter copy, so no copy's failure reaches the continuation.
 Each outcome that carries `.error` there logs a warning naming the subscription.
 
 `.error` combines with [`and_after`](./and-after.md) on an outcome and with [`then`](./hooks.md) on the context: the success half runs once the publish succeeded, `.error` once it failed.

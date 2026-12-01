@@ -106,8 +106,8 @@ error when the publisher failed, so downcasting it to the broker's error type te
 failure from a permanent one; a reply that failed to encode never reaches the publisher and carries
 the encode error (such as the codec's `CodecError`), and on the embedded runtime a delayed retry
 copy whose store of copies is full carries `NoFreeRecordError`.
-On a `BrokerMoves` subscription the runtime publishes no copy and `.error` never runs; a warning
-names the subscription. The handler never runs again
+On a `BrokerMoves` subscription the runtime publishes no retry or dead-letter copy, so no copy's
+failure reaches `.error`; a warning names the subscription. The handler never runs again
 because of it, and a failed reply is acknowledged. A `.then` chained beside it
 (`and_after(..).error(..)` on the outcome, `.then(..).error(..)` or `.error(..).then(..)` on the
 context) runs only when the publish succeeded. Without `.error` the failure is logged with the

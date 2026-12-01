@@ -257,11 +257,11 @@ mod batch_error {
     }
     // --8<-- [end:batch]
 
-    fn app(lost: &Lost) -> impl App<State = Lost> {
+    fn app(broker: MemoryBroker, lost: &Lost) -> impl App<State = Lost> {
         let lost = Arc::clone(lost);
         RustStream::new(AppInfo::new("payments", "0.1.0"))
             .on_startup(async move |()| Ok::<_, Infallible>(lost))
-            .with_broker(MemoryBroker::new(), |b| {
+            .with_broker(broker, |b| {
                 // The first attempt is the cap, so each retry becomes a dead letter.
                 b.include(reconcile_all.batch(nonzero!(2)))
                     .max_attempts(nonzero!(1u32))
@@ -273,12 +273,20 @@ mod batch_error {
     #[tokio::test(start_paused = true)]
     async fn the_lost_copies_of_a_batch_reach_the_handler() -> Result<(), Box<dyn Error>> {
         let lost = Lost::default();
-        let tb = TestApp::start(app(&lost)).await?;
+        let broker = MemoryBroker::new();
+        let publisher = broker.publisher();
+        let tb = TestApp::start(app(broker, &lost)).await?;
 
-        tb.message(&Payment { id: 1 }).publish().await?;
-        tb.message(&Payment { id: 2 }).publish().await?;
+        // Both queued before the subscriber runs, so they arrive as one batch.
+        for id in [1, 2] {
+            publisher.message(&Payment { id }).publish().await?;
+        }
         tb.settle().await?;
 
+        tb.broker::<MemoryBroker>()
+            .subscriber("payments")
+            .assert_called_once()
+            .assert_batch_sizes(&[2]);
         let mut lost = lost.lock().expect("lost").clone();
         lost.sort_unstable();
         assert_eq!(lost, [1, 2]);
