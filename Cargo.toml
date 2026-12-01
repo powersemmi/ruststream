@@ -201,6 +201,9 @@ unstable_features = "warn"
 # runner, `testing`), and the lint judges one build: in every other it reports the dependency as
 # unused.
 unused_dependencies = "allow"
+# The same for a workspace dependency that only dev-dependencies name: the each-feature lint pass
+# builds without them.
+unused_workspace_dependencies = "allow"
 
 [workspace.lints.clippy]
 correctness = { level = "deny", priority = -1 }

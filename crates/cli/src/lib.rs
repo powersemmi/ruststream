@@ -106,7 +106,6 @@ pub enum Command {
 /// Maps a dispatch outcome onto the process exit code, printing the error to stderr. Split from
 /// the entry points so the mapping is reachable without the process arguments.
 #[doc(hidden)]
-#[must_use]
 pub fn report(outcome: Result<(), CliError>) -> ExitCode {
     match outcome {
         Ok(()) => ExitCode::SUCCESS,

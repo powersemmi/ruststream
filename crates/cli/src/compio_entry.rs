@@ -35,7 +35,6 @@ use crate::{CliError, Command, generate_spec, parse, report};
 /// }
 /// # }
 /// ```
-#[must_use]
 pub fn run_main<A, F>(cores: Option<usize>, build: F) -> ExitCode
 where
     A: App,
