@@ -345,6 +345,39 @@ async fn fail_fast_decode_tears_down_and_drops_the_element() {
     assert!(futures::poll!(stream.next()).is_pending());
 }
 
+/// The buffer a batch was handed over in keeps the room for a whole batch once its undecodable
+/// elements are settled and taken out: the broker fills it next, and a buffer that shrank to the
+/// accepted rest would make that fill allocate again.
+#[tokio::test]
+async fn a_batch_keeps_its_room_once_its_rejected_elements_are_taken_out() {
+    let broker = MemoryBroker::new();
+    let mut sub = broker.subscribe("room-batch");
+    publish_payloads(&broker, "room-batch", &[b"not json", b"nor this"]).await;
+
+    let handler = typed_batch(JsonCodec, |_batch: &[u32], _ctx: &mut Context| {
+        ready(HandlerOutcome::ack())
+    });
+    let state = ();
+    let delivery = Delivery::empty();
+    let host = Tracked(TaskTracker::new());
+    let headers = HeaderSet::new();
+    let mut ctx = Context::new("room-batch", &headers, &state, (), &delivery);
+    let mut batch = Vec::with_capacity(8);
+    batch.extend(pull_batch(&mut sub).await);
+    assert_eq!(batch.len(), 2);
+    <_ as BatchHandler<Vec<_>, (), ()>>::handle_batch(
+        &handler,
+        &mut batch,
+        &mut Vec::new(),
+        &mut ctx,
+        &host,
+    )
+    .await;
+
+    assert!(batch.is_empty());
+    assert!(batch.capacity() >= 8, "room left: {}", batch.capacity());
+}
+
 /// A delivery whose settlement always fails: the memory broker's own ack cannot fail, so the
 /// ack-failure path needs a delivery that refuses.
 struct UnsettleableMessage(Arc<AtomicUsize>);

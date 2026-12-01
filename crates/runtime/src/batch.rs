@@ -916,10 +916,15 @@ pub(crate) async fn decode_batch<M, Input, DecodeCodec, C, S, Host>(
     }
     // A rejected element is settled before the handler runs, as it always was, and the accepted
     // remainder is put back on the way past it. A batch that has a rejection in it pays one
-    // allocation for the room of the accepted rest.
-    let all = mem::take(batch);
+    // allocation, for the room of a whole batch: the buffer goes back to the broker at the next
+    // hand-over, and a smaller one would make that fill allocate again.
     #[cfg(ruststream_alloc)]
-    batch.reserve(all.len() - rejected.len());
+    let all = {
+        let room = batch.capacity();
+        mem::replace(batch, BatchVec::with_capacity(room))
+    };
+    #[cfg(not(ruststream_alloc))]
+    let all = mem::take(batch);
     let mut rejected = rejected.into_iter().peekable();
     for (index, msg) in all.into_iter().enumerate() {
         if rejected.peek().is_some_and(|(at, _)| *at == index) {
