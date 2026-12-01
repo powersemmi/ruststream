@@ -15,8 +15,9 @@ help: the trait `NameStep` is implemented for `SubscriberBuilder<Def, Unnamed<S>
 note: required by a bound in `ruststream::prelude::SubscriberSettings::name`
   --> $WORKSPACE/crates/runtime/src/settings.rs
    |
+   | pub trait SubscriberSettings<Mk = AsDeclared>: IntoDeclared<Mk> {
+...
    |     fn name(
-   |        ---- required by a bound in this associated function
 ...
    |         <Self::Decl as Declared>::Settings: NameStep,
    |                                             ^^^^^^^^ required by this bound in `SubscriberSettings::name`

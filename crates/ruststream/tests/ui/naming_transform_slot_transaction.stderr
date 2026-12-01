@@ -24,6 +24,8 @@ help: the following other types implement trait `TransactionalPublisher`
 note: required by a bound in `ruststream::runtime::SlotTransactions::begin::{anon_assoc#0}`
   --> $WORKSPACE/crates/runtime/src/handle/outs/any_entry.rs
    |
+   | pub trait SlotTransactions<M: 'static, Body = ()>:
+...
    |         Self::Wire: TransactionalPublisher;
    |                     ^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `SlotTransactions::begin::{anon_assoc#0}`
 
@@ -54,7 +56,6 @@ note: required by a bound in `settle`
   --> tests/ui/naming_transform_slot_transaction.rs:45:26
    |
 43 | async fn settle(
-   |          ------ required by a bound in this function
 44 |     order: &Order,
 45 |     Out(audit): Out<impl TransactionalPublisher, Audit>,
    |                          ^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `settle`
@@ -86,7 +87,6 @@ note: required by a bound in `settle`
   --> tests/ui/naming_transform_slot_transaction.rs:45:26
    |
 43 | async fn settle(
-   |          ------ required by a bound in this function
 44 |     order: &Order,
 45 |     Out(audit): Out<impl TransactionalPublisher, Audit>,
    |                          ^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `settle`
@@ -167,7 +167,6 @@ note: required by a bound in `settle`
   --> tests/ui/naming_transform_slot_transaction.rs:45:26
    |
 43 | async fn settle(
-   |          ------ required by a bound in this function
 44 |     order: &Order,
 45 |     Out(audit): Out<impl TransactionalPublisher, Audit>,
    |                          ^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `settle`
@@ -199,7 +198,6 @@ note: required by a bound in `settle`
   --> tests/ui/naming_transform_slot_transaction.rs:45:26
    |
 43 | async fn settle(
-   |          ------ required by a bound in this function
 44 |     order: &Order,
 45 |     Out(audit): Out<impl TransactionalPublisher, Audit>,
    |                          ^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `settle`
@@ -231,7 +229,6 @@ note: required by a bound in `settle`
   --> tests/ui/naming_transform_slot_transaction.rs:45:26
    |
 43 | async fn settle(
-   |          ------ required by a bound in this function
 44 |     order: &Order,
 45 |     Out(audit): Out<impl TransactionalPublisher, Audit>,
    |                          ^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `settle`
@@ -267,7 +264,6 @@ note: required by a bound in `settle`
   --> tests/ui/naming_transform_slot_transaction.rs:45:26
    |
 43 | async fn settle(
-   |          ------ required by a bound in this function
 44 |     order: &Order,
 45 |     Out(audit): Out<impl TransactionalPublisher, Audit>,
    |                          ^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `settle`

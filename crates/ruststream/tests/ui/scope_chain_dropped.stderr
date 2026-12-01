@@ -3,41 +3,19 @@ error[E0277]: the `with_broker` closure must return the mount chain
    |
 26 |         RustStream::new(AppInfo::new("app", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
    |                                                       ^^^^^^^^^^^ `()` is not a mount chain
+27 |             b.include(mirror).out(Audit, MemoryPublish);
+   |             -------------------------------------------- help: remove this semicolon
+   |             |
+   |             this expression has type `RouterWith<ruststream_runtime::router::mount::InjectMount, Router<MemoryBroker, ruststream::runtime::ChainHead<()>>, SubscriberBuilder<FnBody<mirror, for<'a, 'b, 'c, 'd> fn(BodyTag<mirror>, &'a Order, &'b Outs<(_,)>, &'c mut ruststream::prelude::Context<'d, (), _>) -> impl Future<Output = Result<(), HandlerOutcome>> {mirror::<_, _>}>, Name, (Open, Open, Open, Open)>, (ruststream::runtime::NoReply, (ruststream::runtime::WithSource<ruststream::runtime::OutAttachment<Audit, MemoryPublish>>,)), ruststream::runtime::SlotPos<0>>`, which implements `MountChain`
    |
    = help: the trait `MountChain` is not implemented for `()`
    = note: return the scope or the chain its `include` opens: `|b| b.include(a).include(b)`, every `Out` slot bound with `.out(marker, policy)`; a broker that mounts nothing is `|b| b`
-help: the following other types implement trait `MountChain`
-  --> $WORKSPACE/crates/runtime/src/router/chain.rs
-   |
-   | / impl<B, Routes, RouteCodec, Layers, Pipe> MountChain
-   | |     for Router<B, Routes, RouteCodec, Layers, Pipe>
-   | |___________________________________________________^ `Router<B, Routes, RouteCodec, Layers, Pipe>`
-...
-   | / impl<Mount, R, Def, Attach, Last> MountChain for RouterWith<Mount, R, Def, Attach, Last>
-   | | where
-   | |     Attach: RouterCommit<Mount, R, Def, Out: RetryDestinationsDeclared>,
-   | |________________________________________________________________________^ `RouterWith<Mount, R, Def, Attach, Last>`
-   |
-  ::: $WORKSPACE/crates/runtime-tokio/src/app/include/mod.rs
-   |
-   | / impl<B, Layers, C, State, Pipeline, Pre> MountChain
-   | |     for BrokerScope<B, Layers, C, State, Pipeline, Pre>
-   | | where
-   | |     B: SendBroker,
-   | |__________________^ `ruststream::runtime::BrokerScope<B, Layers, C, State, Pipeline, Pre>`
-   |
-  ::: $WORKSPACE/crates/runtime-compio/src/app/include.rs
-   |
-   | / impl<B, Layers, C, State, Pipeline, Pre> MountChain
-   | |     for BrokerScope<B, Layers, C, State, Pipeline, Pre>
-   | | where
-   | |     B: SendBroker,
-   | |__________________^ `ruststream::runtime::compio::BrokerScope<B, Layers, C, State, Pipeline, Pre>`
 note: required by a bound in `ruststream::RustStream::<Layers, State, Pipeline, Phase>::with_broker`
   --> $WORKSPACE/crates/runtime-tokio/src/app/service.rs
    |
+   | impl<Layers, State, Pipeline, Phase> RustStream<Layers, State, Pipeline, Phase> {
+...
    |     pub fn with_broker<R, F, Chain, Routes>(
-   |            ----------- required by a bound in this associated function
 ...
    |         Chain: MountChain<Routes = Routes>,
    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `RustStream::<Layers, State, Pipeline, Phase>::with_broker`

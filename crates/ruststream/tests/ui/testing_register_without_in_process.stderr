@@ -23,8 +23,9 @@ help: the following other types implement trait `InProcess`
 note: required by a bound in `TestableRegistration::of`
   --> $WORKSPACE/crates/runtime/src/testing/broker.rs
    |
+   | impl TestableRegistration {
+...
    |     pub const fn of<B>() -> Self
-   |                  -- required by a bound in this associated function
    |     where
    |         B: InProcess + SendBroker,
    |            ^^^^^^^^^ required by this bound in `TestableRegistration::of`
@@ -54,8 +55,9 @@ help: the following other types implement trait `TestableBroker`
 note: required by a bound in `TestableRegistration::of`
   --> $WORKSPACE/crates/runtime/src/testing/broker.rs
    |
+   | impl TestableRegistration {
+...
    |     pub const fn of<B>() -> Self
-   |                  -- required by a bound in this associated function
 ...
    |         B::Connected: TestableBroker + DefaultPublish,
    |                       ^^^^^^^^^^^^^^ required by this bound in `TestableRegistration::of`
@@ -89,8 +91,9 @@ help: the following other types implement trait `DefaultPublish`
 note: required by a bound in `TestableRegistration::of`
   --> $WORKSPACE/crates/runtime/src/testing/broker.rs
    |
+   | impl TestableRegistration {
+...
    |     pub const fn of<B>() -> Self
-   |                  -- required by a bound in this associated function
 ...
    |         B::Connected: TestableBroker + DefaultPublish,
    |                                        ^^^^^^^^^^^^^^ required by this bound in `TestableRegistration::of`

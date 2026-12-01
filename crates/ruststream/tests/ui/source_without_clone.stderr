@@ -14,7 +14,6 @@ note: required by a bound in `subscriber`
   --> $WORKSPACE/crates/runtime/src/handle/value.rs
    |
    | pub fn subscriber<Src, In, R, O, C, S, H>(
-   |        ---------- required by a bound in this function
 ...
    |     Src: IntoSource<Source: CloneSource>,
    |                             ^^^^^^^^^^^ required by this bound in `subscriber`

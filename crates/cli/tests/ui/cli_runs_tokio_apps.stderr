@@ -15,7 +15,6 @@ note: required by a bound in `ruststream_cli::run_main`
  --> src/entry.rs
   |
   | pub fn run_main<A, F>(build: F) -> ExitCode
-  |        -------- required by a bound in this function
   | where
   |     A: App,
   |        ^^^ required by this bound in `run_main`

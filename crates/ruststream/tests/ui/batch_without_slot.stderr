@@ -23,5 +23,7 @@ help: the following other types implement trait `BatchSlot`
 note: required by a bound in `ruststream::BatchSubscriber::Batch`
   --> $WORKSPACE/crates/core/src/capability.rs
    |
+   | pub trait BatchSubscriber: Subscriber {
+...
    |     type Batch: BatchSlot<Message = <Self as Subscriber>::Message>;
    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `BatchSubscriber::Batch`

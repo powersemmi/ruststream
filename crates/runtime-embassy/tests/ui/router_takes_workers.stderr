@@ -8,8 +8,9 @@ error[E0277]: a registration on a local router takes no worker count at run time
 note: required by a bound in `Router::<B, (ruststream_runtime::router::routes::SubscribeRoute<S, H, Cx>, Routes), RouteCodec, RouteLayers, RoutePipe>::workers`
   --> $WORKSPACE/crates/runtime/src/router/builder.rs
    |
+   | impl<B, S, H, Cx, Routes, RouteCodec, RouteLayers, RoutePipe>
+...
    |     pub fn workers(mut self, workers: Workers) -> Self
-   |            ------- required by a bound in this associated function
 ...
    |         RoutePipe: TakesWorkers,
    |                    ^^^^^^^^^^^^ required by this bound in `Router::<B, (SubscribeRoute<S, H, Cx>, Routes), RouteCodec, RouteLayers, RoutePipe>::workers`

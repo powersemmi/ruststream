@@ -19,8 +19,9 @@ help: the trait `ruststream::runtime::RetryDestinationsDeclared` is implemented 
 note: required by a bound in `RouterWith::<Mount, R, Def, Attach, Last>::build`
   --> $WORKSPACE/crates/runtime/src/router/builders.rs
    |
+   | impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
+...
    |     pub fn build(self) -> <Attach as RouterCommit<Mount, R, Def>>::Out
-   |            ----- required by a bound in this associated function
    |     where
    |         Attach: RouterCommit<Mount, R, Def, Out: RetryDestinationsDeclared>,
    |                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `RouterWith::<Mount, R, Def, Attach, Last>::build`

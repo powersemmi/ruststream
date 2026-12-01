@@ -25,7 +25,6 @@ note: required by a bound in `forward`
   --> tests/ui/out_typed_capability_mismatch.rs:27:24
    |
 25 | async fn forward(
-   |          ------- required by a bound in this function
 26 |     _order: &Order,
 27 |     Out(out): Out<impl RequestReply, Events, Progress>,
    |                        ^^^^^^^^^^^^ required by this bound in `forward`
@@ -57,7 +56,6 @@ note: required by a bound in `forward`
   --> tests/ui/out_typed_capability_mismatch.rs:27:24
    |
 25 | async fn forward(
-   |          ------- required by a bound in this function
 26 |     _order: &Order,
 27 |     Out(out): Out<impl RequestReply, Events, Progress>,
    |                        ^^^^^^^^^^^^ required by this bound in `forward`
@@ -89,7 +87,6 @@ note: required by a bound in `forward`
   --> tests/ui/out_typed_capability_mismatch.rs:27:24
    |
 25 | async fn forward(
-   |          ------- required by a bound in this function
 26 |     _order: &Order,
 27 |     Out(out): Out<impl RequestReply, Events, Progress>,
    |                        ^^^^^^^^^^^^ required by this bound in `forward`
@@ -121,7 +118,6 @@ note: required by a bound in `forward`
   --> tests/ui/out_typed_capability_mismatch.rs:27:24
    |
 25 | async fn forward(
-   |          ------- required by a bound in this function
 26 |     _order: &Order,
 27 |     Out(out): Out<impl RequestReply, Events, Progress>,
    |                        ^^^^^^^^^^^^ required by this bound in `forward`
@@ -153,7 +149,6 @@ note: required by a bound in `forward`
   --> tests/ui/out_typed_capability_mismatch.rs:27:24
    |
 25 | async fn forward(
-   |          ------- required by a bound in this function
 26 |     _order: &Order,
 27 |     Out(out): Out<impl RequestReply, Events, Progress>,
    |                        ^^^^^^^^^^^^ required by this bound in `forward`
@@ -187,7 +182,6 @@ note: required by a bound in `forward`
   --> tests/ui/out_typed_capability_mismatch.rs:27:24
    |
 25 | async fn forward(
-   |          ------- required by a bound in this function
 26 |     _order: &Order,
 27 |     Out(out): Out<impl RequestReply, Events, Progress>,
    |                        ^^^^^^^^^^^^ required by this bound in `forward`

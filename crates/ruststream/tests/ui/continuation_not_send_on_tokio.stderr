@@ -13,8 +13,9 @@ note: captured value is not `Send`
 note: required by a bound in `HandlerOutcome::and_after`
   --> $WORKSPACE/crates/runtime/src/handler.rs
    |
+   | impl HandlerOutcome {
+...
    |     pub fn and_after<F>(self, fut: F) -> Self
-   |            --------- required by a bound in this associated function
    |     where
    |         F: ContinuationFuture,
    |            ^^^^^^^^^^^^^^^^^^ required by this bound in `HandlerOutcome::and_after`

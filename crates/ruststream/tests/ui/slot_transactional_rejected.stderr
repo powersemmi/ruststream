@@ -9,8 +9,9 @@ error[E0277]: `.batch_transform(..)` and `.transactional()` ride the reply posit
 note: required by a bound in `RouterWith::<Mount, R, Def, Attach, Last>::transactional`
   --> $WORKSPACE/crates/runtime/src/router/builders.rs
    |
+   | impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
+...
    |     pub fn transactional(
-   |            ------------- required by a bound in this associated function
 ...
    |         Attach: TransactionalLast<Last, Step: ReplyStep>,
    |                                               ^^^^^^^^^ required by this bound in `RouterWith::<Mount, R, Def, Attach, Last>::transactional`

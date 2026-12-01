@@ -15,8 +15,9 @@ note: future is not `Send` as this value is used across an await
 note: required by a bound in `ruststream_runtime_tokio::app::include::<impl ruststream::runtime::BrokerScope<B, Layers, C, State, Pipeline, Pre>>::include`
   --> $WORKSPACE/crates/runtime-tokio/src/app/include/mod.rs
    |
+   | impl<B: SendBroker, Layers, C, State, Pipeline, Pre>
+...
    |     pub fn include<D, Mk>(
-   |            ------- required by a bound in this associated function
 ...
    |         D: IntoDeclared<Mk> + BodyFits<Pipeline, Mk>,
    |                               ^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `ruststream_runtime_tokio::app::include::<impl BrokerScope<B, Layers, C, State, Pipeline, Pre>>::include`
