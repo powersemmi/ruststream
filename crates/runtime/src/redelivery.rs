@@ -1002,6 +1002,10 @@ where
     B: Broker,
     Source: SubscriptionSource<Connected<B>>,
 {
+    // With `alloc` every name fits, and the name cannot fail.
+    #[cfg(ruststream_alloc)]
+    let Ok(name) = subscription_name_of::<Connected<B>, _>(&source);
+    #[cfg(not(ruststream_alloc))]
     let name = subscription_name_of::<Connected<B>, _>(&source)
         .map_err(|err| startup_failure("subscription name", source.name(), err))?;
     source
