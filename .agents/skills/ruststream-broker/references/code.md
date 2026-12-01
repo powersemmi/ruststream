@@ -251,9 +251,9 @@ impl BatchStream<Vec<MyDelivery>> for Fetches<'_> {
 
 A batch type of the crate's own (the rows of a database page beside the deliveries that settle
 them) implements `BatchSlot` and names itself as `BatchSubscriber::Batch`. The trait's `hand_over`
-takes a `BatchVec<Message>`, which is a `Vec` in a build with `alloc`. Its `hand_over` resets
-what the page holds beside its deliveries and hands the deliveries' `Vec` over with `Vec`'s own
-`hand_over`, which trades storage instead of moving each delivery:
+takes a `BatchVec<Message>`, which is a `Vec` in a build with `alloc`. The batch type's
+`hand_over` resets what the page holds beside its deliveries and hands the deliveries' `Vec` over
+with `Vec`'s own `hand_over`, which trades storage instead of moving each delivery:
 
 ```rust
 impl BatchSlot for Page {
