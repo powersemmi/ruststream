@@ -6,8 +6,9 @@ description: "LocalMemoryBroker 是 embassy 运行时的进程内总线：同一
 
 `LocalMemoryBroker` 是一个运行在单个固件内部的完整 Broker。它属于 `ruststream` 的 `memory` feature，
 与 `embassy`（或不带 `tokio` 的 `compio`）一同启用。它是 embassy 运行时的总线，正如[内存 Broker](memory.md)
-是 tokio 运行时的总线。它的类型不是 `Send`，可以在任意执行器上运行，也不读取时钟。`cargo generate`
-的 `embassy-memory` 模板就以它起步。
+是 tokio 运行时的总线。它可以在任意执行器上运行，也不读取时钟。只启用 embassy 时，它的类型不是
+`Send`，共享状态不需要任何原子操作。与 `compio` 一起启用时，它通过 `Arc` 共享状态，并用临界区保护状态，
+因此它的类型是 `Send`，每次访问总线都要获取这把锁。`cargo generate` 的 `embassy-memory` 模板就以它起步。
 
 ```toml
 ruststream = { version = "0.8", default-features = false, features = ["embassy", "memory", "macros", "postcard"] }
