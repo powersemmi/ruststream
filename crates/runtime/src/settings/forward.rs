@@ -233,16 +233,17 @@ where
     forward_outgoing!(BatchInjectDef);
 }
 
-impl<Def, Src, State, DC, S> BatchInjectCall<S> for SubscriberBuilder<Def, Src, State, DC>
+impl<Def, Src, State, DC, S, Element> BatchInjectCall<S, Element>
+    for SubscriberBuilder<Def, Src, State, DC>
 where
-    Def: BatchInjectCall<S>,
+    Def: BatchInjectCall<S, Element>,
     Src: MaybeSendSync,
     State: MaybeSendSync,
     DC: MaybeSendSync,
 {
     fn call(
         &self,
-        batch: &[<<Def as BatchInjectDef>::Input as InputKind>::Owned],
+        batch: &[Element],
         injections: &<Def as BatchInjectDef>::Injections,
         ctx: &mut Context<'_, <Def as BatchInjectDef>::Context, S>,
     ) -> impl Future<Output = BatchResult> + MaybeSend {
@@ -275,16 +276,17 @@ where
     }
 }
 
-impl<Def, Src, State, DC, S> BatchPublishingCall<S> for SubscriberBuilder<Def, Src, State, DC>
+impl<Def, Src, State, DC, S, Element> BatchPublishingCall<S, Element>
+    for SubscriberBuilder<Def, Src, State, DC>
 where
-    Def: BatchPublishingCall<S>,
+    Def: BatchPublishingCall<S, Element>,
     Src: MaybeSendSync,
     State: MaybeSendSync,
     DC: MaybeSendSync,
 {
     fn call(
         &self,
-        batch: &[<<Def as BatchPublishingDef>::Input as InputKind>::Owned],
+        batch: &[Element],
         injections: &<Def as BatchPublishingDef>::Injections,
         ctx: &mut Context<'_, <Def as BatchPublishingDef>::Context, S>,
     ) -> impl Future<Output = Result<BatchVec<<Def as BatchPublishingDef>::Reply>, BatchResult>>

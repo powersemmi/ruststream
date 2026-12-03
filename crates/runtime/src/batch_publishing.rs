@@ -148,15 +148,28 @@ pub trait BatchPublishingDef: MaybeSendSync {
 /// (mounts on any app), while one that reads it via [`Context::state`](super::Context::state)
 /// implements this only for its declared `S` - the state match is checked at compile time without
 /// pinning a single `State` on the def.
-pub(crate) trait BatchPublishingCall<S>: BatchPublishingDef {
-    /// Runs the handler body on one decoded batch.
+///
+/// `Element` is what the lane's adapter lends the body, as on
+/// [`BatchInjectCall`](super::batch_inject::BatchInjectCall).
+#[diagnostic::on_unimplemented(
+    message = "this replying batch handler does not take a batch of `{Element}`",
+    label = "the body's signature does not match the batch it is mounted on",
+    note = "a replying batch handler takes `&[T]` for the elements its subscription delivers, \
+            then its `Out` parameters if it has any, and returns one reply per element"
+)]
+pub(crate) trait BatchPublishingCall<
+    S,
+    Element = <<Self as BatchPublishingDef>::Input as InputKind>::Owned,
+>: BatchPublishingDef
+{
+    /// Runs the handler body on one batch.
     ///
     /// `Ok(replies)` publishes every reply to [`reply_name`](BatchPublishingDef::reply_name) and
     /// acks the batch; `Err(result)` publishes nothing and settles the batch with `result` -
     /// one uniform outcome, or one outcome per element.
     fn call(
         &self,
-        batch: &[<Self::Input as InputKind>::Owned],
+        batch: &[Element],
         injections: &Self::Injections,
         ctx: &mut Context<'_, Self::Context, S>,
     ) -> impl Future<Output = Result<BatchVec<Self::Reply>, BatchResult>> + MaybeSend;
@@ -299,6 +312,89 @@ impl<D: BatchPublishingDef, C, R, PP, Size> fmt::Debug
     }
 }
 
+/// Publishes the replies one batch's body returned and settles the batch by how that went.
+///
+/// The batch is acknowledged either way: the body already did its work, and a requeue would run
+/// it again for the same elements. A refused publish loses the replies from the refused one on;
+/// the `.error` closure the context registered is told of them (into `lost` where the build has
+/// no `alloc`, for [`ReplyLoss::react`] to run once the batch is settled), and with none a
+/// warning names them. Every batch form that answers runs through here.
+#[allow(clippy::too_many_arguments)] // the parts of one answering mount, named once here
+pub(crate) async fn answer_batch<Reply, Publisher, Pipeline, Size, C, S>(
+    publisher: &Publisher,
+    pipeline: &Pipeline,
+    name: &str,
+    replies: &[Reply],
+    lost: &mut Size::Held,
+    ctx: &mut Context<'_, C, S>,
+    #[cfg(feature = "testing")] origin: Origin,
+) -> BatchResult
+where
+    Reply: Serialize + MaybeSendSync,
+    Publisher: ReplyPublisher<C>,
+    Pipeline: PublishPipeline,
+    Size: ReplyLoss,
+    C: MaybeSendSync,
+    S: MaybeSendSync,
+{
+    // As on the single-message path: the loop's buffer where the dispatch lent one,
+    // and one of this batch's own where it did not, made only then without a heap.
+    #[cfg(ruststream_alloc)]
+    let mut own = PayloadBuf::new();
+    #[cfg(ruststream_alloc)]
+    let encode = ctx.take_encode_buffer().unwrap_or(&mut own);
+    #[cfg(not(ruststream_alloc))]
+    let mut own = None;
+    #[cfg(not(ruststream_alloc))]
+    let encode = ctx
+        .take_encode_buffer()
+        .unwrap_or_else(|| own.insert(PayloadBuf::new()));
+    let slot = <Publisher::Payload as PayloadForm>::encode_slot(encode);
+    let pubcx = PublishContext::new(ctx.name(), ctx.delivery_headers(), ctx.cx_ref());
+    let places = ctx.refusal_places();
+    let publish = publisher.publish_batch(name, replies, pipeline, &pubcx, slot, places);
+    #[cfg(feature = "testing")]
+    let publish = publishing_to(origin, publish);
+    let sent = publish.await;
+    let reaction = ctx.take_reaction_for(HandlerResult::Ack);
+    // The replies left and nothing waits on them: the common case ends here.
+    if sent.is_ok() && reaction.is_none() {
+        BatchResult::Uniform(HandlerOutcome::ack())
+    } else {
+        let follow = match (sent, reaction) {
+            (Ok(()), reaction) => publish_done(reaction),
+            // The `.error` the context registered is told of every reply.
+            (Err(refusal), Some(reaction)) => {
+                let codec = publisher.reply_codec();
+                Size::lose(
+                    lost,
+                    reaction,
+                    refusal,
+                    name,
+                    replies,
+                    |reply| reply.encoded_with(codec),
+                    |addr, len| lent_bytes(encode, addr, len, empty_payload),
+                )
+            }
+            (Err(refusal), None) => {
+                let err = refusal.into_error();
+                warn!(
+                    target: "ruststream::dispatch",
+                    subscription = %ctx.subscription(),
+                    reply = %name,
+                    reply_type = any::type_name::<Reply>(),
+                    error = %err,
+                    "batch reply publish failed; replies lost",
+                );
+                None
+            }
+        };
+        BatchResult::Uniform(follow.map_or_else(HandlerOutcome::ack, |follow| {
+            HandlerOutcome::ack().and_after_boxed(follow)
+        }))
+    }
+}
+
 impl<Batch, M, D, C, R, PP, S, Size> BatchHandler<Batch, D::Context, S>
     for BatchPublishingHandler<D, C, R, PP, Size>
 where
@@ -352,72 +448,17 @@ where
         // was built at is the registration's own, so there is nothing left to split here.
         let mut result = match self.def.call(values, &self.injections, ctx).await {
             Ok(replies) => {
-                let name = self.def.reply_name();
-                // As on the single-message path: the loop's buffer where the dispatch lent one,
-                // and one of this batch's own where it did not, made only then without a heap.
-                #[cfg(ruststream_alloc)]
-                let mut own = PayloadBuf::new();
-                #[cfg(ruststream_alloc)]
-                let encode = ctx.take_encode_buffer().unwrap_or(&mut own);
-                #[cfg(not(ruststream_alloc))]
-                let mut own = None;
-                #[cfg(not(ruststream_alloc))]
-                let encode = ctx
-                    .take_encode_buffer()
-                    .unwrap_or_else(|| own.insert(PayloadBuf::new()));
-                let slot = <R::Payload as PayloadForm>::encode_slot(encode);
-                let pubcx = PublishContext::new(ctx.name(), ctx.delivery_headers(), ctx.cx_ref());
-                let places = ctx.refusal_places();
-                let publish = self.publisher.publish_batch(
-                    name,
-                    &replies,
+                answer_batch::<_, _, _, Size, _, _>(
+                    &self.publisher,
                     &self.pipeline,
-                    &pubcx,
-                    slot,
-                    places,
-                );
-                #[cfg(feature = "testing")]
-                let publish = publishing_to(self.origin, publish);
-                let sent = publish.await;
-                let reaction = ctx.take_reaction_for(HandlerResult::Ack);
-                // The replies left and nothing waits on them: the common case ends here.
-                if sent.is_ok() && reaction.is_none() {
-                    BatchResult::Uniform(HandlerOutcome::ack())
-                } else {
-                    // The batch is acknowledged either way: the handler already did its work, and
-                    // a requeue would run it again for the same elements.
-                    let follow = match (sent, reaction) {
-                        (Ok(()), reaction) => publish_done(reaction),
-                        // The `.error` the context registered is told of every reply.
-                        (Err(refusal), Some(reaction)) => {
-                            let codec = self.publisher.reply_codec();
-                            Size::lose(
-                                &mut lost,
-                                reaction,
-                                refusal,
-                                name,
-                                &replies,
-                                |reply| reply.encoded_with(codec),
-                                |addr, len| lent_bytes(encode, addr, len, empty_payload),
-                            )
-                        }
-                        (Err(refusal), None) => {
-                            let err = refusal.into_error();
-                            warn!(
-                                target: "ruststream::dispatch",
-                                subscription = %subscription,
-                                reply = %name,
-                                reply_type = any::type_name::<D::Reply>(),
-                                error = %err,
-                                "batch reply publish failed; replies lost",
-                            );
-                            None
-                        }
-                    };
-                    BatchResult::Uniform(follow.map_or_else(HandlerOutcome::ack, |follow| {
-                        HandlerOutcome::ack().and_after_boxed(follow)
-                    }))
-                }
+                    self.def.reply_name(),
+                    &replies,
+                    &mut lost,
+                    ctx,
+                    #[cfg(feature = "testing")]
+                    self.origin,
+                )
+                .await
             }
             Err(result) => result,
         };

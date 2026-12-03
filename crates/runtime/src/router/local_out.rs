@@ -8,9 +8,10 @@
 
 use ruststream_core::MaybeSend;
 
+use crate::batch::BatchLane;
 use crate::batch_inject::BatchInjectDef;
 use crate::inject::InjectDef;
-use crate::input::{DecodeWith, Materialize};
+use crate::input::Materialize;
 #[cfg(not(any(feature = "json", feature = "cbor", feature = "msgpack")))]
 use crate::publish::UnnamedCodec;
 use crate::publish::{LowerOutTransforms, NarrowToUse, SlotStackUse};
@@ -227,7 +228,7 @@ macro_rules! local_inject_out_commit {
             Bound::Source: SubscriptionSource<Connected<B>> + MaybeSend + 'static,
             SourceSubscriber<B, Bound::Source>: BatchSubscriber + MaybeSend + 'static,
             Bound::Input:
-                DecodeWith<BoundDecoder<Def, <Bound as BatchInjectDef>::Input, RouteCodec, B>>,
+                BatchLane<BoundDecoder<Def, <Bound as BatchInjectDef>::Input, RouteCodec, B>>,
         {
             type Out = BatchInjectedRouter<
                 B,

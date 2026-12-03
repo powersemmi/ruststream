@@ -11,8 +11,9 @@
 use crate::{BatchSubscriber, Broker, Connected, DefaultPublish, SubscriptionSource};
 use ruststream_core::MaybeSend;
 
+use crate::batch::BatchLane;
 use crate::batch_publishing::BatchPublishingDef;
-use crate::input::{DecodeWith, Materialize};
+use crate::input::Materialize;
 #[cfg(any(feature = "json", feature = "cbor", feature = "msgpack"))]
 use crate::publish::ReplyWiring;
 use crate::publish::{PublishPipeline, RawReplyWiring};
@@ -242,7 +243,7 @@ where
         + 'static,
     Def::Source: SubscriptionSource<Connected<B>> + MaybeSend + 'static,
     SourceSubscriber<B, Def::Source>: BatchSubscriber + MaybeSend + 'static,
-    Def::Input: DecodeWith<BatchReplyDecoder<Def, B, RouteCodec>>,
+    Def::Input: BatchLane<BatchReplyDecoder<Def, B, RouteCodec>>,
     Policy: 'static,
 {
     type Out = BatchPublishingRouter<

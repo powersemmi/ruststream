@@ -29,15 +29,17 @@ use crate::{BatchSubscriber, BuildBatchContext, BuildContext, PublishPolicy, Pub
 use crate::{Broker, Connected, SubscriptionSource};
 
 use crate::Meta;
+#[cfg(ruststream_alloc)]
+use crate::batch::AnswersBatches;
 use crate::batch_publishing::BatchPublishingDef;
 #[cfg(ruststream_alloc)]
-use crate::batch_publishing::{BatchPublishingCall, BatchPublishingHandler, ReplyLoss};
+use crate::batch_publishing::{BatchPublishingHandler, ReplyLoss};
 use crate::dispatch::Workers;
 use crate::failure::FailurePolicies;
 #[cfg(ruststream_alloc)]
 use crate::inject::FromStartup;
 #[cfg(ruststream_alloc)]
-use crate::input::{DecodeWith, Materialize};
+use crate::input::Materialize;
 #[cfg(ruststream_alloc)]
 use crate::lifecycle::BoxError;
 #[cfg(ruststream_alloc)]
@@ -62,14 +64,14 @@ use crate::retry::RetryOpen;
 use crate::testing::coordinator::paired;
 
 #[cfg(ruststream_alloc)]
-use super::SourceMessage;
-#[cfg(ruststream_alloc)]
 use super::mount_sink::MountSink;
 #[cfg(ruststream_alloc)]
 use super::routes::MountRoute;
 #[cfg(ruststream_alloc)]
 use super::routes::RouteMeta;
 use super::routes::{RouteMetadata, RouteSubscription, impl_destination_declared};
+#[cfg(ruststream_alloc)]
+use super::{SourceBatch, SourceMessage};
 #[cfg(ruststream_alloc)]
 use crate::Serialized;
 
@@ -499,8 +501,8 @@ where
     Source::Subscriber: BatchSubscriber + MaybeSendSync + 'static,
     SourceMessage<B, Source>: Settle + 'static,
     State: MaybeSendSync + 'static,
-    Def: BatchPublishingCall<State> + 'static,
-    Def::Input: DecodeWith<DecodeCodec>,
+    Def: BatchPublishingDef + 'static,
+    Def::Input: AnswersBatches<Def, DecodeCodec, BatchReply, Size, SourceBatch<B, Source>, State>,
     Def::Injections: FromStartup<B, Source::Subscriber, Extra> + MaybeSendSync + 'static,
     Def::Reply: Serialize + MaybeSendSync + 'static,
     Def::Context: BuildBatchContext<SourceMessage<B, Source>> + MaybeSendSync + 'static,
@@ -597,6 +599,14 @@ where
                     origin,
                     size: PhantomData,
                 };
+                let handler = <Def::Input as AnswersBatches<
+                    Def,
+                    DecodeCodec,
+                    BatchReply,
+                    Size,
+                    SourceBatch<B, Source>,
+                    State,
+                >>::answering(handler);
                 Ok((subscriber, handler, delivery, retry))
             },
         );

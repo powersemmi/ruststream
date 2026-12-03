@@ -730,13 +730,16 @@ where
 /// An element whose construction fails is settled by the `decode` [`FailurePolicy`] and never
 /// reaches the handler, exactly as a codec decode failure on the typed path; the rest reach the
 /// body as one batch, and the returned [`BatchResult`] settles the deliveries behind it.
-pub struct DeserializedBatch<M, F, Inner> {
+///
+/// `Room` is what the adapter keeps for the body until the batch is settled (see
+/// [`SettleRoom`](lane::SettleRoom)): nothing for a body that only settles.
+pub struct DeserializedBatch<M, F, Inner, Room = ()> {
     inner: Inner,
     decode: FailurePolicy,
-    _phantom: PhantomData<fn(M, F)>,
+    _phantom: PhantomData<fn(M, F) -> Room>,
 }
 
-impl<M, F, Inner> DeserializedBatch<M, F, Inner> {
+impl<M, F, Inner, Room> DeserializedBatch<M, F, Inner, Room> {
     /// Builds the adapter over the batch handler, like [`TypedBatch::over`].
     #[must_use]
     pub(crate) fn over(inner: Inner) -> Self {
@@ -755,7 +758,7 @@ impl<M, F, Inner> DeserializedBatch<M, F, Inner> {
     }
 }
 
-impl<M, F, Inner> fmt::Debug for DeserializedBatch<M, F, Inner> {
+impl<M, F, Inner, Room> fmt::Debug for DeserializedBatch<M, F, Inner, Room> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DeserializedBatch")
             .field("decode", &self.decode)
@@ -763,12 +766,14 @@ impl<M, F, Inner> fmt::Debug for DeserializedBatch<M, F, Inner> {
     }
 }
 
-impl<Slot, M, F, Inner, C, S> BatchHandler<Slot, C, S> for DeserializedBatch<M, F, Inner>
+impl<Slot, M, F, Inner, Room, C, S> BatchHandler<Slot, C, S>
+    for DeserializedBatch<M, F, Inner, Room>
 where
     Slot: BatchSlot<Message = M>,
     M: Settle,
     F: Deserialized + MaybeSendSync + 'static,
-    Inner: for<'p> SliceHandler<F::Output<'p>, C, S>,
+    Inner: MaybeSendSync,
+    Room: for<'p> RoomStep<Inner, F::Output<'p>, C, S>,
     C: BuildBatchContext<M> + MaybeSendSync + 'static,
     S: MaybeSendSync,
 {
@@ -829,10 +834,11 @@ where
         if !values.is_empty() {
             record_batch_size(delivery.destination(subscription), values.len());
         }
+        let mut held = Room::held();
         let mut result = if values.is_empty() {
             BatchResult::PerElement(BatchVec::new())
         } else {
-            self.inner.handle_slice(&values, ctx).await
+            Room::step(&self.inner, &values, &mut held, ctx).await
         };
         drop(values);
         if rejected.is_empty() {
@@ -840,6 +846,7 @@ where
         } else {
             settle_split_batch(batch, rejected, &mut result, subscription, delivery, host).await;
         }
+        Room::after(&mut held).await;
     }
 }
 
@@ -1034,6 +1041,7 @@ pub(crate) fn rejection<C, S>(
 }
 
 mod carried;
+mod lane;
 mod settle;
 mod store;
 #[cfg(not(ruststream_alloc))]
@@ -1044,6 +1052,9 @@ pub(crate) use store::{BatchDrain, Gather};
 pub use store::{BatchSize, FitsBatch};
 
 pub(crate) use carried::{CarriedBatch, SourceCarriesBatch};
+pub(crate) use lane::BatchLane;
+use lane::RoomStep;
+pub(crate) use lane::{AnswersBatches, Injecting};
 use settle::settle_split_batch;
 pub(crate) use settle::{LentValues, lent_nothing, settle_batch, settle_lent_batch};
 

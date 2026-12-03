@@ -10,7 +10,7 @@ use crate::{BatchSubscriber, Broker, Connected, SubscriptionSource};
 use crate::Meta;
 #[cfg(ruststream_alloc)]
 use crate::batch::batch_metadata;
-use crate::batch::{BatchDef, CarriedBatch, DeserializedBatch, TypedBatch};
+use crate::batch::{BatchDef, BatchLane, CarriedBatch, DeserializedBatch, TypedBatch};
 use crate::batch_inject::BatchInjectDef;
 #[cfg(ruststream_alloc)]
 use crate::batch_inject::batch_inject_metadata;
@@ -265,13 +265,15 @@ impl<B: Broker + 'static, Routes, RouteCodec, RouteLayers, RoutePipe>
         Source: SubscriptionSource<Connected<B>> + MaybeSend + 'static,
         Source::Subscriber: BatchSubscriber + MaybeSend + 'static,
         Def: BatchInjectDef + BatchSized + 'static,
-        Def::Input: DecodeWith<DecodeCodec>,
+        Def::Input: BatchLane<DecodeCodec>,
         DecodeCodec: MaybeSendSync + 'static,
     {
         #[cfg(ruststream_alloc)]
-        let meta = batch_inject_metadata(source.name(), &def)
-            .decoded_with::<Def::Input, DecodeCodec>()
-            .describing::<Connected<B>, _>(&source);
+        let meta = <Def::Input as BatchLane<DecodeCodec>>::described(batch_inject_metadata(
+            source.name(),
+            &def,
+        ))
+        .describing::<Connected<B>, _>(&source);
         #[cfg(not(ruststream_alloc))]
         let meta = Meta::of::<Def::Input>();
         let policies = def.failure_policies();
@@ -323,14 +325,16 @@ impl<B: Broker + 'static, Routes, RouteCodec, RouteLayers, RoutePipe>
         Source: SubscriptionSource<Connected<B>> + MaybeSend + 'static,
         Source::Subscriber: BatchSubscriber + MaybeSend + 'static,
         Def: BatchPublishingDef + BatchSized + 'static,
-        Def::Input: DecodeWith<DecodeCodec>,
+        Def::Input: BatchLane<DecodeCodec>,
         DecodeCodec: MaybeSendSync + 'static,
         ReplySource: 'static,
     {
         #[cfg(ruststream_alloc)]
-        let meta = batch_publishing_metadata(source.name(), &def)
-            .decoded_with::<Def::Input, DecodeCodec>()
-            .describing::<Connected<B>, _>(&source);
+        let meta = <Def::Input as BatchLane<DecodeCodec>>::described(batch_publishing_metadata(
+            source.name(),
+            &def,
+        ))
+        .describing::<Connected<B>, _>(&source);
         #[cfg(not(ruststream_alloc))]
         let meta = Meta::of::<Def::Input>();
         let policies = def.failure_policies();

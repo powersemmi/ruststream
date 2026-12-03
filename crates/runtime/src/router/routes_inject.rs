@@ -21,16 +21,18 @@ use crate::{BatchSubscriber, BuildBatchContext, BuildContext, Settle};
 use crate::{Broker, Connected, SubscriptionSource};
 
 use crate::Meta;
+#[cfg(ruststream_alloc)]
+use crate::batch::{BatchHandler, BatchLane, Injecting};
 use crate::batch_inject::BatchInjectDef;
 #[cfg(ruststream_alloc)]
-use crate::batch_inject::{BatchInjectCall, BatchInjectHandler};
+use crate::batch_inject::BatchInjectHandler;
 use crate::dispatch::Workers;
 use crate::failure::FailurePolicies;
 use crate::inject::InjectDef;
 #[cfg(ruststream_alloc)]
 use crate::inject::{FromStartup, InjectCall, InjectHandler};
 #[cfg(ruststream_alloc)]
-use crate::input::{DecodeWith, Materialize};
+use crate::input::Materialize;
 #[cfg(ruststream_alloc)]
 use crate::lifecycle::BoxError;
 #[cfg(ruststream_alloc)]
@@ -46,14 +48,14 @@ use crate::redelivery::{CopyPathAddress, CopyPathPairing, RetrySetup, RetrySlot,
 use crate::retry::RetryOpen;
 
 #[cfg(ruststream_alloc)]
-use super::SourceMessage;
-#[cfg(ruststream_alloc)]
 use super::mount_sink::MountSink;
 #[cfg(ruststream_alloc)]
 use super::routes::MountRoute;
 #[cfg(ruststream_alloc)]
 use super::routes::RouteMeta;
 use super::routes::{RouteMetadata, RouteSubscription, impl_destination_declared};
+#[cfg(ruststream_alloc)]
+use super::{SourceBatch, SourceMessage};
 
 /// One registration whose handler takes startup injections: an attached publish policy pairing
 /// into an [`Out`](crate::Out) parameter. An implementation detail of
@@ -271,10 +273,12 @@ where
     Source::Subscriber: BatchSubscriber + MaybeSendSync + 'static,
     SourceMessage<B, Source>: Settle + 'static,
     State: MaybeSendSync + 'static,
-    Def: BatchInjectCall<State> + 'static,
-    Def::Input: DecodeWith<DecodeCodec>,
+    Def: BatchInjectDef + 'static,
+    Def::Input: BatchLane<DecodeCodec>,
     Def::Injections: FromStartup<B, Source::Subscriber, Extra> + MaybeSendSync + 'static,
     Def::Context: BuildBatchContext<SourceMessage<B, Source>> + MaybeSendSync + 'static,
+    Injecting<Def, DecodeCodec, SourceMessage<B, Source>>:
+        BatchHandler<SourceBatch<B, Source>, Def::Context, State> + 'static,
     DecodeCodec: MaybeSendSync + 'static,
     Extra: MaybeSendSync + 'static,
 {
@@ -324,12 +328,15 @@ where
                 let injections = Def::Injections::resolve(extra, connected.as_ref(), &subscriber)
                     .await
                     .map_err(BoxError::from)?;
-                let handler = BatchInjectHandler {
+                let handler = <Def::Input as BatchLane<DecodeCodec>>::injecting::<
+                    Def,
+                    SourceMessage<B, Source>,
+                >(BatchInjectHandler {
                     def,
                     codec,
                     injections,
                     decode: policies.decode,
-                };
+                });
                 Ok((subscriber, handler, delivery, retry))
             },
         );

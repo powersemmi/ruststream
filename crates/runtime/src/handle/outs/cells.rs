@@ -26,7 +26,7 @@ use crate::handle::axis::{
     Axis, AxisDocs, BatchedAxis, Deserialized, Input, Message, Solo, SoloAxis, SoloCarried,
     SoloDeserialized, SoloPair, SoloSet,
 };
-use crate::handle::axis::{Batch, BatchPair, BatchSet};
+use crate::handle::axis::{Batch, BatchCarried, BatchDeserialized, BatchPair, BatchSet};
 use crate::handle::eager::run_batch;
 use crate::handle::eager::{construct, settle_solo};
 use crate::handle::value::{HandleValue, Sealed};
@@ -359,6 +359,58 @@ where
     async fn call(
         &self,
         batch: &[Message<Hd, P>],
+        injections: &Outs<E>,
+        ctx: &mut Context<'_, C, S>,
+    ) -> BatchResult {
+        run_batch(&self.0.body, injections, batch, ctx).await
+    }
+}
+
+// The self-deserializing lane: the dispatch adapter constructed the elements over their
+// deliveries' payloads before the body runs, so this cell runs and settles like the decoded one.
+// The element is one lifetime instantiation of the family's output, as on the plain cell.
+impl<T, F, C, S, H, Doc, E> BatchInjectCall<S, T>
+    for Sealed<HandleValue<BatchDeserialized<F>, (), Outs<E>, C, H, Doc>>
+where
+    Self: BatchInjectDef<
+            Input = <BatchDeserialized<F> as Axis>::Kind,
+            Injections = Outs<E>,
+            Context = C,
+        >,
+    T: MaybeSendSync,
+    F: Deserialized + MaybeSendSync + 'static,
+    [T]: Input<Axis = BatchDeserialized<F>>,
+    C: MaybeSendSync,
+    S: MaybeSendSync,
+    H: Handle<[T], (), Outs<E>, C, S>,
+    E: MaybeSendSync,
+{
+    async fn call(
+        &self,
+        batch: &[T],
+        injections: &Outs<E>,
+        ctx: &mut Context<'_, C, S>,
+    ) -> BatchResult {
+        run_batch(&self.0.body, injections, batch, ctx).await
+    }
+}
+
+// The carried lane: the body reads the slice the subscription's batch lends.
+impl<T, C, S, H, Doc, E> BatchInjectCall<S, T>
+    for Sealed<HandleValue<BatchCarried<T>, (), Outs<E>, C, H, Doc>>
+where
+    Self:
+        BatchInjectDef<Input = <BatchCarried<T> as Axis>::Kind, Injections = Outs<E>, Context = C>,
+    [T]: Input<Axis = BatchCarried<T>>,
+    T: Clone + MaybeSendSync + 'static,
+    C: MaybeSendSync,
+    S: MaybeSendSync,
+    H: Handle<[T], (), Outs<E>, C, S>,
+    E: MaybeSendSync,
+{
+    async fn call(
+        &self,
+        batch: &[T],
         injections: &Outs<E>,
         ctx: &mut Context<'_, C, S>,
     ) -> BatchResult {
