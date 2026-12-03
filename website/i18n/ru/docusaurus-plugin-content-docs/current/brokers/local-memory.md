@@ -6,9 +6,11 @@ description: "LocalMemoryBroker - шина внутри одной прошив�
 
 `LocalMemoryBroker` - полноценный брокер, который работает внутри одной прошивки. Он входит в фичу
 `memory` крейта `ruststream` и подключается вместе с `embassy` (или с `compio` без `tokio`). Это
-шина рантайма embassy, как [брокер Memory](memory.md) - шина рантайма tokio. Его типы не
-`Send`, он работает на любом исполнителе и не читает часы. С него начинается шаблон
-`embassy-memory` для `cargo generate`.
+шина рантайма embassy, как [брокер Memory](memory.md) - шина рантайма tokio. Он работает на
+любом исполнителе и не читает часы. С одним embassy его типы не `Send`, а общее состояние
+обходится без атомарных операций. Рядом с `compio` он делит состояние через `Arc` и защищает его
+критической секцией. Тогда его типы `Send`, и каждое обращение к шине берёт эту блокировку. С него
+начинается шаблон `embassy-memory` для `cargo generate`.
 
 ```toml
 ruststream = { version = "0.8", default-features = false, features = ["embassy", "memory", "macros", "postcard"] }

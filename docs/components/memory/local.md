@@ -1,12 +1,13 @@
 ---
 sidebar_position: 3
 title: Local memory broker
-description: "LocalMemoryBroker is the in-process bus of the embassy runtime: a queue between the parts of one firmware, with types that are not Send."
+description: "LocalMemoryBroker is the in-process bus of the embassy runtime: a queue between the parts of one firmware, with types that are not Send on embassy alone."
 ---
 
 # Local memory broker
 
 `LocalMemoryBroker` is the in-process bus of the embassy runtime, in `ruststream::memory::local`: a complete broker for a queue between the parts of one firmware, and the reference implementation of the contract for brokers whose types are not `Send`.
+Its types are not `Send` on embassy alone; next to `compio` the bus shares its state by `Arc` behind a critical section, and its types are `Send`.
 
 It comes with the `memory` and `embassy` features, runs on any executor and reads no clock.
 Its constructor does no I/O, like every broker constructor, and a subscription receives what is published after it opened.
