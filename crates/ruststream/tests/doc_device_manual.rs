@@ -220,13 +220,13 @@ fn a_hot_reading_raises_an_alert() -> Result<(), Box<dyn Error>> {
 }
 // --8<-- [end:device-test]
 
-/// The bus of the mild scenario.
-static MILD_BUS: LocalMemoryBus<4> = LocalMemoryBus::new();
+/// The bus of the reply scenario.
+static REPLY_BUS: LocalMemoryBus<4> = LocalMemoryBus::new();
 
 #[test]
-fn a_mild_reading_is_only_reported() -> Result<(), Box<dyn Error>> {
+fn a_reading_is_answered_with_a_report() -> Result<(), Box<dyn Error>> {
     block_on(async {
-        let tb = TestApp::start(reply_app(Bus::new(&MILD_BUS))).await?;
+        let tb = TestApp::start(reply_app(Bus::new(&REPLY_BUS))).await?;
         let reading = Reading {
             sensor: 1,
             millivolts: 700,
@@ -239,6 +239,34 @@ fn a_mild_reading_is_only_reported() -> Result<(), Box<dyn Error>> {
         tb.broker::<Bus>()
             .subscriber("sensors/temp")
             .assert_called_once();
+        tb.broker::<Bus>()
+            .published::<Report>("reports")
+            .assert_called_once();
+        tb.shutdown().await?;
+        Ok(())
+    })
+}
+
+/// The bus of the mild scenario.
+static MILD_BUS: LocalMemoryBus<4> = LocalMemoryBus::new();
+
+#[test]
+fn a_mild_reading_raises_no_alert() -> Result<(), Box<dyn Error>> {
+    block_on(async {
+        let tb = TestApp::start(device_app(Bus::new(&MILD_BUS))).await?;
+        let reading = Reading {
+            sensor: 1,
+            millivolts: 700,
+        };
+        tb.broker::<Bus>()
+            .message(&reading)
+            .with_codec(PostcardCodec)
+            .publish()
+            .await?;
+        tb.broker::<Bus>()
+            .subscriber("reports")
+            .assert_called_once();
+        tb.out::<Alarms>().assert_not_called();
         tb.shutdown().await?;
         Ok(())
     })
