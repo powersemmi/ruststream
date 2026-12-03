@@ -6,7 +6,10 @@
     unused_qualifications,
     unreachable_pub,
     clippy::must_use_candidate,
-    clippy::needless_pass_by_value
+    clippy::needless_pass_by_value,
+    // The harness's generated batch holds its measurement lock across the measured work on
+    // purpose; releasing it earlier would end the measurement.
+    clippy::significant_drop_tightening
 )]
 //! Consuming in batches of 64 through a pool of four workers: the loop fills a batch and hands it
 //! to a free worker, which runs the handler and settles every delivery in it. The workers start

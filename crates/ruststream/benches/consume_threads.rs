@@ -6,7 +6,10 @@
     unused_qualifications,
     unreachable_pub,
     clippy::must_use_candidate,
-    clippy::needless_pass_by_value
+    clippy::needless_pass_by_value,
+    // The harness's generated batch holds its measurement lock across the measured work on
+    // purpose; releasing it earlier would end the measurement.
+    clippy::significant_drop_tightening
 )]
 //! Consuming a small JSON body on four dedicated threads: the loop on the app's runtime hands
 //! each delivery to a thread's ring, and the thread decodes it, runs the handler and acks. Both

@@ -6,7 +6,10 @@
     unused_qualifications,
     unreachable_pub,
     clippy::must_use_candidate,
-    clippy::needless_pass_by_value
+    clippy::needless_pass_by_value,
+    // The harness's generated batch holds its measurement lock across the measured work on
+    // purpose; releasing it earlier would end the measurement.
+    clippy::significant_drop_tightening
 )]
 //! Reading a typed header contract off the delivery and publishing an event. The contract is
 //! parsed before the body runs.

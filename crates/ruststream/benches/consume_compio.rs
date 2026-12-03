@@ -8,7 +8,10 @@
     clippy::must_use_candidate,
     clippy::needless_pass_by_value,
     // The app runs on the one core of the measured run, the thread that drives it.
-    clippy::future_not_send
+    clippy::future_not_send,
+    // The harness's generated batch holds its measurement lock across the measured work on
+    // purpose; releasing it earlier would end the measurement.
+    clippy::significant_drop_tightening
 )]
 //! Consuming a small JSON body on the compio runner: the scenario of `consume_json`, with the app
 //! on one compio core and the local memory bus in place of the tokio in-memory broker.

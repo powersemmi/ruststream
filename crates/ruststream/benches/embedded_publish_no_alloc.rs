@@ -10,7 +10,10 @@
     clippy::future_not_send,
     // The app's future lives on the stack of the measured run, as a device keeps it; boxing it
     // would put an allocation in the number the floor holds.
-    clippy::large_futures
+    clippy::large_futures,
+    // The harness's generated batch holds its measurement lock across the measured work on
+    // purpose; releasing it earlier would end the measurement.
+    clippy::significant_drop_tightening
 )]
 //! The embedded app without `alloc` with a handler that publishes: what a publish of the
 //! framework adds to a delivery, and that neither the start nor a delivery allocates.
