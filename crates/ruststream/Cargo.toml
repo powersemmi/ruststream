@@ -884,6 +884,12 @@ name = "embedded_no_alloc_batch_lanes"
 path = "tests/embedded_no_alloc_batch_lanes.rs"
 required-features = ["embassy", "memory", "macros", "testing", "postcard"]
 
+# A batch handler taking `&[Row]` over a subscription that lends rows, on the build without `alloc`.
+[[test]]
+name = "embedded_no_alloc_batch_carried"
+path = "tests/embedded_no_alloc_batch_carried.rs"
+required-features = ["embassy", "memory", "macros", "testing", "postcard"]
+
 # A reply a naming transform sent past the fixed name room, on the build without `alloc`.
 [[test]]
 name = "embedded_no_alloc_name"

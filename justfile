@@ -238,7 +238,7 @@ check: && check-firmware
         --test embedded_no_alloc_out --test embedded_no_alloc_out_retry \
         --test embedded_no_alloc_batch --test embedded_no_alloc_batch_input \
         --test embedded_no_alloc_batch_reply --test embedded_no_alloc_batch_out \
-        --test embedded_no_alloc_batch_lanes \
+        --test embedded_no_alloc_batch_lanes --test embedded_no_alloc_batch_carried \
         --test embedded_no_alloc_name --test doc_device --test doc_device_manual \
         --test ui_no_alloc -- -D warnings
     cargo clippy --no-default-features --features embassy,memory,macros,testing,log \
@@ -354,6 +354,7 @@ test-no-alloc:
     cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_batch_reply
     cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_batch_out
     cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_batch_lanes
+    cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_batch_carried
     cargo test --no-default-features --features embassy,memory,macros,testing,log --test embedded_diagnostics
     cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_name
     # The device service the embedded runtime page teaches, under the failing allocator.
