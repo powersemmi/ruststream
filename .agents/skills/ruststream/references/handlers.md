@@ -232,8 +232,8 @@ async fn ingest_batch(frames: &[Frame<'_>]) -> HandlerOutcome {
 `on_failure(decode = ..)` applies here too: a constructor that validates (a flatbuffers root, a
 length check) returns `Err` from `from_payload` and that policy settles the delivery, the same rung
 a codec decode failure lands on. Extractors, `&mut Context`, `workers(..)`,
-`on_failure(panic = ..)` and the injected `Out` parameters work unchanged on the single-delivery
-shape; a batch of frames mounts in the plain form, with no reply and no `Out`.
+`on_failure(panic = ..)`, the injected `Out` parameters and a reply work unchanged on both
+shapes: a batch of frames takes `Out` slots and returns one reply per frame like a decoded batch.
 
 There is one `reply("dest")` clause, and the reply *type* picks the wire: a `serde::Serialize`
 reply encodes through the reply codec, a `#[derive(Serialized)]` newtype leaves byte-for-byte. The
