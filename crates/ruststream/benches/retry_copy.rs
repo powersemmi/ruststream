@@ -6,7 +6,10 @@
     unused_qualifications,
     unreachable_pub,
     clippy::must_use_candidate,
-    clippy::needless_pass_by_value
+    clippy::needless_pass_by_value,
+    // The harness's generated batch holds its measurement lock across the measured work on
+    // purpose; releasing it earlier would end the measurement.
+    clippy::significant_drop_tightening
 )]
 //! The cold path: a delivery that answers `retry_after(Duration::ZERO)` and comes back. The
 //! in-memory broker redelivers natively (`nack_after`), so this measures the native redelivery,

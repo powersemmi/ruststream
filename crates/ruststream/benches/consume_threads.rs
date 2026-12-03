@@ -6,7 +6,10 @@
     unused_qualifications,
     unreachable_pub,
     clippy::must_use_candidate,
-    clippy::needless_pass_by_value
+    clippy::needless_pass_by_value,
+    // The harness's generated batch holds its measurement lock across the measured work on
+    // purpose; releasing it earlier would end the measurement.
+    clippy::significant_drop_tightening
 )]
 //! Consuming a small JSON body on four dedicated threads: the loop on the app's runtime hands
 //! each delivery to a thread's ring, and the thread decodes it, runs the handler and acks. Both
@@ -33,7 +36,8 @@ fn app(messages: usize) -> Pending {
     common::pending(messages, 0, |b| b.include(consume))
 }
 
-#[library_benchmark(config = common::config(0, 134))]
+// #729 added a cold block per thread: the subscription name the thread reports its panic with.
+#[library_benchmark(config = common::config(0, 137))]
 #[bench::first(app(1))]
 #[bench::base(app(MESSAGES))]
 #[bench::twice(app(2 * MESSAGES))]

@@ -8,7 +8,10 @@
     clippy::must_use_candidate,
     clippy::needless_pass_by_value,
     // The app runs on the one core of the measured run, the thread that drives it.
-    clippy::future_not_send
+    clippy::future_not_send,
+    // The harness's generated batch holds its measurement lock across the measured work on
+    // purpose; releasing it earlier would end the measurement.
+    clippy::significant_drop_tightening
 )]
 //! Consuming a small JSON body on the compio runner: the scenario of `consume_json`, with the app
 //! on one compio core and the local memory bus in place of the tokio in-memory broker.
@@ -26,6 +29,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use compio::runtime::Runtime;
+use futures::executor::block_on;
 use gungraun::{
     Callgrind, Dhat, DhatMetric, EntryPoint, LibraryBenchmarkConfig, library_benchmark,
     library_benchmark_group, main,
@@ -72,8 +76,8 @@ type Bus = LocalMemoryBroker<CAPACITY>;
 const INPUT: &str = "orders";
 
 /// What starting the service and handling the first delivery allocate once; a delivery after it
-/// allocates nothing.
-const COLD_BLOCKS: u64 = 43;
+/// allocates nothing. #691 added two: the live-worker count and the name a panicked loop reports.
+const COLD_BLOCKS: u64 = 45;
 
 /// The payload: two integer fields, so a decode allocates nothing.
 #[derive(Debug, Deserialize)]
@@ -163,7 +167,7 @@ fn start_and_drain(pending: Pending) {
     latch.expect(messages);
     // The backlog is published off the runtime, so the app's loop takes none of it before the
     // drain: the bus needs no executor to take a publish.
-    futures::executor::block_on(async {
+    block_on(async {
         let connected = bus.connect().await.expect("the bus connects in process");
         let publisher = connected.publisher();
         for _ in 0..messages {

@@ -219,10 +219,7 @@ use parse::SubscriberArgs;
 /// body, and `Out<impl Publisher>` asks for the `Publisher` of the board's broker. Nothing is
 /// asked to be `Send` there: the body's future is polled on the app's one task, so it may hold
 /// values that are not `Send` across an `.await`. A handler with an `Out` parameter, one message or a
-/// batch, does not reply. A batch handler with `Out` parameters nests the app's futures
-/// deeper than one without: beside a store of retries, or beside several other batch routes (seven
-/// measured a depth of 134), the app can pass the compiler's default recursion limit of 128, and
-/// the crate then sets `#![recursion_limit = "256"]`.
+/// batch, does not reply.
 ///
 /// ```ignore
 /// use std::rc::Rc;
@@ -269,8 +266,8 @@ pub fn subscriber(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// Place it on a synchronous, argument-free function that builds and returns an application -
 /// `impl App` (the recommended form, hiding the composed type parameters) or a concrete
 /// `RustStream<_>`. The expansion keeps the function and adds a `main` that hands it to
-/// `ruststream::runtime::cli::run_main`, producing a binary that understands the `run` and
-/// `asyncapi gen` commands with no hand-written runtime boilerplate.
+/// `ruststream::runtime::cli::run_main`, producing a binary that understands the `run`,
+/// `asyncapi gen` and `help` commands with no hand-written runtime boilerplate.
 ///
 /// ```ignore
 /// #[ruststream::app]
@@ -326,7 +323,7 @@ pub fn subscriber(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// `runtime = compio` runs the app on one single-threaded runtime per core, and
 /// `cores = n` sizes it (omitted, every available core). The builder has the same shape as on
 /// tokio, and the expansion hands it to `ruststream::runtime::compio::run_main`, so the binary
-/// understands the same `run` and `asyncapi gen` commands. `cores` takes a number of at least
+/// understands the same `run`, `asyncapi gen` and `help` commands. `cores` takes a number of at least
 /// one; `flavor` and `worker_threads` belong to tokio and are refused here, as `cores` is on
 /// tokio.
 ///
