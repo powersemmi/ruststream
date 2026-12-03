@@ -29,7 +29,7 @@ use ruststream::{
     Subscriber, SubscriptionSource,
 };
 
-use ruststream_core::BatchVec;
+use ruststream_core::{BatchVec, MaybeSend};
 
 use super::Stream;
 
@@ -293,7 +293,7 @@ impl<Inner> CarriesBatch<Row> for RowBatch<Inner> {
     }
 }
 
-impl<Inner: IncomingMessage> BatchSlot for RowBatch<Inner> {
+impl<Inner: IncomingMessage + MaybeSend> BatchSlot for RowBatch<Inner> {
     type Message = RowDelivery<Inner>;
 
     fn with_capacity(_size: NonZeroUsize) -> Self {
