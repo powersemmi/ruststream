@@ -1190,6 +1190,21 @@ harness = false
 required-features = ["memory", "json", "macros", "tokio"]
 
 [[bench]]
+name = "batch_raw"
+harness = false
+required-features = ["memory", "json", "macros", "tokio"]
+
+[[bench]]
+name = "batch_raw_out"
+harness = false
+required-features = ["memory", "json", "macros", "tokio"]
+
+[[bench]]
+name = "batch_raw_reply"
+harness = false
+required-features = ["memory", "json", "macros", "tokio"]
+
+[[bench]]
 name = "batch_pool"
 harness = false
 required-features = ["memory", "json", "macros", "tokio"]
