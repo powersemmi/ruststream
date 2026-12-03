@@ -152,10 +152,11 @@ pub trait BatchPublishingDef: MaybeSendSync {
 /// `Element` is what the lane's adapter lends the body, as on
 /// [`BatchInjectCall`](super::batch_inject::BatchInjectCall).
 #[diagnostic::on_unimplemented(
-    message = "this replying batch handler does not take a batch of `{Element}`",
-    label = "the body's signature does not match the batch it is mounted on",
-    note = "a replying batch handler takes `&[T]` for the elements its subscription delivers, \
-            then its `Out` parameters if it has any, and returns one reply per element"
+    message = "this replying batch handler does not fit the batch it is mounted on",
+    label = "the mount runs its body on a batch of `{Element}` with the app state `{S}`",
+    note = "a replying batch handler takes `&[T]` for the elements its subscription delivers, a \
+            `&mut Context` whose state is the app's own if it reads one, then its `Out` \
+            parameters if it has any, and returns one reply per element"
 )]
 pub(crate) trait BatchPublishingCall<
     S,

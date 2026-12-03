@@ -108,8 +108,8 @@ where
     }
 }
 
-/// A body with startup injections, together with what resolved for them: the slice handler the
-/// self-deserializing and carried adapters run. Machinery; never named directly.
+/// A body with startup injections, together with what resolved for them: what the
+/// self-deserializing and carried adapters run, in the room [`Injects`]. Machinery; never named directly.
 #[doc(hidden)]
 pub struct Injected<Def: BatchInjectDef> {
     def: Def,
@@ -122,18 +122,40 @@ impl<Def: BatchInjectDef> fmt::Debug for Injected<Def> {
     }
 }
 
-impl<T, Def, C, S> SliceHandler<T, C, S> for Injected<Def>
+/// The room of a body with startup injections: it keeps nothing past its run. Machinery; never
+/// named directly.
+#[doc(hidden)]
+pub struct Injects;
+
+impl fmt::Debug for Injects {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Injects").finish_non_exhaustive()
+    }
+}
+
+impl SettleRoom for Injects {
+    type Held = ();
+
+    fn held() {}
+
+    fn after((): &mut ()) -> impl Future<Output = ()> + MaybeSend {
+        ready(())
+    }
+}
+
+impl<T, Def, C, S> RoomStep<Injected<Def>, T, C, S> for Injects
 where
     Def: BatchInjectDef<Context = C> + BatchInjectCall<S, T>,
     Def::Injections: MaybeSendSync,
 {
     #[inline]
-    fn handle_slice(
-        &self,
-        batch: &[T],
-        ctx: &mut Context<'_, C, S>,
-    ) -> impl Future<Output = BatchResult> + MaybeSend {
-        self.def.call(batch, &self.injections, ctx)
+    fn step<'run>(
+        inner: &'run Injected<Def>,
+        batch: &'run [T],
+        (): &'run mut (),
+        ctx: &'run mut Context<'_, C, S>,
+    ) -> impl Future<Output = BatchResult> + MaybeSend + 'run {
+        inner.def.call(batch, &inner.injections, ctx)
     }
 }
 
@@ -318,7 +340,7 @@ impl<DecodeCodec, F> BatchLane<DecodeCodec> for Provided<F>
 where
     F: MaybeSendSync + 'static,
 {
-    type Injecting<Def: BatchInjectDef, M> = DeserializedBatch<M, F, Injected<Def>>;
+    type Injecting<Def: BatchInjectDef, M> = DeserializedBatch<M, F, Injected<Def>, Injects>;
 
     fn injecting<Def: BatchInjectDef, M>(
         handler: BatchInjectHandler<Def, DecodeCodec>,
@@ -366,7 +388,7 @@ impl<T, Src, Conn> BatchLane<Lend<Src, Conn>> for Carried<T>
 where
     T: Clone + MaybeSendSync + 'static,
 {
-    type Injecting<Def: BatchInjectDef, M> = CarriedBatch<Src, Conn, T, Injected<Def>>;
+    type Injecting<Def: BatchInjectDef, M> = CarriedBatch<Src, Conn, T, Injected<Def>, Injects>;
 
     fn injecting<Def: BatchInjectDef, M>(
         handler: BatchInjectHandler<Def, Lend<Src, Conn>>,

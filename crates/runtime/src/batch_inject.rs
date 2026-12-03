@@ -107,10 +107,11 @@ pub trait BatchInjectDef: MaybeSendSync {
 /// adapter lends the body: the decoded value on the codec lanes, a value constructed over its
 /// delivery's payload on the self-deserializing lane, the batch's own value on the carried lane.
 #[diagnostic::on_unimplemented(
-    message = "this batch handler with `Out` slots does not take a batch of `{Element}`",
-    label = "the body's signature does not match the batch it is mounted on",
+    message = "this batch handler with `Out` slots does not fit the batch it is mounted on",
+    label = "the mount runs its body on a batch of `{Element}` with the app state `{S}`",
     note = "a batch handler with `Out` slots takes `&[T]` for the elements its subscription \
-            delivers, then its `Out` parameters, and returns the batch's outcome"
+            delivers, a `&mut Context` whose state is the app's own if it reads one, then its \
+            `Out` parameters"
 )]
 pub(crate) trait BatchInjectCall<S, Element = <<Self as BatchInjectDef>::Input as InputKind>::Owned>:
     BatchInjectDef

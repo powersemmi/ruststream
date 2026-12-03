@@ -1,0 +1,29 @@
+error[E0631]: type mismatch in function arguments
+  --> tests/ui/deserialized_batch_reply_state_mismatch.rs:34:59
+   |
+22 | #[subscriber("frames", reply)]
+   | ------------------------------ found signature defined here
+...
+34 |     let _ = RustStream::new(AppInfo::new("svc", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+   |                                                           ^^^^^^^^^^^ expected due to this
+   |
+   = note: expected function signature `for<'c, 'i, 'o, 'p, 'x> fn(BodyTag<handle>, &'i [Frame<'p>], &'o (), &'c mut Context<'x, (), ()>) -> _`
+              found function signature `fn(BodyTag<handle>, &[Frame<'_>], &(), &mut Context<'_, (), Counter>) -> _`
+   = note: required for `for<'a, '__rs, 'b, 'c, 'd> fn(BodyTag<handle>, &'a [Frame<'__rs>], &'b (), &'c mut ruststream::prelude::Context<'d, (), Counter>) -> impl Future<Output = Result<Vec<Length>, Vec<HandlerOutcome>>> {handle}` to implement `for<'i, 'p, 'o, 'c, 'x> BodyCall<handle, &'i [Frame<'p>], &'o (), &'c mut ruststream::prelude::Context<'x>>`
+   = note: required for `FnBody<handle, for<'a, '__rs, 'b, 'c, 'd> fn(BodyTag<handle>, &'a [Frame<'__rs>], &'b (), &'c mut ruststream::prelude::Context<'d, (), Counter>) -> impl Future<Output = Result<Vec<Length>, Vec<HandlerOutcome>>> {handle}>` to implement `for<'p> Handle<[Frame<'p>], Vec<Length>>`
+   = note: required for `Sealed<ReplyValue<HandleValue<BatchDeserialized<Frame<'_>>, Vec<Length>, (), (), FnBody<handle, for<'a, '__rs, 'b, 'c, 'd> fn(BodyTag<handle>, &'a [Frame<'__rs>], &'b (), &'c mut ruststream::prelude::Context<'d, (), Counter>) -> impl Future<Output = Result<Vec<Length>, Vec<HandlerOutcome>>> {handle}>, ruststream::runtime::Probed>, ResolvedDest>>` to implement `for<'p> ruststream_runtime::batch_publishing::BatchPublishingCall<(), Frame<'p>>`
+   = note: 1 redundant requirement hidden
+   = note: required for `SubscriberBuilder<Sealed<ReplyValue<HandleValue<BatchDeserialized<Frame<'_>>, Vec<Length>, (), (), FnBody<handle, for<'a, '__rs, 'b, 'c, 'd> fn(BodyTag<handle>, &'a [Frame<'__rs>], &'b (), &'c mut ruststream::prelude::Context<'d, (), Counter>) -> impl Future<Output = Result<Vec<Length>, Vec<HandlerOutcome>>> {handle}>, ruststream::runtime::Probed>, ResolvedDest>>, Name, (Open, Open, Open, Fixed)>` to implement `for<'p> ruststream_runtime::batch_publishing::BatchPublishingCall<(), Frame<'p>>`
+   = note: required for `Provided<Frame<'_>>` to implement `ruststream_runtime::batch::lane::AnswersBatches<SubscriberBuilder<Sealed<ReplyValue<HandleValue<BatchDeserialized<Frame<'_>>, Vec<Length>, (), (), FnBody<handle, for<'a, '__rs, 'b, 'c, 'd> fn(BodyTag<handle>, &'a [Frame<'__rs>], &'b (), &'c mut ruststream::prelude::Context<'d, (), Counter>) -> impl Future<Output = Result<Vec<Length>, Vec<HandlerOutcome>>> {handle}>, ruststream::runtime::Probed>, ResolvedDest>>, Name, (Open, Open, Open, Fixed)>, (), TypedPublisher<MemoryPublisher, JsonCodec>, (), Vec<MemoryMessage>, ()>`
+   = note: required for `ruststream_runtime::router::routes_publish::BatchPublishingRoute<Name, SubscriberBuilder<Sealed<ReplyValue<HandleValue<BatchDeserialized<Frame<'_>>, Vec<Length>, (), (), FnBody<handle, for<'a, '__rs, 'b, 'c, 'd> fn(BodyTag<handle>, &'a [Frame<'__rs>], &'b (), &'c mut ruststream::prelude::Context<'d, (), Counter>) -> impl Future<Output = Result<Vec<Length>, Vec<HandlerOutcome>>> {handle}>, ruststream::runtime::Probed>, ResolvedDest>>, Name, (Open, Open, Open, Fixed)>, (), ReplyWiring<MemoryPublish>, ((),)>` to implement `ruststream_runtime::router::routes::MountRoute<MemoryBroker, (), PublishIdentity>`
+   = note: required for `(ruststream_runtime::router::routes_publish::BatchPublishingRoute<Name, SubscriberBuilder<Sealed<ReplyValue<HandleValue<BatchDeserialized<Frame<'_>>, Vec<Length>, (), (), FnBody<handle, for<'a, '__rs, 'b, 'c, 'd> fn(BodyTag<handle>, &'a [Frame<'__rs>], &'b (), &'c mut ruststream::prelude::Context<'d, (), Counter>) -> impl Future<Output = Result<Vec<Length>, Vec<HandlerOutcome>>> {handle}>, ruststream::runtime::Probed>, ResolvedDest>>, Name, (Open, Open, Open, Fixed)>, (), ReplyWiring<MemoryPublish>, ((),)>, ())` to implement `RouterDef<MemoryBroker>`
+   = note: required for `Router<MemoryBroker, (ruststream_runtime::router::routes_publish::BatchPublishingRoute<Name, SubscriberBuilder<Sealed<ReplyValue<HandleValue<BatchDeserialized<Frame<'_>>, Vec<Length>, (), (), FnBody<handle, for<'a, '__rs, 'b, 'c, 'd> fn(BodyTag<handle>, &'a [Frame<'__rs>], &'b (), &'c mut ruststream::prelude::Context<'d, (), Counter>) -> impl Future<Output = Result<Vec<Length>, Vec<HandlerOutcome>>> {handle}>, ruststream::runtime::Probed>, ResolvedDest>>, Name, (Open, Open, Open, Fixed)>, (), ReplyWiring<MemoryPublish>, ((),)>, ruststream::runtime::ChainHead<()>)>` to implement `ruststream::runtime::MountRoutes<MemoryBroker>`
+note: required by a bound in `ruststream::RustStream::<Layers, State, Pipeline, Phase>::with_broker`
+  --> $WORKSPACE/crates/runtime-tokio/src/app/service.rs
+   |
+   | impl<Layers, State, Pipeline, Phase> RustStream<Layers, State, Pipeline, Phase> {
+...
+   |     pub fn with_broker<R, F, Chain, Routes>(
+...
+   |         Routes: MountRoutes<R::Broker, Layers, State, Pipeline>,
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `RustStream::<Layers, State, Pipeline, Phase>::with_broker`
