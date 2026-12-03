@@ -40,7 +40,9 @@ fn app(messages: usize) -> Pending {
     common::pending(messages, 0, |b| b.include(consume.batch(nonzero!(64))))
 }
 
-#[library_benchmark(config = common::config(0, 80))]
+// One allocation per batch: the vector of the values the batch constructs, which borrow its
+// deliveries and so cannot outlive it.
+#[library_benchmark(config = common::config_per_batch(1, 64, 29))]
 #[bench::first(app(1))]
 #[bench::base(app(MESSAGES))]
 #[bench::twice(app(2 * MESSAGES))]

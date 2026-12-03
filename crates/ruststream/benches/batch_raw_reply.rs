@@ -55,7 +55,9 @@ fn app(messages: usize) -> Pending {
     })
 }
 
-#[library_benchmark(config = common::config(0, 80))]
+// Two allocations per batch: the values vector of `batch_raw`, and the body's own vector of
+// replies.
+#[library_benchmark(config = common::config_per_batch(2, 64, 33))]
 #[bench::first(app(1))]
 #[bench::base(app(MESSAGES))]
 #[bench::twice(app(2 * MESSAGES))]

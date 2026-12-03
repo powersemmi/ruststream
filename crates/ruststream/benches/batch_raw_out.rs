@@ -63,7 +63,8 @@ fn app(messages: usize) -> Pending {
     })
 }
 
-#[library_benchmark(config = common::config(0, 80))]
+// One allocation per batch, as in `batch_raw`: the slot adds none.
+#[library_benchmark(config = common::config_per_batch(1, 64, 33))]
 #[bench::first(app(1))]
 #[bench::base(app(MESSAGES))]
 #[bench::twice(app(2 * MESSAGES))]
