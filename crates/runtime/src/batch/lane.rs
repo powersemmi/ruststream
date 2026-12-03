@@ -440,3 +440,21 @@ where
 /// with `DecodeCodec`, over deliveries of `M`.
 pub(crate) type Injecting<Def, DecodeCodec, M> =
     <<Def as BatchInjectDef>::Input as BatchLane<DecodeCodec>>::Injecting<Def, M>;
+
+#[cfg(test)]
+mod tests {
+    use alloc::format;
+    use core::marker::PhantomData;
+
+    use super::{Answers, Injects};
+
+    /// The rooms carry no state, so they name themselves and nothing else.
+    #[test]
+    fn the_rooms_render_their_names_alone() {
+        assert_eq!(format!("{Injects:?}"), "Injects { .. }");
+        assert_eq!(
+            format!("{:?}", Answers::<()>(PhantomData)),
+            "Answers { .. }"
+        );
+    }
+}
