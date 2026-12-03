@@ -225,6 +225,18 @@ const fn blocks(steady: u64, cold: u64) -> u64 {
     cold + steady * 2 * MESSAGES as u64
 }
 
+/// The configuration of a scenario whose steady allocations come once per batch rather than once
+/// per delivery: `per_batch` allocations for each batch of at most `batch` deliveries, over the
+/// longest run of the scenario, plus `cold` once.
+pub fn config_per_batch(per_batch: u64, batch: u64, cold: u64) -> LibraryBenchmarkConfig {
+    let batches = (2 * MESSAGES as u64).div_ceil(batch);
+    let mut config = LibraryBenchmarkConfig::default();
+    config
+        .tool(callgrind())
+        .tool(dhat().hard_limits([(DhatMetric::TotalBlocks, cold + per_batch * batches)]));
+    config
+}
+
 /// The same configuration without the allocation limit, for a path that is measured and reported
 /// but held to no number. Its benchmark goes in the recipe's ungated list, which a run against a
 /// baseline measures without the instruction limit.

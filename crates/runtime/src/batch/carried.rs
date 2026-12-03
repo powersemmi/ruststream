@@ -26,11 +26,11 @@ use super::super::context::Context;
 use super::super::dispatch::{Slot, settle_outcome};
 use super::super::failure::FailurePolicy;
 use super::super::host::SendHost;
+use super::lane::RoomStep;
 #[cfg(feature = "otel")]
 use super::record_batch_size;
 use super::{
-    BatchHandler, LentValues, SliceHandler, TakenBatch, lent_nothing, rejection, reported,
-    settle_lent_batch,
+    BatchHandler, LentValues, TakenBatch, lent_nothing, rejection, reported, settle_lent_batch,
 };
 #[cfg(feature = "testing")]
 use crate::testing::coordinator::Delivered;
@@ -142,13 +142,17 @@ where
 /// The batch adapter of the carried lane, over the subscription `Src` of the connected broker
 /// `Conn`: no codec runs and nothing is copied; the body reads the slice the broker's batch
 /// holds.
-pub struct CarriedBatch<Src, Conn, T, Inner> {
+///
+/// `Room` is what the adapter keeps for the body until the batch is settled, as on
+/// [`DeserializedBatch`](super::DeserializedBatch).
+pub struct CarriedBatch<Src, Conn, T, Inner, Room = ()> {
     inner: Inner,
     decode: FailurePolicy,
     _lane: Lane<Src, Conn, T>,
+    _room: PhantomData<fn() -> Room>,
 }
 
-impl<Src, Conn, T, Inner> CarriedBatch<Src, Conn, T, Inner> {
+impl<Src, Conn, T, Inner, Room> CarriedBatch<Src, Conn, T, Inner, Room> {
     /// Builds the adapter over the batch handler, like
     /// [`DeserializedBatch::over`](super::DeserializedBatch::over).
     #[must_use]
@@ -157,6 +161,7 @@ impl<Src, Conn, T, Inner> CarriedBatch<Src, Conn, T, Inner> {
             inner,
             decode: FailurePolicy::Drop,
             _lane: PhantomData,
+            _room: PhantomData,
         }
     }
 
@@ -168,7 +173,7 @@ impl<Src, Conn, T, Inner> CarriedBatch<Src, Conn, T, Inner> {
     }
 }
 
-impl<Src, Conn, T, Inner> fmt::Debug for CarriedBatch<Src, Conn, T, Inner> {
+impl<Src, Conn, T, Inner, Room> fmt::Debug for CarriedBatch<Src, Conn, T, Inner, Room> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CarriedBatch")
             .field("decode", &self.decode)
@@ -176,14 +181,15 @@ impl<Src, Conn, T, Inner> fmt::Debug for CarriedBatch<Src, Conn, T, Inner> {
     }
 }
 
-impl<Src, Conn, Batch, M, T, Inner, C, S> BatchHandler<Batch, C, S>
-    for CarriedBatch<Src, Conn, T, Inner>
+impl<Src, Conn, Batch, M, T, Inner, Room, C, S> BatchHandler<Batch, C, S>
+    for CarriedBatch<Src, Conn, T, Inner, Room>
 where
     Src: SourceCarriesBatch<T, Conn, Batch = Batch>,
     Batch: BatchSlot<Message = M>,
     M: Settle,
     T: Clone + MaybeSendSync + 'static,
-    Inner: SliceHandler<T, C, S>,
+    Inner: MaybeSendSync,
+    Room: RoomStep<Inner, T, C, S>,
     C: BuildBatchContext<Batch> + BuildBatchContext<M> + MaybeSendSync + 'static,
     S: MaybeSendSync,
 {
@@ -215,6 +221,7 @@ where
         let delivery = ctx.delivery();
         let values = Src::lend(&taken.batch);
         let lent = values.len();
+        let mut held = Room::held();
         // A batch that lends nothing never reaches the body, as a batch that decodes to nothing
         // never does on the other lanes.
         let result = if lent == 0 {
@@ -222,7 +229,7 @@ where
         } else {
             #[cfg(feature = "otel")]
             record_batch_size(delivery.destination(subscription), lent);
-            Some(self.inner.handle_slice(values, ctx).await)
+            Some(Room::step(&self.inner, values, &mut held, ctx).await)
         };
         let recorded = mem::replace(&mut taken.recorded, lent_nothing());
         taken.batch.hand_over(&mut taken.deliveries);
@@ -282,5 +289,6 @@ where
             )
             .await;
         }
+        Room::after(&mut held).await;
     }
 }

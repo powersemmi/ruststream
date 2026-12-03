@@ -878,6 +878,18 @@ name = "embedded_no_alloc_batch_out"
 path = "tests/embedded_no_alloc_batch_out.rs"
 required-features = ["embassy", "memory", "macros", "testing", "postcard"]
 
+# A batch of `Deserialized` payloads with an `Out` slot or a reply, on the build without `alloc`.
+[[test]]
+name = "embedded_no_alloc_batch_lanes"
+path = "tests/embedded_no_alloc_batch_lanes.rs"
+required-features = ["embassy", "memory", "macros", "testing", "postcard"]
+
+# A batch handler taking `&[Row]` over a subscription that lends rows, on the build without `alloc`.
+[[test]]
+name = "embedded_no_alloc_batch_carried"
+path = "tests/embedded_no_alloc_batch_carried.rs"
+required-features = ["embassy", "memory", "macros", "testing", "postcard"]
+
 # A reply a naming transform sent past the fixed name room, on the build without `alloc`.
 [[test]]
 name = "embedded_no_alloc_name"
@@ -1174,6 +1186,21 @@ required-features = ["embassy", "memory", "macros"]
 
 [[bench]]
 name = "batch"
+harness = false
+required-features = ["memory", "json", "macros", "tokio"]
+
+[[bench]]
+name = "batch_raw"
+harness = false
+required-features = ["memory", "json", "macros", "tokio"]
+
+[[bench]]
+name = "batch_raw_out"
+harness = false
+required-features = ["memory", "json", "macros", "tokio"]
+
+[[bench]]
+name = "batch_raw_reply"
 harness = false
 required-features = ["memory", "json", "macros", "tokio"]
 

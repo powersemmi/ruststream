@@ -32,7 +32,7 @@ use super::axis::{
     Axis, AxisDocs, BatchedAxis, Deserialized, Input, Message, Solo, SoloAxis, SoloCarried,
     SoloDeserialized, SoloPair, SoloSet,
 };
-use super::axis::{Batch, BatchPair, BatchSet};
+use super::axis::{Batch, BatchCarried, BatchDeserialized, BatchPair, BatchSet};
 use super::docs::DocState;
 use super::eager::construct;
 use super::value::{
@@ -781,6 +781,65 @@ where
     async fn call(
         &self,
         batch: &[Message<Hd, P>],
+        _injections: &(),
+        ctx: &mut Context<'_, C, S>,
+    ) -> Result<BatchVec<R>, BatchResult> {
+        let verdict = self.0.value.body.handle(batch, &(), ctx).await;
+        batch_reply_verdict(verdict, batch.len(), ctx.name())
+    }
+}
+
+// The self-deserializing lane: the dispatch adapter constructed the elements over their
+// deliveries' payloads, so this cell answers like the decoded one. See the plain cell for the
+// element parameter.
+impl<T, F, R, C, S, H, Doc, Dest> BatchPublishingCall<S, T>
+    for Sealed<ReplyValue<HandleValue<BatchDeserialized<F>, BatchVec<R>, (), C, H, Doc>, Dest>>
+where
+    Self: BatchPublishingDef<
+            Input = <BatchDeserialized<F> as Axis>::Kind,
+            Injections = (),
+            Context = C,
+            Reply = R,
+        >,
+    T: MaybeSendSync,
+    F: Deserialized + MaybeSendSync + 'static,
+    [T]: Input<Axis = BatchDeserialized<F>>,
+    R: ReplyShape,
+    C: MaybeSendSync,
+    S: MaybeSendSync,
+    H: Handle<[T], BatchVec<R>, (), C, S>,
+{
+    async fn call(
+        &self,
+        batch: &[T],
+        _injections: &(),
+        ctx: &mut Context<'_, C, S>,
+    ) -> Result<BatchVec<R>, BatchResult> {
+        let verdict = self.0.value.body.handle(batch, &(), ctx).await;
+        batch_reply_verdict(verdict, batch.len(), ctx.name())
+    }
+}
+
+// The carried lane: the body answers the slice the subscription's batch lends.
+impl<T, R, C, S, H, Doc, Dest> BatchPublishingCall<S, T>
+    for Sealed<ReplyValue<HandleValue<BatchCarried<T>, BatchVec<R>, (), C, H, Doc>, Dest>>
+where
+    Self: BatchPublishingDef<
+            Input = <BatchCarried<T> as Axis>::Kind,
+            Injections = (),
+            Context = C,
+            Reply = R,
+        >,
+    [T]: Input<Axis = BatchCarried<T>>,
+    T: Clone + MaybeSendSync + 'static,
+    R: ReplyShape,
+    C: MaybeSendSync,
+    S: MaybeSendSync,
+    H: Handle<[T], BatchVec<R>, (), C, S>,
+{
+    async fn call(
+        &self,
+        batch: &[T],
         _injections: &(),
         ctx: &mut Context<'_, C, S>,
     ) -> Result<BatchVec<R>, BatchResult> {

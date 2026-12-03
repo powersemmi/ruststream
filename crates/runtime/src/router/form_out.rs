@@ -23,11 +23,12 @@ use crate::{
 };
 use ruststream_core::MaybeSend;
 
+use crate::batch::BatchLane;
 use crate::batch_inject::BatchInjectDef;
 use crate::batch_publishing::BatchPublishingDef;
 use crate::codec::ActiveCodec as Codec;
 use crate::inject::InjectDef;
-use crate::input::{DecodeWith, Materialize};
+use crate::input::Materialize;
 #[cfg(any(feature = "json", feature = "cbor", feature = "msgpack"))]
 use crate::publish::ReplyWiring;
 use crate::publish::{
@@ -240,7 +241,7 @@ macro_rules! impl_inject_out_commit {
             Bound::Source: SubscriptionSource<Connected<B>> + MaybeSend + 'static,
             SourceSubscriber<B, Bound::Source>: BatchSubscriber + MaybeSend + 'static,
             Bound::Input:
-                DecodeWith<BoundDecoder<Def, <Bound as BatchInjectDef>::Input, RouteCodec, B>>,
+                BatchLane<BoundDecoder<Def, <Bound as BatchInjectDef>::Input, RouteCodec, B>>,
         {
             type Out = BatchInjectedRouter<
                 B,
@@ -483,7 +484,7 @@ macro_rules! impl_publishing_out_commit {
             Bound::Source: SubscriptionSource<Connected<B>> + MaybeSend + 'static,
             SourceSubscriber<B, Bound::Source>: BatchSubscriber + MaybeSend + 'static,
             Bound::Input:
-                DecodeWith<BoundDecoder<Def, <Bound as BatchPublishingDef>::Input, RouteCodec, B>>,
+                BatchLane<BoundDecoder<Def, <Bound as BatchPublishingDef>::Input, RouteCodec, B>>,
             Policy: 'static,
         {
             type Out = BatchPublishingRouter<

@@ -99,15 +99,27 @@ pub trait BatchInjectDef: MaybeSendSync {
     }
 }
 
-/// Runs a [`BatchInjectDef`]'s handler body over an app state of type `S`.
+/// Runs a [`BatchInjectDef`]'s handler body over an app state of type `S`, on a batch of
+/// `Element`s.
 ///
 /// The same state-generic shape as [`SliceHandler`](super::SliceHandler); see
-/// [`PublishingCall`](super::PublishingCall) for the rationale.
-pub(crate) trait BatchInjectCall<S>: BatchInjectDef {
-    /// Runs the handler body on one decoded batch, with the resolved injections.
+/// [`PublishingCall`](super::PublishingCall) for the rationale. The element is what the lane's
+/// adapter lends the body: the decoded value on the codec lanes, a value constructed over its
+/// delivery's payload on the self-deserializing lane, the batch's own value on the carried lane.
+#[diagnostic::on_unimplemented(
+    message = "this batch handler with `Out` slots does not fit the batch it is mounted on",
+    label = "the mount runs its body on a batch of `{Element}` with the app state `{S}`",
+    note = "a batch handler with `Out` slots takes `&[T]` for the elements its subscription \
+            delivers, a `&mut Context` whose state is the app's own if it reads one, then its \
+            `Out` parameters"
+)]
+pub(crate) trait BatchInjectCall<S, Element = <<Self as BatchInjectDef>::Input as InputKind>::Owned>:
+    BatchInjectDef
+{
+    /// Runs the handler body on one batch, with the resolved injections.
     fn call(
         &self,
-        batch: &[<Self::Input as InputKind>::Owned],
+        batch: &[Element],
         injections: &Self::Injections,
         ctx: &mut Context<'_, Self::Context, S>,
     ) -> impl Future<Output = BatchResult> + MaybeSend;

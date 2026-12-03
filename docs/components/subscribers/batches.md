@@ -68,3 +68,23 @@ A `Vec<HandlerOutcome>` settles element `i` with outcome `i`.
 
 </TabItem>
 </Tabs>
+
+## Raw elements with a slot
+
+A batch of [`Deserialized`](./codecs/bytes.md) payloads takes `Out` slots and a reply as a decoded batch does; so does a batch of values the subscription lends.
+The elements borrow the deliveries' bytes, and no codec runs on the way in.
+
+<Tabs groupId="api">
+<TabItem value="macros" label="Macros">
+
+```rust reference="crates/ruststream/examples/subscriber_batch.rs#raw_slot"
+```
+
+</TabItem>
+<TabItem value="manual" label="Manual">
+
+```rust reference="crates/ruststream/examples/manual/subscriber_batch.rs#raw_slot"
+```
+
+</TabItem>
+</Tabs>

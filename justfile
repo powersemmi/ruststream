@@ -36,7 +36,7 @@ embassy_set := "cbor,embassy,json,macros,memory,msgpack"
 # baseline holds the gated ones to an instruction limit; the ungated one is measured and reported,
 # and held to no number. The wall-clock one is in neither list: it runs under a different harness,
 # which takes none of the arguments below.
-gated_benches := "--bench consume_json --bench consume_json_kilobyte --bench consume_lane --bench consume_pool --bench consume_threads --bench consume_threads_by_key --bench middleware --bench batch --bench batch_pool --bench reply --bench reply_lending --bench out_slot --bench out_slot_lending --bench typed_headers_write --bench typed_headers_read --bench request_reply --bench continuation"
+gated_benches := "--bench consume_json --bench consume_json_kilobyte --bench consume_lane --bench consume_pool --bench consume_threads --bench consume_threads_by_key --bench middleware --bench batch --bench batch_pool --bench batch_raw --bench batch_raw_out --bench batch_raw_reply --bench reply --bench reply_lending --bench out_slot --bench out_slot_lending --bench typed_headers_write --bench typed_headers_read --bench request_reply --bench continuation"
 ungated_benches := "--bench retry_copy --bench retry_copy_deferred"
 
 default: check
@@ -238,6 +238,7 @@ check: && check-firmware
         --test embedded_no_alloc_out --test embedded_no_alloc_out_retry \
         --test embedded_no_alloc_batch --test embedded_no_alloc_batch_input \
         --test embedded_no_alloc_batch_reply --test embedded_no_alloc_batch_out \
+        --test embedded_no_alloc_batch_lanes --test embedded_no_alloc_batch_carried \
         --test embedded_no_alloc_name --test doc_device --test doc_device_manual \
         --test ui_no_alloc -- -D warnings
     cargo clippy --no-default-features --features embassy,memory,macros,testing,log \
@@ -352,6 +353,8 @@ test-no-alloc:
     cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_batch_input
     cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_batch_reply
     cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_batch_out
+    cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_batch_lanes
+    cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_batch_carried
     cargo test --no-default-features --features embassy,memory,macros,testing,log --test embedded_diagnostics
     cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_name
     # The device service the embedded runtime page teaches, under the failing allocator.

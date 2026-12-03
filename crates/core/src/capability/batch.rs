@@ -17,6 +17,44 @@ pub const BATCH_CAPACITY: usize = 16;
 
 /// Where the runtime keeps the messages of one batch while it handles them, which
 /// [`BatchSlot::hand_over`] moves a batch into. A `Vec` with `alloc`.
+///
+/// A broker author names it in the signature of [`BatchSlot::hand_over`], through the facade.
+///
+/// # Examples
+///
+/// A slot that builds its messages as it hands them over pushes each into the runtime's buffer:
+///
+/// ```
+/// # #[cfg(feature = "std")]
+/// # mod demo {
+/// use std::num::NonZeroUsize;
+///
+/// use ruststream::{BatchSlot, BatchVec};
+///
+/// /// One claim on a row of the queue table.
+/// pub struct Claim(u64);
+///
+/// /// One fetched page of row ids.
+/// pub struct Page {
+///     ids: Vec<u64>,
+/// }
+///
+/// impl BatchSlot for Page {
+///     type Message = Claim;
+///
+///     fn with_capacity(size: NonZeroUsize) -> Self {
+///         Self { ids: Vec::with_capacity(size.get()) }
+///     }
+///
+///     fn hand_over(&mut self, taken: &mut BatchVec<Claim>) {
+///         for id in self.ids.drain(..) {
+///             taken.push(Claim(id));
+///         }
+///     }
+/// }
+/// # }
+/// # fn main() {}
+/// ```
 #[cfg(feature = "alloc")]
 pub type BatchVec<T> = Vec<T>;
 

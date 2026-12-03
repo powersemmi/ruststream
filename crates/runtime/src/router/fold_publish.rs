@@ -11,9 +11,10 @@ use core::marker::PhantomData;
 use ruststream_core::{MaybeSendSync, MaybeSync};
 use serde::Serialize;
 
-use crate::batch_publishing::{BatchPublishingCall, BatchPublishingHandler, ReplyLoss};
+use crate::batch::AnswersBatches;
+use crate::batch_publishing::{BatchPublishingDef, BatchPublishingHandler, ReplyLoss};
 use crate::inject::FromStartup;
-use crate::input::{DecodeWith, InputKind, Materialize};
+use crate::input::{InputKind, Materialize};
 use crate::lifecycle::BoxError;
 use crate::publish::{
     BatchPublishTransform, BatchTransformIdentity, Direct, ForReply, PublishCodec, PublishIdentity,
@@ -230,8 +231,15 @@ where
     Source: SubscriptionSource<Connected<B>>,
     Source::Subscriber: BatchSubscriber<Message = M>,
     M: Settle,
-    Def: BatchPublishingCall<State>,
-    Def::Input: DecodeWith<DecodeCodec>,
+    Def: BatchPublishingDef + 'static,
+    Def::Input: AnswersBatches<
+            Def,
+            DecodeCodec,
+            LocalBatchStack<Policy, B, Enc, PL, BL>,
+            Size,
+            <Source::Subscriber as BatchSubscriber>::Batch,
+            State,
+        >,
     Def::Injections: FromStartup<B, Source::Subscriber, Extra> + MaybeSendSync,
     DecodeCodec: MaybeSendSync,
     State: MaybeSendSync,
@@ -247,13 +255,14 @@ where
     type Source = Source;
     type Declaration = Undeclared;
     type Sub = Source::Subscriber;
-    type Body = BatchPublishingHandler<
+    type Body = <Def::Input as AnswersBatches<
         Def,
         DecodeCodec,
         LocalBatchStack<Policy, B, Enc, PL, BL>,
-        PublishIdentity,
         Size,
-    >;
+        <Source::Subscriber as BatchSubscriber>::Batch,
+        State,
+    >>::Answering<PublishIdentity>;
     type Cx = Def::Context;
 
     fn source(&self) -> &Source {
@@ -302,6 +311,14 @@ where
             origin: Origin::default(),
             size: PhantomData,
         };
+        let handler = <Def::Input as AnswersBatches<
+            Def,
+            DecodeCodec,
+            LocalBatchStack<Policy, B, Enc, PL, BL>,
+            Size,
+            <Source::Subscriber as BatchSubscriber>::Batch,
+            State,
+        >>::answering(handler);
         Ok(OneTaskBatchRoute {
             subscriber,
             handler,

@@ -6,9 +6,10 @@
 // futures are `Send` exactly where the types they run are, and nothing here spawns them.
 #![allow(clippy::future_not_send)]
 
-use crate::batch_inject::{BatchInjectCall, BatchInjectHandler};
+use crate::batch::{BatchHandler, BatchLane, Injecting};
+use crate::batch_inject::{BatchInjectDef, BatchInjectHandler};
 use crate::inject::{FromStartup, InjectCall, InjectHandler};
-use crate::input::{DecodeWith, InputKind, Materialize};
+use crate::input::{InputKind, Materialize};
 use crate::lifecycle::BoxError;
 use crate::redelivery::{ScopeDelivery, Undeclared, open_local_subscription, startup_failure};
 use crate::{
@@ -89,17 +90,19 @@ where
     Source: SubscriptionSource<Connected<B>>,
     Source::Subscriber: BatchSubscriber<Message = M>,
     M: Settle,
-    Def: BatchInjectCall<State>,
-    Def::Input: DecodeWith<DecodeCodec>,
+    Def: BatchInjectDef,
+    Def::Input: BatchLane<DecodeCodec>,
     Def::Injections: FromStartup<B, Source::Subscriber, Extra> + MaybeSendSync,
     DecodeCodec: MaybeSendSync,
     State: MaybeSendSync,
     Def::Context: BuildBatchContext<M> + MaybeSendSync + 'static,
+    Injecting<Def, DecodeCodec, M>:
+        BatchHandler<<Source::Subscriber as BatchSubscriber>::Batch, Def::Context, State>,
 {
     type Source = Source;
     type Declaration = Undeclared;
     type Sub = Source::Subscriber;
-    type Body = BatchInjectHandler<Def, DecodeCodec>;
+    type Body = Injecting<Def, DecodeCodec, M>;
     type Cx = Def::Context;
 
     fn source(&self) -> &Source {
@@ -127,12 +130,13 @@ where
         let injections = Def::Injections::resolve(extra, connected, &subscriber)
             .await
             .map_err(|err| startup_failure("injections", &name, err))?;
-        let handler = BatchInjectHandler {
-            def,
-            codec,
-            injections,
-            decode: policies.decode,
-        };
+        let handler =
+            <Def::Input as BatchLane<DecodeCodec>>::injecting::<Def, M>(BatchInjectHandler {
+                def,
+                codec,
+                injections,
+                decode: policies.decode,
+            });
         Ok(OneTaskBatchRoute {
             subscriber,
             handler,

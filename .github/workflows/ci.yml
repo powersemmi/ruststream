@@ -307,6 +307,7 @@ jobs:
             --test embedded_no_alloc_out --test embedded_no_alloc_out_retry \
             --test embedded_no_alloc_batch --test embedded_no_alloc_batch_input \
             --test embedded_no_alloc_batch_reply --test embedded_no_alloc_batch_out \
+            --test embedded_no_alloc_batch_lanes --test embedded_no_alloc_batch_carried \
             --test embedded_no_alloc_name --test doc_device --test doc_device_manual \
             --test ui_no_alloc -- -D warnings
           cargo clippy --locked --no-default-features \
@@ -843,6 +844,10 @@ jobs:
             --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_batch_reply
           cargo test --locked --no-default-features \
             --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_batch_out
+          cargo test --locked --no-default-features \
+            --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_batch_lanes
+          cargo test --locked --no-default-features \
+            --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_batch_carried
           cargo test --locked --no-default-features --features embassy,memory,macros,testing,log \
             --test embedded_diagnostics
           cargo test --locked --no-default-features \

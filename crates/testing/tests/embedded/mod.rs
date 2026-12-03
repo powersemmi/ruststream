@@ -1,11 +1,13 @@
 //! The `embedded` tests: each file is a module of it.
 
 mod app;
+mod batch_carried;
 mod batch_continuation;
 mod batch_dead_letter;
 mod batch_encode;
 mod batch_error;
 mod batch_input;
+mod batch_lanes;
 mod batch_out;
 mod batch_out_retry;
 mod batch_reply;

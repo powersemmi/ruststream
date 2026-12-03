@@ -69,9 +69,7 @@ pub trait InputKind: MaybeSendSync + 'static {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be decoded with the codec `{DecodeCodec}`",
     note = "a typed input derives `serde::Deserialize` or `InMessages`; a `Deserialized` input \
-            decodes with any codec (it never calls one)",
-    note = "a batch of values a broker's batches carry mounts in the plain batch form only, \
-            with no reply and no `Out` slots"
+            decodes with any codec (it never calls one)"
 )]
 pub trait DecodeWith<DecodeCodec>: InputKind {
     /// The media type this input arrives in, when a codec decodes it at all: the codec's own

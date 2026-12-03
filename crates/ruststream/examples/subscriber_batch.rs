@@ -122,5 +122,81 @@ mod per_element {
     }
 }
 
+mod raw_slot {
+    use std::error::Error;
+
+    use ruststream::memory::prelude::*;
+    use ruststream::testing::TestApp;
+    use serde::{Deserialize, Serialize};
+
+    // --8<-- [start:raw_slot]
+    /// A reading as its bytes, borrowed from the delivery: no codec runs.
+    #[derive(Deserialized)]
+    struct Reading<'a>(&'a [u8]);
+
+    #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
+    #[outgoing(name = "readings.sizes")]
+    struct Size {
+        bytes: usize,
+    }
+
+    #[derive(OutSlot)]
+    #[publishes(Size)]
+    struct Sizes;
+
+    /// One call per batch of raw readings, publishing one size per reading through the slot.
+    #[subscriber("readings")]
+    async fn measure(
+        readings: &[Reading<'_>],
+        Out(sizes): Out<impl Publisher, Sizes>,
+    ) -> HandlerOutcome {
+        for reading in readings {
+            let size = Size {
+                bytes: reading.0.len(),
+            };
+            if sizes.message(&size).publish().await.is_err() {
+                return HandlerOutcome::retry();
+            }
+        }
+        HandlerOutcome::ack()
+    }
+
+    fn app(broker: MemoryBroker) -> impl App {
+        RustStream::new(AppInfo::new("readings", "0.1.0")).with_broker(broker, |b| {
+            b.include(measure.batch(nonzero!(64))).out(Sizes, Publish)
+        })
+    }
+    // --8<-- [end:raw_slot]
+
+    /// The bytes of one reading, as a sensor sends them.
+    #[derive(Outgoing, Serialized)]
+    #[outgoing(name = "readings")]
+    struct Raw(&'static [u8]);
+
+    #[tokio::test]
+    async fn each_reading_of_the_batch_publishes_its_size() -> Result<(), Box<dyn Error>> {
+        let broker = MemoryBroker::new();
+        let publisher = broker.publisher();
+        let tb = TestApp::start(app(broker)).await?;
+        for bytes in [&b"a"[..], b"bb", b"ccc"] {
+            publisher.message(&Raw(bytes)).publish().await?;
+        }
+        tb.settle().await?;
+
+        assert_eq!(
+            tb.out::<Sizes>()
+                .assert_called(3)
+                .decoded_as::<Size>()
+                .decoded(),
+            [Size { bytes: 1 }, Size { bytes: 2 }, Size { bytes: 3 }],
+        );
+        tb.broker::<MemoryBroker>()
+            .subscriber("readings")
+            .assert_batch_sizes(&[3])
+            .settled(HandlerOutcome::ack());
+        Ok(())
+    }
+}
+
 // The scenarios are the tests above; the command in the header runs them.
 fn main() {}

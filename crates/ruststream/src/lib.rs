@@ -225,8 +225,9 @@ pub use ruststream_core::{
 #[cfg(ruststream_alloc)]
 pub use ruststream_core::{AppId, AppIdError, Contact, ExternalDocs, License, Tag};
 pub use ruststream_core::{
-    BatchSlot, BatchStream, BatchSubscriber, Carries, CarriesBatch, OwnedTransactions, Partitioned,
-    Positioned, RequestReply, Seekable, Seeker, Subscribe, Transaction, TransactionalPublisher,
+    BatchSlot, BatchStream, BatchSubscriber, BatchVec, Carries, CarriesBatch, OwnedTransactions,
+    Partitioned, Positioned, RequestReply, Seekable, Seeker, Subscribe, Transaction,
+    TransactionalPublisher,
 };
 pub use ruststream_core::{Broker, Connected, ConnectedBroker};
 pub use ruststream_core::{BufferFull, EncodeBuf, Headers, PayloadBuf};
