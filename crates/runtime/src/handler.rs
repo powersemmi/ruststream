@@ -441,9 +441,9 @@ impl HandlerOutcome {
     /// alone they carry no `Send`.
     ///
     /// Beside an [`and_after`](Self::and_after), the `and_after` runs once the copy was published
-    /// and never when it failed; `.error` runs when it failed. The closure costs one allocation,
-    /// its box, when the outcome carries it; the list of failures is allocated only when a copy
-    /// fails.
+    /// and never when it failed; `.error` runs when it failed. An outcome that carries the closure
+    /// costs two allocations: the closure's box (none when it captures nothing) and the box that
+    /// holds it beside the settlement. The list of failures is allocated only when a copy fails.
     ///
     /// # Cancel safety
     ///
