@@ -1,7 +1,9 @@
 //! The in-process broker for local runtimes: [`LocalMemoryBroker`], on embassy-sync channels.
 //!
-//! It is a full broker whose types are not `Send`, and the reference implementation of the
-//! contract for such a broker.
+//! It is a full broker, and the reference implementation of the contract for a broker whose
+//! types are not `Send`. Its types are not `Send` on embassy alone; next to a multi-thread
+//! runtime (`compio`) the bus shares its state by `Arc` behind a critical section, and its types
+//! are `Send`.
 //!
 //! It runs on any executor and builds without `std`. With the framework's `alloc` the bus lives on
 //! the heap and a broker is built with `new()`. Without it the bus is a `LocalMemoryBus` of fixed
@@ -96,8 +98,8 @@
 //! # }
 //! ```
 
-// Without `std` the bus is `Rc` and `RefCell` by design, so no future of the local family is `Send`, and the
-// nursery lint that asks for it does not apply here.
+// Without the core's `send` feature the bus is `Rc` and `RefCell` by design, so no future of the
+// local family is `Send`, and the nursery lint that asks for it does not apply here.
 #![allow(clippy::future_not_send)]
 
 #[cfg(not(ruststream_alloc))]
