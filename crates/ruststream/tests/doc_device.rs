@@ -14,7 +14,6 @@ use std::time::Duration;
 use assert_no_alloc::AllocDisabler;
 use embassy_time::Timer;
 use futures::executor::block_on;
-use ruststream::codec::PostcardCodec;
 use ruststream::memory::local::{
     LocalMemoryBroker, LocalMemoryBus, LocalMemoryPublish, LocalMemorySource,
 };
@@ -37,7 +36,7 @@ static BUS: LocalMemoryBus<4> = LocalMemoryBus::new();
 // --8<-- [start:service]
 
 // --8<-- [start:messages]
-/// A sensor's reading, as the other end of the bus encodes it with postcard.
+/// A sensor's reading, as the other end of the bus encodes it with postcard, the build's default codec.
 #[derive(Serialize, Deserialize, Outgoing)]
 #[outgoing(name = "sensors/temp")]
 struct Reading {
@@ -83,11 +82,9 @@ async fn show(celsius: i16) {
 // --8<-- [start:mount]
 fn app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
-        b.with_codec(PostcardCodec)
-            .include(on_report)
+        b.include(on_report)
             .include(on_reading)
             .out_reply(LocalMemoryPublish)
-            .codec(PostcardCodec)
             .encode_capacity::<64>()
     })
 }
@@ -110,20 +107,20 @@ static ALLOCATOR: AllocDisabler = AllocDisabler;
 // --8<-- [start:reply-mount]
 fn reply_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
-        b.with_codec(PostcardCodec)
-            .include(on_reading)
+        b.include(on_reading)
             .out_reply(LocalMemoryPublish)
-            .codec(PostcardCodec)
             .encode_capacity::<64>()
     })
 }
 // --8<-- [end:reply-mount]
 
 // --8<-- [start:alarm]
-/// The alert the board raises: the sensor's number, as its own byte.
-#[derive(Outgoing, Serialized)]
+/// The alert the board raises for a sensor.
+#[derive(Debug, PartialEq, Serialize, Deserialize, Outgoing)]
 #[outgoing(name = "alerts")]
-struct Alert([u8; 1]);
+struct Alert {
+    sensor: u8,
+}
 
 /// The slot alerts leave through.
 #[derive(OutSlot)]
@@ -136,7 +133,10 @@ async fn on_hot(report: &Report, Out(alarms): Out<impl Publisher, Alarms>) -> Ha
     if report.celsius <= 50 {
         return HandlerOutcome::ack();
     }
-    match alarms.message(&Alert([report.sensor])).publish().await {
+    let alert = Alert {
+        sensor: report.sensor,
+    };
+    match alarms.message(&alert).publish().await {
         Ok(()) => HandlerOutcome::ack(),
         Err(_) => HandlerOutcome::retry(),
     }
@@ -146,10 +146,8 @@ async fn on_hot(report: &Report, Out(alarms): Out<impl Publisher, Alarms>) -> Ha
 // --8<-- [start:alarm-mount]
 fn device_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
-        b.with_codec(PostcardCodec)
-            .include(on_reading)
+        b.include(on_reading)
             .out_reply(LocalMemoryPublish)
-            .codec(PostcardCodec)
             .encode_capacity::<64>()
             .include(on_hot)
             .out(Alarms, LocalMemoryPublish)
@@ -181,9 +179,7 @@ fn retrying_app(bus: Bus) -> EmbeddedApp<impl Mounts<State = Lost>> {
         .with_state(Lost(&LOST))
         .with_broker(bus, |b| {
             // Room for two delayed retries at a time.
-            b.with_codec(PostcardCodec)
-                .include(on_humidity)
-                .retry_capacity::<2>()
+            b.include(on_humidity).retry_capacity::<2>()
         })
 }
 // --8<-- [end:retry]
@@ -255,9 +251,7 @@ async fn on_spikes(readings: &[Spike]) -> Outcomes<HandlerOutcome, 4> {
 fn spiking_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
         // Room for the four delayed copies a full batch can ask for.
-        b.with_codec(PostcardCodec)
-            .include(on_spikes.batch::<4>())
-            .retry_capacity::<4>()
+        b.include(on_spikes.batch::<4>()).retry_capacity::<4>()
     })
 }
 // --8<-- [end:batch-retry]
@@ -285,11 +279,9 @@ async fn on_readings(readings: &[Sample]) -> Outcomes<Report, 4> {
 
 fn reporting_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
-        b.with_codec(PostcardCodec)
-            .include(on_report)
+        b.include(on_report)
             .include(on_readings.batch::<4>())
             .out_reply(LocalMemoryPublish)
-            .codec(PostcardCodec)
     })
 }
 // --8<-- [end:batch-reply]
@@ -335,11 +327,7 @@ fn a_reading_is_reported() -> Result<(), Box<dyn Error>> {
             sensor: 1,
             millivolts: 700,
         };
-        tb.broker::<Bus>()
-            .message(&reading)
-            .with_codec(PostcardCodec)
-            .publish()
-            .await?;
+        tb.broker::<Bus>().message(&reading).publish().await?;
         tb.broker::<Bus>()
             .subscriber("reports")
             .assert_called_once();
@@ -357,15 +345,14 @@ fn a_hot_reading_raises_an_alert() -> Result<(), Box<dyn Error>> {
             sensor: 2,
             millivolts: 1200,
         };
-        tb.broker::<Bus>()
-            .message(&reading)
-            .with_codec(PostcardCodec)
-            .publish()
-            .await?;
+        tb.broker::<Bus>().message(&reading).publish().await?;
         tb.broker::<Bus>()
             .subscriber("reports")
             .assert_called_once();
-        tb.out::<Alarms>().assert_called_once().with_raw(&[2]);
+        tb.out::<Alarms>()
+            .assert_called_once()
+            .decoded_as::<Alert>()
+            .with(&Alert { sensor: 2 });
         tb.shutdown().await?;
         Ok(())
     })
@@ -383,11 +370,7 @@ fn a_reading_is_answered_with_a_report() -> Result<(), Box<dyn Error>> {
             sensor: 1,
             millivolts: 700,
         };
-        tb.broker::<Bus>()
-            .message(&reading)
-            .with_codec(PostcardCodec)
-            .publish()
-            .await?;
+        tb.broker::<Bus>().message(&reading).publish().await?;
         tb.broker::<Bus>()
             .subscriber("sensors/temp")
             .assert_called_once();
@@ -410,11 +393,7 @@ fn a_mild_reading_raises_no_alert() -> Result<(), Box<dyn Error>> {
             sensor: 1,
             millivolts: 700,
         };
-        tb.broker::<Bus>()
-            .message(&reading)
-            .with_codec(PostcardCodec)
-            .publish()
-            .await?;
+        tb.broker::<Bus>().message(&reading).publish().await?;
         tb.broker::<Bus>()
             .subscriber("reports")
             .assert_called_once();
@@ -433,11 +412,7 @@ fn a_retry_waits_for_its_delay() -> Result<(), Box<dyn Error>> {
             sensor: 1,
             percent: 40,
         };
-        tb.broker::<Bus>()
-            .message(&reading)
-            .with_codec(PostcardCodec)
-            .publish()
-            .await?;
+        tb.broker::<Bus>().message(&reading).publish().await?;
         tb.advance(Duration::from_secs(60)).await?;
         tb.broker::<Bus>()
             .subscriber("sensors/humidity")
@@ -491,11 +466,7 @@ fn a_batch_retries_its_elements() -> Result<(), Box<dyn Error>> {
             sensor: 1,
             millivolts: 3300,
         };
-        tb.broker::<Bus>()
-            .message(&spike)
-            .with_codec(PostcardCodec)
-            .publish()
-            .await?;
+        tb.broker::<Bus>().message(&spike).publish().await?;
         tb.advance(Duration::from_secs(60)).await?;
         tb.broker::<Bus>()
             .subscriber("sensors/spikes")
@@ -513,11 +484,7 @@ fn a_batch_replies_to_each_reading() -> Result<(), Box<dyn Error>> {
             sensor: 1,
             millivolts: 700,
         };
-        tb.broker::<Bus>()
-            .message(&reading)
-            .with_codec(PostcardCodec)
-            .publish()
-            .await?;
+        tb.broker::<Bus>().message(&reading).publish().await?;
         tb.broker::<Bus>()
             .subscriber("reports")
             .assert_called_once();

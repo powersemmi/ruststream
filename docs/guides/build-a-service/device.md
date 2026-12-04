@@ -24,7 +24,8 @@ serde = { version = "1", default-features = false, features = ["derive"] }
 ```
 
 `default-features = false` leaves out `tokio` and `json`, and `embassy` brings the embedded runner.
-`postcard` is the codec: it encodes into a slice and decodes from one, so the board keeps no buffer on a heap.
+`postcard` is the build's default codec: it encodes into a slice and decodes from one, so the board keeps no buffer on a heap.
+A mount that names no codec uses it.
 Nothing in this list turns the framework's `alloc` feature on, so every part whose size a heap would decide has a fixed form.
 
 ## The bus
@@ -75,7 +76,7 @@ The reply goes to the destination the report names, so the handler publishes not
 </Tabs>
 
 The app mounts the handler on the board's bus.
-`out_reply` publishes the report through the bus, `codec` encodes it with postcard, and `encode_capacity` gives each worker the bytes to encode a reply into, 256 by default.
+`out_reply` publishes the report through the bus in the build's default codec, and `encode_capacity` gives each worker the bytes to encode a reply into, 256 by default.
 A reply that does not fit is refused with `CodecFailure::BufferFull`, never cut: the delivery is acknowledged and the failure reaches the handler's `.error` continuation.
 
 <Tabs groupId="api">
@@ -96,7 +97,8 @@ A reply that does not fit is refused with `CodecFailure::BufferFull`, never cut:
 ## Publishing to another topic
 
 A second handler listens to the reports and raises an alert when one passes fifty degrees.
-The alert leaves through an `Out` slot, as in [the shop's notices](./replies.md), and carries the sensor's number as one byte.
+The alert is a `serde` type like the report, and it leaves through an `Out` slot, as in [the shop's notices](./replies.md).
+The slot encodes it with the build's default codec.
 
 <Tabs groupId="api">
 <TabItem value="macros" label="Macros">

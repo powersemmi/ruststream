@@ -24,7 +24,8 @@ serde = { version = "1", default-features = false, features = ["derive"] }
 ```
 
 `default-features = false` 去掉 `tokio` 和 `json`，`embassy` 引入面向固件的运行器。
-`postcard` 是编解码器：它向切片编码、从切片解码，所以板子不需要堆来存放缓冲区。
+`postcard` 是本构建的默认编解码器：它向切片编码、从切片解码，所以板子不需要堆来存放缓冲区。
+挂载时不指定编解码器，就使用它。
 这份列表里没有任何内容会启用框架的 `alloc` feature，因此每个大小本该由堆决定的部分都采用固定形态。
 
 ## 总线
@@ -75,7 +76,7 @@ serde = { version = "1", default-features = false, features = ["derive"] }
 </Tabs>
 
 应用把处理器挂载到板子的总线上。
-`out_reply` 通过总线发布报告，`codec` 用 postcard 编码它，`encode_capacity` 为每个工作者指定编码回复用的字节数，默认 256。
+`out_reply` 以本构建的默认编解码器通过总线发布报告，`encode_capacity` 为每个工作者指定编码回复用的字节数，默认 256。
 放不下的回复会以 `CodecFailure::BufferFull` 被拒绝，绝不会被截断：这次投递会被确认，失败则交给处理器的 `.error` 延续。
 
 <Tabs groupId="api">
@@ -96,7 +97,8 @@ serde = { version = "1", default-features = false, features = ["derive"] }
 ## 发布到另一个主题
 
 第二个处理器读取报告，温度超过五十度时发出警报。
-警报经由 `Out` 槽位发出，与[商店的通知](./replies.md)相同，并用一个字节携带传感器编号。
+警报和报告一样是 `serde` 类型，经由 `Out` 槽位发出，与[商店的通知](./replies.md)相同。
+槽位用本构建的默认编解码器对它编码。
 
 <Tabs groupId="api">
 <TabItem value="macros" label="宏">
