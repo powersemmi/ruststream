@@ -34,6 +34,7 @@ jobs:
         sqs-sns sqs-sns sqs sns
         pulsar pulsar
         rumqttc rumqttc
+        rust-mqtt rust-mqtt
         zeromq zeromq
         sea-file sea-file
         kinesis kinesis

@@ -47,6 +47,10 @@
     "message": "MQTT 5",
     "description": "The label for link 'MQTT 5' in sidebar 'guides', linking to 'https://powersemmi.github.io/ruststream-rumqttc/'"
   },
+  "sidebar.guides.link.MQTT 5 on a device": {
+    "message": "MQTT 5 на устройстве",
+    "description": "The label for link 'MQTT 5 on a device' in sidebar 'guides', linking to 'https://powersemmi.github.io/ruststream-rust-mqtt/'"
+  },
   "sidebar.guides.link.ZeroMQ": {
     "message": "ZeroMQ",
     "description": "The label for link 'ZeroMQ' in sidebar 'guides', linking to 'https://powersemmi.github.io/ruststream-zeromq/'"

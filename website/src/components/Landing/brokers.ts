@@ -35,6 +35,7 @@ export const BROKERS: Broker[] = [
   {id: 'sqs', name: 'SQS / SNS', crate: 'ruststream-sqs-sns', Icon: Sqs},
   {id: 'pulsar', name: 'Pulsar', crate: 'ruststream-pulsar', Icon: Pulsar},
   {id: 'mqtt', name: 'MQTT 5', crate: 'ruststream-rumqttc', Icon: Mqtt},
+  {id: 'mqtt-device', name: 'MQTT 5 on a device', crate: 'ruststream-rust-mqtt', Icon: Mqtt},
   {id: 'zeromq', name: 'ZeroMQ', crate: 'ruststream-zeromq', Icon: ZeroMq},
   {id: 'kinesis', name: 'Kinesis', crate: 'ruststream-kinesis', Icon: Kinesis},
   {id: 'files', name: 'Files / stdio', crate: 'ruststream-sea-file', Icon: Files},

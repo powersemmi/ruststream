@@ -11,6 +11,7 @@ const brokerSites: Array<[string, string]> = [
   ['AWS SQS / SNS', 'ruststream-sqs-sns'],
   ['Apache Pulsar', 'ruststream-pulsar'],
   ['MQTT 5', 'ruststream-rumqttc'],
+  ['MQTT 5 on a device', 'ruststream-rust-mqtt'],
   ['ZeroMQ', 'ruststream-zeromq'],
   ['Stream files / stdio', 'ruststream-sea-file'],
   ['AWS Kinesis', 'ruststream-kinesis'],

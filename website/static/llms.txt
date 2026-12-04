@@ -103,6 +103,7 @@ This site holds the entry pages. How each topic is done lives in the module over
 - [AWS SQS / SNS](https://docs.rs/ruststream-sqs-sns): `ruststream-sqs-sns`
 - [Apache Pulsar](https://docs.rs/ruststream-pulsar): `ruststream-pulsar`
 - [MQTT 5](https://docs.rs/ruststream-rumqttc): `ruststream-rumqttc`
+- [MQTT 5 on a device](https://docs.rs/ruststream-rust-mqtt): `ruststream-rust-mqtt`, MQTT 5 without a heap on embassy and on a compio host
 - [ZeroMQ](https://docs.rs/ruststream-zeromq): `ruststream-zeromq`
 - [Stream files / stdio](https://docs.rs/ruststream-sea-file): `ruststream-sea-file`
 - [AWS Kinesis](https://docs.rs/ruststream-kinesis): `ruststream-kinesis`
