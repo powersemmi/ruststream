@@ -16,3 +16,5 @@ pub mod logging;
 pub mod metrics;
 #[cfg(feature = "otel")]
 pub mod otel;
+#[cfg(all(feature = "logging", feature = "otel"))]
+mod subscriber;

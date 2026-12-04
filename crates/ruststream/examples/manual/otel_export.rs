@@ -120,16 +120,24 @@ fn service(otel: Otel) -> impl App {
 // `app` exports to a collector; this test attaches in-memory providers to the same service instead.
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "logging")]
+    use std::env;
     use std::error::Error;
+    #[cfg(feature = "logging")]
+    use std::process::Command;
 
     use opentelemetry::global;
     use opentelemetry_sdk::metrics::data::{ResourceMetrics, ScopeMetrics};
     use opentelemetry_sdk::metrics::{InMemoryMetricExporter, SdkMeterProvider};
     use opentelemetry_sdk::trace::SdkTracerProvider;
+    #[cfg(feature = "logging")]
+    use ruststream::logging;
     use ruststream::memory::prelude::*;
     use ruststream::otel::Otel;
     use ruststream::testing::TestApp;
 
+    #[cfg(feature = "logging")]
+    use super::app;
     use super::{Order, service};
 
     #[tokio::test]
@@ -173,5 +181,43 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    // `main` installs the console logger before it builds the app, and the export starts inside
+    // the runtime: the span bridge joins the logger instead of failing the startup.
+    #[cfg(feature = "logging")]
+    #[tokio::test]
+    async fn the_service_starts_beside_the_console_logger() -> Result<(), Box<dyn Error>> {
+        if !in_own_process("the_service_starts_beside_the_console_logger") {
+            return Ok(());
+        }
+        logging::init()?;
+        let tb = TestApp::start(app()).await?;
+        tb.shutdown().await?;
+        Ok(())
+    }
+
+    /// Whether this is the child process the test `name` runs in. The real export installs the
+    /// process globals the test above reads, so its test runs in a process of its own: the
+    /// parent runs it there and asserts it passed.
+    #[cfg(feature = "logging")]
+    fn in_own_process(name: &str) -> bool {
+        const CHILD: &str = "RUSTSTREAM_EXAMPLE_OWN_PROCESS";
+        if env::var_os(CHILD).is_some() {
+            return true;
+        }
+        let path = module_path!().split_once("::").map_or("", |(_, path)| path);
+        let output = Command::new(env::current_exe().expect("test binary path"))
+            .args([format!("{path}::{name}").as_str(), "--exact"])
+            .env(CHILD, "1")
+            .output()
+            .expect("child test process");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("test result: ok. 1 passed"),
+            "{stdout}{}",
+            String::from_utf8_lossy(&output.stderr),
+        );
+        false
     }
 }

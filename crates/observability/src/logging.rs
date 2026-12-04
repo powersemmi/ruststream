@@ -16,7 +16,11 @@ use tracing_subscriber::fmt::format::Writer;
 use tracing_subscriber::fmt::time::{FormatTime as _, SystemTime};
 use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields};
 use tracing_subscriber::registry::LookupSpan;
+#[cfg(not(feature = "otel"))]
 use tracing_subscriber::util::SubscriberInitExt as _;
+
+#[cfg(feature = "otel")]
+use crate::subscriber;
 
 /// Errors returned while installing the logger.
 #[derive(Debug, Error)]
@@ -125,14 +129,22 @@ impl Logging {
             .with_env_var("RUST_LOG")
             .from_env_lossy();
         let ansi = self.ansi.unwrap_or_else(|| io::stderr().is_terminal());
+        let format = ColorFormatter {
+            ansi,
+            target: self.target,
+        };
 
+        // With the span bridge compiled in, the logger shares the subscriber with it.
+        #[cfg(feature = "otel")]
+        {
+            subscriber::join_console(filter, format)
+                .map_err(|err| LoggingInitError::AlreadyInitialized(err.into()))
+        }
+        #[cfg(not(feature = "otel"))]
         tracing_subscriber::fmt()
             .with_env_filter(filter)
             .with_writer(io::stderr)
-            .event_format(ColorFormatter {
-                ansi,
-                target: self.target,
-            })
+            .event_format(format)
             .finish()
             .try_init()
             .map_err(|err| LoggingInitError::AlreadyInitialized(err.into()))
@@ -162,7 +174,7 @@ pub fn init() -> Result<(), LoggingInitError> {
 /// A compact, colorful event formatter: dim timestamp, a bold colored level badge, a dim cyan
 /// target, and the message (tinted for warnings and errors so they stand out).
 #[derive(Debug, Clone, Copy)]
-struct ColorFormatter {
+pub(crate) struct ColorFormatter {
     ansi: bool,
     target: bool,
 }

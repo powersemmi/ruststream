@@ -19,6 +19,7 @@ An endpoint left unset comes from the standard `OTEL_EXPORTER_OTLP_*` environmen
 It returns a [`RunningOtel`](api:ruststream::otel::export::RunningOtel), the running export, which the app keeps in its [state](../application/state/index.md).
 The OTLP exporter needs the running Tokio runtime, so the app calls `start` from its [`on_startup`](../application/lifecycle.md) hook, before the brokers connect.
 `start` also installs a `tracing` subscriber that bridges spans into the tracer, so the spans of [Propagation](./otel-propagation.md) are exported with no further wiring.
+With the `logging` feature, the bridge joins the [console logger](./logging.md) the generated `main` installs, in either order, and the log filter applies to the spans it exports.
 A service with a subscriber of its own turns the bridge off with [`tracing_bridge(false)`](api:ruststream::otel::export::OtelBuilder::tracing_bridge) and adds it to its own stack.
 [`consume_layer`](api:ruststream::otel::export::Otel::consume_layer) and [`publish_layer`](api:ruststream::otel::export::Otel::publish_layer) record the dispatch metrics once `start` has run, named by the messaging semantic conventions and labelled per subscription or destination:
 

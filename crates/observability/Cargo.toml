@@ -97,3 +97,13 @@ path = "tests/otel_start.rs"
 [[test]]
 name = "otel_batch"
 path = "tests/otel_batch.rs"
+
+# The console logger and the span bridge share the process-global `tracing` subscriber, once in
+# each order.
+[[test]]
+name = "otel_logging"
+path = "tests/otel_logging.rs"
+
+[[test]]
+name = "otel_logging_late"
+path = "tests/otel_logging_late.rs"

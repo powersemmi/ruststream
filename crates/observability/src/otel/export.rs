@@ -18,7 +18,9 @@ use opentelemetry_sdk::metrics::{Instrument, MeterProviderBuilder, SdkMeterProvi
 use opentelemetry_sdk::propagation::TraceContextPropagator;
 use opentelemetry_sdk::trace::SdkTracerProvider;
 use thiserror::Error;
+#[cfg(not(feature = "logging"))]
 use tracing_subscriber::layer::SubscriberExt;
+#[cfg(not(feature = "logging"))]
 use tracing_subscriber::util::SubscriberInitExt;
 
 #[cfg(feature = "poll-diagnostics")]
@@ -33,6 +35,9 @@ pub use dispatch::{OtelConsumeHandler, OtelConsumeLayer, OtelPublishLayer};
 pub use running::RunningOtel;
 
 use dispatch::Instruments;
+
+#[cfg(feature = "logging")]
+use crate::subscriber;
 
 /// Header carrying the publish wall-clock time (unix milliseconds, ASCII decimal).
 ///
@@ -54,7 +59,8 @@ pub enum OtelInitError {
     /// Building an OTLP exporter failed (bad endpoint, TLS configuration).
     #[error("failed to build the OTLP exporter")]
     Exporter(#[from] ExporterBuildError),
-    /// A global `tracing` subscriber was already installed, so the span bridge cannot be.
+    /// A global `tracing` subscriber this integration cannot join was already installed (one of
+    /// the service's own, or the bridge of an earlier start), so the span bridge cannot be.
     ///
     /// Install the bridge into your own subscriber stack instead, or build with
     /// [`tracing_bridge(false)`](OtelBuilder::tracing_bridge).
@@ -187,8 +193,10 @@ impl OtelBuilder {
     }
 
     /// Whether [`Otel::start`] installs a global `tracing` subscriber bridging spans into
-    /// OpenTelemetry (default `true`). Disable to compose the bridge into your own subscriber
-    /// stack (for example together with the [`logging`](crate::logging) feature's fmt layer).
+    /// OpenTelemetry (default `true`). With the `logging` feature, the bridge and the console
+    /// logger share one subscriber, whichever of them is installed first, and the log filter
+    /// applies to the spans the bridge exports. Disable to compose the bridge into a subscriber
+    /// stack of your own.
     pub const fn tracing_bridge(mut self, enabled: bool) -> Self {
         self.tracing_bridge = enabled;
         self
@@ -563,12 +571,7 @@ impl Otel {
             Providers::Otlp => {
                 let (tracer_provider, meter_provider) = config.otlp_providers()?;
                 if config.tracing_bridge {
-                    let bridge = tracing_opentelemetry::layer()
-                        .with_tracer(tracer_provider.tracer("ruststream"));
-                    tracing_subscriber::registry()
-                        .with(bridge)
-                        .try_init()
-                        .map_err(|err| OtelInitError::TracingInit(err.into()))?;
+                    install_bridge(&tracer_provider)?;
                 }
                 // The global propagator defaults to a no-op: without this, user code propagating
                 // through `opentelemetry::global` would silently drop the W3C context.
@@ -652,6 +655,23 @@ impl Otel {
             register_poll_diagnostics(meter, &diagnostics);
         }));
     }
+}
+
+/// Installs the `tracing` span bridge over `tracer_provider` as the global subscriber.
+#[cfg(not(feature = "logging"))]
+fn install_bridge(tracer_provider: &SdkTracerProvider) -> Result<(), OtelInitError> {
+    tracing_subscriber::registry()
+        .with(tracing_opentelemetry::layer().with_tracer(tracer_provider.tracer("ruststream")))
+        .try_init()
+        .map_err(|err| OtelInitError::TracingInit(err.into()))
+}
+
+/// Installs the `tracing` span bridge over `tracer_provider` into the subscriber it shares with
+/// the console logger, which may already be in place.
+#[cfg(feature = "logging")]
+fn install_bridge(tracer_provider: &SdkTracerProvider) -> Result<(), OtelInitError> {
+    subscriber::join_bridge(tracer_provider.tracer("ruststream"))
+        .map_err(|err| OtelInitError::TracingInit(err.into()))
 }
 
 /// The consume layer over `shared`, for either form of the integration.
