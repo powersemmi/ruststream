@@ -5,9 +5,11 @@
 
 #![cfg(not(ruststream_alloc))]
 
+use core::fmt::Error as FmtError;
 use std::any::type_name;
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use ruststream::diagnostics::warn;
 use ruststream::runtime::{
@@ -30,6 +32,11 @@ ruststream::if_heap_variant! {
 /// A client failure of a broker on a device: a short kind and the client's code.
 fn link_down() -> Cause {
     Cause::new("link down", 7)
+}
+
+/// The name of a queue, as a descriptor of the device build holds it.
+const fn queue() -> NameText {
+    "orders"
 }
 
 #[test]
@@ -83,7 +90,7 @@ fn a_batch_holds_the_room_the_build_names() {
 #[test]
 fn a_device_build_shares_state_without_a_lock() {
     // A device runs one executor, so the build picks the sharing that costs nothing.
-    type Shared = IfSend<std::sync::Arc<Cell<u32>>, Rc<Cell<u32>>>;
+    type Shared = IfSend<Arc<Cell<u32>>, Rc<Cell<u32>>>;
     assert_eq!(type_name::<Shared>(), type_name::<Rc<Cell<u32>>>());
 }
 
@@ -96,15 +103,14 @@ fn a_broker_reports_through_the_logger_the_app_selected() {
 
 #[test]
 fn the_names_and_errors_of_the_device_build_are_named_through_the_facade() {
-    let name: NameText = "orders";
-    let owned: OwnedName = OwnedName::try_from(name).expect("the name fits its room");
+    let owned = OwnedName::try_from(queue()).expect("the name fits its room");
     assert_eq!(&*owned, "orders");
 
-    let full: WireFailure<core::fmt::Error> = WireFailure::Full(BufferFull);
+    let full = WireFailure::<FmtError>::Full(BufferFull);
     assert!(matches!(full, WireFailure::Full(_)));
 
     let taken = RegistrationsFull;
-    assert!(!format!("{taken}").is_empty());
+    assert_eq!(taken.to_string(), RegistrationsFull.to_string());
 }
 
 /// The items the embedded runner's signatures name, nameable where a service writes them.
