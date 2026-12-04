@@ -538,8 +538,8 @@ impl Otel {
         Ok(())
     }
 
-    /// A consume-side [`Layer`] recording the per-delivery metrics; add it with
-    /// [`RustStream::layer`](ruststream_runtime_tokio::RustStream::layer). Pair it with
+    /// A consume-side [`Layer`](ruststream_runtime::Layer) recording the per-delivery metrics;
+    /// add it with [`RustStream::layer`](ruststream_runtime_tokio::RustStream::layer). Pair it with
     /// [`OpenTelemetry::consume_layer`](crate::otel::propagation::OpenTelemetry::consume_layer) for
     /// the trace-context propagation half. It records once the integration has started.
     #[must_use]
