@@ -27,6 +27,14 @@ Depth:
    runner instead (see below). A `testing = ["ruststream/testing"]` feature carries the in-process
    mode, `asyncapi` forwards `ruststream/asyncapi`, and `conformance` is a dev-dependency:
    `ruststream = { version = "0.8", features = ["conformance", "testing", "macros", "json"] }`.
+   A crate that also serves a device without a heap adds a device variant beside the tokio one:
+   `ruststream = { version = "0.8", default-features = false, features = ["embassy"] }` (still the
+   facade, never `ruststream-core`) and its own `alloc = ["ruststream/alloc", ..]` feature. The
+   framework holds one variant per build, so under `#[cfg(not(feature = "alloc"))]` the crate
+   guards the heap build with `ruststream::if_heap_variant! { compile_error!("..enable `alloc`.."); }`;
+   items that exist only in the heap variant sit in the same macro, and the device variant
+   uses `BatchVec`, `Cause` and `ruststream::diagnostics::{warn, ..}`
+   (`ruststream-rust-mqtt` is the worked crate).
 2. **The lifecycle.** `MyBroker::new(addrs)` is synchronous and does no I/O.
    `Broker::connect(self) -> Result<Connected, Error>` opens the client;
    `ConnectedBroker::shutdown(self) -> Result<Closed, Error>` tears it down and never blocks or
