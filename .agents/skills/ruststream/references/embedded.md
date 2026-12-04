@@ -27,9 +27,9 @@ ruststream = { version = "0.8", default-features = false, features = ["embassy",
   `OutgoingMessage` borrows its map where it was built: `.with_headers(&headers)`.
 - The codec is a `SliceCodec`. A mount that names none uses `DefaultCodec`: `JsonCoreCodec` when
   `json-core` is on, `PostcardCodec` otherwise, so `json-core` beside `postcard` switches the
-  default. A mount names another with `b.with_codec(PostcardCodec)` for handlers,
-  `.out_reply(policy).codec(PostcardCodec)` for a reply and `.out(marker, policy).codec(..)` for an
-  `Out` slot. A type that is its own encoding (`Deserialized`, `Serialized`) needs no codec.
+  default. Naming a codec is for a different one: `b.with_codec(..)` for handlers,
+  `.out_reply(policy).codec(..)` for a reply and `.out(marker, policy).codec(..)` for an `Out` slot.
+  A type that is its own encoding (`Deserialized`, `Serialized`) needs no codec.
 - A continuation (`and_after`, `.then`, `.error`) lives in a room of 128 bytes aligned to 8; a
   larger capture is a build error, an overflow in `ROOM - size_of::<Work>()` that prints both
   sizes. An `embassy-time` timer fits on every core.
@@ -42,13 +42,13 @@ ruststream = { version = "0.8", default-features = false, features = ["embassy",
   `portable-atomic = { version = "1", default-features = false, features = ["critical-section"] }`.
 - A delivery of the local bus lies in its place in the `static` until it is settled; the handler
   reads it there, and nothing copies it on the way.
-- A batch is `.batch::<N>()` with N from 1 to 16, of messages that deserialize themselves or that
-  the mount's codec decodes. Its outcomes are `Outcomes<HandlerOutcome, N>`, and a batch handler
-  mounted with `reply` returns `Outcomes<Reply, N>`, one reply per element.
+- A batch is `.batch::<N>()` with N from 1 to 16, of messages that deserialize themselves, that
+  the mount's codec decodes, or of values the subscription already carries (a carried batch). Its outcomes are
+  `Outcomes<HandlerOutcome, N>`, and a batch handler mounted with `reply` returns `Outcomes<Reply, N>`, one reply per element.
 - A batch mount takes `.retry_capacity::<CAP>()` (at least N, at most 1024), `.max_attempts(n)
   .dead_letter(..)` and `.out_retry(..)`; `retry_after` and dead letters work per element. A
   uniform `.error` reads every failed copy once, and a second uniform-`.error` batch waits for the
-  first. A batch handler takes `Out` slots, but not a reply and `Out` together.
+  first. A batch handler takes `Out` slots or a batch reply, but not both together.
 - State is borrowed, `async |state: &State| ..`, and a state that holds a heap type (`Rc`) frees
   it inside the app's poll; a `static` counter does not.
 
