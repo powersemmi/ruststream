@@ -15,9 +15,11 @@
 //! [testing]: https://powersemmi.github.io/ruststream/latest/components/application/testing/compio-app/
 
 pub use ruststream_runtime::Core;
+pub use ruststream_runtime_compio::dispatch::LayoutError;
 pub use ruststream_runtime_compio::{
     App, AppInfo, BrokerScope, CompioClock, Cores, CoresError, HealthProbe, HealthState,
-    RunningApp, RustStream, RustStreamError, Setup, SubscriptionCount, SubscriptionEnd, Wired,
+    RunningApp, RustStream, RustStreamError, Setup, Stop, SubscriptionCount, SubscriptionEnd,
+    Wired,
 };
 
 /// The entry point `#[ruststream::app(runtime = compio)]` expands to.
@@ -25,5 +27,5 @@ pub use ruststream_cli::compio::run_main;
 
 /// Time for service code on the compio runner: the sleep that runs on the app's clock.
 pub mod time {
-    pub use ruststream_runtime_compio::time::sleep;
+    pub use ruststream_runtime_compio::time::{Sleep, sleep};
 }

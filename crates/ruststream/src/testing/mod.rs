@@ -10,7 +10,7 @@ pub use ruststream_runtime::testing::{
 /// The harness of the embedded runner's app, driven on the host.
 #[cfg(all(feature = "testing", feature = "embassy"))]
 pub mod embedded {
-    pub use ruststream_testing::embedded::{BrokerHandle, InjectSink, TestApp};
+    pub use ruststream_testing::embedded::{BrokerHandle, InjectSink, TestApp, TestBrokers};
 }
 /// The harness of the compio runner's app, driven on the test's own compio runtime.
 #[cfg(all(feature = "testing", feature = "compio"))]

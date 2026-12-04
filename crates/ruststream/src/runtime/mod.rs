@@ -48,9 +48,14 @@ pub use ruststream_runtime::{
 pub use ruststream_runtime::{AnyContext, ContextOf, FoldedContext, JoinSlot};
 #[doc(hidden)]
 pub use ruststream_runtime::{
-    AnyOutPos, BindSlotsBody, MaybeSendSink, MaybeSendSync, SelectEntry, SlotEntry, SlotPublish,
-    SlotTransactions,
+    AnyOutPos, BindSlotsBody, MaybeSendSink, MaybeSendSync, MaybeSync, SelectEntry, SlotEntry,
+    SlotPublish, SlotTransactions,
 };
+// The sharing a broker crate picks by the runtime of the build: a lock that is `Sync` beside a
+// multi-thread runtime, one that costs nothing without.
+#[doc(hidden)]
+pub use ruststream_core::IfSend;
+pub use ruststream_core::outgoing::OwnedName;
 #[doc(hidden)]
 pub use ruststream_runtime::{AsBodyFn, BodyCall, BodyTag, DeclareBody, FnBody, FnDecl};
 pub use ruststream_runtime::{AsDeclared, IntoDeclared};
@@ -86,6 +91,8 @@ pub use ruststream_runtime::{
     SerializedWire, SlotContext, SuppliedName, TemplateAddress, TransactionPublishError,
     TransactionScope, TypedHeaders, TypedTransaction, UnnamedCodec, WithPlaces, for_batch,
 };
+#[cfg(not(ruststream_alloc))]
+pub use ruststream_runtime::{BatchSize, FitsBatch, RegistrationsFull};
 pub use ruststream_runtime::{
     BindSlots, ContainsMessage, DefaultSlot, HasSlots, ListOffer, OutMessages, OutSlot,
     PublishedThrough, Reply, SlotPublisher, Unrestricted,
@@ -101,6 +108,7 @@ pub use ruststream_runtime::{
 #[doc(hidden)]
 pub use ruststream_runtime::{CapsBatches, DefinitionInputCodec, MountsWith};
 pub use ruststream_runtime::{Clock, ShutdownWait};
+pub use ruststream_runtime::{ContinuationFuture, Handler, HandlerOutcome};
 pub use ruststream_runtime::{Ctx, CtxKey, FromContext, FromRef, Headers, State};
 #[doc(hidden)]
 pub use ruststream_runtime::{
@@ -114,7 +122,6 @@ pub use ruststream_runtime::{
     Failed, FailedMessage, Failures, MissingPayloadError, NoFreeRecordError,
 };
 pub use ruststream_runtime::{FailurePolicies, FailurePolicy};
-pub use ruststream_runtime::{Handler, HandlerOutcome};
 #[cfg(ruststream_alloc)]
 pub use ruststream_runtime::{
     HandlerMetadata, HeaderDiscriminator, IncomingMessageMetadata, OutgoingKind,
@@ -169,8 +176,11 @@ pub mod compio;
 
 // The embedded runner's cross-broker tokens, beside the multi-thread runner's `Bindable` and
 // `Bound`: a publish policy bound to another broker of the same app.
-#[cfg(all(feature = "embassy", ruststream_alloc))]
+#[cfg(feature = "embassy")]
 pub use ruststream_runtime_embassy::{Bindable as EmbeddedBindable, Bound as EmbeddedBound};
+// Without a heap the connected form a token pairs against lives in a cell the board declares.
+#[cfg(all(feature = "embassy", not(ruststream_alloc)))]
+pub use ruststream_runtime_embassy::BindCell;
 
 // The runner the `embassy` feature selects: every item of the embedded runner a service names is
 // re-exported here, at the path its tokio counterpart takes under `tokio`.
@@ -182,6 +192,6 @@ pub use ruststream_runtime_embassy::{
 };
 #[cfg(feature = "embassy")]
 pub use ruststream_runtime_embassy::{
-    Control, EmbassyClock, EmbeddedApp, Health, MountSteps, Mounts, Parts, RunError, Scope,
-    Stopping,
+    Control, EmbassyClock, EmbeddedApp, Health, MountSteps, Mounts, Parts, Registration, RunError,
+    Scope, Stopping,
 };

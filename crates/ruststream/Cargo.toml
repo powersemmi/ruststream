@@ -896,6 +896,12 @@ name = "embedded_no_alloc_name"
 path = "tests/embedded_no_alloc_name.rs"
 required-features = ["embassy", "memory", "macros", "testing", "postcard"]
 
+# What a broker crate of the device variant names through the facade alone.
+[[test]]
+name = "embedded_no_alloc_broker_surface"
+path = "tests/embedded_no_alloc_broker_surface.rs"
+required-features = ["embassy", "memory", "macros", "testing"]
+
 # The size of the device build's futures, which the harness build is not.
 [[test]]
 name = "embedded_future_size"

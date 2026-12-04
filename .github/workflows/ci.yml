@@ -301,7 +301,7 @@ jobs:
           cargo clippy --locked --manifest-path checks/noalloc/runtime-embassy/Cargo.toml --lib \
             --tests -- -D warnings
           cargo clippy --locked --no-default-features --features embassy,memory,macros,testing \
-            --test embedded_no_alloc -- -D warnings
+            --test embedded_no_alloc --test embedded_no_alloc_broker_surface -- -D warnings
           cargo clippy --locked --no-default-features \
             --features embassy,memory,macros,testing,postcard \
             --test embedded_no_alloc_out --test embedded_no_alloc_out_retry \
@@ -832,6 +832,8 @@ jobs:
           fi
           cargo test --locked --no-default-features --features embassy,memory,macros,testing \
             --test embedded_no_alloc
+          cargo test --locked --no-default-features --features embassy,memory,macros,testing \
+            --test embedded_no_alloc_broker_surface
           cargo test --locked --no-default-features \
             --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_out
           cargo test --locked --no-default-features \
