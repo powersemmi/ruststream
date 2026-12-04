@@ -13,6 +13,8 @@ use opentelemetry::trace::{SpanContext, TraceContextExt, TraceFlags, TraceState}
 use opentelemetry_sdk::propagation::TraceContextPropagator;
 use opentelemetry_sdk::trace::{IdGenerator, RandomIdGenerator};
 use tracing::Instrument;
+use tracing::field::{Empty, display};
+use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 use ruststream_core::{HeaderMap, Str};
 use ruststream_runtime::{
@@ -156,6 +158,11 @@ impl OpenTelemetry {
     /// onto the working headers. Add it with
     /// [`RustStream::layer`](ruststream_runtime_tokio::RustStream::layer).
     ///
+    /// The span is a child of the trace context the delivery's headers carry. Under the
+    /// `tracing-opentelemetry` bridge, which [`OtelBuilder::init`](crate::otel::OtelBuilder::init)
+    /// installs, it is the exported span, so a message relayed through several services is one
+    /// trace.
+    ///
     /// # Examples
     ///
     /// ```
@@ -294,34 +301,43 @@ where
         let extracted =
             propagator.extract_with_context(&OtelContext::new(), &HeaderExtractor(ctx.headers()));
         let parent = extracted.span().span_context().clone();
-        // Continue the incoming trace (or start one): same trace, fresh span id - the consumer's
-        // own span. The propagator already rejected any malformed / all-zero header.
-        let ids = RandomIdGenerator::default();
-        let consumer = if parent.is_valid() {
-            SpanContext::new(
-                parent.trace_id(),
-                ids.new_span_id(),
-                parent.trace_flags(),
-                false,
-                parent.trace_state().clone(),
-            )
-        } else {
-            SpanContext::new(
-                ids.new_trace_id(),
-                ids.new_span_id(),
-                TraceFlags::SAMPLED,
-                false,
-                TraceState::default(),
-            )
-        };
         let span = tracing::info_span!(
             "ruststream.consume",
             otel.kind = "consumer",
             subscription = %ctx.name(),
-            trace_id = %consumer.trace_id(),
-            span_id = %consumer.span_id(),
+            trace_id = Empty,
+            span_id = Empty,
         );
-        // PublishBuilder the consumer's span as the working `traceparent` so a reply from this handler
+        // Under the `tracing-opentelemetry` bridge the exported span is the bridge's own, so the
+        // delivery's context becomes its parent and its context is the one the handler carries
+        // on. Without the bridge nothing is exported, and the consumer's context is made here:
+        // the same trace (or a new one), a fresh span id.
+        let consumer = if span.set_parent(extracted).is_ok() {
+            span.context().span().span_context().clone()
+        } else {
+            let ids = RandomIdGenerator::default();
+            // The propagator already rejected any malformed or all-zero header.
+            if parent.is_valid() {
+                SpanContext::new(
+                    parent.trace_id(),
+                    ids.new_span_id(),
+                    parent.trace_flags(),
+                    false,
+                    parent.trace_state().clone(),
+                )
+            } else {
+                SpanContext::new(
+                    ids.new_trace_id(),
+                    ids.new_span_id(),
+                    TraceFlags::SAMPLED,
+                    false,
+                    TraceState::default(),
+                )
+            }
+        };
+        span.record("trace_id", display(consumer.trace_id()));
+        span.record("span_id", display(consumer.span_id()));
+        // The consumer's span becomes the working `traceparent`, so a reply from this handler
         // becomes its child.
         propagator.inject_context(
             &OtelContext::new().with_remote_span_context(consumer),

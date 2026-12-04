@@ -61,6 +61,9 @@ opentelemetry_sdk = { version = "0.33", default-features = false, features = ["t
 # version is dropped on publish.
 ruststream = { path = "../ruststream", features = ["macros", "memory", "json", "testing", "metrics", "logging", "otel"] }
 allocation-counter = "0.8.1"
+# The trace-continuity test bridges `tracing` spans into an in-memory exporter.
+tracing-subscriber.workspace = true
+tracing-opentelemetry.workspace = true
 schemars = "1"
 
 [lints]
@@ -76,3 +79,9 @@ path = "tests/main.rs"
 [[test]]
 name = "otel_metrics"
 path = "tests/otel_metrics.rs"
+
+# The span bridge is the process's global `tracing` subscriber: `tracing` caches callsite
+# interest process-wide, so a subscriber scoped to one test thread races the tests beside it.
+[[test]]
+name = "otel_traces"
+path = "tests/otel_traces.rs"

@@ -13,9 +13,10 @@ The `otel` feature carries the W3C trace context from a delivery to its replies 
 
 [`OpenTelemetry`](api:ruststream::otel::propagation::OpenTelemetry) hands out two pieces.
 [`consume_layer`](api:ruststream::otel::propagation::OpenTelemetry::consume_layer) is a [layer](../subscribers/middleware/layer.md) for the app.
-For each delivery it reads the `traceparent` and `tracestate` headers and continues that trace with a new span id: the consumer's span.
+For each delivery it reads the `traceparent` and `tracestate` headers and opens the consumer's span in that trace, as a child of the span that sent the delivery.
 A delivery without a valid `traceparent` starts a new sampled trace.
 The handler runs inside an `INFO` span named `ruststream.consume`, which records the subscription and both ids.
+With the `tracing-opentelemetry` bridge installed, this is the span exported to the collector, so every hop of a relayed message lands in one trace.
 The layer writes the consumer's context into the delivery's working headers, where a handler reads it: `ctx.headers().get_str("traceparent")`.
 [`propagation`](api:ruststream::otel::propagation::OpenTelemetry::propagation) is a [publish transform](../subscribers/publishing/transforms/publish-transform.md) for a reply position.
 It copies `traceparent` and `tracestate` from the working headers onto every reply, so the next service continues the same trace with the consumer span as the parent.
