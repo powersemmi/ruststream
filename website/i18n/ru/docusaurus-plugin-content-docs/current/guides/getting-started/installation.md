@@ -59,25 +59,26 @@ serde = { version = "1", features = ["derive"] }
 ruststream = { version = "0.8", default-features = false, features = ["tokio"] }
 ```
 
-## Контракт без стандартной библиотеки
+## Без стандартной библиотеки
 
-Адаптации библиотеки брокера для устройства достаточно одного контракта. Крейт `ruststream-core`
-содержит трейты и типы сообщений. Он собирается с `#![no_std]`. С фичей `alloc` он держит заголовки и полезную нагрузку в куче:
-
-```toml
-[dependencies]
-ruststream-core = { version = "0.8", default-features = false, features = ["alloc"] }
-```
-
-Устройство без кучи оставляет `alloc` выключенной, и тот же крейт держит их в памяти фиксированного размера:
+Адаптация брокера для устройства тоже зависит от фасада. С выключенными фичами по умолчанию
+`ruststream` собирается с `#![no_std]` и держит заголовки и полезную нагрузку в памяти
+фиксированного размера:
 
 ```toml
 [dependencies]
-ruststream-core = { version = "0.8", default-features = false }
+ruststream = { version = "0.8", default-features = false }
 ```
 
-Фича `std` включена по умолчанию, и `ruststream` её включает. Рантайму, кодекам и тестовой обвязке
-нужна стандартная библиотека.
+С фичей `alloc` он держит их в куче:
+
+```toml
+[dependencies]
+ruststream = { version = "0.8", default-features = false, features = ["alloc"] }
+```
+
+Стандартную библиотеку подключают рантаймы, которым она нужна: `tokio` и `compio`. Они и кодеки,
+которым нужна куча, сами включают `alloc`.
 
 ## CLI
 
