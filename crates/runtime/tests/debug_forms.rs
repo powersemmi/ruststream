@@ -160,6 +160,9 @@ fn the_otel_types_render_their_debug_forms() {
         SdkMeterProvider::builder().build(),
     );
     assert_eq!(format!("{otel:?}"), "Otel { .. }");
+    let running = otel.start().expect("attached providers start");
+    assert_eq!(format!("{running:?}"), "RunningOtel { .. }");
+    let otel = running;
     let consume = otel.consume_layer();
     assert_eq!(format!("{consume:?}"), "OtelConsumeLayer { .. }");
     assert_eq!(

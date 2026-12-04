@@ -14,7 +14,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use allocation_counter::measure;
-use opentelemetry::global;
 use opentelemetry::metrics::MeterProvider as _;
 use opentelemetry_sdk::metrics::data::{
     AggregatedMetrics, HistogramDataPoint, MetricData, ResourceMetrics, ScopeMetrics, SumDataPoint,
@@ -22,10 +21,10 @@ use opentelemetry_sdk::metrics::data::{
 use opentelemetry_sdk::metrics::{InMemoryMetricExporter, Instrument, SdkMeterProvider, Stream};
 use opentelemetry_sdk::trace::SdkTracerProvider;
 use ruststream::memory::{MemoryBroker, MemoryPublish, Retention};
-use ruststream::otel::{Otel, PUBLISH_TIME_HEADER};
+use ruststream::otel::{Otel, PUBLISH_TIME_HEADER, RunningOtel};
 use ruststream::runtime::{
     App, AppInfo, ForReply, HandlerOutcome, Names, Outgoing as OutgoingView, PublishContext,
-    PublishExt, PublishTransform, Reply, RustStream, SubscriberSettings,
+    PublishExt, PublishTransform, Reply, RustStream,
 };
 use ruststream::testing::{TestApp, expect_published};
 use ruststream::{Broker, ConnectedBroker, HeaderMap, Str, nonzero, subscriber};
@@ -63,20 +62,21 @@ async fn settle(_order: &Order) -> HandlerOutcome {
     HandlerOutcome::ack()
 }
 
-/// Serializes the tests that touch the process-global OpenTelemetry providers (`init()` and the
-/// batch test's `set_meter_provider`): interleaving them could rebind the global mid-test, and
-/// the batch-size instrument binds to whatever provider is global at its first use.
+/// Serializes the tests that touch the process-global OpenTelemetry providers and the global
+/// `tracing` subscriber: interleaving them could rebind a global mid-test.
 static GLOBAL_PROVIDERS: Mutex<()> = Mutex::const_new(());
 
 /// An `Otel` wired to an in-memory exporter; returns the exporter to read points back.
-fn otel_with_memory_exporter() -> (Otel, SdkMeterProvider, InMemoryMetricExporter) {
+fn otel_with_memory_exporter() -> (RunningOtel, SdkMeterProvider, InMemoryMetricExporter) {
     let exporter = InMemoryMetricExporter::default();
     let meter_provider = SdkMeterProvider::builder()
         .with_periodic_exporter(exporter.clone())
         .build();
     let otel = Otel::builder()
         .messaging_system("memory")
-        .attach(SdkTracerProvider::builder().build(), meter_provider.clone());
+        .attach(SdkTracerProvider::builder().build(), meter_provider.clone())
+        .start()
+        .expect("attached providers start");
     (otel, meter_provider, exporter)
 }
 
@@ -135,35 +135,6 @@ fn sum_attr_values(exporter: &InMemoryMetricExporter, name: &str, key: &str) -> 
                         .filter(|kv| kv.key.as_str() == key)
                         .map(|kv| kv.value.to_string())
                         .collect::<Vec<_>>()
-                })
-                .collect::<Vec<_>>(),
-            _ => Vec::new(),
-        })
-        .collect()
-}
-
-/// Every point of the u64 histogram `name`: its count, its value total, and the
-/// `messaging.destination.name` attribute when the point carries one.
-fn u64_histogram_points(
-    exporter: &InMemoryMetricExporter,
-    name: &str,
-) -> Vec<(u64, u64, Option<String>)> {
-    exporter
-        .get_finished_metrics()
-        .expect("exporter drained")
-        .iter()
-        .flat_map(ResourceMetrics::scope_metrics)
-        .flat_map(ScopeMetrics::metrics)
-        .filter(|metric| metric.name() == name)
-        .flat_map(|metric| match metric.data() {
-            AggregatedMetrics::U64(MetricData::Histogram(histogram)) => histogram
-                .data_points()
-                .map(|point| {
-                    let destination = point
-                        .attributes()
-                        .find(|kv| kv.key.as_str() == "messaging.destination.name")
-                        .map(|kv| kv.value.to_string());
-                    (point.count(), point.sum(), destination)
                 })
                 .collect::<Vec<_>>(),
             _ => Vec::new(),
@@ -297,7 +268,7 @@ async fn init_installs_globals_and_shutdown_returns() {
         .otlp_endpoint("http://127.0.0.1:1")
         .init()
         .expect("bridge-less init failed");
-    let _ = quiet.shutdown();
+    let _ = quiet.shutdown().await;
 
     let bridged = Otel::builder()
         .service_name("otel-test")
@@ -306,7 +277,7 @@ async fn init_installs_globals_and_shutdown_returns() {
         .attribute("deployment.environment", "test")
         .init()
         .expect("init failed");
-    let _ = bridged.shutdown();
+    let _ = bridged.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -411,7 +382,10 @@ async fn shutdown_flushes_metrics_even_when_the_tracer_fails() {
     tracer_provider
         .shutdown()
         .expect("the first tracer shutdown succeeds");
-    let otel = Otel::builder().attach(tracer_provider, meter_provider.clone());
+    let telemetry = Otel::builder()
+        .attach(tracer_provider, meter_provider.clone())
+        .start()
+        .expect("attached providers start");
 
     meter_provider
         .meter("probe")
@@ -420,7 +394,7 @@ async fn shutdown_flushes_metrics_even_when_the_tracer_fails() {
         .add(1, &[]);
 
     assert!(
-        otel.shutdown().is_err(),
+        telemetry.shutdown().await.is_err(),
         "the poisoned tracer provider must surface its shutdown error",
     );
     assert_eq!(
@@ -515,59 +489,6 @@ async fn queue_time_is_bucketed_like_the_other_durations() {
     }
 }
 
-#[subscriber("otel.batches")]
-async fn absorb(orders: &[Order]) -> HandlerOutcome {
-    let _ = orders.len();
-    HandlerOutcome::ack()
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn batch_dispatch_records_the_batch_size_histogram() {
-    let _globals = GLOBAL_PROVIDERS.lock().await;
-    let (_otel, provider, exporter) = otel_with_memory_exporter();
-    // Batch handlers bypass the per-message layer, so the batch-size histogram rides the global
-    // meter: the in-memory provider must be installed as the process global before the first
-    // batch is dispatched, which is when the lazily-built instrument binds its provider.
-    global::set_meter_provider(provider.clone());
-
-    let app = RustStream::new(AppInfo::new("svc", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-        b.include(absorb.batch(nonzero!(8)))
-    });
-    let tb = TestApp::start(app).await.expect("startup failed");
-    for id in 0..3u32 {
-        tb.message(&Order { id })
-            .to("otel.batches")
-            .publish()
-            .await
-            .expect("publish failed");
-    }
-    tb.broker::<MemoryBroker>()
-        .subscriber("otel.batches")
-        .assert_called(3);
-    tb.shutdown().await.expect("graceful shutdown failed");
-
-    provider.force_flush().expect("flush failed");
-    let points = u64_histogram_points(&exporter, "ruststream.batch.size");
-    let (batches, elements) = points
-        .iter()
-        .fold((0, 0), |(count, total), (c, t, _)| (count + c, total + t));
-    assert!(
-        batches >= 1,
-        "at least one batch must be recorded: {points:?}",
-    );
-    // However the stream was cut into batches, the recorded sizes add up to every element.
-    assert_eq!(
-        elements, 3,
-        "the recorded sizes must add up to every decoded element: {points:?}",
-    );
-    assert!(
-        points
-            .iter()
-            .all(|(_, _, dest)| dest.as_deref() == Some("otel.batches")),
-        "every point must carry the destination attribute: {points:?}",
-    );
-}
-
 /// Drives `rounds` request/reply rounds through the harness: each one a delivery to `confirm`
 /// and the reply it publishes.
 async fn request_rounds(tb: &TestApp<()>, rounds: u32) {
@@ -619,7 +540,9 @@ fn the_dispatch_metrics_allocate_nothing_per_message() {
     let otel = Otel::builder()
         .messaging_system("memory")
         .stamp_publish_time(false)
-        .attach(SdkTracerProvider::builder().build(), meter_provider);
+        .attach(SdkTracerProvider::builder().build(), meter_provider)
+        .start()
+        .expect("attached providers start");
 
     let bare = steady_allocations(
         RustStream::new(AppInfo::new("svc", "0.1.0"))
@@ -731,7 +654,9 @@ fn a_destination_past_the_kept_ones_builds_only_what_it_records() {
     let otel = Otel::builder()
         .messaging_system("memory")
         .stamp_publish_time(false)
-        .attach(SdkTracerProvider::builder().build(), meter_provider);
+        .attach(SdkTracerProvider::builder().build(), meter_provider)
+        .start()
+        .expect("attached providers start");
 
     let (bare_answers, bare_deliveries) = allocations_past_many_destinations(
         RustStream::new(AppInfo::new("svc", "0.1.0")).with_broker(MemoryBroker::new(), |b| {

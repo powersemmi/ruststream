@@ -29,6 +29,7 @@ otel = [
     "dep:opentelemetry",
     "dep:opentelemetry_sdk",
     "dep:opentelemetry-otlp",
+    "dep:tokio",
     "dep:tracing-opentelemetry",
     "dep:tracing-subscriber",
     "ruststream-runtime/otel",
@@ -46,6 +47,8 @@ prometheus = { workspace = true, optional = true }
 arc-swap = { workspace = true, optional = true }
 boxcar = { workspace = true, optional = true }
 tracing-subscriber = { workspace = true, optional = true }
+# The final OpenTelemetry flush runs on the blocking pool.
+tokio = { workspace = true, optional = true }
 opentelemetry = { workspace = true, optional = true }
 opentelemetry_sdk = { workspace = true, optional = true }
 opentelemetry-otlp = { workspace = true, optional = true }
@@ -74,8 +77,7 @@ name = "suite"
 path = "tests/main.rs"
 
 # The OpenTelemetry metrics own their process: `init()` installs the global tracing subscriber
-# and providers, and the batch-size histogram binds to the global meter at the first batch the
-# process dispatches, so a test running beside them would decide what they observe.
+# and providers, so a test running beside them would decide what they observe.
 [[test]]
 name = "otel_metrics"
 path = "tests/otel_metrics.rs"
@@ -85,3 +87,23 @@ path = "tests/otel_metrics.rs"
 [[test]]
 name = "otel_traces"
 path = "tests/otel_traces.rs"
+
+# `Otel::start` installs the process-global providers and binds the batch-size histogram.
+[[test]]
+name = "otel_start"
+path = "tests/otel_start.rs"
+
+# The batch-size histogram binds to the meter of the first integration the process starts.
+[[test]]
+name = "otel_batch"
+path = "tests/otel_batch.rs"
+
+# The console logger and the span bridge share the process-global `tracing` subscriber, once in
+# each order.
+[[test]]
+name = "otel_logging"
+path = "tests/otel_logging.rs"
+
+[[test]]
+name = "otel_logging_late"
+path = "tests/otel_logging_late.rs"

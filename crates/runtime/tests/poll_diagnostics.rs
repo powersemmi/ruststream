@@ -398,21 +398,44 @@ mod otel_export {
     use opentelemetry_sdk::metrics::{InMemoryMetricExporter, SdkMeterProvider};
     use opentelemetry_sdk::trace::SdkTracerProvider;
     use ruststream::memory::MemoryBroker;
-    use ruststream::otel::Otel;
+    use ruststream::otel::{Otel, RunningOtel};
     use ruststream::prelude::*;
+    use ruststream::runtime::PollDiagnostics;
     use ruststream::testing::TestApp;
 
     use super::{every_poll, fast, publish};
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn the_average_p99_and_samples_are_observed_per_subscription() {
+    async fn the_reports_registered_before_the_start_are_observed() {
+        assert_observed_per_subscription(|mut otel, diagnostics| {
+            otel.observe_poll_diagnostics(diagnostics);
+            otel.start().expect("attached providers start")
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_reports_registered_after_the_start_are_observed() {
+        assert_observed_per_subscription(|otel, diagnostics| {
+            let telemetry = otel.start().expect("attached providers start");
+            telemetry.observe_poll_diagnostics(diagnostics);
+            telemetry
+        })
+        .await;
+    }
+
+    /// The average, p99 and sample count of one subscription, observed through the meter of
+    /// the integration `register` starts.
+    async fn assert_observed_per_subscription(
+        register: impl FnOnce(Otel, &PollDiagnostics) -> RunningOtel,
+    ) {
         let exporter = InMemoryMetricExporter::default();
         let provider = SdkMeterProvider::builder()
             .with_periodic_exporter(exporter.clone())
             .build();
         let otel = Otel::builder().attach(SdkTracerProvider::builder().build(), provider.clone());
         let diagnostics = every_poll();
-        otel.observe_poll_diagnostics(&diagnostics);
+        let _telemetry = register(otel, &diagnostics);
         let app = RustStream::new(AppInfo::new("diag", "0.1.0"))
             .poll_diagnostics(diagnostics.clone())
             .with_broker(MemoryBroker::new(), |b| b.include(fast));
@@ -445,7 +468,8 @@ mod otel_export {
         };
         assert_eq!(
             observed("ruststream.handler.poll.samples"),
-            [("fast".to_owned(), 3.0)]
+            [("fast".to_owned(), 3.0)],
+            "every poll of the three deliveries is sampled",
         );
         let average = observed("ruststream.handler.poll.average");
         assert_eq!(average.len(), 1, "{average:?}");

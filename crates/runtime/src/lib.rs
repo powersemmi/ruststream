@@ -159,6 +159,9 @@ pub(crate) type SourceBatch<B, S> = <SourceSubscriber<B, S> as BatchSubscriber>:
 // reach through this path is re-exported.
 #[cfg(ruststream_alloc)]
 pub use app_info::AppInfo;
+#[cfg(feature = "otel")]
+#[doc(hidden)]
+pub use batch::bind_batch_size;
 #[doc(hidden)]
 pub use batch::{
     BATCH_CAPACITY, BatchHandler, BatchOutcomes, BatchVec, TakenBatch, batch_verdict, uniform_batch,

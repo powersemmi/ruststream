@@ -7,6 +7,6 @@ pub mod propagation;
 
 pub use export::{
     Otel, OtelBuilder, OtelConsumeHandler, OtelConsumeLayer, OtelInitError, OtelPublishLayer,
-    PUBLISH_TIME_HEADER,
+    PUBLISH_TIME_HEADER, RunningOtel,
 };
 pub use propagation::{OpenTelemetry, OpenTelemetryHandler, OpenTelemetryLayer, TracePropagation};

@@ -24,12 +24,12 @@ use ruststream_core::{BatchSlot, MaybeSend, MaybeSendSync, MaybeSync};
 #[cfg(feature = "otel")]
 use std::slice;
 #[cfg(feature = "otel")]
-use std::sync::LazyLock;
+use std::sync::OnceLock;
 
 #[cfg(feature = "otel")]
-use opentelemetry::metrics::Histogram;
+use opentelemetry::KeyValue;
 #[cfg(feature = "otel")]
-use opentelemetry::{KeyValue, global};
+use opentelemetry::metrics::{Histogram, Meter};
 // Only the test-only `typed_batch` constructor still names the bound directly; the adapters
 // reach decoding through `DecodeWith`.
 use ruststream_core::diag::warn;
@@ -854,26 +854,36 @@ where
 /// bypass the per-message otel layer (the documented middleware exception), so the metric is
 /// recorded at the batch decode choke point every batch form passes through instead.
 ///
-/// Built off the process-global meter, not an `Otel` handle. Until
-/// `Otel::builder().init()` installs the SDK's global provider the global meter is
-/// a no-op, so an app without the exporters records nothing; the instrument binds to whatever
-/// provider is global at the first dispatched batch, and the documented wiring runs `init()`
-/// before `app.start()`.
+/// Empty until the first `Otel` of the process starts (or attaches to its providers) and binds
+/// it to its meter: an instrument built off the global meter before a provider is installed stays
+/// a no-op for good, and the OTLP providers are installed only once the runtime runs, after the
+/// first deliveries may already have been dispatched. A batch dispatched before that records
+/// nothing, at the cost of one atomic load per batch.
 #[cfg(feature = "otel")]
-static BATCH_SIZE: LazyLock<Histogram<u64>> = LazyLock::new(|| {
-    global::meter("ruststream")
-        .u64_histogram("ruststream.batch.size")
-        .with_unit("{message}")
-        .with_description("Decoded batch sizes handed to batch handlers.")
-        .build()
-});
+static BATCH_SIZE: OnceLock<Histogram<u64>> = OnceLock::new();
+
+/// Binds the `ruststream.batch.size` histogram to `meter`; the first meter bound in the process
+/// keeps it. Called by the `otel` integration when its providers are installed.
+#[cfg(feature = "otel")]
+#[doc(hidden)]
+pub fn bind_batch_size(meter: &Meter) {
+    BATCH_SIZE.get_or_init(|| {
+        meter
+            .u64_histogram("ruststream.batch.size")
+            .with_unit("{message}")
+            .with_description("Decoded batch sizes handed to batch handlers.")
+            .build()
+    });
+}
 
 /// Records one decoded batch's size under its subscription's destination attribute.
 #[cfg(feature = "otel")]
 pub(crate) fn record_batch_size(destination: &KeyValue, len: usize) {
-    // Batches beyond u64 elements do not exist.
-    #[allow(clippy::cast_possible_truncation)]
-    BATCH_SIZE.record(len as u64, slice::from_ref(destination));
+    if let Some(histogram) = BATCH_SIZE.get() {
+        // Batches beyond u64 elements do not exist.
+        #[allow(clippy::cast_possible_truncation)]
+        histogram.record(len as u64, slice::from_ref(destination));
+    }
 }
 
 /// Decodes each element of one raw batch independently into `values`, returning the deliveries

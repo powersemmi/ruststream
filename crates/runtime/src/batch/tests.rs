@@ -5,7 +5,10 @@ use alloc::vec::Vec;
 use core::future::ready;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use core::time::Duration;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
+// With `otel`, the parent's import reaches the tests through `super::*`.
+#[cfg(not(feature = "otel"))]
+use std::sync::OnceLock;
 
 use futures::StreamExt;
 use tokio::{task, time};
