@@ -7,7 +7,7 @@ execution:
   max_turns: 20
   allowed_tools: [Read, Write, Edit, Glob, Grep, Skill]
   prompt: |
-    The ruststream 0.7 service in this crate (in-memory broker, `fn app() -> impl App<State = Shop>`, where `Shop` derives `FromRef` and holds a `gateway: Gateway`) mounts this handler with `b.include(charge).max_attempts(nonzero!(3u32)).dead_letter("payments.dead");`:
+    The ruststream 0.8 service in this crate (in-memory broker, `fn app() -> impl App<State = Shop>`, where `Shop` derives `FromRef` and holds a `gateway: Gateway`) mounts this handler with `b.include(charge).max_attempts(nonzero!(3u32)).dead_letter("payments.dead");`:
 
     ```rust
     #[subscriber("payments")]

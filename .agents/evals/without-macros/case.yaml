@@ -7,7 +7,7 @@ execution:
   max_turns: 20
   allowed_tools: [Read, Write, Edit, Glob, Grep, Skill]
   prompt: |
-    This crate uses ruststream 0.7 with `default-features = false, features = ["memory", "json"]` (no `macros` feature, by policy). Write `src/main.rs`: a handler on `orders` that receives `Order { id: u64 }`, logs it with tracing, and replies with `Confirmation { id: u64 }` to `confirmations`; a second handler on `audit` that receives raw bytes (not a serialized value) and logs their length. Include `main`.
+    This crate uses ruststream 0.8 with `default-features = false, features = ["memory", "json"]` (no `macros` feature, by policy). Write `src/main.rs`: a handler on `orders` that receives `Order { id: u64 }`, logs it with tracing, and replies with `Confirmation { id: u64 }` to `confirmations`; a second handler on `audit` that receives raw bytes (not a serialized value) and logs their length. Include `main`.
 graders:
   - name: skill-fired
     type: tool_used

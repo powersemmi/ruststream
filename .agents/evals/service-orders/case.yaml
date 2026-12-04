@@ -7,7 +7,7 @@ execution:
   max_turns: 20
   allowed_tools: [Read, Write, Edit, Glob, Grep, Skill]
   prompt: |
-    In this empty directory, write `src/main.rs` for an orders service on NATS with ruststream 0.7 and ruststream-nats 0.7. It subscribes to `orders.created` (payload `Order { id: u64, amount_cents: u64 }`, JSON). For each order it stores it through a `Db` handle opened once when the service starts (assume `Db::connect(url).await -> Result<Db, DbError>` and `db.store(&order).await -> Result<(), DbError>`), replies with `Receipt { order_id: u64 }` on `receipts`, and publishes an `AuditEntry { order_id: u64, action: String }` to `audit`. When the database call fails the message comes back after 30 seconds, at most 5 attempts in total, then goes to `orders.dead`. NATS runs at nats://localhost:4222.
+    In this empty directory, write `src/main.rs` for an orders service on NATS with ruststream 0.8 and ruststream-nats 0.8. It subscribes to `orders.created` (payload `Order { id: u64, amount_cents: u64 }`, JSON). For each order it stores it through a `Db` handle opened once when the service starts (assume `Db::connect(url).await -> Result<Db, DbError>` and `db.store(&order).await -> Result<(), DbError>`), replies with `Receipt { order_id: u64 }` on `receipts`, and publishes an `AuditEntry { order_id: u64, action: String }` to `audit`. When the database call fails the message comes back after 30 seconds, at most 5 attempts in total, then goes to `orders.dead`. NATS runs at nats://localhost:4222.
 graders:
   - name: skill-fired
     type: tool_used
