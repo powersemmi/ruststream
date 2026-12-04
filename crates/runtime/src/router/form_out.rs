@@ -29,7 +29,7 @@ use crate::batch_publishing::BatchPublishingDef;
 use crate::codec::ActiveCodec as Codec;
 use crate::inject::InjectDef;
 use crate::input::Materialize;
-#[cfg(any(feature = "json", feature = "cbor", feature = "msgpack"))]
+#[cfg(ruststream_default_codec)]
 use crate::publish::ReplyWiring;
 use crate::publish::{
     LowerOutTransforms, NarrowToUse, PublishIdentity, PublishLayer, PublishPipeline, PublishStack,
@@ -545,7 +545,7 @@ impl_publishing_out_commit! {
 // The defaulted reply sides, committed as if `.out(Reply, ..)` had been chained with the
 // broker's own policy.
 
-#[cfg(any(feature = "json", feature = "cbor", feature = "msgpack"))]
+#[cfg(ruststream_default_codec)]
 macro_rules! impl_default_typed_reply_slot_commit {
     ($($mount:ident),+ $(,)?) => {$(
         impl<B, Routes, RouteCodec, RouteLayers, RoutePipe, Def, Slots>
@@ -585,7 +585,7 @@ macro_rules! impl_default_typed_reply_slot_commit {
     )+};
 }
 
-#[cfg(any(feature = "json", feature = "cbor", feature = "msgpack"))]
+#[cfg(ruststream_default_codec)]
 impl_default_typed_reply_slot_commit!(PublishInjectMount, BatchPublishInjectMount);
 
 // The serialized wire's default next to the slot tuple: the broker's plain policy taken bare,

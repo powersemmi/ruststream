@@ -9,7 +9,7 @@
     feature = "memory",
     feature = "macros",
     feature = "testing",
-    not(any(feature = "json", feature = "cbor", feature = "msgpack"))
+    not(ruststream_default_codec)
 ))]
 
 use ruststream::memory::MemoryBroker;

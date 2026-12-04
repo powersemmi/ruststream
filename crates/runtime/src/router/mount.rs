@@ -11,7 +11,7 @@ use crate::input::{Carried, Decoded, DecodedPair, Provided};
 use crate::publish::{RawReplyWiring, ReplyWiring};
 use ruststream_core::MaybeSendSync;
 // The default-codec resolution exists only when a codec feature supplies a default.
-#[cfg(any(feature = "json", feature = "cbor", feature = "msgpack"))]
+#[cfg(ruststream_default_codec)]
 use crate::codec::DefaultCodec;
 
 /// Ties a definition type to its form token.
@@ -44,7 +44,7 @@ pub trait MountCodec {
     fn mount_codec(&self) -> Self::Codec;
 }
 
-#[cfg(any(feature = "json", feature = "cbor", feature = "msgpack"))]
+#[cfg(ruststream_default_codec)]
 impl MountCodec for () {
     type Codec = DefaultCodec;
     fn mount_codec(&self) -> Self::Codec {

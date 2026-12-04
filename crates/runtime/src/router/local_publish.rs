@@ -8,7 +8,7 @@
 
 use crate::input::Materialize;
 use crate::publish::RawReplyWiring;
-#[cfg(any(feature = "json", feature = "cbor", feature = "msgpack"))]
+#[cfg(ruststream_default_codec)]
 use crate::publish::ReplyWiring;
 use crate::publishing::PublishingDef;
 use crate::settings::{DefMountCodec, MountsWith};
@@ -115,7 +115,7 @@ local_reply_commit! {
 
 // The typed default reply: the broker's plain policy under the default codec, committed as if
 // `.out_reply(<policy>)` had been chained.
-#[cfg(any(feature = "json", feature = "cbor", feature = "msgpack"))]
+#[cfg(ruststream_default_codec)]
 #[diagnostic::do_not_recommend]
 impl<B, Routes, RouteCodec, RouteLayers, Pipe, Def>
     RouterCommit<PublishMount, Router<B, Routes, RouteCodec, RouteLayers, LocalPipeline<Pipe>>, Def>

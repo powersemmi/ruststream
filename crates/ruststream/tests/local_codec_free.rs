@@ -9,7 +9,7 @@
     feature = "macros",
     feature = "memory",
     not(feature = "tokio"),
-    not(any(feature = "json", feature = "cbor", feature = "msgpack"))
+    not(ruststream_default_codec)
 ))]
 #![allow(clippy::future_not_send)]
 

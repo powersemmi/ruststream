@@ -16,6 +16,17 @@ error[E0277]: `ruststream_runtime_embassy::workers::Encode<512>` asks for more r
              ruststream_runtime_embassy::workers::Encode<106>
              ruststream_runtime_embassy::workers::Encode<107>
            and $N others
+note: the method call chain might not have had the expected associated types
+  --> tests/ui_no_alloc/batch_encode_capacity_past_room.rs:65:14
+   |
+63 |         b.with_codec(PostcardCodec)
+   |         - this expression has type `Router<LocalMemoryBroker<4>, (), (), Identity, LocalPipeline>`
+64 |             .include(answer.batch::<3>())
+   |              ---------------------------- `MountSteps::ReplyRoom` is `Unbounded` here
+65 |             .out_reply(Keep)
+   |              ^^^^^^^^^^^^^^^ `MountSteps::ReplyRoom` changed to `Capped<256>` here
+66 |             .codec(PostcardCodec)
+   |              -------------------- `MountSteps::ReplyRoom` remains `Capped<256>` here
 note: required by a bound in `encode_capacity`
   --> $WORKSPACE/crates/runtime-embassy/src/workers.rs
    |

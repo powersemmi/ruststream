@@ -4,7 +4,7 @@
 use core::error::Error as StdError;
 
 use crate::codec::ActiveCodec as Codec;
-#[cfg(any(feature = "json", feature = "cbor", feature = "msgpack"))]
+#[cfg(ruststream_default_codec)]
 use crate::codec::DefaultCodec;
 use crate::{
     HeaderSet, MaybeSend, MaybeSendSync, OutgoingFor, PayloadForm, Publisher, Transaction,
@@ -262,7 +262,7 @@ pub struct UnnamedCodec {
     // The resolution is the only feature-dependent part: with a codec feature the position owns
     // the default codec the ladder falls back to, and without one it owns nothing and satisfies
     // no bound.
-    #[cfg(any(feature = "json", feature = "cbor", feature = "msgpack"))]
+    #[cfg(ruststream_default_codec)]
     resolved: DefaultCodec,
 }
 
@@ -274,7 +274,7 @@ impl UnnamedCodec {
     }
 }
 
-#[cfg(any(feature = "json", feature = "cbor", feature = "msgpack"))]
+#[cfg(ruststream_default_codec)]
 impl PublishCodec for UnnamedCodec {
     type Codec = DefaultCodec;
 

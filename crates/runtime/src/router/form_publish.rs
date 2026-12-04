@@ -14,7 +14,7 @@ use ruststream_core::MaybeSend;
 use crate::batch::BatchLane;
 use crate::batch_publishing::BatchPublishingDef;
 use crate::input::Materialize;
-#[cfg(any(feature = "json", feature = "cbor", feature = "msgpack"))]
+#[cfg(ruststream_default_codec)]
 use crate::publish::ReplyWiring;
 use crate::publish::{PublishPipeline, RawReplyWiring};
 use crate::publishing::PublishingDef;
@@ -114,7 +114,7 @@ where
     }
 }
 
-#[cfg(any(feature = "json", feature = "cbor", feature = "msgpack"))]
+#[cfg(ruststream_default_codec)]
 impl<B, Routes, RouteCodec, RouteLayers, RoutePipe, Def>
     RouterCommit<PublishMount, Router<B, Routes, RouteCodec, RouteLayers, RoutePipe>, Def>
     for (DefaultReply, ())
@@ -270,7 +270,7 @@ where
     }
 }
 
-#[cfg(any(feature = "json", feature = "cbor", feature = "msgpack"))]
+#[cfg(ruststream_default_codec)]
 impl<B, Routes, RouteCodec, RouteLayers, RoutePipe, Def>
     RouterCommit<BatchPublishMount, Router<B, Routes, RouteCodec, RouteLayers, RoutePipe>, Def>
     for (DefaultReply, ())
