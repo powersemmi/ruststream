@@ -215,8 +215,8 @@ pub use ruststream_core::RawMessage;
 pub use ruststream_core::SendBroker;
 pub use ruststream_core::{AckError, DeclareRetryError};
 pub use ruststream_core::{
-    AddressedCopies, BrokerMoves, CopyPath, FromName, Name, NamedCopies, RedeliveryAddress,
-    RedeliveryAddressed, RetryDeclaration, StartAt, SubscriptionSource, Unnamed,
+    AddressedCopies, BrokerMoves, CopyPath, FromName, Name, NameText, NamedCopies,
+    RedeliveryAddress, RedeliveryAddressed, RetryDeclaration, StartAt, SubscriptionSource, Unnamed,
 };
 #[cfg(ruststream_alloc)]
 pub use ruststream_core::{
@@ -225,16 +225,24 @@ pub use ruststream_core::{
 #[cfg(ruststream_alloc)]
 pub use ruststream_core::{AppId, AppIdError, Contact, ExternalDocs, License, Tag};
 pub use ruststream_core::{
-    BatchSlot, BatchStream, BatchSubscriber, BatchVec, Carries, CarriesBatch, OwnedTransactions,
-    Partitioned, Positioned, RequestReply, Seekable, Seeker, Subscribe, Transaction,
-    TransactionalPublisher,
+    BATCH_CAPACITY, BatchSlot, BatchStream, BatchSubscriber, BatchVec, Carries, CarriesBatch,
+    OwnedTransactions, Partitioned, Positioned, RequestReply, Seekable, Seeker, Subscribe,
+    Transaction, TransactionalPublisher,
 };
 pub use ruststream_core::{Broker, Connected, ConnectedBroker};
 pub use ruststream_core::{BufferFull, EncodeBuf, Headers, PayloadBuf};
+pub use ruststream_core::{FixedBuf, FixedBufOf, FixedBufView};
+// The device variant's own vocabulary: the cause a broker error carries where there is no heap to
+// box the client's error on, and the fixed headers and payload with the rooms that size them.
+pub use ruststream_core::wire::WireFailure;
 pub use ruststream_core::{BuildBatchContext, BuildContext, ContextField, Field, FieldMut};
 pub use ruststream_core::{
     CallerName, DestinationForm, FixedName, HeadersContract, MessageHeaders, MessageInfo,
     NameTemplate, NoHeaders, OutgoingDestination, WithHeaders,
+};
+#[cfg(not(ruststream_alloc))]
+pub use ruststream_core::{
+    Cause, FixedHeaders, HEADER_BYTES, HEADER_ENTRIES, HeadersFull, PAYLOAD_CAPACITY,
 };
 pub use ruststream_core::{
     DefaultPublish, Lend, OutgoingFor, PairError, PayloadForm, PublishMessageError, PublishOutcome,
@@ -272,6 +280,29 @@ pub mod diagnostics {
     pub use ruststream_core::diag::Logger;
     #[cfg(ruststream_tracing)]
     pub use ruststream_core::diag::TracingLogger;
+    // The events a broker crate reports through the logger the app selected, in `tracing`'s
+    // syntax; machinery of the family, not service API.
+    #[doc(hidden)]
+    pub use ruststream_core::diag::{debug, error, info, warn};
+}
+
+/// Expands its items on the heap variant of the framework and to nothing on the device variant.
+///
+/// The variant follows `alloc` as the build unifies it, whichever crate turned it on, so a broker
+/// crate that ships both variants guards its own feature against it with a `compile_error!`.
+#[cfg(ruststream_alloc)]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! if_heap_variant {
+    ($($item:item)*) => { $($item)* };
+}
+
+/// See the heap variant's form: the device variant expands nothing.
+#[cfg(not(ruststream_alloc))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! if_heap_variant {
+    ($($item:item)*) => {};
 }
 
 // The bus is the runtime's: the tokio one, or the local one on embassy.

@@ -2,6 +2,7 @@
 //! features (a build with no codec, the derives off, the prelude alone) and the compile-fail
 //! snapshots of the whole surface. Each file or directory under `tests/` is a module of it.
 
+mod broker_surface;
 mod codec_free_lanes;
 mod lane_traits_without_macros;
 mod manual_raw_subscriber;

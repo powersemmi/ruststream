@@ -60,25 +60,25 @@ default features and name the runtime:
 ruststream = { version = "0.8", default-features = false, features = ["tokio"] }
 ```
 
-## The contract without the standard library
+## Without the standard library
 
-A broker crate for a device can depend on the contract alone. `ruststream-core` holds the traits
-and the message types. It builds with `#![no_std]`. With the `alloc` feature it keeps headers and payloads on the heap:
-
-```toml
-[dependencies]
-ruststream-core = { version = "0.8", default-features = false, features = ["alloc"] }
-```
-
-A device with no heap leaves `alloc` off, and the same crate keeps them in storage of a fixed size:
+A broker crate for a device depends on the facade too. With the default features off,
+`ruststream` builds with `#![no_std]` and keeps headers and payloads in storage of a fixed size:
 
 ```toml
 [dependencies]
-ruststream-core = { version = "0.8", default-features = false }
+ruststream = { version = "0.8", default-features = false }
 ```
 
-Its `std` feature is on by default, and `ruststream` turns it on. The runtime, the codecs and the
-test harness need `std`.
+With the `alloc` feature it keeps them on the heap:
+
+```toml
+[dependencies]
+ruststream = { version = "0.8", default-features = false, features = ["alloc"] }
+```
+
+The standard library comes with the runtimes that need it, `tokio` and `compio`. They and the
+codecs that need a heap turn `alloc` on themselves.
 
 ## The CLI
 

@@ -233,7 +233,7 @@ check: && check-firmware
     # The builds of `just test-no-alloc`: the facade's tests without `alloc`, one leg per feature
     # set, and the local bus and the delivery body as crates of their own.
     cargo clippy --no-default-features --features embassy,memory,macros,testing \
-        --test embedded_no_alloc -- -D warnings
+        --test embedded_no_alloc --test embedded_no_alloc_broker_surface -- -D warnings
     cargo clippy --no-default-features --features embassy,memory,macros,testing,postcard \
         --test embedded_no_alloc_out --test embedded_no_alloc_out_retry \
         --test embedded_no_alloc_batch --test embedded_no_alloc_batch_input \
@@ -347,6 +347,8 @@ test-no-alloc:
         echo "error: the framework's alloc feature is on in the local bus crate" >&2; exit 1; \
     fi
     cargo test --no-default-features --features embassy,memory,macros,testing --test embedded_no_alloc
+    cargo test --no-default-features --features embassy,memory,macros,testing \
+        --test embedded_no_alloc_broker_surface
     cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_out
     cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_out_retry
     cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_batch

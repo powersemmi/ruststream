@@ -56,23 +56,23 @@ RustStream 面向 **edition 2024**，最低支持的 Rust 版本是 **1.95**。�
 ruststream = { version = "0.8", default-features = false, features = ["tokio"] }
 ```
 
-## 不依赖标准库的契约
+## 不依赖标准库
 
-面向设备的 Broker crate 可以只依赖契约。`ruststream-core` 包含 trait 和消息类型，它以 `#![no_std]` 构建。启用 `alloc` feature 时，它把头部和载荷放在堆上：
-
-```toml
-[dependencies]
-ruststream-core = { version = "0.8", default-features = false, features = ["alloc"] }
-```
-
-没有堆的设备不启用 `alloc`，同一个 crate 就把它们放在固定大小的存储里：
+面向设备的 Broker crate 同样依赖门面 crate。关闭默认 feature 后，`ruststream` 以 `#![no_std]` 构建，把头部和载荷放在固定大小的存储里：
 
 ```toml
 [dependencies]
-ruststream-core = { version = "0.8", default-features = false }
+ruststream = { version = "0.8", default-features = false }
 ```
 
-它的 `std` feature 默认开启，`ruststream` 也会打开它。运行时、编解码器和测试工具需要标准库。
+启用 `alloc` feature 时，它把它们放在堆上：
+
+```toml
+[dependencies]
+ruststream = { version = "0.8", default-features = false, features = ["alloc"] }
+```
+
+需要标准库的运行时 `tokio` 和 `compio` 会带上标准库。它们以及需要堆的编解码器会自行打开 `alloc`。
 
 ## CLI
 
