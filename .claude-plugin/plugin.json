@@ -5,7 +5,7 @@
     "name": "powersemmi",
     "url": "https://github.com/powersemmi"
   },
-  "homepage": "https://powersemmi.github.io/ruststream/latest/guides/agent-skills/",
+  "homepage": "https://powersemmi.github.io/ruststream/latest/guides/getting-started/agent-skills/",
   "repository": "https://github.com/powersemmi/ruststream",
   "license": "Apache-2.0",
   "keywords": [

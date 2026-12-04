@@ -117,7 +117,7 @@ the live suite runs like this:
 ```bash
 just brokers-up
 saved="$(mktemp)" && cp Cargo.lock "$saved"
-cargo update -p ruststream --config "patch.crates-io.ruststream.path='../ruststream'"
+cargo update -p ruststream --config "patch.crates-io.ruststream.path='../ruststream/crates/ruststream'"
 # the live suite
 cp "$saved" Cargo.lock && rm "$saved"
 just brokers-down
