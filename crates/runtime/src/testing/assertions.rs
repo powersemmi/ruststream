@@ -18,7 +18,7 @@ use ruststream_core::__alloc::bytes::Bytes;
 use crate::HandlerOutcome;
 use crate::codec::ActiveCodec as Codec;
 // Only the DEFAULT codec is feature-dependent; the assertions that take a codec are always here.
-#[cfg(any(feature = "json", feature = "cbor", feature = "msgpack"))]
+#[cfg(ruststream_default_codec)]
 use crate::codec::DefaultCodec;
 use core::fmt::Debug;
 use serde::de::DeserializeOwned;
@@ -176,7 +176,7 @@ impl<'a> SubscriberAssertions<'a> {
     /// # Panics
     ///
     /// Panics if any received payload fails to decode as `T`.
-    #[cfg(any(feature = "json", feature = "cbor", feature = "msgpack"))]
+    #[cfg(ruststream_default_codec)]
     #[must_use]
     pub fn batches<T: DeserializeOwned>(&self) -> Vec<Vec<T>> {
         self.batches_with(&DefaultCodec::default())
@@ -235,7 +235,7 @@ impl<'a> SubscriberAssertions<'a> {
     ///
     /// Panics if any received payload fails to decode as `T` (a delivery the handler rejected as a
     /// decode failure will fail here too).
-    #[cfg(any(feature = "json", feature = "cbor", feature = "msgpack"))]
+    #[cfg(ruststream_default_codec)]
     #[must_use]
     pub fn received<T: DeserializeOwned>(&self) -> Vec<T> {
         self.received_with(&DefaultCodec::default())
@@ -292,7 +292,7 @@ impl<'a> SubscriberAssertions<'a> {
     ///
     /// Panics if the subscriber was not called, the payload fails to decode, or the decoded value
     /// differs from `expected`.
-    #[cfg(any(feature = "json", feature = "cbor", feature = "msgpack"))]
+    #[cfg(ruststream_default_codec)]
     pub fn with<T>(self, expected: &T) -> Self
     where
         T: DeserializeOwned + PartialEq + Debug,

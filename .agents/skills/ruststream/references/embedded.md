@@ -25,9 +25,11 @@ ruststream = { version = "0.8", default-features = false, features = ["embassy",
 
 - Headers are `FixedHeaders` of 8 entries and 256 bytes; `insert` returns an error when full. An
   `OutgoingMessage` borrows its map where it was built: `.with_headers(&headers)`.
-- The codec is a `SliceCodec`, named at the mount: `b.with_codec(PostcardCodec)` for handlers and
-  `.out_reply(policy).codec(PostcardCodec)` for a reply. A type that is its own encoding
-  (`Deserialized`, `Serialized`) needs no codec.
+- The codec is a `SliceCodec`. A mount that names none uses `DefaultCodec`: `JsonCoreCodec` when
+  `json-core` is on, `PostcardCodec` otherwise, so `json-core` beside `postcard` switches the
+  default. A mount names another with `b.with_codec(PostcardCodec)` for handlers,
+  `.out_reply(policy).codec(PostcardCodec)` for a reply and `.out(marker, policy).codec(..)` for an
+  `Out` slot. A type that is its own encoding (`Deserialized`, `Serialized`) needs no codec.
 - A continuation (`and_after`, `.then`, `.error`) lives in a room of 128 bytes aligned to 8; a
   larger capture is a build error, an overflow in `ROOM - size_of::<Work>()` that prints both
   sizes. An `embassy-time` timer fits on every core.

@@ -24,8 +24,9 @@ A handler decodes with the codec of the most specific level that names one:
 [`with_broker_codec`](api:ruststream::runtime::RustStream::with_broker_codec) names the codec for every handler of a broker scope.
 A [router](../router.md) names one for the handlers it mounts with [`Router::with_codec`](api:ruststream::runtime::Router::with_codec).
 `DefaultCodec` is the first enabled of the `json`, `cbor` and `msgpack` features, in that order.
+The embedded runtime built without `alloc` uses [slice codecs](./slice-codecs.md), which encode into a slice, and there `DefaultCodec` is the first enabled of `json-core` and `postcard`.
+Features add up, so enabling a codec of higher priority beside another changes the default; a mounting that names its codec keeps it.
 With no codec feature, a mounting that needs the default does not compile, and the error lists the ways out.
-The embedded runtime built without `alloc` uses [slice codecs](./slice-codecs.md), which encode into a slice, and the mount names one.
 
 The publish side names its codec at its own position.
 A reply takes the default codec unless `.out_reply(policy).codec(codec)` names another, so a request and its reply may use different formats.

@@ -14,7 +14,7 @@ use ruststream_core::MaybeSendSync;
 use crate::RawMessage;
 use crate::codec::ActiveCodec as Codec;
 // Only the DEFAULT codec is feature-dependent; the assertions that take a codec are always here.
-#[cfg(any(feature = "json", feature = "cbor", feature = "msgpack"))]
+#[cfg(ruststream_default_codec)]
 use crate::codec::DefaultCodec;
 use core::fmt::Debug;
 use serde::de::DeserializeOwned;
@@ -278,7 +278,7 @@ impl<T> PublishedAssertions<T> {
     }
 }
 
-#[cfg(any(feature = "json", feature = "cbor", feature = "msgpack"))]
+#[cfg(ruststream_default_codec)]
 impl<T> PublishedAssertions<T>
 where
     T: DeserializeOwned + PartialEq + Debug,
@@ -324,7 +324,7 @@ where
     }
 }
 
-#[cfg(any(feature = "json", feature = "cbor", feature = "msgpack"))]
+#[cfg(ruststream_default_codec)]
 impl<T: DeserializeOwned> PublishedAssertions<T> {
     /// Decodes every message published to this channel (with
     /// [`DefaultCodec`](crate::codec::DefaultCodec)), in publish order, for custom inspection. Use

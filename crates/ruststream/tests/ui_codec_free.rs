@@ -8,11 +8,7 @@
 //! TRYBUILD=overwrite RUN_UI_TESTS=1 cargo test --no-default-features \
 //!     --features testing,memory,macros --test suite ui_codec_free::
 //! ```
-#![cfg(all(
-    feature = "memory",
-    feature = "macros",
-    not(any(feature = "json", feature = "cbor", feature = "msgpack"))
-))]
+#![cfg(all(feature = "memory", feature = "macros", not(ruststream_default_codec)))]
 
 use std::env;
 

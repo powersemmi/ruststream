@@ -12,7 +12,7 @@ use crate::batch::BatchLane;
 use crate::batch_inject::BatchInjectDef;
 use crate::inject::InjectDef;
 use crate::input::Materialize;
-#[cfg(not(any(feature = "json", feature = "cbor", feature = "msgpack")))]
+#[cfg(not(ruststream_default_codec))]
 use crate::publish::UnnamedCodec;
 use crate::publish::{LowerOutTransforms, NarrowToUse, SlotStackUse};
 use crate::settings::{BatchSized, DefMountCodec, MountsWith};
@@ -92,7 +92,7 @@ impl<Surface: MountCodec> SlotSurface for Surface {
 
 // A device build often has no serde codec: its slots publish what carries its own bytes, and a
 // value that needs encoding is refused where it is published, naming the missing codec.
-#[cfg(not(any(feature = "json", feature = "cbor", feature = "msgpack")))]
+#[cfg(not(ruststream_default_codec))]
 impl SlotSurface for () {
     type Codec = UnnamedCodec;
 

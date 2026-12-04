@@ -9,7 +9,7 @@ use std::fmt;
 use ruststream_core::OutgoingDestination;
 use ruststream_core::{Lend, OutgoingMessage, PlaceRoom, PublishMessageError, RawMessage};
 use ruststream_runtime::BoxError;
-#[cfg(any(feature = "json", feature = "cbor", feature = "msgpack"))]
+#[cfg(ruststream_default_codec)]
 use ruststream_runtime::codec::{Codec, DefaultCodec};
 use ruststream_runtime::message_of;
 use ruststream_runtime::{HeadersUnset, MessageBody, PublishBuilder, PublishSink, UnnamedCodec};
@@ -267,7 +267,7 @@ impl BrokerHandle<'_> {
     /// if the value does not encode, [`TestError::Publish`] if a live broker refuses the message,
     /// or [`TestError::NotQuiescent`] / [`TestError::KeptRunning`] / [`TestError::NotSettled`] if the
     /// reaction does not settle.
-    #[cfg(any(feature = "json", feature = "cbor", feature = "msgpack"))]
+    #[cfg(ruststream_default_codec)]
     pub async fn publish<T: serde::Serialize + Sync>(
         &self,
         name: &str,
@@ -295,7 +295,7 @@ impl BrokerHandle<'_> {
     ///
     /// Returns [`TestError::Encode`] if the value or the headers do not encode, plus the errors
     /// [`publish`](Self::publish) reports.
-    #[cfg(any(feature = "json", feature = "cbor", feature = "msgpack"))]
+    #[cfg(ruststream_default_codec)]
     pub async fn publish_with_headers<T, H>(
         &self,
         name: &str,

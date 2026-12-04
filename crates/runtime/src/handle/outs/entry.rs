@@ -111,26 +111,27 @@ impl<M, W, E, Pipe, Body> fmt::Debug for Slot<M, W, E, Pipe, Body> {
 // publish path and keep its test-capture attribution; calls reaching the live value through
 // this `Deref` leave through the unwrapped value and bypass both, like a settled owned
 // transaction's buffer.
-/// What a slot's codec position must be for the slot to publish: a codec where the build has one,
-/// and the bare position otherwise.
+/// What a slot's codec position must be for the slot to publish: a codec where the build has a
+/// default codec, and the bare position otherwise.
 ///
-/// A build with no codec feature mounts a slot over [`UnnamedCodec`](crate::UnnamedCodec), which
-/// publishes the types that carry their own bytes; a value that needs encoding names the missing
-/// codec where it is published. The codec requirement sits on that operation and not on the slot.
-/// Machinery; never named in user code.
-#[cfg(any(feature = "json", feature = "cbor", feature = "msgpack"))]
+/// A slot mounted with no codec takes the default codec where the build has one, so its codec
+/// position is always a codec there. A build with no default codec mounts a slot over
+/// [`UnnamedCodec`](crate::UnnamedCodec), which publishes the types that carry their own bytes; a
+/// value that needs encoding names the missing codec where it is published. The codec requirement
+/// sits on that operation and not on the slot. Machinery; never named in user code.
+#[cfg(ruststream_default_codec)]
 #[doc(hidden)]
 pub trait SlotEncoding: Codec {}
 
-#[cfg(any(feature = "json", feature = "cbor", feature = "msgpack"))]
+#[cfg(ruststream_default_codec)]
 impl<Enc: Codec> SlotEncoding for Enc {}
 
-/// See the codec form: without a codec feature the position is only a value to carry.
-#[cfg(not(any(feature = "json", feature = "cbor", feature = "msgpack")))]
+/// See the codec form: without a default codec the position is only a value to carry.
+#[cfg(not(ruststream_default_codec))]
 #[doc(hidden)]
 pub trait SlotEncoding: Clone {}
 
-#[cfg(not(any(feature = "json", feature = "cbor", feature = "msgpack")))]
+#[cfg(not(ruststream_default_codec))]
 impl<Enc: Clone> SlotEncoding for Enc {}
 
 impl<M, W, E, Pipe, Body> Deref for Slot<M, W, E, Pipe, Body> {

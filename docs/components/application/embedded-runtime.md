@@ -53,7 +53,8 @@ Each part whose size the heap would decide has a fixed form.
 | Local bus | a `LocalMemoryBus` of fixed size that the board declares as a `static` |
 | State | hooks and handlers borrow it: `async \|state: &State\| ..` |
 
-A codec is named at the mount site: `b.with_codec(PostcardCodec)` for the handlers and `.out_reply(policy).codec(PostcardCodec)` for a reply.
+A mount that names no codec uses the default codec of the build: `JsonCoreCodec` when `json-core` is on, `PostcardCodec` otherwise.
+A mount names another at its site: `b.with_codec(PostcardCodec)` for the handlers, `.out_reply(policy).codec(PostcardCodec)` for a reply and `.out(marker, policy).codec(PostcardCodec)` for an `Out` slot.
 
 ## Capacities
 
@@ -143,6 +144,7 @@ Each worker of the mount has one continuation slot, so the continuations of the 
 ### Out slots
 
 A batch handler may take `Out` slots and publish through them as a single-message handler does.
+A slot encodes a typed value with the codec its mount names, or with the default codec of the build.
 A handler that both replies and takes `Out` is refused, as on a single delivery.
 
 ## Diagnostics

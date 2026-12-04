@@ -180,7 +180,7 @@ impl<State: Send + Sync + 'static> TestApp<State> {
     /// Returns [`TestError::Ambiguous`] when more than one broker is registered (use
     /// [`broker`](Self::broker) / [`broker_named`](Self::broker_named)), or any error from
     /// [`BrokerHandle::publish`].
-    #[cfg(any(feature = "json", feature = "cbor", feature = "msgpack"))]
+    #[cfg(ruststream_default_codec)]
     pub async fn publish<T: serde::Serialize + Sync>(
         &self,
         name: &str,

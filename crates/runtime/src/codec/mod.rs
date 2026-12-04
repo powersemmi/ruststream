@@ -61,10 +61,59 @@ pub use msgpack::MsgpackCodec;
 
 /// The codec used when an `include` / publisher call does not name one explicitly.
 ///
-/// Resolved at compile time by feature priority: `json`, then `cbor`, then `msgpack`. It exists
-/// only when at least one codec feature is enabled; with none, a mounting that needs the default
-/// is a compile error listing the ways out: enable a feature, name a codec, or move the message
-/// to a byte lane.
+/// Resolved at compile time by feature priority: `json`, then `cbor`, then `msgpack` on a build
+/// with `alloc`, and `json-core`, then `postcard` on a build without it. Features add up, so
+/// enabling a codec of higher priority next to the one in use changes the default: `json-core`
+/// beside `postcard` makes `JsonCoreCodec` the default, as `json` beside `cbor` makes it
+/// `JsonCodec`. A mounting that names its codec keeps it.
+///
+/// The default exists only when the build has one of these codecs; with none, a mounting that
+/// needs the default is a compile error listing the ways out: enable a feature, name a codec, or
+/// move the message to a byte lane.
+///
+/// # Examples
+///
+/// A handler and its `Out` slot mounted with no codec: the order decodes and the audit entry
+/// encodes with the default. On a device build without `alloc` the same mount takes
+/// `PostcardCodec` or `JsonCoreCodec`.
+///
+/// ```
+/// # #[cfg(feature = "json")]
+/// # mod demo {
+/// use ruststream::memory::prelude::*;
+/// use serde::{Deserialize, Serialize};
+///
+/// #[derive(Deserialize)]
+/// struct Order {
+///     id: u64,
+/// }
+///
+/// #[derive(Serialize, Outgoing)]
+/// #[outgoing(name = "audit")]
+/// struct Audited {
+///     id: u64,
+/// }
+///
+/// #[derive(OutSlot)]
+/// #[publishes(Audited)]
+/// struct Audit;
+///
+/// #[subscriber("orders")]
+/// async fn accept(order: &Order, Out(audit): Out<impl Publisher, Audit>) -> HandlerOutcome {
+///     match audit.message(&Audited { id: order.id }).publish().await {
+///         Ok(()) => HandlerOutcome::ack(),
+///         Err(_) => HandlerOutcome::retry(),
+///     }
+/// }
+///
+/// fn app() -> RustStream {
+///     RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+///         b.include(accept).out(Audit, Publish)
+///     })
+/// }
+/// # }
+/// # fn main() {}
+/// ```
 #[cfg(feature = "json")]
 pub type DefaultCodec = JsonCodec;
 /// The codec used when an `include` / publisher call does not name one explicitly. See the `json`
@@ -75,6 +124,18 @@ pub type DefaultCodec = CborCodec;
 /// variant for details.
 #[cfg(all(not(feature = "json"), not(feature = "cbor"), feature = "msgpack"))]
 pub type DefaultCodec = MsgpackCodec;
+/// The codec used when an `include` / publisher call does not name one explicitly, on a build
+/// without `alloc`. See the `json` variant for details.
+#[cfg(all(not(ruststream_alloc), feature = "json-core"))]
+pub type DefaultCodec = JsonCoreCodec;
+/// The codec used when an `include` / publisher call does not name one explicitly, on a build
+/// without `alloc`. See the `json` variant for details.
+#[cfg(all(
+    not(ruststream_alloc),
+    not(feature = "json-core"),
+    feature = "postcard"
+))]
+pub type DefaultCodec = PostcardCodec;
 
 /// The codec trait of this build: [`Codec`] where `alloc` is on, `SliceCodec` (encode into a
 /// slice, decode from one) where it is not. The delivery body names the codec of a mounting

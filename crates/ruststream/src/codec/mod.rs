@@ -13,7 +13,8 @@
 //!   [`CodecError`] and names its [`Codec::CONTENT_TYPE`].
 //! - [Slice codecs][slice]: `PostcardCodec` and `JsonCoreCodec`, the `postcard` and `json-core`
 //!   features, and the `SliceCodec` trait of the embedded runtime built without `alloc`, which
-//!   encodes into a slice and decodes from one.
+//!   encodes into a slice and decodes from one; there `DefaultCodec` is `JsonCoreCodec`, or
+//!   `PostcardCodec` without `json-core`.
 //! - [Protobuf][protobuf]: a `prost` message on the byte lanes with `#[wire(prost)]`, with no
 //!   codec feature.
 //! - [Bytes][bytes]: payloads that are their own encoding,

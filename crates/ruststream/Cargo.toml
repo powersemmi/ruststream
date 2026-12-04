@@ -878,6 +878,14 @@ name = "embedded_no_alloc_batch_out"
 path = "tests/embedded_no_alloc_batch_out.rs"
 required-features = ["embassy", "memory", "macros", "testing", "postcard"]
 
+# A handler body publishes a typed value through an `Out` slot on the build without `alloc`, under
+# the default codec the build's slice codecs select: `just test-no-alloc` runs it with `postcard`
+# and again with `json-core` beside it.
+[[test]]
+name = "embedded_no_alloc_typed_out"
+path = "tests/embedded_no_alloc_typed_out.rs"
+required-features = ["embassy", "memory", "macros", "testing", "postcard"]
+
 # A batch of `Deserialized` payloads with an `Out` slot or a reply, on the build without `alloc`.
 [[test]]
 name = "embedded_no_alloc_batch_lanes"
