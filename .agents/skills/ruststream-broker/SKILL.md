@@ -31,7 +31,7 @@ Depth:
    `ruststream = { version = "0.8", default-features = false, features = ["embassy"] }` (still the
    facade, never `ruststream-core`) and its own `alloc = ["ruststream/alloc", ..]` feature. The
    framework holds one variant per build, so under `#[cfg(not(feature = "alloc"))]` the crate
-   guards the heap build with `ruststream::if_heap_variant! { compile_error!("..enable `alloc`.."); }`;
+   puts a `compile_error!` inside `ruststream::if_heap_variant! { .. }` that asks for its `alloc`;
    items that exist only in the heap variant sit in the same macro, and the device variant
    uses `BatchVec`, `Cause` and `ruststream::diagnostics::{warn, ..}`
    (`ruststream-rust-mqtt` is the worked crate).

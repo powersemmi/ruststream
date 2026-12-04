@@ -10,8 +10,8 @@ contract), `ruststream-runtime` (the runner-neutral app, router and dispatch) wi
 runner (`ruststream-runtime-tokio`, `ruststream-runtime-compio`, `ruststream-runtime-embassy`),
 `ruststream-memory`, `ruststream-asyncapi`,
 `ruststream-observability`, `ruststream-testing`, `ruststream-conformance`, `ruststream-cli` and
-the proc-macro crate `ruststream-macros`. `ruststream`, in `crates/ruststream`, is the facade that re-exports
-them under the public paths; services and broker crates depend on it alone. The core is
+the proc-macro crate `ruststream-macros`. `ruststream`, in `crates/ruststream`, is the facade
+that re-exports them under the public paths; services and broker crates depend on it alone. The core is
 broker-agnostic, 100% safe Rust (`#![forbid(unsafe_code)]`), and its surface sits behind strictly
 additive cargo features. The environment, the gates and the pull request flow are in
 `CONTRIBUTING.md`; read it first.
@@ -62,8 +62,8 @@ impl Subject {
   crate of the family; the compiler holds this. `ruststream-core` is `#![no_std]`: it names
   `core` and `alloc` paths, and an item that needs the standard library sits behind its `std`
   feature. The macros emit standard names through `ruststream::__private`, and the `#![no_std]`
-  crate `ruststream-no-std-probe` fails to build when they name `std` again. The facade carries every item a broker crate names,
-  `#[doc(hidden)]` ones included; the `broker_surface` and `embedded_no_alloc_broker_surface`
+  crate `ruststream-no-std-probe` fails to build when they name `std` again. The facade carries
+  every item a broker crate names, `#[doc(hidden)]` ones included; the `broker_surface` and `embedded_no_alloc_broker_surface`
   tests hold it. A module overview lives in the facade, and a doc link that leaves its crate
   points at the facade's page on docs.rs. A doc example imports the facade.
 - **Visibility.** Default to `pub(crate)`; `pub` is what the crate root re-exports. An item another

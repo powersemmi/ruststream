@@ -43,8 +43,9 @@ ruststream = { version = "0.8", default-features = false, features = ["embassy",
 - A delivery of the local bus lies in its place in the `static` until it is settled; the handler
   reads it there, and nothing copies it on the way.
 - A batch is `.batch::<N>()` with N from 1 to 16, of messages that deserialize themselves, that
-  the mount's codec decodes, or of values the subscription already carries (a carried batch). Its outcomes are
-  `Outcomes<HandlerOutcome, N>`, and a batch handler mounted with `reply` returns `Outcomes<Reply, N>`, one reply per element.
+  the mount's codec decodes, or of values the subscription already carries (a carried batch). Its
+  outcomes are `Outcomes<HandlerOutcome, N>`, and a batch handler mounted with `reply` returns
+  `Outcomes<Reply, N>`, one reply per element.
 - A batch mount takes `.retry_capacity::<CAP>()` (at least N, at most 1024), `.max_attempts(n)
   .dead_letter(..)` and `.out_retry(..)`; `retry_after` and dead letters work per element. A
   uniform `.error` reads every failed copy once, and a second uniform-`.error` batch waits for the
