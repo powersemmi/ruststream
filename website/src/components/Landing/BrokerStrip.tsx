@@ -24,6 +24,7 @@ function BrokerCell({broker}: {broker: Broker}): ReactNode {
       <Icon className={styles.icon} aria-hidden="true" focusable="false" />
       <span className={styles.name}>{brokerName(broker)}</span>
       <span className={styles.crate}>{broker.crate}</span>
+      {broker.deviceCrate && <span className={styles.crate}>{broker.deviceCrate}</span>}
     </a>
   );
 }
