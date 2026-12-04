@@ -12,12 +12,15 @@ publish = false
 # its neighbours, and with it the `Send` the contract asks of every broker beside tokio.
 [workspace]
 
+[features]
+# The framework's heap variant. Without it the broker is the device variant, whose bus is storage
+# the board declares.
+alloc = ["ruststream/alloc"]
+
 [dependencies]
 # The broker's own dependency: the embedded runner, the local bus its in-process mode routes
 # through, and the harness's view of a connected broker.
 ruststream = { path = "../../crates/ruststream", default-features = false, features = ["embassy", "memory", "testing"] }
-# The contract crate, for the variant of the build its build script reads.
-ruststream-core = { path = "../../crates/core", default-features = false }
 futures = { version = "0.3", default-features = false }
 
 [dev-dependencies]

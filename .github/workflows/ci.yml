@@ -260,7 +260,7 @@ jobs:
           cargo clippy --locked --manifest-path checks/embedded-broker/Cargo.toml --all-targets \
             -- -D warnings
           cargo clippy --locked --manifest-path checks/embedded-broker/Cargo.toml --all-targets \
-            --features ruststream/alloc -- -D warnings
+            --features alloc -- -D warnings
           cargo clippy --locked -p ruststream --no-default-features \
             --features conformance,embassy,memory,testing -- -D warnings
           cargo clippy --locked -p ruststream --no-default-features \
@@ -803,7 +803,7 @@ jobs:
           # with one.
           cargo test --locked --manifest-path checks/embedded-broker/Cargo.toml
           cargo test --locked --manifest-path checks/embedded-broker/Cargo.toml \
-            --features ruststream/alloc
+            --features alloc
 
       # The embassy runtime without a heap, one invocation per graph so a workspace neighbour
       # cannot unify the framework's `alloc` on. The tree check fails the leg if `alloc` is in

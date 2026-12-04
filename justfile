@@ -206,7 +206,7 @@ check: && check-firmware
     # checks: the facade's `conformance` feature without tokio, in both variants.
     cargo clippy --manifest-path checks/embedded-broker/Cargo.toml --all-targets -- -D warnings
     cargo clippy --manifest-path checks/embedded-broker/Cargo.toml --all-targets \
-        --features ruststream/alloc -- -D warnings
+        --features alloc -- -D warnings
     # The facade as that broker builds it: a path dependency is no member of its workspace.
     cargo clippy -p ruststream --no-default-features --features conformance,embassy,memory,testing \
         -- -D warnings
@@ -404,7 +404,7 @@ test:
     # The local conformance suites against such a broker, through the facade's `conformance`
     # feature beside the embedded runner: without a heap and with one.
     cargo test --manifest-path checks/embedded-broker/Cargo.toml
-    cargo test --manifest-path checks/embedded-broker/Cargo.toml --features ruststream/alloc
+    cargo test --manifest-path checks/embedded-broker/Cargo.toml --features alloc
     # The reduced-feature legs CI runs, in CI's order. A module compiled only with a feature off
     # is invisible to the workspace run above, so an API a refactor removed can survive there
     # until CI says otherwise: `codec_free_lanes` and `ui_codec_free` build only where no codec
