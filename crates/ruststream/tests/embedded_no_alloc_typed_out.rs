@@ -5,6 +5,9 @@
 //!
 //! The build's slice codecs decide the default: `postcard` alone selects `PostcardCodec`, and
 //! `json-core` beside it selects `JsonCoreCodec`. `just test-no-alloc` runs this test under both.
+//! The named slot always names `PostcardCodec`; with `json-core` on, the default is JSON, so that
+//! run is the one that tells a slot's own codec apart from the default (with `postcard` alone the
+//! two coincide).
 
 // The app and its handlers are not `Send`: the harness polls them inside the test's future.
 #![allow(clippy::future_not_send)]
@@ -15,9 +18,6 @@ use std::thread;
 
 use assert_no_alloc::AllocDisabler;
 use futures::executor::block_on;
-#[cfg(feature = "json-core")]
-use ruststream::codec::JsonCoreCodec as Named;
-#[cfg(not(feature = "json-core"))]
 use ruststream::codec::PostcardCodec as Named;
 use ruststream::memory::local::{
     LocalMemoryBroker, LocalMemoryBus, LocalMemoryPublish, LocalMemorySource,
@@ -74,11 +74,14 @@ struct Audit;
 #[publishes(Line)]
 struct Ledger;
 
-/// The bytes `Entry { id: 5 }` leaves as under the codec the build selects.
-#[cfg(feature = "json-core")]
-const ENTRY_FIVE: &[u8] = br#"{"id":5}"#;
-#[cfg(not(feature = "json-core"))]
+/// The bytes `Entry { id: 5 }` leaves as under the codec its slot names, `PostcardCodec`.
 const ENTRY_FIVE: &[u8] = &[5];
+
+/// The bytes `Line { id: 5 }` leaves as under the codec the build selects.
+#[cfg(feature = "json-core")]
+const LINE_FIVE: &[u8] = br#"{"id":5}"#;
+#[cfg(not(feature = "json-core"))]
+const LINE_FIVE: &[u8] = &[5];
 
 /// Writes an audit entry and a ledger line for the ask.
 #[subscriber(LocalMemorySource::new("asks"))]
@@ -119,12 +122,13 @@ fn a_handler_publishes_typed_values_through_its_slots_without_allocation()
         tb.out::<Audit>()
             .assert_called_once()
             .decoded_as::<Entry>()
-            .with(&Entry { id: 5 })
+            .with_codec(&Named, &Entry { id: 5 })
             .with_raw(ENTRY_FIVE);
         tb.out::<Ledger>()
             .assert_called_once()
             .decoded_as::<Line>()
-            .with(&Line { id: 5 });
+            .with(&Line { id: 5 })
+            .with_raw(LINE_FIVE);
         tb.shutdown().await?;
         Ok(())
     })
@@ -183,7 +187,10 @@ fn a_batch_handler_publishes_typed_values_through_its_slots_without_allocation()
         }
 
         let entries = tb.out::<Audit>().assert_called(2).decoded_as::<Entry>();
-        assert_eq!(entries.decoded(), [Entry { id: 1 }, Entry { id: 2 }]);
+        assert_eq!(
+            entries.decoded_with(&Named),
+            [Entry { id: 1 }, Entry { id: 2 }]
+        );
         let lines = tb.out::<Ledger>().assert_called(2).decoded_as::<Line>();
         assert_eq!(lines.decoded(), [Line { id: 1 }, Line { id: 2 }]);
         tb.shutdown().await?;
