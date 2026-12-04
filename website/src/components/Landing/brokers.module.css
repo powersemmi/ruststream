@@ -122,3 +122,86 @@
     min-height: 108px;
   }
 }
+
+/* A broker with two crates: the face is the single card, the halves lie over it. */
+.split {
+  position: relative;
+  padding: 0;
+}
+
+.face {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 16px 8px;
+}
+
+.halves {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  opacity: 0;
+  pointer-events: none;
+  background: var(--rs-raised);
+  transition: opacity 0.15s;
+}
+
+.split:hover .halves,
+.split:focus-within .halves {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.half {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px;
+  color: var(--rs-muted);
+}
+
+.half + .half {
+  border-left: 1px solid var(--rs-border);
+}
+
+.half:hover,
+.half:focus-visible {
+  color: var(--rs-fg);
+  text-decoration: none;
+  background: var(--rs-raised);
+}
+
+.half:hover .crate,
+.half:focus-visible .crate {
+  color: var(--rs-land-accent-text);
+}
+
+.half:focus-visible {
+  outline: 2px solid var(--rs-accent);
+  outline-offset: -2px;
+}
+
+/* No hover: the halves are the card, one under the other. */
+@media (hover: none), (pointer: coarse) {
+  .face {
+    display: none;
+  }
+
+  .halves {
+    position: static;
+    grid-template-columns: 1fr;
+    opacity: 1;
+    pointer-events: auto;
+    background: none;
+    flex: 1;
+  }
+
+  .half + .half {
+    border-left: none;
+    border-top: 1px solid var(--rs-border);
+  }
+}

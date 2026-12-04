@@ -1,6 +1,7 @@
 import React, {type ReactNode} from 'react';
 import Translate, {translate} from '@docusaurus/Translate';
 import {BROKERS, MEMORY_BROKER, type Broker} from './brokers';
+import {brokerLinks} from './brokerLinks';
 import styles from './brokers.module.css';
 
 // Names that are words rather than product names read in the reader's language.
@@ -17,7 +18,37 @@ function brokerName(broker: Broker): string {
   }
 }
 
+// One card for a broker with two implementations: it reads as a single cell and splits into a
+// link per crate on hover or focus, and always on a touch screen.
+function SplitCell({broker}: {broker: Broker}): ReactNode {
+  const {Icon} = broker;
+  return (
+    <div className={`${styles.cell} ${styles.split}`}>
+      <div className={styles.face}>
+        <Icon className={styles.icon} aria-hidden="true" focusable="false" />
+        <span className={styles.name}>{brokerName(broker)}</span>
+        {brokerLinks(broker).map(({crate}) => (
+          <span key={crate} className={styles.crate}>
+            {crate}
+          </span>
+        ))}
+      </div>
+      <div className={styles.halves}>
+        {brokerLinks(broker).map(({crate, href}) => (
+          <a key={crate} className={styles.half} href={href}>
+            <span className={styles.name}>{brokerName(broker)}</span>
+            <span className={styles.crate}>{crate}</span>
+          </a>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function BrokerCell({broker}: {broker: Broker}): ReactNode {
+  if (broker.deviceCrate) {
+    return <SplitCell broker={broker} />;
+  }
   const {Icon} = broker;
   return (
     <a className={styles.cell} href={broker.href}>

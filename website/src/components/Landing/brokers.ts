@@ -1,4 +1,5 @@
 import type {ComponentType, SVGProps} from 'react';
+import {site} from './brokerLinks';
 import Nats from '@site/static/img/brokers/nats.svg';
 import Redis from '@site/static/img/brokers/redis.svg';
 import RabbitMq from '@site/static/img/brokers/rabbitmq.svg';
@@ -25,7 +26,6 @@ export interface Broker {
   Icon: ComponentType<SVGProps<SVGSVGElement>>;
 }
 
-const site = (crate: string) => `https://powersemmi.github.io/${crate}/`;
 
 export const BROKERS: Broker[] = [
   {id: 'kafka', name: 'Kafka', crate: 'ruststream-rdkafka', Icon: Kafka},
