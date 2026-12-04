@@ -18,24 +18,26 @@
 //!
 //! The crate is `#![no_std]`. Its features:
 //!
-//! - `alloc`: the contract itself. Headers, payloads and names live on the heap, so every trait
-//!   and message type needs an allocator.
+//! - `alloc`: the heap variant of the contract. Headers, payloads and names live on the heap.
+//!   Without it the contract is the device variant: headers are `FixedHeaders` and payloads
+//!   `FixedBuf`, both of a fixed size, so it needs no allocator.
 //! - `std` (default): `alloc`, the standard library's side of the dependencies, and
 //!   [`Bindable`](bindable::Bindable), whose slot is a `std` mutex.
 //! - `json`: [`SecurityScheme`] values that carry JSON.
 //! - `asyncapi`: the binding types and the `*_bindings` methods of the contract.
 //! - `testing`: the hook the test harness reads a pairing through; it runs on a host.
 //!
-//! A device service takes the contract without `std`:
+//! A device service and a device broker crate depend on the facade without its default features,
+//! with the embedded runner:
 //!
 //! ```toml
 //! [dependencies]
-//! ruststream-core = { version = "0.8", default-features = false, features = ["alloc"] }
+//! ruststream = { version = "0.8", default-features = false, features = ["embassy"] }
 //! ```
 //!
-//! On a target without compare-and-swap, such as `thumbv6m-none-eabi`, `bytes` needs its
-//! `extra-platforms` feature, and the binary chooses how `portable-atomic` provides the missing
-//! operations (a `critical-section` implementation, or its single-core option).
+//! On a target without compare-and-swap, such as `thumbv6m-none-eabi`, the binary chooses how
+//! `portable-atomic` provides the missing operations (a `critical-section` implementation, or its
+//! single-core option), and in the heap variant `bytes` needs its `extra-platforms` feature.
 
 #![no_std]
 
