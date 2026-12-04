@@ -488,7 +488,7 @@ dependencies = [
 
 [[package]]
 name = "ruststream-macros"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.5"
 dependencies = [
  "proc-macro2",
  "quote",

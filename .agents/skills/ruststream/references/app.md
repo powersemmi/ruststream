@@ -134,9 +134,7 @@ shut down. Feature `otel`.
 use ruststream::memory::prelude::*;
 use ruststream::otel::{Otel, OtelInitError, RunningOtel};
 
-#[derive(FromRef)]
 struct AppState {
-    #[from_ref(skip)] // no handler reads it
     telemetry: RunningOtel,
 }
 
