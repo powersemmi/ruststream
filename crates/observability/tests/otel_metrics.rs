@@ -21,7 +21,7 @@ use opentelemetry_sdk::metrics::data::{
 use opentelemetry_sdk::metrics::{InMemoryMetricExporter, Instrument, SdkMeterProvider, Stream};
 use opentelemetry_sdk::trace::SdkTracerProvider;
 use ruststream::memory::{MemoryBroker, MemoryPublish, Retention};
-use ruststream::otel::{Otel, PUBLISH_TIME_HEADER};
+use ruststream::otel::{Otel, PUBLISH_TIME_HEADER, RunningOtel};
 use ruststream::runtime::{
     App, AppInfo, ForReply, HandlerOutcome, Names, Outgoing as OutgoingView, PublishContext,
     PublishExt, PublishTransform, Reply, RustStream,
@@ -67,14 +67,16 @@ async fn settle(_order: &Order) -> HandlerOutcome {
 static GLOBAL_PROVIDERS: Mutex<()> = Mutex::const_new(());
 
 /// An `Otel` wired to an in-memory exporter; returns the exporter to read points back.
-fn otel_with_memory_exporter() -> (Otel, SdkMeterProvider, InMemoryMetricExporter) {
+fn otel_with_memory_exporter() -> (RunningOtel, SdkMeterProvider, InMemoryMetricExporter) {
     let exporter = InMemoryMetricExporter::default();
     let meter_provider = SdkMeterProvider::builder()
         .with_periodic_exporter(exporter.clone())
         .build();
     let otel = Otel::builder()
         .messaging_system("memory")
-        .attach(SdkTracerProvider::builder().build(), meter_provider.clone());
+        .attach(SdkTracerProvider::builder().build(), meter_provider.clone())
+        .start()
+        .expect("attached providers start");
     (otel, meter_provider, exporter)
 }
 
@@ -266,7 +268,7 @@ async fn init_installs_globals_and_shutdown_returns() {
         .otlp_endpoint("http://127.0.0.1:1")
         .init()
         .expect("bridge-less init failed");
-    let _ = quiet.shutdown();
+    let _ = quiet.shutdown().await;
 
     let bridged = Otel::builder()
         .service_name("otel-test")
@@ -275,7 +277,7 @@ async fn init_installs_globals_and_shutdown_returns() {
         .attribute("deployment.environment", "test")
         .init()
         .expect("init failed");
-    let _ = bridged.shutdown();
+    let _ = bridged.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -380,7 +382,10 @@ async fn shutdown_flushes_metrics_even_when_the_tracer_fails() {
     tracer_provider
         .shutdown()
         .expect("the first tracer shutdown succeeds");
-    let otel = Otel::builder().attach(tracer_provider, meter_provider.clone());
+    let telemetry = Otel::builder()
+        .attach(tracer_provider, meter_provider.clone())
+        .start()
+        .expect("attached providers start");
 
     meter_provider
         .meter("probe")
@@ -389,7 +394,7 @@ async fn shutdown_flushes_metrics_even_when_the_tracer_fails() {
         .add(1, &[]);
 
     assert!(
-        otel.shutdown().is_err(),
+        telemetry.shutdown().await.is_err(),
         "the poisoned tracer provider must surface its shutdown error",
     );
     assert_eq!(
@@ -535,7 +540,9 @@ fn the_dispatch_metrics_allocate_nothing_per_message() {
     let otel = Otel::builder()
         .messaging_system("memory")
         .stamp_publish_time(false)
-        .attach(SdkTracerProvider::builder().build(), meter_provider);
+        .attach(SdkTracerProvider::builder().build(), meter_provider)
+        .start()
+        .expect("attached providers start");
 
     let bare = steady_allocations(
         RustStream::new(AppInfo::new("svc", "0.1.0"))
@@ -647,7 +654,9 @@ fn a_destination_past_the_kept_ones_builds_only_what_it_records() {
     let otel = Otel::builder()
         .messaging_system("memory")
         .stamp_publish_time(false)
-        .attach(SdkTracerProvider::builder().build(), meter_provider);
+        .attach(SdkTracerProvider::builder().build(), meter_provider)
+        .start()
+        .expect("attached providers start");
 
     let (bare_answers, bare_deliveries) = allocations_past_many_destinations(
         RustStream::new(AppInfo::new("svc", "0.1.0")).with_broker(MemoryBroker::new(), |b| {

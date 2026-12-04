@@ -60,7 +60,10 @@ async fn batch_dispatch_records_the_batch_size_histogram() {
         .build();
     // Batch handlers bypass the per-message layer, so the batch-size histogram binds to the
     // meter of the first integration the process starts: this one.
-    let _otel = Otel::builder().attach(SdkTracerProvider::builder().build(), provider.clone());
+    let _telemetry = Otel::builder()
+        .attach(SdkTracerProvider::builder().build(), provider.clone())
+        .start()
+        .expect("attached providers start");
 
     let app = RustStream::new(AppInfo::new("svc", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
         b.include(absorb.batch(nonzero!(8)))

@@ -7,14 +7,13 @@
 
 use std::error::Error as StdError;
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, OnceLock};
 
 use opentelemetry::metrics::{Meter, MeterProvider as _};
 use opentelemetry::trace::TracerProvider as _;
 use opentelemetry::{KeyValue, global};
 use opentelemetry_otlp::{ExporterBuildError, WithExportConfig};
 use opentelemetry_sdk::Resource;
-use opentelemetry_sdk::error::OTelSdkError;
 use opentelemetry_sdk::metrics::{Instrument, MeterProviderBuilder, SdkMeterProvider, Stream};
 use opentelemetry_sdk::propagation::TraceContextPropagator;
 use opentelemetry_sdk::trace::SdkTracerProvider;
@@ -28,8 +27,10 @@ use ruststream_runtime::bind_batch_size;
 use ruststream_runtime_tokio::{HealthProbe, HealthState};
 
 mod dispatch;
+mod running;
 
 pub use dispatch::{OtelConsumeHandler, OtelConsumeLayer, OtelPublishLayer};
+pub use running::RunningOtel;
 
 use dispatch::Instruments;
 
@@ -145,8 +146,12 @@ impl OtelBuilder {
     ///
     /// ```no_run
     /// use opentelemetry_sdk::metrics::{Aggregation, Instrument, Stream};
-    /// use ruststream::otel::Otel;
+    /// use ruststream::otel::{Otel, OtelInitError, RunningOtel};
     /// use ruststream::runtime::{App, AppInfo, RustStream};
+    ///
+    /// struct AppState {
+    ///     telemetry: RunningOtel,
+    /// }
     ///
     /// fn app() -> impl App {
     ///     // Queue time in this service runs to minutes, past the advised boundaries.
@@ -164,11 +169,13 @@ impl OtelBuilder {
     ///             })?
     ///         })
     ///         .build();
-    ///     let started = otel.clone();
     ///     RustStream::new(AppInfo::new("orders-svc", "0.1.0"))
     ///         .layer(otel.consume_layer())
-    ///         .on_startup(async move |()| started.start())
-    ///         .after_shutdown(async move |_| otel.shutdown())
+    ///         .on_startup(async move |()| {
+    ///             let telemetry = otel.start()?;
+    ///             Ok::<_, OtelInitError>(AppState { telemetry })
+    ///         })
+    ///         .after_shutdown(async move |state| state.telemetry.shutdown().await)
     /// }
     /// ```
     pub fn view<V>(mut self, view: V) -> Self
@@ -198,13 +205,18 @@ impl OtelBuilder {
     /// so it needs no runtime and the app takes its layers while it is built.
     ///
     /// [`Otel::start`] builds the exporters once the runtime runs, from the app's `on_startup`
-    /// hook, before the brokers connect. The layers record from then on.
+    /// hook, before the brokers connect, and returns the [`RunningOtel`] the app keeps in its
+    /// state. The layers record from then on.
     ///
     /// # Examples
     ///
     /// ```no_run
     /// use ruststream::memory::prelude::*;
-    /// use ruststream::otel::Otel;
+    /// use ruststream::otel::{Otel, OtelInitError, RunningOtel};
+    ///
+    /// struct AppState {
+    ///     telemetry: RunningOtel,
+    /// }
     ///
     /// #[ruststream::app]
     /// fn app() -> impl App {
@@ -212,28 +224,34 @@ impl OtelBuilder {
     ///         .service_name("orders-svc")
     ///         .otlp_endpoint("http://collector:4317")
     ///         .build();
-    ///     let started = otel.clone();
     ///     RustStream::new(AppInfo::new("orders-svc", "0.1.0"))
     ///         .layer(otel.consume_layer())
     ///         .publish_layer(otel.publish_layer())
-    ///         .on_startup(async move |()| started.start())
-    ///         .after_shutdown(async move |_| otel.shutdown())
+    ///         .on_startup(async move |()| {
+    ///             let telemetry = otel.start()?;
+    ///             Ok::<_, OtelInitError>(AppState { telemetry })
+    ///         })
+    ///         .after_shutdown(async move |state| state.telemetry.shutdown().await)
     ///         .with_broker(MemoryBroker::new(), |b| b)
     /// }
     /// ```
     #[must_use]
     pub fn build(self) -> Otel {
+        self.into_otel(Providers::Otlp)
+    }
+
+    fn into_otel(self, providers: Providers) -> Otel {
         Otel {
-            shared: Arc::new(Shared {
-                config: self,
-                started: OnceLock::new(),
-                pending: Mutex::new(Vec::new()),
-            }),
+            config: self,
+            providers,
+            pending: Vec::new(),
+            shared: Arc::new(Shared::default()),
         }
     }
 
     /// Builds the integration and [starts](Otel::start) it at once, for an app that calls it
-    /// inside a running Tokio runtime (a hand-written `#[tokio::main]`).
+    /// inside a running Tokio runtime (a hand-written `#[tokio::main]`). The [`RunningOtel`]
+    /// hands out the layers and flushes the export at the end.
     ///
     /// The OTLP exporter needs the runtime when it is built: called before the runtime starts,
     /// this panics. An app built by `#[ruststream::app]` or `run_main` uses [`build`](Self::build)
@@ -265,14 +283,12 @@ impl OtelBuilder {
     ///         .start()
     ///         .await?;
     ///     running.shutdown().await?;
-    ///     otel.shutdown()?;
+    ///     otel.shutdown().await?;
     ///     Ok(())
     /// }
     /// ```
-    pub fn init(self) -> Result<Otel, OtelInitError> {
-        let otel = self.build();
-        otel.start()?;
-        Ok(otel)
+    pub fn init(self) -> Result<RunningOtel, OtelInitError> {
+        self.build().start()
     }
 
     /// The meter provider builder `start` begins from: the registered views, and nothing that
@@ -314,89 +330,97 @@ impl OtelBuilder {
         Ok((tracer_provider, meter_provider))
     }
 
-    /// Attaches to caller-built providers without touching the process globals or installing a
-    /// `tracing` subscriber: the bring-your-own-exporter path (a custom pipeline, an in-memory
-    /// exporter in tests). The integration is started: the layers record at once.
+    /// The integration over caller-built providers: the bring-your-own-exporter path (a custom
+    /// pipeline, an in-memory exporter in tests). [`Otel::start`] installs them for the layers
+    /// without building an exporter, touching the process globals or installing a `tracing`
+    /// subscriber, and needs no runtime.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::error::Error;
+    ///
+    /// use opentelemetry_sdk::metrics::{InMemoryMetricExporter, SdkMeterProvider};
+    /// use opentelemetry_sdk::trace::SdkTracerProvider;
+    /// use ruststream::memory::prelude::*;
+    /// use ruststream::otel::Otel;
+    /// use ruststream::testing::TestApp;
+    ///
+    /// #[subscriber("orders")]
+    /// async fn accept(_order: &String) -> HandlerOutcome {
+    ///     HandlerOutcome::ack()
+    /// }
+    ///
+    /// # #[tokio::main(flavor = "current_thread")]
+    /// # async fn main() -> Result<(), Box<dyn Error>> {
+    /// let exporter = InMemoryMetricExporter::default();
+    /// let meters = SdkMeterProvider::builder()
+    ///     .with_periodic_exporter(exporter.clone())
+    ///     .build();
+    /// let telemetry = Otel::builder()
+    ///     .messaging_system("memory")
+    ///     .attach(SdkTracerProvider::default(), meters)
+    ///     .start()?;
+    /// let app = RustStream::new(AppInfo::new("orders", "0.1.0"))
+    ///     .layer(telemetry.consume_layer())
+    ///     .with_broker(MemoryBroker::new(), |b| b.include(accept));
+    /// let tb = TestApp::start(app).await?;
+    /// tb.message(&"o-1".to_owned()).to("orders").publish().await?;
+    /// tb.shutdown().await?;
+    /// telemetry.shutdown().await?;
+    /// assert!(!exporter.get_finished_metrics()?.is_empty());
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub fn attach(
         self,
         tracer_provider: SdkTracerProvider,
         meter_provider: SdkMeterProvider,
     ) -> Otel {
-        let otel = self.build();
-        otel.shared.install(
+        self.into_otel(Providers::Attached {
             tracer_provider,
             meter_provider,
-            &mut otel.shared.lock_pending(),
-        );
-        otel
+        })
     }
 }
 
-/// What every handle of one integration shares: its configuration, and the providers once
-/// started.
+/// What the layers read per message: the dispatch instruments, set once the integration starts.
+#[derive(Default)]
 struct Shared {
-    config: OtelBuilder,
-    /// Set once, by [`Otel::start`] or [`OtelBuilder::attach`]. The layers read it per message,
-    /// one atomic load, and record nothing while it is empty.
-    started: OnceLock<Started>,
-    /// Observable instruments registered before the start, built on the meter the start
-    /// installs. The lock also makes a start and a registration exclusive, so none is lost.
-    pending: Mutex<Vec<Observation>>,
+    /// Written once, by [`Otel::start`]. The layers read it per message, one atomic load, and
+    /// record nothing while it is empty.
+    instruments: OnceLock<Instruments>,
+}
+
+impl Shared {
+    /// The dispatch instruments, once the providers are installed.
+    fn instruments(&self) -> Option<&Instruments> {
+        self.instruments.get()
+    }
 }
 
 type Observation = Box<dyn FnOnce(&Meter) + Send>;
 
-/// The providers [`Otel::start`] installed and the instruments built on them.
-struct Started {
-    instruments: Instruments,
-    meter: Meter,
-    tracer_provider: SdkTracerProvider,
-    meter_provider: SdkMeterProvider,
-}
-
-impl Shared {
-    fn lock_pending(&self) -> MutexGuard<'_, Vec<Observation>> {
-        // A registration that panicked leaves nothing half-done in the list.
-        self.pending.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// The dispatch instruments, once the providers are installed.
-    fn instruments(&self) -> Option<&Instruments> {
-        self.started.get().map(|started| &started.instruments)
-    }
-
-    /// Builds the instruments on `meter_provider` and publishes them to the layers. The caller
-    /// holds the `pending` lock and has checked that nothing is installed yet.
-    fn install(
-        &self,
+/// Where [`Otel::start`] takes its providers from.
+enum Providers {
+    /// Built by the start: OTLP exporters, installed as the process globals.
+    Otlp,
+    /// Built by the caller and handed to [`OtelBuilder::attach`].
+    Attached {
         tracer_provider: SdkTracerProvider,
         meter_provider: SdkMeterProvider,
-        pending: &mut Vec<Observation>,
-    ) {
-        let meter = meter_provider.meter("ruststream");
-        for observation in pending.drain(..) {
-            observation(&meter);
-        }
-        bind_batch_size(&meter);
-        let started = Started {
-            instruments: Instruments::new(&meter, self.config.messaging_system.clone()),
-            meter,
-            tracer_provider,
-            meter_provider,
-        };
-        // Every writer holds the `pending` lock and checks first, so the cell is still empty.
-        let _ = self.started.set(started);
-    }
+    },
 }
 
-/// The OpenTelemetry integration: hands out the dispatch middleware, installs the providers when
-/// it starts, and owns them for the final flush.
+/// The OpenTelemetry integration, configured and not yet started: it hands out the dispatch
+/// middleware while the app is built, and [`start`](Self::start) turns it into the
+/// [`RunningOtel`] that owns the providers.
 ///
-/// [`OtelBuilder::build`] makes it without I/O, so the app takes its layers while it is built,
-/// before the runtime runs. [`start`](Self::start), called from the app's `on_startup` hook,
-/// builds the OTLP exporters; [`shutdown`](Self::shutdown), from `after_shutdown`, flushes them.
-/// Dropping it does not flush. Clones share one integration.
+/// [`OtelBuilder::build`] makes it without I/O, so the app takes its layers before the runtime
+/// runs. [`start`](Self::start), called from the app's `on_startup` hook, builds the OTLP
+/// exporters and returns the running integration, which the app keeps in its state; its
+/// [`shutdown`](RunningOtel::shutdown), from `after_shutdown`, flushes them.
 ///
 /// [`Otel::consume_layer`] and [`Otel::publish_layer`] record the dispatch metrics, labelled per
 /// handler (`messaging.destination.name`) and named by the messaging semantic conventions or in
@@ -418,7 +442,7 @@ impl Shared {
 /// | `messaging.client.operation.duration` | histogram | the publish operation |
 /// | `ruststream.message.payload.size` | histogram | published payload sizes |
 /// | `ruststream.batch.size` | histogram | decoded batch sizes handed to batch handlers |
-/// | `ruststream.app.state` | observable gauge | the lifecycle state, from [`Otel::observe_health`] |
+/// | `ruststream.app.state` | observable gauge | the lifecycle state, from [`RunningOtel::observe_health`] |
 /// | `ruststream.handler.poll.average` | observable gauge | moving average of a handler's time in one poll, from [`Otel::observe_poll_diagnostics`] |
 /// | `ruststream.handler.poll.p99` | observable gauge | its 99th percentile |
 /// | `ruststream.handler.poll.samples` | observable counter | polls timed |
@@ -429,7 +453,11 @@ impl Shared {
 ///
 /// ```no_run
 /// use ruststream::memory::prelude::*;
-/// use ruststream::otel::Otel;
+/// use ruststream::otel::{Otel, OtelInitError, RunningOtel};
+///
+/// struct AppState {
+///     telemetry: RunningOtel,
+/// }
 ///
 /// #[ruststream::app]
 /// fn app() -> impl App {
@@ -438,19 +466,24 @@ impl Shared {
 ///         .otlp_endpoint("http://collector:4317")
 ///         .messaging_system("memory")
 ///         .build();
-///     let started = otel.clone();
 ///     RustStream::new(AppInfo::new("orders-svc", "0.1.0"))
 ///         .layer(otel.consume_layer())
 ///         .publish_layer(otel.publish_layer())
 ///         // Inside the runtime, before the brokers connect and the first delivery.
-///         .on_startup(async move |()| started.start())
+///         .on_startup(async move |()| {
+///             let telemetry = otel.start()?;
+///             Ok::<_, OtelInitError>(AppState { telemetry })
+///         })
 ///         // After the brokers have shut down: the last spans and points go out.
-///         .after_shutdown(async move |_| otel.shutdown())
+///         .after_shutdown(async move |state| state.telemetry.shutdown().await)
 ///         .with_broker(MemoryBroker::new(), |b| b)
 /// }
 /// ```
-#[derive(Clone)]
 pub struct Otel {
+    config: OtelBuilder,
+    providers: Providers,
+    /// Observable instruments registered before the start, built on the meter it installs.
+    pending: Vec<Observation>,
     shared: Arc<Shared>,
 }
 
@@ -466,19 +499,21 @@ impl Otel {
         OtelBuilder::new()
     }
 
-    /// Builds the OTLP exporters, installs the tracer and meter providers as the OpenTelemetry
-    /// **globals**, and (unless disabled) installs the `tracing` span bridge. The layers record
-    /// from here on.
+    /// Starts the integration: builds the OTLP exporters, installs the tracer and meter providers
+    /// as the OpenTelemetry **globals**, and (unless disabled) installs the `tracing` span
+    /// bridge. The layers record from here on, and the returned [`RunningOtel`] owns the
+    /// providers until its [`shutdown`](RunningOtel::shutdown) flushes them.
     ///
     /// The OTLP exporter needs a running Tokio runtime, so the app calls this from its
-    /// `on_startup` hook (see [`OtelBuilder::build`]). Installing the globals is what lets
-    /// business metrics ride the same pipeline with no plumbing:
-    /// `opentelemetry::global::meter(..)` reaches the provider this call configured, so the
-    /// service builds its own instruments after it, in the same hook. An instrument built
+    /// `on_startup` hook and keeps the result in its state (see [`OtelBuilder::build`]).
+    /// Installing the globals is what lets business metrics ride the same pipeline with no
+    /// plumbing: `opentelemetry::global::meter(..)` reaches the provider this call configured, so
+    /// the service builds its own instruments after it, in the same hook. An instrument built
     /// before it stays a no-op.
     ///
-    /// Installed providers stay: a later call, or a call on an integration built with
-    /// [`attach`](OtelBuilder::attach), does nothing and returns `Ok`.
+    /// An integration made by [`attach`](OtelBuilder::attach) starts on the caller's providers
+    /// instead: no exporter is built, and neither the globals nor the `tracing` subscriber are
+    /// touched.
     ///
     /// # Errors
     ///
@@ -488,54 +523,78 @@ impl Otel {
     ///
     /// # Panics
     ///
-    /// When no Tokio runtime is running on the calling thread.
+    /// When no Tokio runtime is running on the calling thread and the OTLP exporters are built.
     ///
     /// # Examples
     ///
     /// ```no_run
     /// use ruststream::memory::prelude::*;
-    /// use ruststream::otel::Otel;
+    /// use ruststream::otel::{Otel, OtelInitError, RunningOtel};
+    ///
+    /// struct AppState {
+    ///     telemetry: RunningOtel,
+    /// }
     ///
     /// #[ruststream::app]
     /// fn app() -> impl App {
     ///     let otel = Otel::builder().service_name("orders-svc").build();
-    ///     let started = otel.clone();
     ///     RustStream::new(AppInfo::new("orders-svc", "0.1.0"))
     ///         .layer(otel.consume_layer())
-    ///         .on_startup(async move |()| started.start())
-    ///         .after_shutdown(async move |_| otel.shutdown())
+    ///         .on_startup(async move |()| {
+    ///             let telemetry = otel.start()?;
+    ///             Ok::<_, OtelInitError>(AppState { telemetry })
+    ///         })
+    ///         .after_shutdown(async move |state| state.telemetry.shutdown().await)
     ///         .with_broker(MemoryBroker::new(), |b| b)
     /// }
     /// ```
-    // `&self`, not a consuming transition to a started type: the hooks run on clones of a value
-    // the app captured while it was built, and the layers already hold it, so "started" is
-    // state shared by every clone rather than a type one handle can carry.
-    pub fn start(&self) -> Result<(), OtelInitError> {
-        let mut pending = self.shared.lock_pending();
-        if self.shared.started.get().is_some() {
-            return Ok(());
+    pub fn start(self) -> Result<RunningOtel, OtelInitError> {
+        let Self {
+            config,
+            providers,
+            pending,
+            shared,
+        } = self;
+        let (tracer_provider, meter_provider) = match providers {
+            Providers::Attached {
+                tracer_provider,
+                meter_provider,
+            } => (tracer_provider, meter_provider),
+            Providers::Otlp => {
+                let (tracer_provider, meter_provider) = config.otlp_providers()?;
+                if config.tracing_bridge {
+                    let bridge = tracing_opentelemetry::layer()
+                        .with_tracer(tracer_provider.tracer("ruststream"));
+                    tracing_subscriber::registry()
+                        .with(bridge)
+                        .try_init()
+                        .map_err(|err| OtelInitError::TracingInit(err.into()))?;
+                }
+                // The global propagator defaults to a no-op: without this, user code propagating
+                // through `opentelemetry::global` would silently drop the W3C context.
+                global::set_text_map_propagator(TraceContextPropagator::new());
+                global::set_tracer_provider(tracer_provider.clone());
+                global::set_meter_provider(meter_provider.clone());
+                (tracer_provider, meter_provider)
+            }
+        };
+
+        let meter = meter_provider.meter("ruststream");
+        for observation in pending {
+            observation(&meter);
         }
-        let config = &self.shared.config;
-        let (tracer_provider, meter_provider) = config.otlp_providers()?;
-
-        if config.tracing_bridge {
-            let bridge =
-                tracing_opentelemetry::layer().with_tracer(tracer_provider.tracer("ruststream"));
-            tracing_subscriber::registry()
-                .with(bridge)
-                .try_init()
-                .map_err(|err| OtelInitError::TracingInit(err.into()))?;
-        }
-
-        // The global propagator defaults to a no-op: without this, user code propagating
-        // through `opentelemetry::global` would silently drop the W3C context.
-        global::set_text_map_propagator(TraceContextPropagator::new());
-        global::set_tracer_provider(tracer_provider.clone());
-        global::set_meter_provider(meter_provider.clone());
-
-        self.shared
-            .install(tracer_provider, meter_provider, &mut pending);
-        Ok(())
+        bind_batch_size(&meter);
+        // `start` consumes the one handle that can write the cell, so this fills it.
+        shared
+            .instruments
+            .get_or_init(|| Instruments::new(&meter, config.messaging_system.clone()));
+        Ok(RunningOtel::new(
+            shared,
+            meter,
+            tracer_provider,
+            meter_provider,
+            config.stamp_publish_time,
+        ))
     }
 
     /// A consume-side [`Layer`](ruststream_runtime::Layer) recording the per-delivery metrics;
@@ -544,9 +603,7 @@ impl Otel {
     /// the trace-context propagation half. It records once the integration has started.
     #[must_use]
     pub fn consume_layer(&self) -> OtelConsumeLayer {
-        OtelConsumeLayer {
-            shared: Arc::clone(&self.shared),
-        }
+        consume_layer(&self.shared)
     }
 
     /// A publish-side middleware recording the per-publish metrics (and stamping the queue-time
@@ -555,96 +612,84 @@ impl Otel {
     /// records once the integration has started and stamps the header from the first publish.
     #[must_use]
     pub fn publish_layer(&self) -> OtelPublishLayer {
-        OtelPublishLayer {
-            shared: Arc::clone(&self.shared),
-            stamp_publish_time: self.shared.config.stamp_publish_time,
-        }
-    }
-
-    /// Runs `observation` on the meter: now when started, at the start otherwise.
-    fn observe(&self, observation: impl FnOnce(&Meter) + Send + 'static) {
-        let mut pending = self.shared.lock_pending();
-        match self.shared.started.get() {
-            Some(started) => observation(&started.meter),
-            None => pending.push(Box::new(observation)),
-        }
-    }
-
-    /// Registers the `ruststream.app.state` gauge over a [`HealthProbe`]: each lifecycle state
-    /// is reported as 0/1 under a `state` attribute, so dashboards see startup, running, and
-    /// failure alongside the traffic metrics. Registered before the start, it is reported from
-    /// the start on.
-    pub fn observe_health(&self, probe: HealthProbe) {
-        self.observe(move |meter| {
-            let _gauge = meter
-                .u64_observable_gauge("ruststream.app.state")
-                .with_description("The service lifecycle state, 0/1 per state attribute.")
-                .with_callback(move |observer| {
-                    let current = probe.state();
-                    let flags = [
-                        ("running", current.is_running()),
-                        (
-                            "shutting_down",
-                            matches!(current, HealthState::ShuttingDown),
-                        ),
-                        ("stopped", matches!(current, HealthState::Stopped)),
-                        ("failed", matches!(current, HealthState::Failed { .. })),
-                    ];
-                    for (name, active) in flags {
-                        observer.observe(u64::from(active), &[KeyValue::new("state", name)]);
-                    }
-                })
-                .build();
-        });
+        publish_layer(&self.shared, self.config.stamp_publish_time)
     }
 
     /// Registers the poll-time diagnostics of `diagnostics` as observable instruments, labelled
     /// per subscription (`messaging.destination.name`) and read from the reports at every
     /// collection: `ruststream.handler.poll.average` and `ruststream.handler.poll.p99` (gauges,
-    /// seconds) and `ruststream.handler.poll.samples` (a counter of the polls timed).
-    /// Registered before the start, they are reported from the start on.
+    /// seconds) and `ruststream.handler.poll.samples` (a counter of the polls timed). They are
+    /// reported from the start on.
     ///
     /// # Examples
     ///
     /// ```no_run
-    /// use ruststream::otel::Otel;
+    /// use ruststream::otel::{Otel, OtelInitError, RunningOtel};
     /// use ruststream::runtime::{App, AppInfo, PollDiagnostics, RustStream};
     ///
+    /// struct AppState {
+    ///     telemetry: RunningOtel,
+    /// }
+    ///
     /// fn app() -> impl App {
-    ///     let otel = Otel::builder().build();
+    ///     let mut otel = Otel::builder().build();
     ///     let diagnostics = PollDiagnostics::new();
     ///     otel.observe_poll_diagnostics(&diagnostics);
-    ///     let started = otel.clone();
     ///     RustStream::new(AppInfo::new("svc", "0.1.0"))
     ///         .layer(otel.consume_layer())
     ///         .poll_diagnostics(diagnostics)
-    ///         .on_startup(async move |()| started.start())
-    ///         .after_shutdown(async move |_| otel.shutdown())
+    ///         .on_startup(async move |()| {
+    ///             let telemetry = otel.start()?;
+    ///             Ok::<_, OtelInitError>(AppState { telemetry })
+    ///         })
+    ///         .after_shutdown(async move |state| state.telemetry.shutdown().await)
     /// }
     /// ```
     #[cfg(feature = "poll-diagnostics")]
-    pub fn observe_poll_diagnostics(&self, diagnostics: &PollDiagnostics) {
+    pub fn observe_poll_diagnostics(&mut self, diagnostics: &PollDiagnostics) {
         let diagnostics = diagnostics.clone();
-        self.observe(move |meter| register_poll_diagnostics(meter, &diagnostics));
+        self.pending.push(Box::new(move |meter| {
+            register_poll_diagnostics(meter, &diagnostics);
+        }));
     }
+}
 
-    /// Flushes and shuts the providers down, so the last spans and metric points reach the
-    /// collector. The app calls it from its `after_shutdown` hook; an integration that never
-    /// started has nothing to flush and returns `Ok`.
-    ///
-    /// # Errors
-    ///
-    /// Returns the SDK error when a provider fails to flush or shut down.
-    pub fn shutdown(self) -> Result<(), OTelSdkError> {
-        let Some(started) = self.shared.started.get() else {
-            return Ok(());
-        };
-        // Both providers must get their flush even when the other fails, or a span-flush error
-        // silently discards every buffered metric point; the first error wins.
-        let traces = started.tracer_provider.shutdown();
-        let metrics = started.meter_provider.shutdown();
-        traces.and(metrics)
+/// The consume layer over `shared`, for either form of the integration.
+fn consume_layer(shared: &Arc<Shared>) -> OtelConsumeLayer {
+    OtelConsumeLayer {
+        shared: Arc::clone(shared),
     }
+}
+
+/// The publish layer over `shared`, for either form of the integration.
+fn publish_layer(shared: &Arc<Shared>, stamp_publish_time: bool) -> OtelPublishLayer {
+    OtelPublishLayer {
+        shared: Arc::clone(shared),
+        stamp_publish_time,
+    }
+}
+
+/// The `ruststream.app.state` gauge of [`RunningOtel::observe_health`], built on `meter`.
+fn register_health(meter: &Meter, probe: HealthProbe) {
+    let _gauge = meter
+        .u64_observable_gauge("ruststream.app.state")
+        .with_description("The service lifecycle state, 0/1 per state attribute.")
+        .with_callback(move |observer| {
+            let current = probe.state();
+            let flags = [
+                ("running", current.is_running()),
+                (
+                    "shutting_down",
+                    matches!(current, HealthState::ShuttingDown),
+                ),
+                ("stopped", matches!(current, HealthState::Stopped)),
+                ("failed", matches!(current, HealthState::Failed { .. })),
+            ];
+            for (name, active) in flags {
+                observer.observe(u64::from(active), &[KeyValue::new("state", name)]);
+            }
+        })
+        .build();
 }
 
 /// The poll-time instruments of [`Otel::observe_poll_diagnostics`], built on `meter`.

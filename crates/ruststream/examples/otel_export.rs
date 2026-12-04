@@ -13,7 +13,7 @@ use opentelemetry::KeyValue;
 use opentelemetry::global;
 use opentelemetry::metrics::Counter;
 use ruststream::memory::prelude::*;
-use ruststream::otel::{Otel, OtelInitError};
+use ruststream::otel::{Otel, OtelInitError, RunningOtel};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
@@ -29,8 +29,11 @@ struct OrderMetrics {
     accepted: Counter<u64>,
 }
 
-#[derive(Clone, FromRef)]
+#[derive(FromRef)]
 struct AppState {
+    /// The running export, flushed by the shutdown hook; no handler reads it.
+    #[from_ref(skip)]
+    telemetry: RunningOtel,
     metrics: OrderMetrics,
 }
 
@@ -57,7 +60,6 @@ fn app() -> impl App {
 
 // --8<-- [start:app]
 fn service(otel: Otel) -> impl App {
-    let started = otel.clone();
     RustStream::new(AppInfo::new("orders", "0.1.0"))
         // Per delivery: consumed, processing time, outcomes, in flight, queue time.
         .layer(otel.consume_layer())
@@ -66,8 +68,9 @@ fn service(otel: Otel) -> impl App {
         // Inside the runtime, before the brokers connect: the exporters start, then the
         // service's own instruments are built on the meter they installed.
         .on_startup(async move |()| {
-            started.start()?;
+            let telemetry = otel.start()?;
             Ok::<_, OtelInitError>(AppState {
+                telemetry,
                 metrics: OrderMetrics {
                     accepted: global::meter("orders")
                         .u64_counter("orders_accepted")
@@ -76,7 +79,7 @@ fn service(otel: Otel) -> impl App {
             })
         })
         // Ships the last spans and metric points once the brokers have shut down.
-        .after_shutdown(async move |_| otel.shutdown())
+        .after_shutdown(async move |state| state.telemetry.shutdown().await)
         .with_broker(MemoryBroker::new(), |b| b.include(accept))
 }
 // --8<-- [end:app]
@@ -106,7 +109,7 @@ mod tests {
         global::set_meter_provider(meters.clone());
         let otel = Otel::builder()
             .messaging_system("memory")
-            .attach(SdkTracerProvider::default(), meters.clone());
+            .attach(SdkTracerProvider::default(), meters);
 
         let tb = TestApp::start(service(otel)).await?;
         let orders = tb.broker::<MemoryBroker>();
@@ -116,8 +119,9 @@ mod tests {
             .publish()
             .await?;
         orders.subscriber("orders").assert_called_once();
+        // The service's own `after_shutdown` flushes the points.
+        tb.shutdown().await?;
 
-        meters.force_flush()?;
         let batches = exporter.get_finished_metrics()?;
         let names: Vec<String> = batches
             .iter()

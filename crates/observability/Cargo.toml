@@ -29,6 +29,7 @@ otel = [
     "dep:opentelemetry",
     "dep:opentelemetry_sdk",
     "dep:opentelemetry-otlp",
+    "dep:tokio",
     "dep:tracing-opentelemetry",
     "dep:tracing-subscriber",
     "ruststream-runtime/otel",
@@ -46,6 +47,8 @@ prometheus = { workspace = true, optional = true }
 arc-swap = { workspace = true, optional = true }
 boxcar = { workspace = true, optional = true }
 tracing-subscriber = { workspace = true, optional = true }
+# The final OpenTelemetry flush runs on the blocking pool.
+tokio = { workspace = true, optional = true }
 opentelemetry = { workspace = true, optional = true }
 opentelemetry_sdk = { workspace = true, optional = true }
 opentelemetry-otlp = { workspace = true, optional = true }
