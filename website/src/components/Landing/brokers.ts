@@ -1,4 +1,5 @@
 import type {ComponentType, SVGProps} from 'react';
+import {site} from './brokerLinks';
 import Nats from '@site/static/img/brokers/nats.svg';
 import Redis from '@site/static/img/brokers/redis.svg';
 import RabbitMq from '@site/static/img/brokers/rabbitmq.svg';
@@ -19,11 +20,12 @@ export interface Broker {
   id: string;
   name: string;
   crate: string;
+  /** A second crate that implements the same broker, for a build without an operating system. */
+  deviceCrate?: string;
   href: string;
   Icon: ComponentType<SVGProps<SVGSVGElement>>;
 }
 
-const site = (crate: string) => `https://powersemmi.github.io/${crate}/`;
 
 export const BROKERS: Broker[] = [
   {id: 'kafka', name: 'Kafka', crate: 'ruststream-rdkafka', Icon: Kafka},
@@ -34,7 +36,13 @@ export const BROKERS: Broker[] = [
   {id: 'pubsub', name: 'Google Pub/Sub', crate: 'ruststream-gcp-pubsub', Icon: PubSub},
   {id: 'sqs', name: 'SQS / SNS', crate: 'ruststream-sqs-sns', Icon: Sqs},
   {id: 'pulsar', name: 'Pulsar', crate: 'ruststream-pulsar', Icon: Pulsar},
-  {id: 'mqtt', name: 'MQTT 5', crate: 'ruststream-rumqttc', Icon: Mqtt},
+  {
+    id: 'mqtt',
+    name: 'MQTT 5',
+    crate: 'ruststream-rumqttc',
+    deviceCrate: 'ruststream-rust-mqtt',
+    Icon: Mqtt,
+  },
   {id: 'zeromq', name: 'ZeroMQ', crate: 'ruststream-zeromq', Icon: ZeroMq},
   {id: 'kinesis', name: 'Kinesis', crate: 'ruststream-kinesis', Icon: Kinesis},
   {id: 'files', name: 'Files / stdio', crate: 'ruststream-sea-file', Icon: Files},

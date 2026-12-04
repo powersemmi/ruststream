@@ -6,6 +6,14 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
   runner it serves, `features = ["tokio"]` (broker clients never go into core). Pre-1.0 the broker
   crate's version tracks the core minor line (core 0.8.x -> broker 0.8.x); breaking broker changes
   ship as a patch within the line.
+- A broker that also serves a device without a heap is one crate with two variants. It still
+  depends on the facade alone (`ruststream` with `default-features = false` and `embassy`; never
+  `ruststream-core`) and has its own `alloc` feature that forwards `ruststream/alloc`. Features add
+  up, so a build where another crate turned the framework's `alloc` on needs this crate's heap
+  variant too: under `#[cfg(not(feature = "alloc"))]` a `compile_error!` inside
+  `ruststream::if_heap_variant! { .. }` says so, and items only the heap variant has go inside the
+  same macro. The device variant batches into `BatchVec`, builds errors as `Cause`, and reports
+  through `ruststream::diagnostics::{warn, ..}`.
 - The lifecycle is a ladder of consuming transitions, not a flag: `Broker::connect(self) ->
   Connected` and `ConnectedBroker::shutdown(self) -> Closed`. Each state is a distinct type, so
   subscribing before connect, publishing after shutdown, or a double shutdown do not compile for

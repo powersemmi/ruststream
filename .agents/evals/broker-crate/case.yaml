@@ -7,7 +7,7 @@ execution:
   max_turns: 30
   allowed_tools: [Read, Write, Edit, Glob, Grep, Skill]
   prompt: |
-    Start a new ruststream 0.7 broker crate, `ruststream-fooq`, for a queue whose async client crate `fooq` offers: `fooq::Client::connect(url: &str).await -> Result<Client, fooq::Error>` (Client: Clone), `client.send(queue: &str, payload: &[u8], headers: &[(String, Vec<u8>)], priority: u8).await -> Result<(), fooq::Error>`, `client.consume(queue: &str).await -> Result<fooq::Consumer, fooq::Error>` where `Consumer` is a `Stream<Item = fooq::Delivery>`, and `delivery.ack().await` / `delivery.nack(requeue: bool).await`, `delivery.attempt() -> u32`. Write `src/lib.rs` (the broker, its connected form, publishing with a per-message priority, subscribing, the prelude) and `tests/conformance.rs`.
+    Start a new ruststream 0.8 broker crate, `ruststream-fooq`, for a queue whose async client crate `fooq` offers: `fooq::Client::connect(url: &str).await -> Result<Client, fooq::Error>` (Client: Clone), `client.send(queue: &str, payload: &[u8], headers: &[(String, Vec<u8>)], priority: u8).await -> Result<(), fooq::Error>`, `client.consume(queue: &str).await -> Result<fooq::Consumer, fooq::Error>` where `Consumer` is a `Stream<Item = fooq::Delivery>`, and `delivery.ack().await` / `delivery.nack(requeue: bool).await`, `delivery.attempt() -> u32`. Write `src/lib.rs` (the broker, its connected form, publishing with a per-message priority, subscribing, the prelude) and `tests/conformance.rs`.
 graders:
   - name: skill-fired
     type: tool_used

@@ -24,7 +24,7 @@ A codec of your own implements `SliceCodec`.
 
 ## Example
 
-The mount of a device service that decodes and replies in postcard:
+The mount of a device service built with `postcard`, whose default codec decodes the readings and encodes the replies:
 
 ```rust reference="crates/ruststream/tests/doc_device.rs#mount"
 ```

@@ -438,6 +438,7 @@ dependencies = [
  "inventory",
  "ruststream-conformance",
  "ruststream-core",
+ "ruststream-macros",
  "ruststream-memory",
  "ruststream-runtime",
  "ruststream-runtime-embassy",
@@ -482,8 +483,16 @@ version = "0.0.0"
 dependencies = [
  "futures",
  "ruststream",
- "ruststream-core",
  "tokio",
+]
+
+[[package]]
+name = "ruststream-macros"
+version = "0.8.0-rc.5"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
 ]
 
 [[package]]

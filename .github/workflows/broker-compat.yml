@@ -40,7 +40,7 @@ jobs:
       # The verdict is an issue in this repository; only the report step sees the token.
       issues: write
     strategy:
-      # Every broker gets its verdict: one broken broker must not hide the other twelve.
+      # Every broker gets its verdict: one broken broker must not hide the other thirteen.
       fail-fast: false
       matrix:
         broker:
@@ -53,6 +53,7 @@ jobs:
           - ruststream-sqs-sns
           - ruststream-pulsar
           - ruststream-rumqttc
+          - ruststream-rust-mqtt
           - ruststream-zeromq
           - ruststream-sea-file
           - ruststream-kinesis

@@ -6,7 +6,7 @@ use std::convert::Infallible;
 use std::rc::Rc;
 
 use futures::{Stream, StreamExt};
-#[cfg(not(ruststream_alloc))]
+#[cfg(not(feature = "alloc"))]
 use ruststream::memory::local::LocalMemoryBus;
 use ruststream::memory::local::{
     ClosedLocalMemoryBroker, ConnectedLocalMemoryBroker, LocalMemoryBroker, LocalMemoryError,
@@ -18,6 +18,15 @@ use ruststream::{
     OutgoingFor, OutgoingMessage, PairError, PublishOutcome, PublishPolicy, Publisher, RawMessage,
     ReadyHint, Settle, Subscribe, Subscriber, SubscriptionSource,
 };
+
+// The framework holds one variant per build: a device build whose framework turned `alloc` on
+// through another crate needs this crate's heap variant too.
+#[cfg(not(feature = "alloc"))]
+ruststream::if_heap_variant! {
+    compile_error!(
+        "the framework is the heap variant in this build: enable the `alloc` feature of this crate as well"
+    );
+}
 
 /// How many deliveries each subscription of the bus holds.
 const CAPACITY: usize = 16;
@@ -51,14 +60,14 @@ impl Default for RcBroker {
     }
 }
 
-#[cfg(ruststream_alloc)]
+#[cfg(feature = "alloc")]
 fn local_bus() -> LocalMemoryBroker<CAPACITY> {
     LocalMemoryBroker::new()
 }
 
 // The bus of the device variant is storage the board declares once; a test that builds one per
 // broker leaks it instead.
-#[cfg(not(ruststream_alloc))]
+#[cfg(not(feature = "alloc"))]
 fn local_bus() -> LocalMemoryBroker<CAPACITY> {
     LocalMemoryBroker::new(Box::leak(Box::new(LocalMemoryBus::new())))
 }

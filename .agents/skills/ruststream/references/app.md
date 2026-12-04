@@ -8,6 +8,7 @@ How the application is assembled. Component pages: [Application](https://powerse
 - Choosing a codec
 - Routers
 - Broker-specific subscriptions
+- OpenTelemetry export
 - AsyncAPI metadata
 
 ## State injection (dependency injection)
@@ -121,6 +122,41 @@ async fn handle(order: &Order) -> HandlerOutcome {
     HandlerOutcome::ack()
 }
 ```
+
+## OpenTelemetry export
+
+Configure the integration while the app is built and start it inside the runtime. `Otel::builder()
+..build()` fixes the settings, the layers come from it, `otel.start()?` runs in `on_startup` and
+returns a `RunningOtel` that the state keeps, and `after_shutdown` flushes it once the brokers have
+shut down. Feature `otel`.
+
+```rust
+use ruststream::memory::prelude::*;
+use ruststream::otel::{Otel, OtelInitError, RunningOtel};
+
+struct AppState {
+    telemetry: RunningOtel,
+}
+
+#[ruststream::app]
+fn app() -> impl App {
+    let otel = Otel::builder()
+        .service_name("orders")
+        .otlp_endpoint("http://localhost:4317")
+        .messaging_system("memory")
+        .build();
+    RustStream::new(AppInfo::new("orders", "0.1.0"))
+        .layer(otel.consume_layer())
+        .publish_layer(otel.publish_layer())
+        .on_startup(async move |()| {
+            Ok::<_, OtelInitError>(AppState { telemetry: otel.start()? })
+        })
+        .after_shutdown(async move |state| state.telemetry.shutdown().await)
+        .with_broker(MemoryBroker::new(), |b| b.include(accept))
+}
+```
+
+`init()` is for a hand-written `#[tokio::main]` that is already inside a runtime.
 
 ## AsyncAPI metadata
 

@@ -49,7 +49,7 @@ Each part whose size the heap would decide has a fixed form.
 | Failures read by `.error` | borrowed from the subscription's fixed buffer: `async move \|failures: &Failures\| ..` |
 | Message of a refused publish | a place of fixed size, about 700 bytes, held by the refusal until the message is read out as the publish returns: a subscription keeps one, an `Out` slot one, and a publisher used on its own one in each publish |
 | `ctx.after(..)`, `ctx.after_ack(..)`, `ctx.after_settle(..)` | a delivery holds four registrations; one more returns an error, and nothing registered is dropped |
-| Batch | up to 16 messages, named at the mount with `.batch::<N>()`, of messages that deserialize themselves or that the mount's codec decodes; the outcomes are `Outcomes<HandlerOutcome, N>` |
+| Batch | up to 16 messages, named at the mount with `.batch::<N>()`, of messages that deserialize themselves, that the mount's codec decodes, or values the subscription already carries; the handler takes `Out` slots or returns one reply per message, and the outcomes are `Outcomes<HandlerOutcome, N>` |
 | Local bus | a `LocalMemoryBus` of fixed size that the board declares as a `static` |
 | State | hooks and handlers borrow it: `async \|state: &State\| ..` |
 

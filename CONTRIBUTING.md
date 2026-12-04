@@ -1,6 +1,6 @@
 # Contributing to RustStream
 
-RustStream is the core in this repository plus thirteen broker crates, each in a repository of its
+RustStream is the core in this repository plus fourteen broker crates, each in a repository of its
 own. The core is a workspace of crates under `crates/`, released together, behind the `ruststream`
 facade at the root; the broker crates and every service depend on the facade alone. This page
 covers the environment, the checks a change passes before review, and how a core change is tested
@@ -23,6 +23,7 @@ RustStream/
   ruststream-pulsar/
   ruststream-rdkafka/
   ruststream-rumqttc/
+  ruststream-rust-mqtt/
   ruststream-sea-file/
   ruststream-sqlx/
   ruststream-sqs-sns/
@@ -33,7 +34,7 @@ RustStream/
 mkdir RustStream && cd RustStream
 for repo in ruststream ruststream-amqp ruststream-fred ruststream-gcp-pubsub ruststream-kinesis \
     ruststream-lapin ruststream-nats ruststream-pulsar ruststream-rdkafka ruststream-rumqttc \
-    ruststream-sea-file ruststream-sqlx ruststream-sqs-sns ruststream-zeromq; do
+    ruststream-rust-mqtt ruststream-sea-file ruststream-sqlx ruststream-sqs-sns ruststream-zeromq; do
   git clone "https://github.com/powersemmi/$repo.git"
 done
 ```
@@ -116,7 +117,7 @@ the live suite runs like this:
 ```bash
 just brokers-up
 saved="$(mktemp)" && cp Cargo.lock "$saved"
-cargo update -p ruststream --config "patch.crates-io.ruststream.path='../ruststream'"
+cargo update -p ruststream --config "patch.crates-io.ruststream.path='../ruststream/crates/ruststream'"
 # the live suite
 cp "$saved" Cargo.lock && rm "$saved"
 just brokers-down

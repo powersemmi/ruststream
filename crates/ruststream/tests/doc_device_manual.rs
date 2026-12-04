@@ -10,22 +10,20 @@
 #![allow(clippy::future_not_send)]
 #![cfg(not(ruststream_alloc))]
 
-use std::convert::Infallible;
 use std::error::Error;
 use std::future::ready;
 
 use assert_no_alloc::AllocDisabler;
 use futures::executor::block_on;
-use ruststream::codec::PostcardCodec;
 use ruststream::memory::local::prelude::{
     LocalMemoryBroker, LocalMemoryBus, LocalMemoryPublish, LocalMemorySource,
 };
 use ruststream::runtime::{
-    Context, EmbeddedApp, Handle, HandlerOutcome, MessageWire, MountSteps, Mounts, OutEntry,
-    OutSlot, Outs, PublishedThrough, Reads, Serialized, SerializedWire, WireBytes, subscriber,
+    Context, EmbeddedApp, Handle, HandlerOutcome, MountSteps, Mounts, OutEntry, OutSlot, Outs,
+    PublishedThrough, Reads, subscriber,
 };
 use ruststream::testing::embedded::TestApp;
-use ruststream::{EncodeBuf, FixedName, MessageHeaders, NoHeaders, OutgoingDestination, Publisher};
+use ruststream::{FixedName, MessageHeaders, NoHeaders, OutgoingDestination, Publisher};
 use serde::{Deserialize, Serialize};
 
 // --8<-- [start:bus]
@@ -38,7 +36,7 @@ static BUS: LocalMemoryBus<4> = LocalMemoryBus::new();
 // --8<-- [end:bus]
 
 // --8<-- [start:messages]
-/// A sensor's reading, as the other end of the bus encodes it with postcard.
+/// A sensor's reading, as the other end of the bus encodes it with postcard, the build's default codec.
 #[derive(Serialize, Deserialize)]
 struct Reading {
     sensor: u8,
@@ -97,24 +95,25 @@ impl Handle<Reading, Report, (), (), ()> for OnReading {
 // --8<-- [start:reply-mount]
 fn reply_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
-        b.with_codec(PostcardCodec)
-            .include(
-                subscriber(LocalMemorySource::new("sensors/temp"), OnReading)
-                    .reply()
-                    .build(),
-            )
-            .out_reply(LocalMemoryPublish)
-            .codec(PostcardCodec)
-            .encode_capacity::<64>()
+        b.include(
+            subscriber(LocalMemorySource::new("sensors/temp"), OnReading)
+                .reply()
+                .build(),
+        )
+        .out_reply(LocalMemoryPublish)
+        .encode_capacity::<64>()
     })
 }
 // --8<-- [end:reply-mount]
 
 // --8<-- [start:alarm]
-/// The alert the board raises: the sensor's number, as its own byte.
-struct Alert([u8; 1]);
+/// The alert the board raises for a sensor.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct Alert {
+    sensor: u8,
+}
 
-// `#[derive(Outgoing, Serialized)]` with `#[outgoing(name = "alerts")]`, by hand.
+// What `#[derive(Outgoing)]` with `#[outgoing(name = "alerts")]` writes.
 impl OutgoingDestination for Alert {
     type Form = FixedName;
 
@@ -123,18 +122,6 @@ impl OutgoingDestination for Alert {
 
 impl MessageHeaders for Alert {
     type Contract = NoHeaders;
-}
-
-impl Serialized for Alert {
-    type Error = Infallible;
-
-    fn wire_bytes(&self, _buf: &mut EncodeBuf) -> Result<WireBytes<'_>, Infallible> {
-        Ok(WireBytes::Own(&self.0))
-    }
-}
-
-impl MessageWire for Alert {
-    type Wire = SerializedWire;
 }
 
 /// The slot alerts leave through.
@@ -163,8 +150,11 @@ where
         if report.celsius <= 50 {
             return Ok(());
         }
+        let alert = Alert {
+            sensor: report.sensor,
+        };
         outs.get(Alarms)
-            .message(&Alert([report.sensor]))
+            .message(&alert)
             .publish()
             .await
             .map_err(|_| HandlerOutcome::retry())
@@ -175,17 +165,15 @@ where
 // --8<-- [start:alarm-mount]
 fn device_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
-        b.with_codec(PostcardCodec)
-            .include(
-                subscriber(LocalMemorySource::new("sensors/temp"), OnReading)
-                    .reply()
-                    .build(),
-            )
-            .out_reply(LocalMemoryPublish)
-            .codec(PostcardCodec)
-            .encode_capacity::<64>()
-            .include(subscriber(LocalMemorySource::new("reports"), OnHot).build())
-            .out(Alarms, LocalMemoryPublish)
+        b.include(
+            subscriber(LocalMemorySource::new("sensors/temp"), OnReading)
+                .reply()
+                .build(),
+        )
+        .out_reply(LocalMemoryPublish)
+        .encode_capacity::<64>()
+        .include(subscriber(LocalMemorySource::new("reports"), OnHot).build())
+        .out(Alarms, LocalMemoryPublish)
     })
 }
 // --8<-- [end:alarm-mount]
@@ -205,15 +193,14 @@ fn a_hot_reading_raises_an_alert() -> Result<(), Box<dyn Error>> {
             sensor: 2,
             millivolts: 1200,
         };
-        tb.broker::<Bus>()
-            .message(&reading)
-            .with_codec(PostcardCodec)
-            .publish()
-            .await?;
+        tb.broker::<Bus>().message(&reading).publish().await?;
         tb.broker::<Bus>()
             .subscriber("reports")
             .assert_called_once();
-        tb.out::<Alarms>().assert_called_once().with_raw(&[2]);
+        tb.out::<Alarms>()
+            .assert_called_once()
+            .decoded_as::<Alert>()
+            .with(&Alert { sensor: 2 });
         tb.shutdown().await?;
         Ok(())
     })
@@ -231,11 +218,7 @@ fn a_reading_is_answered_with_a_report() -> Result<(), Box<dyn Error>> {
             sensor: 1,
             millivolts: 700,
         };
-        tb.broker::<Bus>()
-            .message(&reading)
-            .with_codec(PostcardCodec)
-            .publish()
-            .await?;
+        tb.broker::<Bus>().message(&reading).publish().await?;
         tb.broker::<Bus>()
             .subscriber("sensors/temp")
             .assert_called_once();
@@ -258,11 +241,7 @@ fn a_mild_reading_raises_no_alert() -> Result<(), Box<dyn Error>> {
             sensor: 1,
             millivolts: 700,
         };
-        tb.broker::<Bus>()
-            .message(&reading)
-            .with_codec(PostcardCodec)
-            .publish()
-            .await?;
+        tb.broker::<Bus>().message(&reading).publish().await?;
         tb.broker::<Bus>()
             .subscriber("reports")
             .assert_called_once();
