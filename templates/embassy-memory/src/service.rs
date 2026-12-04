@@ -3,7 +3,6 @@
 //! `on_reading` takes a sensor's readings from the bus and replies with a report in degrees;
 //! `on_report` takes the reports and logs each once it is acknowledged.
 
-use ruststream::codec::PostcardCodec;
 use ruststream::diagnostics::DefmtLogger;
 use ruststream::memory::local::{LocalMemoryPublish, LocalMemorySource};
 use ruststream::runtime::{EmbeddedApp, HandlerOutcome, MountSteps, Mounts};
@@ -53,18 +52,16 @@ async fn on_report(report: &Report) -> HandlerOutcome {
 /// Builds the app over the board's bus. `#[ruststream::app]` makes it the embassy task
 /// `app::task`, which `main` spawns.
 ///
-/// Both handlers decode with postcard; the reply encodes with it too, into a buffer of 64 bytes
-/// the mount fixes, so a report never reaches for a heap.
+/// Both handlers decode with postcard, the build's default codec; the reply encodes with it too,
+/// into a buffer of 64 bytes the mount fixes, so a report never reaches for a heap.
 #[ruststream::app(runtime = embassy)]
 pub fn app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new()
         .logger(DefmtLogger)
         .with_broker(bus, |b| {
-            b.with_codec(PostcardCodec)
-                .include(on_report)
+            b.include(on_report)
                 .include(on_reading)
                 .out_reply(LocalMemoryPublish)
-                .codec(PostcardCodec)
                 .encode_capacity::<64>()
         })
 }
@@ -76,7 +73,6 @@ mod tests {
     use assert_no_alloc::AllocDisabler;
     use defmt_rtt as _;
     use embassy_futures::block_on;
-    use ruststream::codec::PostcardCodec;
     use ruststream::memory::local::LocalMemoryBus;
     use ruststream::runtime::HandlerOutcome;
     use ruststream::testing::embedded::TestApp;
@@ -107,11 +103,7 @@ mod tests {
     fn a_reading_is_handled_and_acknowledged() -> Result<(), Box<dyn Error>> {
         block_on(async {
             let tb = TestApp::start(app(Bus::new(&HANDLER_BUS))).await?;
-            tb.broker::<Bus>()
-                .message(&WARM)
-                .with_codec(PostcardCodec)
-                .publish()
-                .await?;
+            tb.broker::<Bus>().message(&WARM).publish().await?;
 
             tb.broker::<Bus>()
                 .subscriber("sensors/temp")
@@ -128,11 +120,7 @@ mod tests {
     fn a_reading_is_reported_in_degrees() -> Result<(), Box<dyn Error>> {
         block_on(async {
             let tb = TestApp::start(app(Bus::new(&REPLY_BUS))).await?;
-            tb.broker::<Bus>()
-                .message(&WARM)
-                .with_codec(PostcardCodec)
-                .publish()
-                .await?;
+            tb.broker::<Bus>().message(&WARM).publish().await?;
 
             tb.broker::<Bus>()
                 .published::<()>("reports")
