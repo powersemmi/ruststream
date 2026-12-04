@@ -1,5 +1,5 @@
 //! The service of `examples/otel_export.rs` without the `macros` feature: the handler is a named
-//! type that reads the business instruments off the context; `main` is the same.
+//! type that reads the business instruments off the context, and `main` is written by hand.
 //!
 //! ```text
 //! cargo run --example manual_otel_export --no-default-features \
@@ -12,8 +12,6 @@
 //! to see the spans and metrics arrive; without one the exporter retries quietly in the
 //! background while the service keeps working.
 
-use std::convert::Infallible;
-use std::error::Error;
 use std::future::ready;
 use std::process::ExitCode;
 
@@ -21,7 +19,7 @@ use opentelemetry::KeyValue;
 use opentelemetry::global;
 use opentelemetry::metrics::Counter;
 use ruststream::memory::prelude::*;
-use ruststream::otel::Otel;
+use ruststream::otel::{Otel, OtelInitError};
 use ruststream::runtime::cli::run_main;
 use serde::{Deserialize, Serialize};
 
@@ -72,16 +70,37 @@ impl Handle<Order, (), (), (), AppState> for Accept {
 }
 // --8<-- [end:business_metric]
 
+// --8<-- [start:main]
+// The integration is configured here and started inside the runtime, by the app's hooks.
+fn app() -> impl App {
+    let otel = Otel::builder()
+        .service_name("orders")
+        .otlp_endpoint("http://localhost:4317")
+        .messaging_system("memory")
+        .attribute("deployment.environment", "dev")
+        .build();
+    service(otel)
+}
+
+// What `#[ruststream::app]` writes: the command line on a multi-threaded Tokio runtime.
+fn main() -> ExitCode {
+    run_main(app)
+}
+// --8<-- [end:main]
+
 // --8<-- [start:app]
-// `use<>`: the app keeps its own handles to the instruments, not a borrow of `otel`.
-fn app(otel: &Otel) -> impl App + use<> {
+fn service(otel: Otel) -> impl App {
+    let started = otel.clone();
     RustStream::new(AppInfo::new("orders", "0.1.0"))
         // Per delivery: consumed, processing time, outcomes, in flight, queue time.
         .layer(otel.consume_layer())
         // Per publish: sent, operation time, payload size, the publish-time stamp.
         .publish_layer(otel.publish_layer())
+        // Inside the runtime, before the brokers connect: the exporters start, then the
+        // service's own instruments are built on the meter they installed.
         .on_startup(async move |()| {
-            Ok::<_, Infallible>(AppState {
+            started.start()?;
+            Ok::<_, OtelInitError>(AppState {
                 metrics: OrderMetrics {
                     accepted: global::meter("orders")
                         .u64_counter("orders_accepted")
@@ -89,31 +108,15 @@ fn app(otel: &Otel) -> impl App + use<> {
                 },
             })
         })
+        // Ships the last spans and metric points once the brokers have shut down.
+        .after_shutdown(async move |_| otel.shutdown())
         .with_broker(MemoryBroker::new(), |b| {
             b.include(subscriber("orders", Accept).build())
         })
 }
 // --8<-- [end:app]
 
-// --8<-- [start:main]
-// Written by hand rather than by `#[ruststream::app]`: the exporters batch in the background,
-// so `main` flushes them once the app has drained.
-fn main() -> Result<ExitCode, Box<dyn Error>> {
-    let otel = Otel::builder()
-        .service_name("orders")
-        .otlp_endpoint("http://localhost:4317")
-        .messaging_system("memory")
-        .attribute("deployment.environment", "dev")
-        .init()?;
-
-    let code = run_main(|| app(&otel));
-    // Ships the last spans and metric points; dropping `Otel` does not.
-    otel.shutdown()?;
-    Ok(code)
-}
-// --8<-- [end:main]
-
-// `main` exports to a collector; this test attaches in-memory providers to the same app instead.
+// `app` exports to a collector; this test attaches in-memory providers to the same service instead.
 #[cfg(test)]
 mod tests {
     use std::error::Error;
@@ -126,7 +129,7 @@ mod tests {
     use ruststream::otel::Otel;
     use ruststream::testing::TestApp;
 
-    use super::{Order, app};
+    use super::{Order, service};
 
     #[tokio::test]
     async fn the_dispatch_and_business_metrics_are_exported() -> Result<(), Box<dyn Error>> {
@@ -134,13 +137,13 @@ mod tests {
         let meters = SdkMeterProvider::builder()
             .with_periodic_exporter(exporter.clone())
             .build();
-        // What `init` does for the business instruments: the global meter is this provider.
+        // What `start` does for the business instruments: the global meter is this provider.
         global::set_meter_provider(meters.clone());
         let otel = Otel::builder()
             .messaging_system("memory")
             .attach(SdkTracerProvider::default(), meters.clone());
 
-        let tb = TestApp::start(app(&otel)).await?;
+        let tb = TestApp::start(service(otel)).await?;
         let orders = tb.broker::<MemoryBroker>();
         orders
             .message(&Order { id: 7 })

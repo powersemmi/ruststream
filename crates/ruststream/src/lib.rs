@@ -141,7 +141,7 @@
 //! * `logging`: colored, `RUST_LOG`-driven console logging via `tracing-subscriber`
 //!   ([`logging::init`]). The generated `cli` `run` command installs it automatically.
 //! * `otel`: OpenTelemetry SDK integration: OTLP export for traces and metrics via
-//!   [`otel::OtelBuilder::init`], plus per-handler dispatch metrics middleware and W3C
+//!   [`otel::Otel::start`], plus per-handler dispatch metrics middleware and W3C
 //!   trace-context propagation ([`otel::propagation`]).
 //! * `cli`: the `ruststream` binary (`run`, `asyncapi gen`).
 //! * `poll-diagnostics`: every subscription samples the time its handler spends in `poll` and

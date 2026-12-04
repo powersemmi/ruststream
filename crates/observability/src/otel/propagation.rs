@@ -159,8 +159,8 @@ impl OpenTelemetry {
     /// [`RustStream::layer`](ruststream_runtime_tokio::RustStream::layer).
     ///
     /// The span is a child of the trace context the delivery's headers carry. Under the
-    /// `tracing-opentelemetry` bridge, which [`OtelBuilder::init`](crate::otel::OtelBuilder::init)
-    /// installs, it is the exported span, so a message relayed through several services is one
+    /// `tracing-opentelemetry` bridge, which [`Otel::start`](crate::otel::Otel::start) installs,
+    /// it is the exported span, so a message relayed through several services is one
     /// trace.
     ///
     /// # Examples
@@ -295,7 +295,7 @@ where
         ctx: &mut Context<'_, C, S>,
     ) -> impl Future<Output = HandlerOutcome> + Send {
         // The concrete propagator, not `opentelemetry::global`: the global defaults to a no-op
-        // until `Otel::init` installs one, and propagation must keep working with no SDK setup
+        // until `Otel::start` installs one, and propagation must keep working with no SDK setup
         // at all. The type is a ZST, so constructing it per delivery is free.
         let propagator = TraceContextPropagator::new();
         let extracted =
