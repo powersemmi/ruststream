@@ -338,9 +338,9 @@ checksum = "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570"
 
 [[package]]
 name = "compio"
-version = "0.20.0-beta.1"
+version = "0.20.0-beta.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a9b196ac667cdcf0939f3c64a2ce569e8ff09418f824bab01f82c661d5011b5"
+checksum = "4144c3dbaa6e8a0c631276437f3d6734770b5bca11e44adde9c08b2746fd4e92"
 dependencies = [
  "compio-buf",
  "compio-driver",
@@ -351,9 +351,9 @@ dependencies = [
 
 [[package]]
 name = "compio-buf"
-version = "0.9.0-beta.1"
+version = "0.9.0-beta.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3835bb995572c2f79ce1d2c7db5612c86ee859b7bf71c37ba06e61bdb9b8cab"
+checksum = "3b29552af7a7865d9a44f42ffd617ac5cb992296c47f8eb4754eee5d78d5d7f3"
 dependencies = [
  "arrayvec",
  "bytes",
@@ -361,9 +361,9 @@ dependencies = [
 
 [[package]]
 name = "compio-driver"
-version = "0.13.0-beta.1"
+version = "0.13.0-beta.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b41bdf20bfaef6a65dda38b71a30c563dc99239a9ea0baddf2c2713ad6bcc66"
+checksum = "c45f00eb8c9a810732ce85ff331d7bb52d8a2f3ebecd4ad65718d34f3d9a7498"
 dependencies = [
  "bitflags 2.12.1",
  "cfg_aliases",
@@ -390,9 +390,9 @@ dependencies = [
 
 [[package]]
 name = "compio-executor"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c079d8c9911a74d988b587f0a5cb12bb36ee2a048c985c26c49b49d5088ca5b9"
+checksum = "2a4df2f70d65c50292fa571b72d84e34ee9213ef1e3e2f7d94f8522068cc8fdc"
 dependencies = [
  "compio-log",
  "compio-send-wrapper",
@@ -403,9 +403,9 @@ dependencies = [
 
 [[package]]
 name = "compio-io"
-version = "0.11.0-beta.1"
+version = "0.11.0-beta.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e7a6f46c99a40d572d622b2c055c074d86cc3a31b8b915aa308d5f0f694cd59"
+checksum = "7507396ce195583c81d269abd269f31eb06a58d0295d0e3199f8090021d019b2"
 dependencies = [
  "compio-buf",
  "futures-util",
@@ -425,9 +425,9 @@ dependencies = [
 
 [[package]]
 name = "compio-runtime"
-version = "0.13.0-beta.1"
+version = "0.13.0-beta.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4d16e42c7f860d210ca9d1ec5b67522ec04b8ce0b3e5c626b353af69cfc49f80"
+checksum = "d1b975b6735503ee623b22ec723921834ad08151f24adaf86ddd7e97decd4035"
 dependencies = [
  "compio-buf",
  "compio-driver",
