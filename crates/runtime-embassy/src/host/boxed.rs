@@ -9,7 +9,6 @@
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
-use core::cell::RefCell;
 use core::future::poll_fn;
 use core::task::{Poll, Waker};
 use core::time::Duration;
@@ -41,7 +40,7 @@ struct Inbox {
 /// one task, so the inbox takes no lock there and an idle driver reads one flag and compares its
 /// waker. Next to a multi-thread runtime the inbox locks through a critical section.
 pub(crate) struct Detached<Timers: Clock = EmbassyClock> {
-    inbox: Mutex<FrameLock, RefCell<Inbox>>,
+    inbox: Mutex<FrameLock, Inbox>,
     /// Set when the inbox holds work the driver has not taken.
     handed: Flag,
     /// Set once nothing more will be handed over: the driver ends when it has run what it holds.
@@ -53,10 +52,10 @@ impl<Timers: Clock<Sleep: 'static> + 'static> Detached<Timers> {
     /// A host on `clock`.
     pub(crate) const fn on_clock(clock: Timers) -> Self {
         Self {
-            inbox: Mutex::new(RefCell::new(Inbox {
+            inbox: Mutex::new(Inbox {
                 works: Vec::new(),
                 waker: None,
-            })),
+            }),
             handed: Flag::new(),
             closed: Flag::new(),
             clock,
@@ -80,15 +79,13 @@ impl<Timers: Clock<Sleep: 'static> + 'static> Detached<Timers> {
                 .is_some_and(|waker| waker.will_wake(cx.waker()))
             {
                 let waker = cx.waker().clone();
-                self.inbox
-                    .lock(|inbox| inbox.borrow_mut().waker = Some(waker.clone()));
+                self.inbox.lock(|inbox| inbox.waker = Some(waker.clone()));
                 known = Some(waker);
             }
             // Read before the inbox is taken, so work handed over after the take raises it again.
             let closed = self.closed.is_raised();
             if self.handed.take() {
-                self.inbox
-                    .lock(|inbox| running.append(&mut inbox.borrow_mut().works));
+                self.inbox.lock(|inbox| running.append(&mut inbox.works));
             }
             if !running.is_empty() {
                 running.retain_mut(|work| work.as_mut().poll(cx).is_pending());
@@ -102,14 +99,14 @@ impl<Timers: Clock<Sleep: 'static> + 'static> Detached<Timers> {
     }
 
     fn hand(&self, work: Work) {
-        self.inbox.lock(|inbox| inbox.borrow_mut().works.push(work));
+        self.inbox.lock(|inbox| inbox.works.push(work));
         self.handed.raise();
         self.wake();
     }
 
     fn wake(&self) {
         self.inbox.lock(|inbox| {
-            if let Some(waker) = &inbox.borrow().waker {
+            if let Some(waker) = &inbox.waker {
                 waker.wake_by_ref();
             }
         });

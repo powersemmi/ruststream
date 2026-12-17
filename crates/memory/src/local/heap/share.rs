@@ -9,7 +9,6 @@
 
 use alloc::rc::Rc;
 use alloc::sync::Arc;
-use core::cell::RefCell;
 use core::ops::Deref;
 
 use embassy_sync::blocking_mutex::Mutex;
@@ -66,19 +65,19 @@ impl Share for ByRc {
 
 /// A value that several holders of one bus read and change, one access at a time.
 pub(super) struct Guarded<Value> {
-    cell: Mutex<RawLock, RefCell<Value>>,
+    cell: Mutex<RawLock, Value>,
 }
 
 impl<Value> Guarded<Value> {
     pub(super) const fn new(value: Value) -> Self {
         Self {
-            cell: Mutex::new(RefCell::new(value)),
+            cell: Mutex::new(value),
         }
     }
 
     /// Runs `access` with the value; no other access to this value runs inside it.
     pub(super) fn with<Out>(&self, access: impl FnOnce(&mut Value) -> Out) -> Out {
-        self.cell.lock(|cell| access(&mut cell.borrow_mut()))
+        self.cell.lock(access)
     }
 }
 
