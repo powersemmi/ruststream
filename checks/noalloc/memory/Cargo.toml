@@ -28,7 +28,7 @@ testing = [
 [dependencies]
 ruststream-core = { path = "../../../crates/core", default-features = false }
 ruststream-runtime = { path = "../../../crates/runtime", default-features = false }
-embassy-sync = "0.8"
+embassy-sync = "0.9"
 futures-core = { version = "0.3", default-features = false }
 heapless = { version = "0.9", default-features = false }
 static_cell = "2.1.1"
