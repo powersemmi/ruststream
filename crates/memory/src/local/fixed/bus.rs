@@ -2,7 +2,6 @@
 //! in and the deque of those waiting, and the fan-out a publish runs. Every size is a const
 //! generic, so the bus is one value of known size that a board declares as a `static`.
 
-use core::cell::RefCell;
 use core::fmt;
 use core::num::NonZeroU64;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -259,7 +258,7 @@ pub struct LocalMemoryBus<
     const PAYLOAD: usize = 64,
     const SUBSCRIPTIONS: usize = 8,
 > {
-    state: Mutex<CriticalSectionRawMutex, RefCell<BusState<MESSAGES, PAYLOAD, SUBSCRIPTIONS>>>,
+    state: Mutex<CriticalSectionRawMutex, BusState<MESSAGES, PAYLOAD, SUBSCRIPTIONS>>,
     // Where each subscription's deliveries lie: `MESSAGES` places per subscription, each handed to
     // its slot once as a `&'static mut`.
     places: [[ConstStaticCell<Delivery<PAYLOAD>>; MESSAGES]; SUBSCRIPTIONS],
@@ -309,12 +308,12 @@ impl<const MESSAGES: usize, const PAYLOAD: usize, const SUBSCRIPTIONS: usize>
             );
         }
         Self {
-            state: Mutex::new(RefCell::new(BusState {
+            state: Mutex::new(BusState {
                 live: false,
                 placed: false,
                 held: FixedVec::new(),
                 slots: [const { Slot::new() }; SUBSCRIPTIONS],
-            })),
+            }),
             places: [const { [const { ConstStaticCell::new(Delivery::EMPTY) }; MESSAGES] };
                 SUBSCRIPTIONS],
             ready: [const { AtomicBool::new(false) }; SUBSCRIPTIONS],
@@ -327,7 +326,7 @@ impl<const MESSAGES: usize, const PAYLOAD: usize, const SUBSCRIPTIONS: usize>
         &self,
         access: impl FnOnce(&mut BusState<MESSAGES, PAYLOAD, SUBSCRIPTIONS>) -> Out,
     ) -> Out {
-        self.state.lock(|cell| access(&mut cell.borrow_mut()))
+        self.state.lock(access)
     }
 
     /// Records whether the stream of the slot at `index` may be ready. Called under the lock.

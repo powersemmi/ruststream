@@ -98,8 +98,8 @@
 //! # }
 //! ```
 
-// Without the core's `send` feature the bus is `Rc` and `RefCell` by design, so no future of the
-// local family is `Send`, and the nursery lint that asks for it does not apply here.
+// Without the core's `send` feature the bus is `Rc` behind a no-op lock by design, so no future
+// of the local family is `Send`, and the nursery lint that asks for it does not apply here.
 #![allow(clippy::future_not_send)]
 
 #[cfg(not(ruststream_alloc))]
