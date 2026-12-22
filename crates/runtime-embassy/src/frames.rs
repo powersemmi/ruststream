@@ -10,7 +10,6 @@
 // The broker's futures hold its `!Send` forms on purpose: that is what the body is held to here.
 #![allow(clippy::future_not_send)]
 
-use core::cell::Cell;
 use core::convert::Infallible;
 use core::error::Error;
 use core::fmt;
@@ -68,8 +67,8 @@ impl Frame {
 /// How the deliveries of a subscription were settled.
 #[derive(Debug)]
 pub struct Settlements {
-    acked: Mutex<FrameLock, Cell<u32>>,
-    nacked: Mutex<FrameLock, Cell<u32>>,
+    acked: Mutex<FrameLock, u32>,
+    nacked: Mutex<FrameLock, u32>,
 }
 
 impl Default for Settlements {
@@ -83,21 +82,21 @@ impl Settlements {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            acked: Mutex::new(Cell::new(0)),
-            nacked: Mutex::new(Cell::new(0)),
+            acked: Mutex::new(0),
+            nacked: Mutex::new(0),
         }
     }
 
     /// How many deliveries were acknowledged.
     #[must_use]
     pub fn acked(&self) -> u32 {
-        self.acked.lock(Cell::get)
+        self.acked.lock(|count| *count)
     }
 
     /// How many deliveries were negatively acknowledged.
     #[must_use]
     pub fn nacked(&self) -> u32 {
-        self.nacked.lock(Cell::get)
+        self.nacked.lock(|count| *count)
     }
 }
 
@@ -251,8 +250,8 @@ impl Settle for FrameDelivery {
 }
 
 /// Adds one.
-fn count(counter: &Mutex<FrameLock, Cell<u32>>) {
-    counter.lock(|cell| cell.set(cell.get() + 1));
+fn count(counter: &Mutex<FrameLock, u32>) {
+    counter.lock(|count| *count += 1);
 }
 
 /// The stand-in as a broker an app registers: the channel its one subscription receives from.

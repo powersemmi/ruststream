@@ -18,7 +18,7 @@ ruststream-core = { path = "../../../crates/core", default-features = false }
 ruststream-runtime = { path = "../../../crates/runtime", default-features = false }
 futures-core = { version = "0.3", default-features = false }
 embassy-time = "0.5.1"
-embassy-sync = "0.8"
+embassy-sync = "0.9"
 embassy-futures = "0.1.2"
 heapless = { version = "0.9", default-features = false }
 futures = { version = "0.3", default-features = false }
