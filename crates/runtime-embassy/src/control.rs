@@ -1,7 +1,6 @@
 //! The app's control over embassy-sync: the shutdown device code asks for and the health it
 //! reads.
 
-use core::cell::RefCell;
 use core::future::poll_fn;
 use core::pin::Pin;
 use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -122,7 +121,7 @@ pub struct Control {
     stopped: AtomicBool,
     health: AtomicU8,
     ended: AtomicBool,
-    waiters: Mutex<CriticalSectionRawMutex, RefCell<MultiWakerRegistration<WAITERS>>>,
+    waiters: Mutex<CriticalSectionRawMutex, MultiWakerRegistration<WAITERS>>,
 }
 
 impl Control {
@@ -133,7 +132,7 @@ impl Control {
             stopped: AtomicBool::new(false),
             health: AtomicU8::new(Health::Starting.encode()),
             ended: AtomicBool::new(false),
-            waiters: Mutex::new(RefCell::new(MultiWakerRegistration::new())),
+            waiters: Mutex::new(MultiWakerRegistration::new()),
         }
     }
 
@@ -208,13 +207,12 @@ impl Control {
             if forward {
                 self.health.store(next.encode(), Ordering::Relaxed);
             }
-            waiters.borrow_mut().wake();
+            waiters.wake();
         });
     }
 
     fn register(&self, cx: &Context<'_>) {
-        self.waiters
-            .lock(|waiters| waiters.borrow_mut().register(cx.waker()));
+        self.waiters.lock(|waiters| waiters.register(cx.waker()));
     }
 }
 

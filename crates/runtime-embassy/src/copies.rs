@@ -10,8 +10,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use core::array;
 #[cfg(not(ruststream_alloc))]
-use core::cell::Cell;
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 #[cfg(ruststream_alloc)]
 use core::convert::Infallible;
 use core::future::poll_fn;
@@ -184,7 +183,7 @@ impl Handoff {
 }
 
 /// The records of a store, behind the frame lock.
-type Records<At, Options, const CAP: usize> = RefCell<[Record<At, Options>; CAP]>;
+type Records<At, Options, const CAP: usize> = [Record<At, Options>; CAP];
 
 /// Where one record is in its life.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -259,7 +258,7 @@ pub(crate) struct CopyStore<
     armed: Flag,
     /// Set once the registration's workers stopped: the driver ends with the last copy sent.
     closed: Flag,
-    waker: Mutex<FrameLock, RefCell<Option<Waker>>>,
+    waker: Mutex<FrameLock, Option<Waker>>,
     clock: Timers,
     /// The name of the type the handler receives, which a lost copy's diagnostic calls its
     /// message.
@@ -292,10 +291,10 @@ impl<'p, Path: CopyPublisher, const CAP: usize, Timers: Schedule, Fan: Fanned>
             path,
             places: Places::none(),
             subscription,
-            records: Mutex::new(RefCell::new(array::from_fn(|_| Self::empty_record()))),
+            records: Mutex::new(array::from_fn(|_| Self::empty_record())),
             armed: Flag::new(),
             closed: Flag::new(),
-            waker: Mutex::new(RefCell::new(None)),
+            waker: Mutex::new(None),
             clock,
             input: "message",
             fan: Gatherer::default(),
@@ -354,8 +353,7 @@ impl<'p, Path: CopyPublisher, const CAP: usize, Timers: Schedule, Fan: Fanned>
         index: usize,
         with: impl FnOnce(&mut Record<Timers::Instant, Path::Options>) -> Out,
     ) -> Out {
-        self.records
-            .lock(|records| with(&mut records.borrow_mut()[index]))
+        self.records.lock(|records| with(&mut records[index]))
     }
 
     /// Stops the driver once every copy the store holds has been published.
@@ -415,7 +413,6 @@ impl<'p, Path: CopyPublisher, const CAP: usize, Timers: Schedule, Fan: Fanned>
     ) -> Option<usize> {
         poll_fn(|cx| {
             self.waker.lock(|waker| {
-                let mut waker = waker.borrow_mut();
                 if !waker
                     .as_ref()
                     .is_some_and(|known| known.will_wake(cx.waker()))
@@ -681,7 +678,7 @@ impl<'p, Path: CopyPublisher, const CAP: usize, Timers: Schedule, Fan: Fanned>
 
     fn wake(&self) {
         self.waker.lock(|waker| {
-            if let Some(waker) = waker.borrow().as_ref() {
+            if let Some(waker) = waker.as_ref() {
                 waker.wake_by_ref();
             }
         });
@@ -703,7 +700,6 @@ impl<Path: CopyPublisher, const CAP: usize, Timers: Schedule, Fan: Fanned> KeptC
 
     fn take_record(&self) -> Option<usize> {
         self.records.lock(|records| {
-            let mut records = records.borrow_mut();
             let index = records
                 .iter()
                 .position(|record| record.held == Held::Free)?;

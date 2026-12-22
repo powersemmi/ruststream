@@ -7,7 +7,6 @@
 //! of the framework.
 
 use alloc::vec::Vec;
-use core::cell::RefCell;
 
 use assert_no_alloc::permit_alloc;
 use embassy_sync::blocking_mutex::Mutex;
@@ -21,15 +20,15 @@ use super::{ConnectedLocalMemoryBroker, LocalMemoryBroker};
 /// What the test harness reads off a bus: every accepted publish, and the coordinator that counts
 /// the deliveries in flight.
 pub(super) struct Harness {
-    log: Mutex<CriticalSectionRawMutex, RefCell<Vec<RawMessage>>>,
-    coordinator: Mutex<CriticalSectionRawMutex, RefCell<Option<Coordinator>>>,
+    log: Mutex<CriticalSectionRawMutex, Vec<RawMessage>>,
+    coordinator: Mutex<CriticalSectionRawMutex, Option<Coordinator>>,
 }
 
 impl Harness {
     pub(super) const fn new() -> Self {
         Self {
-            log: Mutex::new(RefCell::new(Vec::new())),
-            coordinator: Mutex::new(RefCell::new(None)),
+            log: Mutex::new(Vec::new()),
+            coordinator: Mutex::new(None),
         }
     }
 
@@ -37,16 +36,14 @@ impl Harness {
     /// log or count on the coordinator of the run before.
     fn reset(&self) {
         permit_alloc(|| {
-            self.log.lock(|log| log.borrow_mut().clear());
-            self.coordinator
-                .lock(|coordinator| coordinator.borrow_mut().take());
+            self.log.lock(Vec::clear);
+            self.coordinator.lock(Option::take);
         });
     }
 
     fn install(&self, coordinator: Coordinator) {
         permit_alloc(|| {
-            self.coordinator
-                .lock(|slot| slot.borrow_mut().replace(coordinator));
+            self.coordinator.lock(|slot| slot.replace(coordinator));
         });
     }
 
@@ -54,15 +51,14 @@ impl Harness {
         permit_alloc(|| {
             let message = RawMessage::new(name, Bytes::copy_from_slice(payload))
                 .with_headers(headers.clone());
-            self.log.lock(|log| log.borrow_mut().push(message));
+            self.log.lock(|log| log.push(message));
         });
     }
 
     fn published(&self, name: &str) -> Vec<RawMessage> {
         permit_alloc(|| {
             self.log.lock(|log| {
-                log.borrow()
-                    .iter()
+                log.iter()
                     .filter(|message| message.name() == name)
                     .cloned()
                     .collect()
@@ -71,7 +67,7 @@ impl Harness {
     }
 
     fn coordinator(&self) -> Option<Coordinator> {
-        self.coordinator.lock(|slot| slot.borrow().clone())
+        self.coordinator.lock(|slot| slot.clone())
     }
 
     pub(super) fn enqueued(&self) {
