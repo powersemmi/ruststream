@@ -110,5 +110,5 @@ jobs:
           npm install --global @anthropic-ai/claude-code
           claude -p "Pull request $PR, its branch is checked out here. $PROMPT" \
             --model claude-sonnet-5-6 --max-turns 100 \
-            --allowedTools "Bash,Edit,Write" \
-            --disallowedTools "Edit(.github/**),Edit(deny.toml),Edit(clippy.toml),Edit(rustfmt.toml),Edit(justfile),Bash(gh pr merge *),Bash(gh release *),WebFetch,WebSearch"
+            --allowedTools "Bash,Edit,Write,WebFetch,WebSearch" \
+            --disallowedTools "Edit(.github/**),Edit(deny.toml),Edit(clippy.toml),Edit(rustfmt.toml),Edit(justfile),Bash(gh pr merge *),Bash(gh release *)"
