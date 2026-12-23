@@ -69,9 +69,15 @@ jobs:
       # The compio tests lock more memory than a runner allows by default.
       - run: sudo prlimit --pid "$PPID" --memlock=unlimited:unlimited
 
+      # The action brings a Claude Code older than Opus 5.6 needs.
+      - run: |
+          npm install --global @anthropic-ai/claude-code
+          echo "CLAUDE_BIN=$(command -v claude)" >> "$GITHUB_ENV"
+
       - uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          path_to_claude_code_executable: ${{ env.CLAUDE_BIN }}
           allowed_bots: greptile-apps[bot]
           # A squash merge credits any other author of a commit with a co-author trailer.
           bot_id: "40280212"
