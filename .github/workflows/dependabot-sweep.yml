@@ -1,0 +1,114 @@
+name: Dependabot sweep
+
+# Once a day: merges the green Dependabot pull requests of every repository the GitHub App is
+# installed on, and starts Claude on each red one. Claude reads the failed run, fixes the branch
+# and pushes; the next sweep merges it once CI is green. The label `needs-maintainer` keeps the
+# sweep away from a pull request.
+#
+# Needs the App (variable DEPENDABOT_SWEEP_APP_ID, secret DEPENDABOT_SWEEP_APP_KEY), the secret
+# CLAUDE_CODE_OAUTH_TOKEN and the instructions for Claude, the variable CLAUDE_DEPENDABOT_PROMPT.
+
+on:
+  schedule:
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: dependabot-sweep
+
+jobs:
+  merge:
+    name: Merge the green ones
+    if: vars.DEPENDABOT_SWEEP_APP_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      red: ${{ steps.sweep.outputs.red }}
+    steps:
+      - uses: actions/create-github-app-token@v3
+        id: app
+        with:
+          app-id: ${{ vars.DEPENDABOT_SWEEP_APP_ID }}
+          private-key: ${{ secrets.DEPENDABOT_SWEEP_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+
+      - name: Merge the green, list the red
+        id: sweep
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          for repo in $(gh api --paginate installation/repositories --jq '.repositories[].name'); do
+            gh pr list -R "$GITHUB_REPOSITORY_OWNER/$repo" --author app/dependabot \
+              --json number,headRefName,headRefOid,labels,statusCheckRollup --jq '
+                .[] | select(all(.labels[]; .name != "needs-maintainer"))
+                | [.number, .headRefName, .headRefOid, ([.statusCheckRollup[]
+                    | select(.name == "CI result")] | sort_by(.startedAt) | last.conclusion)]
+                | @tsv' > prs
+            while read -r pr branch sha ci; do
+              echo "$repo#$pr: ${ci:-pending}"
+              if [ "$ci" = SUCCESS ]; then
+                gh pr review "$pr" -R "$GITHUB_REPOSITORY_OWNER/$repo" --approve || true
+                gh pr merge "$pr" -R "$GITHUB_REPOSITORY_OWNER/$repo" --squash \
+                  --match-head-commit "$sha" || echo "::warning::$repo#$pr was not merged"
+              elif [ "$ci" = FAILURE ]; then
+                jq -nc '$ARGS.named' --arg repo "$repo" --arg pr "$pr" --arg branch "$branch" >> red
+              fi
+            done < prs
+          done
+          touch red
+          echo "red=$(jq -sc '.[:3]' red)" >> "$GITHUB_OUTPUT"
+
+  fix:
+    name: Fix ${{ matrix.repo }}#${{ matrix.pr }}
+    needs: merge
+    if: needs.merge.outputs.red != '[]' && vars.CLAUDE_DEPENDABOT_PROMPT != ''
+    runs-on: ubuntu-latest
+    # The App's token lives an hour.
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.merge.outputs.red) }}
+    steps:
+      # The build of an updated dependency runs next to this token, so it opens one repository and
+      # cannot change workflows.
+      - uses: actions/create-github-app-token@v3
+        id: app
+        with:
+          app-id: ${{ vars.DEPENDABOT_SWEEP_APP_ID }}
+          private-key: ${{ secrets.DEPENDABOT_SWEEP_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ matrix.repo }}
+          permission-actions: read
+          permission-checks: read
+          permission-contents: write
+          permission-pull-requests: write
+
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository_owner }}/${{ matrix.repo }}
+          ref: ${{ matrix.branch }}
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+
+      - name: Let Claude fix it
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          BOT: ${{ steps.app.outputs.app-slug }}[bot]
+          PR: ${{ matrix.pr }}
+          PROMPT: ${{ vars.CLAUDE_DEPENDABOT_PROMPT }}
+        run: |
+          git config user.name "$BOT"
+          git config user.email "$BOT@users.noreply.github.com"
+          npm install --global @anthropic-ai/claude-code
+          claude -p "Pull request $PR, its branch is checked out here. $PROMPT" \
+            --model claude-sonnet-5-6 --max-turns 100 \
+            --allowedTools "Bash,Edit,Write" \
+            --disallowedTools "Edit(.github/**),Edit(deny.toml),Edit(clippy.toml),Edit(rustfmt.toml),Edit(justfile),Bash(gh pr merge *),Bash(gh release *),WebFetch,WebSearch"
