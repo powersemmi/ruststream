@@ -48,12 +48,14 @@ jobs:
     runs-on: ubuntu-latest
     # The token of the Claude App lives an hour.
     timeout-minutes: 60
-    # Greptile submits one pass as several reviews: one run works, one waits, the rest are dropped.
-    # Every mention gets a run of its own.
+    # One run at a time works on a pull request, and every other one waits its turn: Greptile
+    # submits one pass as several reviews, and a failed CI must not lose its place to them. Every
+    # mention gets a run of its own.
     concurrency:
       group: >-
         claude-${{ inputs.pr || github.event.sender.login == 'greptile-apps[bot]'
           && github.event.pull_request.number || github.run_id }}
+      queue: max
     permissions:
       actions: read
       checks: read
