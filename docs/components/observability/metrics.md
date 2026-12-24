@@ -37,6 +37,8 @@ The example serves `/metrics` on port 8080:
 cargo run --example metrics --features testing,macros,memory,json,metrics
 ```
 
+It stops on `SIGINT` or `SIGTERM`, the signals [`shutdown_signal`](api:ruststream::runtime::shutdown_signal) waits for.
+
 <Tabs groupId="api">
 <TabItem value="macros" label="Macros">
 

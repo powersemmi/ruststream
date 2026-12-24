@@ -86,7 +86,8 @@ HTTP 部分和 outbox 都是普通函数，所以两个标签页中的代码相�
 ## 进程
 
 `bindable` 让进程在商店启动之前拿到一个发布者令牌，Broker 连接之后，[`publisher`](api:ruststream::runtime::RunningApp::publisher) 把令牌变成可用的发布者。
-服务器在 <kbd>Ctrl</kbd>+<kbd>C</kbd> 时停止，或者在 [`stopping`](api:ruststream::runtime::RunningApp::stopping) 报告商店自行停止时停止。
+[`shutdown_signal`](api:ruststream::runtime::shutdown_signal) 在收到 <kbd>Ctrl</kbd>+<kbd>C</kbd> 或 `SIGTERM` 时完成，Docker 和 Kubernetes 停止容器时发送的就是 `SIGTERM`。
+服务器在收到其中任一信号时停止，或者在 [`stopping`](api:ruststream::runtime::RunningApp::stopping) 报告商店自行停止时停止。
 HTTP 处理完所有请求之后，进程停止中继，中继的最后一轮在商店仍在运行时交出剩余的行。
 然后商店用 [`shutdown`](../../components/application/running/shutdown.md) 处理完剩余的工作。
 `MemoryBroker` 也把队列存放在进程内存中：最后一轮交出、但商店在排空前还没取走的订单会随进程一起丢失，而会保存消息的 Broker 会把它留到下一次启动。

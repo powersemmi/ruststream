@@ -15,9 +15,9 @@ use axum::http::StatusCode;
 use axum::routing::get;
 use ruststream::memory::prelude::*;
 use ruststream::metrics::Metrics;
+use ruststream::runtime::shutdown_signal;
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
-use tokio::signal;
 
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
 struct Order {
@@ -79,13 +79,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .route("/metrics", get(scrape))
         .with_state(metrics);
     let listener = TcpListener::bind("127.0.0.1:8080").await?;
-    // HTTP stops on Ctrl+C, or when the messaging side stops on its own; the messaging side then
-    // drains.
+    // HTTP stops on Ctrl+C or SIGTERM, or when the messaging side stops on its own; the messaging
+    // side then drains.
     let stopping = running.stopping();
     axum::serve(listener, router)
         .with_graceful_shutdown(async move {
             tokio::select! {
-                _ = signal::ctrl_c() => {}
+                () = shutdown_signal() => {}
                 () = stopping => {}
             }
         })

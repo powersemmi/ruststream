@@ -112,7 +112,7 @@ impl<Layers: Send, State: Send + Sync + 'static, Pipeline, Phase>
     /// # fn main() {}
     /// ```
     pub async fn run(self) -> Result<(), RustStreamError> {
-        self.run_until(wait_for_signal()).await
+        self.run_until(shutdown_signal()).await
     }
 
     /// Runs the service until `shutdown` resolves, then shuts down gracefully.
@@ -555,7 +555,55 @@ async fn unwind_connected(brokers: Vec<ConnectedEntry>) {
     }
 }
 
-async fn wait_for_signal() {
+/// Resolves when the process is asked to stop: on `SIGINT` (Ctrl+C) or, on Unix, `SIGTERM`.
+///
+/// `SIGTERM` is the signal Docker and Kubernetes stop a container with. [`RustStream::run`] waits
+/// on this function itself; a service started with [`RustStream::start`] passes it to the server
+/// it runs beside.
+///
+/// The first poll installs the signal handlers, and they stay installed for the life of the
+/// process: from then on a signal no longer ends the process by itself.
+///
+/// # Cancel safety
+///
+/// Cancel-safe: the future holds no state besides its listeners, so it can be dropped in a
+/// `select!`. A fresh call resolves on the next signal, not on one that arrived before its first
+/// poll.
+///
+/// # Panics
+///
+/// On Unix, panics when polled outside a tokio runtime, or on one built without its IO driver
+/// ([`enable_io`](tokio::runtime::Builder::enable_io)). `#[tokio::main]` enables it.
+///
+/// # Examples
+///
+/// An HTTP server that stops on a signal, or when the service beside it stops on its own; the
+/// service drains after the server has:
+///
+/// ```no_run
+/// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
+/// use axum::Router;
+/// use ruststream::memory::MemoryBroker;
+/// use ruststream::runtime::{AppInfo, RustStream, shutdown_signal};
+/// use tokio::net::TcpListener;
+///
+/// let app =
+///     RustStream::new(AppInfo::new("svc", "0.1.0")).register_broker(MemoryBroker::new());
+/// let running = app.start().await?;
+/// let stopping = running.stopping();
+/// axum::serve(TcpListener::bind("0.0.0.0:8080").await?, Router::new())
+///     .with_graceful_shutdown(async move {
+///         tokio::select! {
+///             () = shutdown_signal() => {}
+///             () = stopping => {}
+///         }
+///     })
+///     .await?;
+/// running.shutdown().await?;
+/// # Ok(())
+/// # }
+/// ```
+pub async fn shutdown_signal() {
     #[cfg(unix)]
     {
         let Ok(mut term) = signal(SignalKind::terminate()) else {

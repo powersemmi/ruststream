@@ -31,7 +31,7 @@ pub mod time;
 pub use app::TestParts;
 pub use app::{
     App, AppInfo, BrokerScope, HealthProbe, HealthState, RunningApp, RustStream, RustStreamError,
-    Setup, SubscriptionCount, SubscriptionEnd, Wired,
+    Setup, SubscriptionCount, SubscriptionEnd, Wired, shutdown_signal,
 };
 #[doc(hidden)]
 pub use app::{ConnectedEntry, LifecycleHook, RegisteredBroker, ShutdownHooks, Starter, Teardown};

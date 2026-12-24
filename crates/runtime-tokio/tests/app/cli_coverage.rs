@@ -20,10 +20,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+#[cfg(unix)]
+use futures::{FutureExt, join};
 use ruststream::codec::CborCodec;
 use ruststream::diagnostics::TracingLogger;
 use ruststream::memory::prelude::*;
 use ruststream::memory::{ConnectedMemoryBroker, MemorySubscriber};
+#[cfg(unix)]
+use ruststream::runtime::shutdown_signal;
 use ruststream::runtime::{
     HealthState, IntoSource, Outgoing, PublishError, RustStreamError, subscriber as subscriber_def,
 };
@@ -36,6 +40,8 @@ use ruststream::{
 use tokio::signal::unix;
 #[cfg(unix)]
 use tokio::signal::unix::SignalKind;
+#[cfg(unix)]
+use tokio::sync::Mutex;
 use tokio::sync::Notify;
 use tokio::task::{LocalSet, spawn_local};
 use tokio::time;
@@ -169,11 +175,40 @@ fn raise_sigterm() {
     assert!(status.success(), "kill -TERM failed: {status:?}");
 }
 
+/// A signal reaches the whole process, so the tests that send one take turns: each is stopped by
+/// its own signal and stops no other.
+#[cfg(unix)]
+static SIGNALS: Mutex<()> = Mutex::const_new(());
+
+/// The wait a service beside its own server uses resolves on the signal a container is stopped
+/// with.
+#[cfg(unix)]
+#[tokio::test]
+async fn shutdown_signal_resolves_on_a_termination_signal() {
+    let _turn = SIGNALS.lock().await;
+    // Replaces the default disposition, and witnesses that the wait ended on a signal.
+    let mut witness = unix::signal(SignalKind::terminate()).expect("SIGTERM registration");
+
+    // `join!` polls in order: the wait has installed its handlers when the signal is sent.
+    let wait = timeout(Duration::from_secs(10), shutdown_signal());
+    let (stopped, ()) = join!(wait, async {
+        raise_sigterm();
+    });
+
+    stopped.expect("the wait ignored SIGTERM");
+    assert_eq!(
+        witness.recv().now_or_never(),
+        Some(Some(())),
+        "the wait ended before any signal"
+    );
+}
+
 /// `run` (the form `#[ruststream::app]` generates) shuts the service down gracefully on a
 /// termination signal rather than letting the process die on the default disposition.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn run_shuts_down_gracefully_on_a_termination_signal() {
+    let _turn = SIGNALS.lock().await;
     // The run is not `Send`, so it is driven on a local set of the test.
     LocalSet::new()
         .run_until(async move {
