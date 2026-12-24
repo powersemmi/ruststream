@@ -462,7 +462,7 @@ async fn a_request_can_be_published() -> Result<(), Box<dyn Error>> {
 }
 
 /// The ready step carries over the address and the correlation id of the request, and leaves a
-/// reply alone where the request names neither.
+/// reply alone where the request names neither, an empty address included.
 #[test]
 fn the_response_goes_to_the_requester() {
     let mut headers = HeaderMap::new();
@@ -478,7 +478,7 @@ fn the_response_goes_to_the_requester() {
         Some(b"\x00\xff".as_slice())
     );
 
-    for reply_to in [None, Some(b"\xff\xfe".as_slice())] {
+    for reply_to in [None, Some(b"".as_slice()), Some(b"\xff\xfe")] {
         let mut headers = HeaderMap::new();
         if let Some(reply_to) = reply_to {
             headers.insert("reply-to", reply_to);

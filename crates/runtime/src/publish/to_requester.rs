@@ -65,7 +65,7 @@ impl<C, Options> PublishTransform<ForReply<C>, Options> for ToRequester {
     type Destination = Names;
 
     // Both values travel as the buffers the delivery holds: the response takes a reference count on
-    // the request's bytes. An address that is not UTF-8 is none.
+    // the request's bytes. An address that is empty or not UTF-8 is none.
     #[cfg(ruststream_alloc)]
     fn apply(
         &self,
@@ -75,6 +75,7 @@ impl<C, Options> PublishTransform<ForReply<C>, Options> for ToRequester {
     ) {
         if let Some(reply_to) = cx.headers().get_shared("reply-to")
             && let Ok(name) = Str::try_from(reply_to)
+            && !name.is_empty()
         {
             out.set_name(name);
         }
@@ -92,7 +93,8 @@ impl<C, Options> PublishTransform<ForReply<C>, Options> for ToRequester {
         _options: &mut Option<Options>,
         cx: &PublishContext<'_, C>,
     ) {
-        if let Some(name) = cx.headers().reply_to().and_then(sent_name) {
+        let reply_to = cx.headers().reply_to().filter(|name| !name.is_empty());
+        if let Some(name) = reply_to.and_then(sent_name) {
             out.set_name(name);
         }
         if let Some(id) = cx.headers().get(CORRELATION_ID)
