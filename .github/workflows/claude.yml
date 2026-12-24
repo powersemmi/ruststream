@@ -46,6 +46,9 @@ jobs:
           && contains(github.event.comment.body || github.event.review.body
             || github.event.issue.body, '@claude')))
     runs-on: ubuntu-latest
+    # As in CI, or nothing of its cache fits.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
     # The token of the Claude App lives an hour.
     timeout-minutes: 60
     # One run at a time works on a pull request, and every other one waits its turn: Greptile
@@ -75,8 +78,10 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          # The cache of CI's `rust` job, read only.
+          # The newest cache of CI's `rust` job, read only. That job's key ends in a hash of its
+          # toolchains, more than this job installs, so the hash stays out of the lookup.
           shared-key: rust
+          add-rust-environment-hash-key: false
           save-if: false
 
       - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
