@@ -2,7 +2,8 @@ name: Claude
 
 # Claude fixes what Greptile found on the maintainer's pull requests, and answers the maintainer's
 # `@claude` in a pull request or an issue. It works on its own: reads the discussion, changes the
-# code, checks it, pushes and replies. Greptile resolves its threads itself.
+# code, checks it, pushes and replies. Greptile resolves its threads itself. While Greptile is out
+# of credits, the workflow `Claude review` starts it to review and approve in Greptile's place.
 #
 # Needs the secret CLAUDE_CODE_OAUTH_TOKEN and the instructions, the variable CLAUDE_PROMPT.
 
@@ -15,6 +16,12 @@ on:
     types: [created]
   issues:
     types: [opened]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Pull request to review in Greptile's place"
+        type: number
+        required: true
 
 permissions: {}
 
@@ -23,7 +30,8 @@ jobs:
     name: Claude
     if: >-
       vars.CLAUDE_PROMPT != '' && (
-        (github.event_name == 'pull_request_review'
+        github.event_name == 'workflow_dispatch'
+        || (github.event_name == 'pull_request_review'
           && github.event.sender.login == 'greptile-apps[bot]'
           && github.event.pull_request.user.login == 'powersemmi'
           && github.event.pull_request.head.repo.full_name == github.repository
@@ -38,7 +46,7 @@ jobs:
     # Every mention gets a run of its own.
     concurrency:
       group: >-
-        claude-${{ github.event.sender.login == 'greptile-apps[bot]'
+        claude-${{ inputs.pr || github.event.sender.login == 'greptile-apps[bot]'
           && github.event.pull_request.number || github.run_id }}
     permissions:
       actions: read
@@ -78,7 +86,7 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           path_to_claude_code_executable: ${{ env.CLAUDE_BIN }}
-          allowed_bots: greptile-apps[bot]
+          allowed_bots: greptile-apps[bot],github-actions[bot]
           # A squash merge credits any other author of a commit with a co-author trailer.
           bot_id: "40280212"
           bot_name: powersemmi
@@ -90,7 +98,8 @@ jobs:
             --allowedTools "Bash,Edit,Write,WebFetch,WebSearch"
             --disallowedTools "Edit(.github/**),Bash(gh pr merge *),Bash(gh release *)"
           prompt: |
-            You were started by ${{ github.event.sender.login }}:
+            ${{ inputs.pr && format('Greptile is out of credits. Review pull request {0} in its place.', inputs.pr)
+              || format('You were started by {0}:', github.event.sender.login) }}
             ${{ github.event.comment.html_url || github.event.review.html_url || github.event.issue.html_url }}
 
             ${{ vars.CLAUDE_PROMPT }}
