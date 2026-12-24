@@ -51,7 +51,7 @@ use std::time::Duration;
 
 use futures::future::join_all;
 use tokio::runtime;
-use tokio::sync::Notify;
+use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
 use super::helpers::unique_subject;
@@ -200,12 +200,13 @@ impl OutSlot for Requests {
 impl PublishedThrough<Requests> for SuiteRequest {}
 
 /// What the two handlers tell the suite.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Seen {
     /// What came of each order: the order, and the response or the step that failed.
     outcomes: Mutex<Vec<(String, String)>>,
-    /// The responding handler has a request in its hands.
-    arrived: Notify,
+    /// One permit per request the responding handler has had in its hands: several may arrive
+    /// before anybody waits, and each counts.
+    arrived: Semaphore,
 }
 
 /// The handler that sends requests: one per order.
@@ -253,13 +254,11 @@ where
                 Ok(sent) => {
                     // The request is on its way before anybody waits for the response: the handler
                     // goes on only once the other one has it.
-                    if timeout(PATIENCE, self.seen.arrived.notified())
-                        .await
-                        .is_err()
-                    {
-                        "the request did not arrive before its response was waited for".to_owned()
-                    } else {
+                    if let Ok(Ok(arrived)) = timeout(PATIENCE, self.seen.arrived.acquire()).await {
+                        arrived.forget();
                         words(sent.response().await)
+                    } else {
+                        "the request did not arrive before its response was waited for".to_owned()
                     }
                 }
                 Err(err) => words(Err(err)),
@@ -299,7 +298,7 @@ impl Handle<SuiteRequest, String> for Responds {
         _outs: &(),
         _ctx: &mut Context<'_>,
     ) -> impl Future<Output = Result<String, HandlerOutcome>> {
-        self.seen.arrived.notify_one();
+        self.seen.arrived.add_permits(1);
         ready(Ok(response_to(&request.text())))
     }
 }
@@ -407,7 +406,10 @@ where
     Compose: Fn(SuiteNames, SendsRequests, Responds) -> A,
 {
     let names = SuiteNames::unique();
-    let seen = Arc::new(Seen::default());
+    let seen = Arc::new(Seen {
+        outcomes: Mutex::default(),
+        arrived: Semaphore::new(0),
+    });
     let requesting = SendsRequests {
         seen: Arc::clone(&seen),
         requests: names.requests.clone(),
