@@ -1,0 +1,105 @@
+name: Claude
+
+# Claude fixes what Greptile found on the maintainer's pull requests, and answers the maintainer's
+# `@claude` in a pull request or an issue. It works on its own: reads the discussion, changes the
+# code, checks it, pushes and replies. Greptile resolves its threads itself. While Greptile is out
+# of credits, the workflow `Claude review` starts it to review and approve in Greptile's place.
+#
+# Needs the secret CLAUDE_CODE_OAUTH_TOKEN and the instructions, the variable CLAUDE_PROMPT.
+
+on:
+  pull_request_review:
+    types: [submitted]
+  pull_request_review_comment:
+    types: [created]
+  issue_comment:
+    types: [created]
+  issues:
+    types: [opened]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Pull request to review in Greptile's place"
+        type: number
+        required: true
+
+permissions: {}
+
+jobs:
+  claude:
+    name: Claude
+    if: >-
+      vars.CLAUDE_PROMPT != '' && (
+        github.event_name == 'workflow_dispatch'
+        || (github.event_name == 'pull_request_review'
+          && github.event.sender.login == 'greptile-apps[bot]'
+          && github.event.pull_request.user.login == 'powersemmi'
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && !github.event.pull_request.draft)
+        || (github.event.sender.login == 'powersemmi'
+          && contains(github.event.comment.body || github.event.review.body
+            || github.event.issue.body, '@claude')))
+    runs-on: ubuntu-latest
+    # The token of the Claude App lives an hour.
+    timeout-minutes: 60
+    # Greptile submits one pass as several reviews: one run works, one waits, the rest are dropped.
+    # Every mention gets a run of its own.
+    concurrency:
+      group: >-
+        claude-${{ inputs.pr || github.event.sender.login == 'greptile-apps[bot]'
+          && github.event.pull_request.number || github.run_id }}
+    permissions:
+      actions: read
+      contents: read
+      # The action trades it for the token of the Claude App, whose pushes start CI.
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # The cache of CI's `rust` job, read only.
+          shared-key: rust
+          save-if: false
+
+      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+        with:
+          tool: just
+
+      # The compio tests lock more memory than a runner allows by default.
+      - run: sudo prlimit --pid "$PPID" --memlock=unlimited:unlimited
+
+      # The action brings a Claude Code older than Opus 5.6 needs.
+      - run: |
+          npm install --global @anthropic-ai/claude-code
+          echo "CLAUDE_BIN=$(command -v claude)" >> "$GITHUB_ENV"
+
+      - uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          path_to_claude_code_executable: ${{ env.CLAUDE_BIN }}
+          allowed_bots: greptile-apps[bot],github-actions[bot]
+          # A squash merge credits any other author of a commit with a co-author trailer.
+          bot_id: "40280212"
+          bot_name: powersemmi
+          settings: |
+            {"attribution": {"commit": "", "pr": "", "sessionUrl": false}}
+          claude_args: |
+            --model claude-opus-5-6
+            --max-turns 150
+            --allowedTools "Bash,Edit,Write,WebFetch,WebSearch"
+            --disallowedTools "Edit(.github/**),Bash(gh pr merge *),Bash(gh release *)"
+          prompt: |
+            ${{ inputs.pr && format('Greptile is out of credits. Review pull request {0} in its place.', inputs.pr)
+              || format('You were started by {0}:', github.event.sender.login) }}
+            ${{ github.event.comment.html_url || github.event.review.html_url || github.event.issue.html_url }}
+
+            ${{ vars.CLAUDE_PROMPT }}
