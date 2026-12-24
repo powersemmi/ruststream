@@ -7,6 +7,8 @@ error[E0061]: this method takes 3 arguments but 2 arguments were supplied
 note: method defined here
  --> $WORKSPACE/crates/core/src/publisher.rs
   |
+  | pub trait Publisher: MaybeSendSync + Clone {
+...
   |     fn send<'msg>(
   |        ^^^^
 help: provide the argument

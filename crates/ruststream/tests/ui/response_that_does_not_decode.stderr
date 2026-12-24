@@ -4,13 +4,13 @@ error[E0277]: `Quote` is not a handler input
 11 | #[outgoing(name = "quotes.request", response = Quote)]
    |                                                ^^^^^ unsatisfied trait bound
    |
-help: the trait `for<'de> _serde::Deserialize<'de>` is not implemented for `Quote`
+help: the trait `for<'de> serde::Deserialize<'de>` is not implemented for `Quote`
   --> tests/ui/response_that_does_not_decode.rs:6:1
    |
  6 | struct Quote {
    | ^^^^^^^^^^^^
    = note: a body's input is `&T` (T: DeserializeOwned), `&F<'_>` (F: Deserialized - derive it for a raw-payload type), `&Message<H, P>`, a value a broker's deliveries carry (the broker crate's derive puts its type on that lane), or a batch: `&[T]`, `&[F<'_>]`, `&[Message<H, P>]`
-   = help: the following other types implement trait `_serde::Deserialize<'de>`:
+   = help: the following other types implement trait `serde::Deserialize<'de>`:
              &'a Path
              &'a [u8]
              &'a str
@@ -36,13 +36,13 @@ error[E0277]: `Quote` is not a handler input
 11 | #[outgoing(name = "quotes.request", response = Quote)]
    |                                                ^^^^^ unsatisfied trait bound
    |
-help: the trait `for<'de> _serde::Deserialize<'de>` is not implemented for `Quote`
+help: the trait `for<'de> serde::Deserialize<'de>` is not implemented for `Quote`
   --> tests/ui/response_that_does_not_decode.rs:6:1
    |
  6 | struct Quote {
    | ^^^^^^^^^^^^
    = note: a body's input is `&T` (T: DeserializeOwned), `&F<'_>` (F: Deserialized - derive it for a raw-payload type), `&Message<H, P>`, a value a broker's deliveries carry (the broker crate's derive puts its type on that lane), or a batch: `&[T]`, `&[F<'_>]`, `&[Message<H, P>]`
-   = help: the following other types implement trait `_serde::Deserialize<'de>`:
+   = help: the following other types implement trait `serde::Deserialize<'de>`:
              &'a Path
              &'a [u8]
              &'a str

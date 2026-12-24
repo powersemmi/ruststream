@@ -4,14 +4,14 @@ error[E0277]: the trait bound `Receipt: serde::Serialize` is not satisfied
 18 | #[subscriber("orders", reply("receipts"))]
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
    |
-help: the trait `_serde::Serialize` is not implemented for `Receipt`
+help: the trait `serde::Serialize` is not implemented for `Receipt`
   --> tests/ui/subscriber_reply_unserializable.rs:14:1
    |
 14 | struct Receipt {
    | ^^^^^^^^^^^^^^
    = note: for local types consider adding `#[derive(serde::Serialize)]` to your `Receipt` type
    = note: for types from other crates check whether the crate offers a `serde` feature flag
-   = help: the following other types implement trait `_serde::Serialize`:
+   = help: the following other types implement trait `serde::Serialize`:
              &'a T
              &'a mut T
              ()
@@ -49,14 +49,14 @@ error[E0277]: the trait bound `Receipt: serde::Serialize` is not satisfied
 25 |         .with_broker(MemoryBroker::new(), |b| b.include(handle));
    |                                                 ^^^^^^^ unsatisfied trait bound
    |
-help: the trait `_serde::Serialize` is not implemented for `Receipt`
+help: the trait `serde::Serialize` is not implemented for `Receipt`
   --> tests/ui/subscriber_reply_unserializable.rs:14:1
    |
 14 | struct Receipt {
    | ^^^^^^^^^^^^^^
    = note: for local types consider adding `#[derive(serde::Serialize)]` to your `Receipt` type
    = note: for types from other crates check whether the crate offers a `serde` feature flag
-   = help: the following other types implement trait `_serde::Serialize`:
+   = help: the following other types implement trait `serde::Serialize`:
              &'a T
              &'a mut T
              ()

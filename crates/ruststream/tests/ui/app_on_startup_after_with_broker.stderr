@@ -10,5 +10,7 @@ error[E0599]: no method named `on_startup` found for struct `ruststream::RustStr
 help: there is a method `start` with a similar name, but with different arguments
  --> $WORKSPACE/crates/runtime-tokio/src/app/run.rs
   |
+  | impl<Layers: Send, State: Send + Sync + 'static, Pipeline, Phase>
+...
   |     pub async fn start(self) -> Result<RunningApp, RustStreamError> {
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
