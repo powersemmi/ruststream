@@ -303,7 +303,7 @@ macro_rules! forward_steps {
             Under: ResponseCodecLast<Rd, $index>,
         {
             type Step = Under::Step;
- type Position = Under::Position;
+            type Position = Under::Position;
             type Out = Declaring<Under::Out, Cap, Dead>;
 
             fn response_codec_last(self, codec: Rd) -> Self::Out {

@@ -820,7 +820,7 @@ pub trait Publisher: MaybeSendSync + Clone {
     ///
     /// As [`send`](Self::send).
     #[deprecated(
-        since = "0.8.2",
+        since = "0.8.1",
         note = "publish through the message builder: `publisher.message(&value).publish()`; a \
                 broker implements `send`"
     )]

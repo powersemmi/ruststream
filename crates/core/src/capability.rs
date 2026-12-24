@@ -368,7 +368,7 @@ pub trait Transaction: MaybeSend {
     ///
     /// As [`send`](Self::send).
     #[deprecated(
-        since = "0.8.2",
+        since = "0.8.1",
         note = "publish through the message builder: `transaction.message(&value).publish()`; a \
                 broker implements `send`"
     )]
@@ -786,7 +786,7 @@ pub enum NoResponse<E> {
 /// [`Requester`] takes its place: it separates the sending from the waiting, and a service
 /// reaches it through the message builder.
 #[deprecated(
-    since = "0.8.2",
+    since = "0.8.1",
     note = "a service asks with `publisher.message(&question).request()`, on a slot bounded \
             `Out<impl Requester, _>`; a broker implements `Requester`"
 )]
