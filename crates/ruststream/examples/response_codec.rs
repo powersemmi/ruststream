@@ -1,6 +1,6 @@
-//! The codec of the answers: a service that asks in JSON and is answered in another format. The mount
-//! site names the codec, or one question does, or the handler does in the type of its slot. The
-//! scenarios are tests.
+//! The codec of the responses: a service that sends its requests in JSON and gets the
+//! responses in another format. The mount site names the codec, or one request does, or the handler
+//! does in the type of its slot. The scenarios are tests.
 //!
 //! ```text
 //! cargo test --example response_codec --features testing,macros,memory,json,cbor
@@ -27,8 +27,8 @@ struct Priced {
 }
 
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
-#[outgoing(name = "quotes.ask", response = Quote)]
-struct Ask {
+#[outgoing(name = "quotes.request", response = Quote)]
+struct QuoteRequest {
     id: u64,
 }
 
@@ -38,14 +38,14 @@ struct Quote {
 }
 
 #[derive(OutSlot)]
-#[publishes(Ask, Priced)]
+#[publishes(QuoteRequest, Priced)]
 struct Pricing;
 
 // --8<-- [start:mount]
 #[subscriber("orders")]
 async fn price(order: &Order, Out(pricing): Out<impl Requester, Pricing>) -> HandlerOutcome {
-    let ask = Ask { id: order.id };
-    let Ok(quote) = pricing.message(&ask).request().response().await else {
+    let request = QuoteRequest { id: order.id };
+    let Ok(quote) = pricing.message(&request).request().response().await else {
         return HandlerOutcome::retry();
     };
     let priced = Priced {
@@ -62,7 +62,7 @@ fn app() -> impl App {
     RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
         b.include(price)
             .out(Pricing, Request)
-            // What leaves through the slot, and the answers that come back.
+            // What leaves through the slot, and the responses that come back.
             .codec(JsonCodec)
             .response_codec(CborCodec)
             .include(quote_price)
@@ -73,19 +73,21 @@ fn app() -> impl App {
 }
 // --8<-- [end:mount]
 
-/// The service that answers, in CBOR.
-#[subscriber("quotes.ask", reply("quotes.unrouted"))]
-async fn quote_price(ask: &Ask) -> Quote {
-    Quote { price: ask.id * 10 }
+/// The service that responds, in CBOR.
+#[subscriber("quotes.request", reply("quotes.unrouted"))]
+async fn quote_price(request: &QuoteRequest) -> Quote {
+    Quote {
+        price: request.id * 10,
+    }
 }
 
 // --8<-- [start:call]
 #[subscriber("orders.legacy")]
 async fn price_legacy(order: &Order, Out(pricing): Out<impl Requester, Pricing>) -> HandlerOutcome {
-    let ask = Ask { id: order.id };
-    // This one answer is in CBOR, whatever the mount site says.
-    let question = pricing.message(&ask).request().codec(CborCodec);
-    let Ok(quote) = question.response().await else {
+    let request = QuoteRequest { id: order.id };
+    // This one response is in CBOR, whatever the mount site says.
+    let sending = pricing.message(&request).request().codec(CborCodec);
+    let Ok(quote) = sending.response().await else {
         return HandlerOutcome::retry();
     };
     tracing::info!(order.id, quote.price, "priced");
@@ -93,10 +95,10 @@ async fn price_legacy(order: &Order, Out(pricing): Out<impl Requester, Pricing>)
 }
 // --8<-- [end:call]
 
-/// The record an answer of the stock service is, as its first byte says.
+/// The record a response of the stock service is, as its first byte says.
 struct Record(Option<&'static str>);
 
-/// The answers of the stock service: JSON behind a byte that says which record it is.
+/// The responses of the stock service: JSON behind a byte that says which record it is.
 #[derive(Debug, Clone, Copy)]
 struct Registry;
 
@@ -146,23 +148,23 @@ enum Stock {
 }
 
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
-#[outgoing(name = "stock.ask", response = Stock)]
-struct AskStock {
+#[outgoing(name = "stock.request", response = Stock)]
+struct StockRequest {
     id: u64,
 }
 
 #[derive(OutSlot)]
-#[publishes(AskStock)]
+#[publishes(StockRequest)]
 struct Warehouse;
 
-/// The slot's type says which codec reads the answers, and the mount site has to name it.
+/// The slot's type says which codec reads the responses, and the mount site has to name it.
 #[subscriber("orders.stock")]
 async fn reserve(
     order: &Order,
     Out(warehouse): Out<impl Requester<Registry>, Warehouse>,
 ) -> HandlerOutcome {
-    let ask = AskStock { id: order.id };
-    match warehouse.message(&ask).request().response().await {
+    let request = StockRequest { id: order.id };
+    match warehouse.message(&request).request().response().await {
         Ok(Stock::InStock(stock)) => {
             tracing::info!(order.id, stock.left, "reserved");
             HandlerOutcome::ack()
@@ -190,24 +192,30 @@ struct Framed(Vec<u8>);
 
 #[derive(OutSlot)]
 #[publishes(Framed)]
-struct Answers;
+struct Responses;
 
-#[subscriber("stock.ask")]
+#[subscriber("stock.request")]
 async fn check_stock(
-    ask: &AskStock,
+    request: &StockRequest,
     ctx: &mut Context<'_>,
-    Out(answers): Out<impl Publisher, Answers>,
+    Out(responses): Out<impl Publisher, Responses>,
 ) -> HandlerOutcome {
     let Some(inbox) = ctx.headers().reply_to().map(str::to_owned) else {
         return HandlerOutcome::drop();
     };
-    let record: &[u8] = if ask.id < 10 {
+    let record: &[u8] = if request.id < 10 {
         b"\x01{\"left\":3}"
     } else {
         b"\x02{\"back_in_days\":5}"
     };
-    let answer = Framed(record.to_vec());
-    if answers.message(&answer).to(inbox).publish().await.is_err() {
+    let response = Framed(record.to_vec());
+    if responses
+        .message(&response)
+        .to(inbox)
+        .publish()
+        .await
+        .is_err()
+    {
         return HandlerOutcome::retry();
     }
     HandlerOutcome::ack()
@@ -218,7 +226,7 @@ fn full_app() -> impl App {
     RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
         b.include_router(stock())
             .include(check_stock)
-            .out(Answers, Publish)
+            .out(Responses, Publish)
             .include(price_legacy)
             .out(Pricing, Request)
             .include(quote_price)
@@ -238,11 +246,11 @@ mod tests {
     use ruststream::memory::prelude::*;
     use ruststream::testing::TestApp;
 
-    use super::{Ask, Order, Priced, Pricing, app, full_app};
+    use super::{Order, Priced, Pricing, QuoteRequest, app, full_app};
 
     #[tokio::test]
-    async fn the_question_leaves_in_json_and_the_answer_comes_in_cbor() -> Result<(), Box<dyn Error>>
-    {
+    async fn the_request_leaves_in_json_and_the_response_comes_in_cbor()
+    -> Result<(), Box<dyn Error>> {
         let tb = TestApp::start(app()).await?;
         tb.broker::<MemoryBroker>()
             .message(&Order { id: 4 })
@@ -250,10 +258,13 @@ mod tests {
             .publish()
             .await?;
 
-        // The codec of the slot, JSON, is what the question is read back with.
+        // The codec of the slot, JSON, is what the request is read back with.
         assert_eq!(
-            tb.out::<Pricing>().decoded_as::<Ask>().decoded().first(),
-            Some(&Ask { id: 4 }),
+            tb.out::<Pricing>()
+                .decoded_as::<QuoteRequest>()
+                .decoded()
+                .first(),
+            Some(&QuoteRequest { id: 4 }),
         );
         tb.broker::<MemoryBroker>()
             .published::<Priced>("orders.priced")
@@ -264,7 +275,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn one_question_names_the_codec_of_its_answer() -> Result<(), Box<dyn Error>> {
+    async fn one_request_names_the_codec_of_its_response() -> Result<(), Box<dyn Error>> {
         let tb = TestApp::start(full_app()).await?;
         tb.broker::<MemoryBroker>()
             .message(&Order { id: 4 })
@@ -281,7 +292,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_codec_tells_the_answers_apart() -> Result<(), Box<dyn Error>> {
+    async fn the_codec_tells_the_responses_apart() -> Result<(), Box<dyn Error>> {
         for (id, outcome) in [(4, HandlerOutcome::ack()), (14, HandlerOutcome::drop())] {
             let tb = TestApp::start(full_app()).await?;
             tb.broker::<MemoryBroker>()

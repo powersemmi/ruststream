@@ -1,4 +1,4 @@
-//! The type of an answer has to be one the question can read: the error is on the declaration.
+//! The type of a response has to be one the request can read: the error is on the declaration.
 
 use ruststream::memory::prelude::*;
 use serde::Serialize;
@@ -8,8 +8,8 @@ struct Quote {
 }
 
 #[derive(Serialize, Outgoing)]
-#[outgoing(name = "quotes.ask", response = Quote)]
-struct Ask {
+#[outgoing(name = "quotes.request", response = Quote)]
+struct QuoteRequest {
     id: u64,
 }
 

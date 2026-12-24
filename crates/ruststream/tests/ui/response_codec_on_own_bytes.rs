@@ -1,4 +1,4 @@
-//! A codec named for an answer that constructs itself from its payload: it would be silently
+//! A codec named for a response that constructs itself from its payload: it would be silently
 //! ignored, so naming it does not compile.
 
 use std::convert::Infallible;
@@ -21,20 +21,20 @@ fn receipt(payload: &[u8]) -> Result<Receipt, Infallible> {
 }
 
 #[derive(Serialize, Outgoing)]
-#[outgoing(name = "quotes.ask", response = Receipt)]
-struct Ask {
+#[outgoing(name = "quotes.request", response = Receipt)]
+struct QuoteRequest {
     id: u64,
 }
 
 #[derive(OutSlot)]
-#[publishes(Ask)]
+#[publishes(QuoteRequest)]
 struct Pricing;
 
 #[subscriber("orders")]
 async fn price(order: &Order, Out(pricing): Out<impl Requester, Pricing>) -> HandlerOutcome {
-    let ask = Ask { id: order.id };
+    let request = QuoteRequest { id: order.id };
     match pricing
-        .message(&ask)
+        .message(&request)
         .request()
         .codec(JsonCodec)
         .response()

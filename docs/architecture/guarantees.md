@@ -17,7 +17,7 @@ export const words = {
   "codec": ["a mounting with", "no codec feature", "enabled"],
   "codecError": ["no codec is available", "to decode this", "subscriber's input"],
   "capability": ["Out<impl Requester>", "on a publisher", "without it"],
-  "capabilityError": ["`MemoryPublisher` cannot", "ask: it is not", "a `Requester`"],
+  "capabilityError": ["`MemoryPublisher` cannot", "send a request: it is", "not a `Requester`"],
   "concurrency": ["workers(4) and", "threads(2) on", "one subscriber"],
   "concurrencyError": ["workers(..) and threads(..)", "fill the same position:", "name one of them"],
   "destination": ["a publish with", "no destination"],

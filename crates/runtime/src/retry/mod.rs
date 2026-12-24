@@ -36,8 +36,8 @@ pub use destination::{
 use crate::publish::{CallCodec, PublishTransformStack, Reads, UnnamedCodec};
 use crate::router::{AttachRetry, Router, RouterCommit, RouterWith};
 use crate::slot::{
-    AdmitsAt, AnyTransform, AsksAt, BatchTransformLast, BindAt, CodecLast, MapPolicyLast,
-    NamedStep, NoReply, OutAttachment, OutSlot, Reply, ReplyLast, ResponseCodecLast, SlotPos,
+    AdmitsAt, AnyTransform, BatchTransformLast, BindAt, CodecLast, MapPolicyLast, NamedStep,
+    NoReply, OutAttachment, OutSlot, Reply, ReplyLast, RequesterAt, ResponseCodecLast, SlotPos,
     TransactionalLast, TransformLast, TransformPosition,
 };
 
@@ -433,8 +433,8 @@ where
     }
 }
 
-impl<Under, Attachment, Dest, B> AsksAt<ReplyLast, B> for Retried<Under, Attachment, Dest> where
-    Under: AsksAt<ReplyLast, B>
+impl<Under, Attachment, Dest, B> RequesterAt<ReplyLast, B> for Retried<Under, Attachment, Dest> where
+    Under: RequesterAt<ReplyLast, B>
 {
 }
 
@@ -452,14 +452,14 @@ where
     }
 }
 
-impl<Under, Attachment, Dest, B, const POS: usize> AsksAt<SlotPos<POS>, B>
+impl<Under, Attachment, Dest, B, const POS: usize> RequesterAt<SlotPos<POS>, B>
     for Retried<Under, Attachment, Dest>
 where
-    Under: AsksAt<SlotPos<POS>, B>,
+    Under: RequesterAt<SlotPos<POS>, B>,
 {
 }
 
-// A copy answers nobody, so the step fails on `Step: SlotStep`.
+// A copy is no request, so the step fails on `Step: SlotStep`.
 impl<Rd, Under, Attachment, Dest> ResponseCodecLast<Rd, RetryPos>
     for Retried<Under, Attachment, Dest>
 {
@@ -472,7 +472,7 @@ impl<Rd, Under, Attachment, Dest> ResponseCodecLast<Rd, RetryPos>
     }
 }
 
-impl<Under, Attachment, Dest, B> AsksAt<RetryPos, B> for Retried<Under, Attachment, Dest> {}
+impl<Under, Attachment, Dest, B> RequesterAt<RetryPos, B> for Retried<Under, Attachment, Dest> {}
 
 impl<N, Under, Attachment, Dest> TransformLast<N, ReplyLast> for Retried<Under, Attachment, Dest>
 where

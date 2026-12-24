@@ -249,7 +249,7 @@ pub trait OutPipeline<W>: MaybeSendSync + Clone {
     /// request round trip) in the entry's error type.
     fn from_publish_error<E: StdError + Send + Sync + 'static>(err: E) -> Self::Error<E>;
 
-    /// The error of a question this path took and did not pass on to its leaf, or `None` for a
+    /// The error of a request this path took and did not pass on to its leaf, or `None` for a
     /// path that always reaches it.
     #[doc(hidden)]
     #[must_use]

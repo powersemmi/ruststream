@@ -567,7 +567,7 @@ pub mod __private {
         }
     }
 
-    /// The trait fallback for the models of an answer: chosen for any `T` that is not a message
+    /// The trait fallback for the models of a response: chosen for any `T` that is not a message
     /// set.
     #[cfg(ruststream_alloc)]
     pub trait NoSetProbe {

@@ -1,4 +1,4 @@
-//! `.response_codec(..)` on a slot whose policy only publishes: no answer comes back.
+//! `.response_codec(..)` on a slot whose policy only publishes: no response comes back.
 
 use ruststream::codec::CborCodec;
 use ruststream::memory::prelude::*;
@@ -15,18 +15,18 @@ struct Quote {
 }
 
 #[derive(Serialize, Outgoing)]
-#[outgoing(name = "quotes.ask", response = Quote)]
-struct Ask {
+#[outgoing(name = "quotes.request", response = Quote)]
+struct QuoteRequest {
     id: u64,
 }
 
 #[derive(OutSlot)]
-#[publishes(Ask)]
+#[publishes(QuoteRequest)]
 struct Pricing;
 
 #[subscriber("orders")]
 async fn price(order: &Order, Out(pricing): Out<impl Publisher, Pricing>) -> HandlerOutcome {
-    match pricing.message(&Ask { id: order.id }).publish().await {
+    match pricing.message(&QuoteRequest { id: order.id }).publish().await {
         Ok(()) => HandlerOutcome::ack(),
         Err(_) => HandlerOutcome::retry(),
     }

@@ -1278,7 +1278,7 @@ pub trait PublishPolicy<C: ConnectedBroker> {
     /// Where a client finds the address of a reply this policy publishes, as a runtime
     /// expression.
     ///
-    /// A broker that answers a request through a reply-to header names that header here:
+    /// A broker that carries a response through a reply-to header names that header here:
     /// `"$message.header#/reply-to"` is the specification's form, and the part after the `#` is
     /// a JSON Pointer into the request's headers. The document then reports the reply channel
     /// with `address: null` and puts the expression in the operation's

@@ -203,10 +203,10 @@ impl Handle<Message<ShipmentMeta, Shipment>> for Ship {
 }
 // --8<-- [end:headers]
 
-// --8<-- [start:question]
-/// Asks what an item costs.
+// --8<-- [start:request]
+/// Requests the price of an item.
 #[derive(Debug, Serialize, JsonSchema)]
-struct Ask {
+struct QuoteRequest {
     id: u64,
 }
 
@@ -216,17 +216,17 @@ struct Quote {
     price: u64,
 }
 
-impl OutgoingDestination for Ask {
+impl OutgoingDestination for QuoteRequest {
     type Form = FixedName;
 
-    const DESTINATION: &'static str = "quotes.ask";
+    const DESTINATION: &'static str = "quotes.request";
 }
 
-impl MessageHeaders for Ask {
+impl MessageHeaders for QuoteRequest {
     type Contract = NoHeaders;
 }
 
-impl MessageResponse for Ask {
+impl MessageResponse for QuoteRequest {
     type Response = Quote;
 }
 
@@ -240,14 +240,14 @@ impl OutSlot for Pricing {
         let quote = IncomingMessageMetadata::new(type_name::<Quote>())
             .with_payload_schema(<Quote as Documentable>::schema_json());
         vec![
-            OutgoingMessageMetadata::new(Ask::DESTINATION, type_name::<Ask>())
-                .with_payload_schema(<Ask as Documentable>::schema_json())
+            OutgoingMessageMetadata::new(QuoteRequest::DESTINATION, type_name::<QuoteRequest>())
+                .with_payload_schema(<QuoteRequest as Documentable>::schema_json())
                 .with_response(vec![quote]),
         ]
     }
 }
 
-impl PublishedThrough<Pricing> for Ask {}
+impl PublishedThrough<Pricing> for QuoteRequest {}
 
 struct Check;
 
@@ -261,16 +261,16 @@ where
         outs: &Outs<(P,)>,
         _ctx: &mut Context<'_>,
     ) -> Result<(), HandlerOutcome> {
-        let ask = Ask { id: order.id };
-        let question = outs.get(Pricing).message(&ask).request();
-        let Ok(quote) = question.response().await else {
+        let request = QuoteRequest { id: order.id };
+        let sending = outs.get(Pricing).message(&request).request();
+        let Ok(quote) = sending.response().await else {
             return Err(HandlerOutcome::retry());
         };
         tracing::info!(order.id, quote.price, "checked");
         Ok(())
     }
 }
-// --8<-- [end:question]
+// --8<-- [end:request]
 
 // --8<-- [start:retry]
 /// A payment to charge.
@@ -332,15 +332,15 @@ mod tests {
     }
 
     #[test]
-    fn the_answer_rides_the_operation_that_asks() -> Result<(), Box<dyn Error>> {
+    fn the_response_rides_the_operation_that_sends_the_request() -> Result<(), Box<dyn Error>> {
         let spec = document()?;
-        let operation = &spec["operations"]["send_price_checks_quotes_ask"];
+        let operation = &spec["operations"]["send_price_checks_quotes_request"];
 
         assert_eq!(
             operation["reply"],
             json!({
-                "channel": { "$ref": "#/channels/quotes.ask.response" },
-                "messages": [{ "$ref": "#/channels/quotes.ask.response/messages/Quote" }],
+                "channel": { "$ref": "#/channels/quotes.request.response" },
+                "messages": [{ "$ref": "#/channels/quotes.request.response/messages/Quote" }],
             })
         );
         let quote = &spec["components"]["messages"]["Quote"];

@@ -1,5 +1,5 @@
-//! `.request()`: the second way to end the publish builder. A question leaves the way a publish
-//! does, and its answer is read by the rules of a handler's input.
+//! `.request()`: the second way to end the publish builder. A request leaves the way a publish
+//! does, and its response is read by the rules of a handler's input.
 
 // A test drives the app on its own task; the app's cold path carries no Send.
 #![allow(clippy::future_not_send)]
@@ -41,28 +41,28 @@ struct Quote {
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, Outgoing)]
-#[outgoing(name = "quotes.ask", response = Quote)]
-struct Ask {
+#[outgoing(name = "quotes.request", response = Quote)]
+struct QuoteRequest {
     id: u64,
 }
 
-/// What the asking handler made of the answer.
+/// What the requesting handler made of the response.
 #[derive(Debug, PartialEq, Serialize, Deserialize, Outgoing)]
 #[outgoing(name = "orders.outcome")]
 struct Said(String);
 
 #[derive(OutSlot)]
-#[publishes(Ask)]
+#[publishes(QuoteRequest)]
 struct Pricing;
 
 #[derive(OutSlot)]
 #[publishes(Said)]
 struct Outcomes;
 
-/// The outcome of a question in words: the answer, or the step that failed.
-fn words<Answer: Debug, E>(answer: Result<Answer, RequestError<E>>) -> Said {
-    Said(match answer {
-        Ok(answer) => format!("{answer:?}"),
+/// The outcome of a request in words: the response, or the step that failed.
+fn words<Response: Debug, E>(response: Result<Response, RequestError<E>>) -> Said {
+    Said(match response {
+        Ok(response) => format!("{response:?}"),
         Err(RequestError::NotSent(PublishError::Encode(_))) => "did not encode".to_owned(),
         Err(RequestError::NotSent(PublishError::Publish { .. })) => "not taken".to_owned(),
         Err(RequestError::TimedOut) => "timed out".to_owned(),
@@ -71,7 +71,7 @@ fn words<Answer: Debug, E>(answer: Result<Answer, RequestError<E>>) -> Said {
     })
 }
 
-/// Publishes what came of a question; the delivery is settled by whether that went out.
+/// Publishes what came of a request; the delivery is settled by whether that went out.
 async fn say(outcomes: &impl Publisher, said: Said) -> HandlerOutcome {
     match outcomes.message(&said).publish().await {
         Ok(()) => HandlerOutcome::ack(),
@@ -85,18 +85,23 @@ async fn price(
     Out(pricing): Out<impl Requester, Pricing>,
     Out(outcomes): Out<impl Publisher, Outcomes>,
 ) -> HandlerOutcome {
-    // The question is a temporary of this statement; the sent one outlives it.
-    let asked = pricing.message(&Ask { id: order.id }).request().await;
-    let answer = match asked {
-        Ok(asked) => asked.response().await,
+    // The request is a temporary of this statement; the sent one outlives it.
+    let sent = pricing
+        .message(&QuoteRequest { id: order.id })
+        .request()
+        .await;
+    let response = match sent {
+        Ok(sent) => sent.response().await,
         Err(err) => Err(err),
     };
-    say(outcomes, words(answer)).await
+    say(outcomes, words(response)).await
 }
 
-#[subscriber("quotes.ask", reply("quotes.unrouted"))]
-async fn quote(ask: &Ask) -> Quote {
-    Quote { price: ask.id * 10 }
+#[subscriber("quotes.request", reply("quotes.unrouted"))]
+async fn quote(request: &QuoteRequest) -> Quote {
+    Quote {
+        price: request.id * 10,
+    }
 }
 
 /// Runs one order through `app` and returns what its handler said.
@@ -157,10 +162,10 @@ impl PublishLayer for Envelope {
     }
 }
 
-/// A question passes the transforms of its slot and the publish layers of the app, and the
+/// A request passes the transforms of its slot and the publish layers of the app, and the
 /// harness sees it as they left it.
 #[tokio::test]
-async fn a_question_travels_the_publish_path_of_its_slot() -> Result<(), Box<dyn Error>> {
+async fn a_request_travels_the_publish_path_of_its_slot() -> Result<(), Box<dyn Error>> {
     let app = service!()
         .publish_layer(Envelope)
         .with_broker(MemoryBroker::new(), |b| {
@@ -179,18 +184,18 @@ async fn a_question_travels_the_publish_path_of_its_slot() -> Result<(), Box<dyn
         .await?;
 
     let slot = tb.out::<Pricing>();
-    let asked = slot.messages();
-    assert_eq!(asked.len(), 1);
-    assert_eq!(asked[0].name(), "quotes.ask");
-    assert_eq!(asked[0].headers().get_str("slot"), Some("Pricing"));
-    assert_eq!(asked[0].headers().get_str("layer"), Some("envelope"));
+    let sent = slot.messages();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].name(), "quotes.request");
+    assert_eq!(sent[0].headers().get_str("slot"), Some("Pricing"));
+    assert_eq!(sent[0].headers().get_str("layer"), Some("envelope"));
     tb.out::<Outcomes>()
         .decoded_as::<Said>()
         .with(&Said("Quote { price: 40 }".to_owned()));
     Ok(())
 }
 
-/// Reports success without passing a question on.
+/// Reports success without passing a request on.
 #[derive(Clone)]
 struct Swallow;
 
@@ -200,17 +205,17 @@ impl PublishLayer for Swallow {
         out: &'a mut Outgoing<'_>,
         next: PublishNext<'a, N, P>,
     ) -> Result<(), Box<dyn Error + Send + Sync>> {
-        if out.name() == "quotes.ask" {
+        if out.name() == "quotes.request" {
             return Ok(());
         }
         next.run(out).await
     }
 }
 
-/// A layer that keeps a question to itself leaves nothing to wait for, so the question reports
+/// A layer that keeps a request to itself leaves nothing to wait for, so the request reports
 /// that it was not sent.
 #[tokio::test]
-async fn a_question_a_layer_keeps_was_not_sent() -> Result<(), Box<dyn Error>> {
+async fn a_request_a_layer_keeps_was_not_sent() -> Result<(), Box<dyn Error>> {
     let app = service!()
         .publish_layer(Swallow)
         .with_broker(MemoryBroker::new(), |b| {
@@ -224,22 +229,22 @@ async fn a_question_a_layer_keeps_was_not_sent() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// The codec of the slot encodes the question and decodes the answer; one named at the call takes
+/// The codec of the slot encodes the request and decodes the response; one named at the call takes
 /// its place for both.
 #[tokio::test]
-async fn one_codec_serves_the_question_and_its_answer() -> Result<(), Box<dyn Error>> {
+async fn one_codec_serves_the_request_and_its_response() -> Result<(), Box<dyn Error>> {
     #[subscriber("orders")]
     async fn price_in_cbor(
         order: &Order,
         Out(pricing): Out<impl Requester, Pricing>,
         Out(outcomes): Out<impl Publisher, Outcomes>,
     ) -> HandlerOutcome {
-        let ask = Ask { id: order.id };
-        let question = pricing.message(&ask).with_codec(CborCodec).request();
-        say(outcomes, words(question.response().await)).await
+        let request = QuoteRequest { id: order.id };
+        let sending = pricing.message(&request).with_codec(CborCodec).request();
+        say(outcomes, words(sending.response().await)).await
     }
 
-    // Everything of the scope speaks CBOR, the slot of the question included.
+    // Everything of the scope speaks CBOR, the slot of the request included.
     let of_the_slot = service!().with_broker_codec(MemoryBroker::new(), CborCodec, |b| {
         b.include(price)
             .out(Pricing, Request)
@@ -273,22 +278,22 @@ async fn one_codec_serves_the_question_and_its_answer() -> Result<(), Box<dyn Er
     Ok(())
 }
 
-/// Headers the question declares, and a destination with a placeholder.
+/// Headers the request declares, and a destination with a placeholder.
 #[tokio::test]
-async fn a_question_carries_its_headers_to_a_rendered_address() -> Result<(), Box<dyn Error>> {
+async fn a_request_carries_its_headers_to_a_rendered_address() -> Result<(), Box<dyn Error>> {
     #[derive(Debug, Serialize, Deserialize)]
     struct Terms {
         currency: String,
     }
 
     #[derive(Debug, Serialize, Deserialize, Outgoing)]
-    #[outgoing(name = "quotes.{region}.ask", headers = Terms, response = Quote)]
-    struct RegionalAsk {
+    #[outgoing(name = "quotes.{region}.request", headers = Terms, response = Quote)]
+    struct RegionalRequest {
         id: u64,
     }
 
     #[derive(OutSlot)]
-    #[publishes(RegionalAsk)]
+    #[publishes(RegionalRequest)]
     struct Regional;
 
     #[subscriber("orders")]
@@ -300,8 +305,8 @@ async fn a_question_carries_its_headers_to_a_rendered_address() -> Result<(), Bo
         let terms = Terms {
             currency: "EUR".to_owned(),
         };
-        let answer = regional
-            .message(&RegionalAsk { id: order.id })
+        let response = regional
+            .message(&RegionalRequest { id: order.id })
             .with_headers(&terms)
             .timeout(Duration::from_secs(1))
             .to()
@@ -309,14 +314,14 @@ async fn a_question_carries_its_headers_to_a_rendered_address() -> Result<(), Bo
             .request()
             .response()
             .await;
-        say(outcomes, words(answer)).await
+        say(outcomes, words(response)).await
     }
 
-    #[subscriber("quotes.eu.ask", reply("quotes.unrouted"))]
-    async fn quote_eu(ask: &RegionalAsk, Headers(terms): Headers<Terms>) -> Quote {
+    #[subscriber("quotes.eu.request", reply("quotes.unrouted"))]
+    async fn quote_eu(request: &RegionalRequest, Headers(terms): Headers<Terms>) -> Quote {
         let rate = if terms.currency == "EUR" { 2 } else { 1 };
         Quote {
-            price: ask.id * rate,
+            price: request.id * rate,
         }
     }
 
@@ -332,29 +337,29 @@ async fn a_question_carries_its_headers_to_a_rendered_address() -> Result<(), Bo
     Ok(())
 }
 
-/// A question that names no destination takes one at the call, and one nobody answers waits as
+/// A request that names no destination takes one at the call, and one nobody responds to waits as
 /// long as the call says, over the policy.
 #[tokio::test(start_paused = true)]
-async fn the_time_of_a_question_is_the_calls_then_the_policys() -> Result<(), Box<dyn Error>> {
+async fn the_time_of_a_request_is_the_calls_then_the_policys() -> Result<(), Box<dyn Error>> {
     #[derive(Debug, Serialize, Outgoing)]
     #[outgoing(response = Quote)]
-    struct OpenAsk {
+    struct OpenRequest {
         id: u64,
         #[serde(skip)]
         within: Option<Duration>,
     }
 
-    async fn asked(pricing: &impl Requester, ask: &OpenAsk) -> Duration {
+    async fn waited(pricing: &impl Requester, request: &OpenRequest) -> Duration {
         let started = Instant::now();
-        let question = pricing.message(ask);
-        let timed_out = if let Some(within) = ask.within {
-            let question = question.timeout(within).to("quotes.void").request();
-            question.response().await.is_err()
+        let sending = pricing.message(request);
+        let timed_out = if let Some(within) = request.within {
+            let sending = sending.timeout(within).to("quotes.void").request();
+            sending.response().await.is_err()
         } else {
-            let question = question.to("quotes.void").request();
-            question.response().await.is_err()
+            let sending = sending.to("quotes.void").request();
+            sending.response().await.is_err()
         };
-        assert!(timed_out, "nobody answers in this test");
+        assert!(timed_out, "nobody responds in this test");
         started.elapsed()
     }
 
@@ -364,14 +369,14 @@ async fn the_time_of_a_question_is_the_calls_then_the_policys() -> Result<(), Bo
         .timeout(Duration::from_secs(2))
         .pair(&connected)
         .await?;
-    let ask = |within| OpenAsk { id: 1, within };
+    let request = |within| OpenRequest { id: 1, within };
     assert_eq!(
-        asked(&by_default, &ask(None)).await,
+        waited(&by_default, &request(None)).await,
         Duration::from_secs(10)
     );
-    assert_eq!(asked(&quick, &ask(None)).await, Duration::from_secs(2));
+    assert_eq!(waited(&quick, &request(None)).await, Duration::from_secs(2));
     let half = Duration::from_millis(500);
-    assert_eq!(asked(&quick, &ask(Some(half))).await, half);
+    assert_eq!(waited(&quick, &request(Some(half))).await, half);
     Ok(())
 }
 
@@ -379,8 +384,8 @@ async fn the_time_of_a_question_is_the_calls_then_the_policys() -> Result<(), Bo
 #[derive(Debug, Serialize, Outgoing)]
 struct Regret(&'static str);
 
-#[subscriber("quotes.ask", reply("quotes.unrouted"))]
-async fn regret(_ask: &Ask) -> Regret {
+#[subscriber("quotes.request", reply("quotes.unrouted"))]
+async fn regret(_request: &QuoteRequest) -> Regret {
     Regret("no price today")
 }
 
@@ -389,7 +394,7 @@ async fn regret(_ask: &Ask) -> Regret {
 async fn the_error_names_the_step_that_failed() -> Result<(), Box<dyn Error>> {
     // An object key JSON cannot write.
     #[derive(Debug, Serialize, Outgoing)]
-    #[outgoing(name = "quotes.ask", response = Quote)]
+    #[outgoing(name = "quotes.request", response = Quote)]
     struct Unwritable(HashMap<(u8, u8), u8>);
 
     let connected = MemoryBroker::new().connect().await?;
@@ -403,7 +408,11 @@ async fn the_error_names_the_step_that_failed() -> Result<(), Box<dyn Error>> {
     ));
 
     connected.shutdown().await?;
-    let refused = pricing.message(&Ask { id: 1 }).request().response().await;
+    let refused = pricing
+        .message(&QuoteRequest { id: 1 })
+        .request()
+        .response()
+        .await;
     assert!(matches!(
         refused,
         Err(RequestError::NotSent(PublishError::Publish { .. }))
@@ -421,30 +430,30 @@ async fn the_error_names_the_step_that_failed() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// The broker went away while the question waited.
+/// The broker went away while the request waited.
 #[tokio::test]
-async fn a_question_whose_broker_goes_away_fails() -> Result<(), Box<dyn Error>> {
+async fn a_request_whose_broker_goes_away_fails() -> Result<(), Box<dyn Error>> {
     let connected = MemoryBroker::new().connect().await?;
     let pricing = Request.pair(&connected).await?;
-    let asked = pricing.message(&Ask { id: 1 }).request().await?;
+    let sent = pricing.message(&QuoteRequest { id: 1 }).request().await?;
     connected.shutdown().await?;
     assert!(matches!(
-        asked.response().await,
+        sent.response().await,
         Err(RequestError::Failed(_))
     ));
     Ok(())
 }
 
-/// A question is still a message: a test publishes one to the service that answers it, and an
-/// answer nobody named an address for goes where the mount site says.
+/// A request is still a message: a test publishes one to the service that responds, and a
+/// response nobody named an address for goes where the mount site says.
 #[tokio::test]
-async fn a_question_can_be_published() -> Result<(), Box<dyn Error>> {
+async fn a_request_can_be_published() -> Result<(), Box<dyn Error>> {
     let app = service!().with_broker(MemoryBroker::new(), |b| {
         b.include(quote).out_reply(Publish).transform(ToRequester)
     });
     let tb = TestApp::start(app).await?;
     let broker = tb.broker::<MemoryBroker>();
-    broker.message(&Ask { id: 4 }).publish().await?;
+    broker.message(&QuoteRequest { id: 4 }).publish().await?;
     broker
         .published::<Quote>("quotes.unrouted")
         .assert_called_once()
@@ -452,44 +461,44 @@ async fn a_question_can_be_published() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// The ready step carries over the address and the correlation id of the question, and leaves a
-/// reply alone where the question names neither.
+/// The ready step carries over the address and the correlation id of the request, and leaves a
+/// reply alone where the request names neither.
 #[test]
-fn the_answer_goes_to_the_requester() {
-    let mut asked = HeaderMap::new();
-    asked.insert("reply-to", "inbox.7");
-    asked.insert("correlation-id", b"\x00\xff".as_slice());
-    let mut answer = Outgoing::new("quotes.unrouted", BytesMut::new());
-    let cx = PublishContext::from_map("quotes.ask", &asked, &());
-    PublishTransform::<ForReply<()>, ()>::apply(&ToRequester, &mut answer, &mut None, &cx);
-    assert_eq!(answer.name(), "inbox.7");
+fn the_response_goes_to_the_requester() {
+    let mut headers = HeaderMap::new();
+    headers.insert("reply-to", "inbox.7");
+    headers.insert("correlation-id", b"\x00\xff".as_slice());
+    let mut response = Outgoing::new("quotes.unrouted", BytesMut::new());
+    let cx = PublishContext::from_map("quotes.request", &headers, &());
+    PublishTransform::<ForReply<()>, ()>::apply(&ToRequester, &mut response, &mut None, &cx);
+    assert_eq!(response.name(), "inbox.7");
     // The id is the requester's own bytes, text or not.
     assert_eq!(
-        answer.headers().get("correlation-id"),
+        response.headers().get("correlation-id"),
         Some(b"\x00\xff".as_slice())
     );
 
     for reply_to in [None, Some(b"\xff\xfe".as_slice())] {
-        let mut asked = HeaderMap::new();
+        let mut headers = HeaderMap::new();
         if let Some(reply_to) = reply_to {
-            asked.insert("reply-to", reply_to);
+            headers.insert("reply-to", reply_to);
         }
-        let mut answer = Outgoing::new("quotes.unrouted", BytesMut::new());
-        let cx = PublishContext::from_map("quotes.ask", &asked, &());
-        PublishTransform::<ForReply<()>, ()>::apply(&ToRequester, &mut answer, &mut None, &cx);
-        assert_eq!(answer.name(), "quotes.unrouted");
-        assert!(answer.headers().is_empty());
+        let mut response = Outgoing::new("quotes.unrouted", BytesMut::new());
+        let cx = PublishContext::from_map("quotes.request", &headers, &());
+        PublishTransform::<ForReply<()>, ()>::apply(&ToRequester, &mut response, &mut None, &cx);
+        assert_eq!(response.name(), "quotes.unrouted");
+        assert!(response.headers().is_empty());
     }
 }
 
-// ---- an answer that is one of several ----
+// ---- a response that is one of several ----
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, Outgoing)]
 struct NotSold {
     reason: String,
 }
 
-/// An answer that reads its own bytes.
+/// A response that reads its own bytes.
 #[derive(Debug, PartialEq, MessageInfo)]
 struct Receipt(Vec<u8>);
 
@@ -506,7 +515,7 @@ impl Input for Receipt {
     type Axis = SoloDeserialized<Self>;
 }
 
-/// Bytes a responder answers with.
+/// Bytes a responder sends.
 #[derive(Debug, Outgoing, Serialized)]
 struct Raw(Vec<u8>);
 
@@ -514,7 +523,7 @@ struct Raw(Vec<u8>);
 #[allow(dead_code)]
 #[derive(Debug, InMessages)]
 #[in_messages(header = "kind")]
-enum MarkedAnswer {
+enum MarkedResponse {
     #[in_messages(value = "quote")]
     Quote(Quote),
     #[in_messages(value = "not-sold")]
@@ -525,15 +534,15 @@ enum MarkedAnswer {
 #[allow(dead_code)]
 #[derive(Debug, InMessages)]
 #[in_messages(discriminate = by_first_byte)]
-enum SortedAnswer {
+enum SortedResponse {
     Quote(Quote),
     Receipt(Receipt),
 }
 
-fn by_first_byte<M: IncomingMessage>(msg: &M) -> Option<SortedAnswerKind> {
+fn by_first_byte<M: IncomingMessage>(msg: &M) -> Option<SortedResponseKind> {
     match msg.payload().first() {
-        Some(b'{') => Some(SortedAnswerKind::Quote),
-        Some(b'#') => Some(SortedAnswerKind::Receipt),
+        Some(b'{') => Some(SortedResponseKind::Quote),
+        Some(b'#') => Some(SortedResponseKind::Receipt),
         _ => None,
     }
 }
@@ -541,7 +550,7 @@ fn by_first_byte<M: IncomingMessage>(msg: &M) -> Option<SortedAnswerKind> {
 // The models are read through `Debug` alone.
 #[allow(dead_code)]
 #[derive(Debug, InMessages)]
-enum TriedAnswer {
+enum TriedResponse {
     Quote(Quote),
     NotSold(NotSold),
 }
@@ -550,7 +559,7 @@ enum TriedAnswer {
 #[allow(dead_code)]
 #[derive(Debug, InMessages)]
 #[in_messages(by_codec)]
-enum FramedAnswer {
+enum FramedResponse {
     Quote(Quote),
     NotSold(NotSold),
 }
@@ -589,18 +598,18 @@ impl FrameNames<NotSold> for Tagged {
     }
 }
 
-/// A service whose question is answered with `$answer`, and the subscriber that answers it with
-/// the bytes the payload of the order picks.
-macro_rules! asks_for {
-    ($answer:ty $(, $codec:expr)?) => {{
+/// A service whose request takes `$response` back, and the subscriber that responds with the bytes
+///  the payload of the order picks.
+macro_rules! reads_as {
+    ($response:ty $(, $codec:expr)?) => {{
         #[derive(Debug, Serialize, Deserialize, Outgoing)]
-        #[outgoing(name = "quotes.ask", response = $answer)]
-        struct AskAny {
+        #[outgoing(name = "quotes.request", response = $response)]
+        struct AnyRequest {
             id: u64,
         }
 
         #[derive(OutSlot)]
-        #[publishes(AskAny)]
+        #[publishes(AnyRequest)]
         struct Any;
 
         #[subscriber("orders")]
@@ -609,47 +618,47 @@ macro_rules! asks_for {
             Out(any): Out<impl Requester, Any>,
             Out(outcomes): Out<impl Publisher, Outcomes>,
         ) -> HandlerOutcome {
-            let ask = AskAny { id: order.id };
-            let question = any.message(&ask).request()$(.codec($codec))?;
-            say(outcomes, words(question.response().await)).await
+            let request = AnyRequest { id: order.id };
+            let sending = any.message(&request).request()$(.codec($codec))?;
+            say(outcomes, words(sending.response().await)).await
         }
 
-        move |answer: &'static [u8], kind: &'static str| {
+        move |response: &'static [u8], kind: &'static str| {
             service!().with_broker(MemoryBroker::new(), move |b| {
                 b.include(price_any)
                     .out(Any, Request)
                     .out(Outcomes, Publish)
-                    .include(subscriber("quotes.ask", Fixed { answer, kind }).build())
+                    .include(subscriber("quotes.request", Fixed { response, kind }).build())
                     .out(DefaultSlot, Publish)
             })
         }
     }};
 }
 
-/// Answers every question with the same bytes, under the header a set reads.
+/// Responds to every request with the same bytes, under the header a set reads.
 struct Fixed {
-    answer: &'static [u8],
+    response: &'static [u8],
     kind: &'static str,
 }
 
 #[derive(Deserialized)]
 struct AnyBytes<'a>(#[allow(dead_code)] &'a [u8]);
 
-impl<Answers> Handle<AnyBytes<'_>, (), Outs<(Answers,)>> for Fixed
+impl<Responses> Handle<AnyBytes<'_>, (), Outs<(Responses,)>> for Fixed
 where
-    Answers: OutEntry<DefaultSlot, Wire: Publisher>,
+    Responses: OutEntry<DefaultSlot, Wire: Publisher>,
 {
     async fn handle(
         &self,
-        _question: &AnyBytes<'_>,
-        outs: &Outs<(Answers,)>,
+        _request: &AnyBytes<'_>,
+        outs: &Outs<(Responses,)>,
         ctx: &mut Context<'_>,
     ) -> Result<(), HandlerOutcome> {
         let inbox = ctx.headers().reply_to().ok_or_else(HandlerOutcome::drop)?;
         let mut headers = HeaderMap::new();
         headers.insert("kind", self.kind);
         outs.get(DefaultSlot)
-            .message(&Raw(self.answer.to_vec()))
+            .message(&Raw(self.response.to_vec()))
             .with_headers(headers)
             .to(inbox.to_owned())
             .publish()
@@ -658,14 +667,14 @@ where
     }
 }
 
-/// The answer is read by the rule of its type: each rule of a message set, and a type that reads
+/// The response is read by the rule of its type: each rule of a message set, and a type that reads
 /// its own bytes.
 #[tokio::test]
-async fn an_answer_is_read_by_the_rules_of_an_input() -> Result<(), Box<dyn Error>> {
+async fn a_response_is_read_by_the_rules_of_an_input() -> Result<(), Box<dyn Error>> {
     const QUOTE: &[u8] = br#"{"price":40}"#;
     const NOT_SOLD: &[u8] = br#"{"reason":"gone"}"#;
 
-    let by_header = asks_for!(MarkedAnswer);
+    let by_header = reads_as!(MarkedResponse);
     assert_eq!(
         said_by(by_header(QUOTE, "quote")).await?,
         "Quote(Quote { price: 40 })"
@@ -679,7 +688,7 @@ async fn an_answer_is_read_by_the_rules_of_an_input() -> Result<(), Box<dyn Erro
         "did not decode"
     );
 
-    let by_function = asks_for!(SortedAnswer);
+    let by_function = reads_as!(SortedResponse);
     assert_eq!(
         said_by(by_function(QUOTE, "")).await?,
         "Quote(Quote { price: 40 })"
@@ -689,7 +698,7 @@ async fn an_answer_is_read_by_the_rules_of_an_input() -> Result<(), Box<dyn Erro
         "Receipt(Receipt([35, 55]))"
     );
 
-    let left_to_right = asks_for!(TriedAnswer);
+    let left_to_right = reads_as!(TriedResponse);
     assert_eq!(
         said_by(left_to_right(QUOTE, "")).await?,
         "Quote(Quote { price: 40 })"
@@ -699,7 +708,7 @@ async fn an_answer_is_read_by_the_rules_of_an_input() -> Result<(), Box<dyn Erro
         r#"NotSold(NotSold { reason: "gone" })"#
     );
 
-    let by_codec = asks_for!(FramedAnswer, Tagged);
+    let by_codec = reads_as!(FramedResponse, Tagged);
     assert_eq!(
         said_by(by_codec(br#"Q{"price":40}"#, "")).await?,
         "Quote(Quote { price: 40 })"
@@ -709,7 +718,7 @@ async fn an_answer_is_read_by_the_rules_of_an_input() -> Result<(), Box<dyn Erro
         r#"NotSold(NotSold { reason: "gone" })"#
     );
 
-    let its_own_bytes = asks_for!(Receipt);
+    let its_own_bytes = reads_as!(Receipt);
     assert_eq!(
         said_by(its_own_bytes(b"\x01\x02", "")).await?,
         "Receipt([1, 2])"
@@ -717,37 +726,42 @@ async fn an_answer_is_read_by_the_rules_of_an_input() -> Result<(), Box<dyn Erro
     Ok(())
 }
 
-/// A set that asks the codec works with the one the mount site reads the answers with, where a
+/// A set read by a codec works with the one the mount site reads the responses with, where a
 /// hand-written body says which one that is: the slot's own here, as nothing names another.
 #[tokio::test]
-async fn a_body_that_names_the_codec_of_its_answers_reads_a_framed_answer()
+async fn a_body_that_names_the_codec_of_its_responses_reads_a_framed_response()
 -> Result<(), Box<dyn Error>> {
     #[derive(Debug, Serialize, Outgoing)]
-    #[outgoing(name = "quotes.ask", response = FramedAnswer)]
-    struct AskFramed {
+    #[outgoing(name = "quotes.request", response = FramedResponse)]
+    struct FramedRequest {
         id: u64,
     }
 
     #[derive(OutSlot)]
-    #[publishes(AskFramed)]
+    #[publishes(FramedRequest)]
     struct Framed;
 
     struct Price;
 
-    impl<Asks, Says> Handle<Order, (), Outs<(Asks, Says)>> for Price
+    impl<Requests, Says> Handle<Order, (), Outs<(Requests, Says)>> for Price
     where
-        Asks: OutEntry<Framed, Wire: Requester, ResponseCodec = Tagged>,
+        Requests: OutEntry<Framed, Wire: Requester, ResponseCodec = Tagged>,
         Says: OutEntry<Outcomes, Wire: Publisher>,
     {
         async fn handle(
             &self,
             order: &Order,
-            outs: &Outs<(Asks, Says)>,
+            outs: &Outs<(Requests, Says)>,
             _ctx: &mut Context<'_>,
         ) -> Result<(), HandlerOutcome> {
-            let ask = AskFramed { id: order.id };
-            let answer = outs.get(Framed).message(&ask).request().response().await;
-            let said = outs.get(Outcomes).message(&words(answer)).publish().await;
+            let request = FramedRequest { id: order.id };
+            let response = outs
+                .get(Framed)
+                .message(&request)
+                .request()
+                .response()
+                .await;
+            let said = outs.get(Outcomes).message(&words(response)).publish().await;
             said.map_err(|_| HandlerOutcome::retry())
         }
     }
@@ -759,9 +773,9 @@ async fn a_body_that_names_the_codec_of_its_answers_reads_a_framed_answer()
             .out(Outcomes, Publish)
             .include(
                 subscriber(
-                    "quotes.ask",
+                    "quotes.request",
                     Fixed {
-                        answer: br#"Q{"price":40}"#,
+                        response: br#"Q{"price":40}"#,
                         kind: "",
                     },
                 )
@@ -773,46 +787,46 @@ async fn a_body_that_names_the_codec_of_its_answers_reads_a_framed_answer()
     Ok(())
 }
 
-// ---- a codec for the answer alone ----
+// ---- a codec for the response alone ----
 
-/// Asks over JSON, reads an answer in CBOR, and names the codec of the answer in one of the
-/// places it can be named.
+/// Sends a request in JSON, reads a response in CBOR, and names the codec of the response in one of
+/// the places it can be named.
 #[subscriber("orders")]
 async fn price_in_cbor(
     order: &Order,
     Out(pricing): Out<impl Requester, Pricing>,
     Out(outcomes): Out<impl Publisher, Outcomes>,
 ) -> HandlerOutcome {
-    let ask = Ask { id: order.id };
-    let question = pricing.message(&ask).request();
-    let answer = match order.id {
-        1 => question.codec(CborCodec).response().await,
-        2 => match question.codec(CborCodec).await {
-            Ok(asked) => asked.response().await,
+    let request = QuoteRequest { id: order.id };
+    let sending = pricing.message(&request).request();
+    let response = match order.id {
+        1 => sending.codec(CborCodec).response().await,
+        2 => match sending.codec(CborCodec).await {
+            Ok(sent) => sent.response().await,
             Err(err) => Err(err),
         },
-        3 => match question.await {
-            Ok(asked) => asked.codec(CborCodec).response().await,
+        3 => match sending.await {
+            Ok(sent) => sent.codec(CborCodec).response().await,
             Err(err) => Err(err),
         },
-        // The last one named reads the answer.
-        4 => match question.codec(JsonCodec).codec(CborCodec).await {
-            Ok(asked) => asked.response().await,
+        // The last one named reads the response.
+        4 => match sending.codec(JsonCodec).codec(CborCodec).await {
+            Ok(sent) => sent.response().await,
             Err(err) => Err(err),
         },
-        5 => match question.codec(JsonCodec).await {
-            Ok(asked) => asked.codec(CborCodec).response().await,
+        5 => match sending.codec(JsonCodec).await {
+            Ok(sent) => sent.codec(CborCodec).response().await,
             Err(err) => Err(err),
         },
-        _ => question.response().await,
+        _ => sending.response().await,
     };
-    say(outcomes, words(answer)).await
+    say(outcomes, words(response)).await
 }
 
-/// A responder that reads JSON and answers in CBOR. The codec of the answer is named after the
-/// question, and the question keeps the codec of its slot.
+/// A responder that reads JSON and responds in CBOR. The codec of the response is named after the
+/// request, and the request keeps the codec of its slot.
 #[tokio::test]
-async fn an_answer_in_another_format_has_a_codec_of_its_own() -> Result<(), Box<dyn Error>> {
+async fn a_response_in_another_format_has_a_codec_of_its_own() -> Result<(), Box<dyn Error>> {
     let app = service!().with_broker(MemoryBroker::new(), |b| {
         b.include(price_in_cbor)
             .out(Pricing, Request)
@@ -831,18 +845,21 @@ async fn an_answer_in_another_format_has_a_codec_of_its_own() -> Result<(), Box<
     let mut said: Vec<_> = (1..=5)
         .map(|id| Said(format!("Quote {{ price: {} }}", id * 10)))
         .collect();
-    // Nothing named: the codec of the question reads the answer, and it is not JSON.
+    // Nothing named: the codec of the request reads the response, and it is not JSON.
     said.push(Said("did not decode".to_owned()));
     assert_eq!(tb.out::<Outcomes>().decoded_as::<Said>().decoded(), said);
-    // Every question went out in the codec of its slot.
-    let asked: Vec<_> = (1..=6).map(|id| Ask { id }).collect();
-    assert_eq!(tb.out::<Pricing>().decoded_as::<Ask>().decoded(), asked);
+    // Every request went out in the codec of its slot.
+    let sent: Vec<_> = (1..=6).map(|id| QuoteRequest { id }).collect();
+    assert_eq!(
+        tb.out::<Pricing>().decoded_as::<QuoteRequest>().decoded(),
+        sent
+    );
     Ok(())
 }
 
-/// A codec named for the whole question gives way to the one named for its answer.
+/// A codec named for the request gives way to the one named for its response.
 #[tokio::test]
-async fn the_codec_of_the_answer_stands_beside_the_one_of_the_question()
+async fn the_codec_of_the_response_stands_beside_the_one_of_the_request()
 -> Result<(), Box<dyn Error>> {
     #[subscriber("orders")]
     async fn price_across(
@@ -850,9 +867,9 @@ async fn the_codec_of_the_answer_stands_beside_the_one_of_the_question()
         Out(pricing): Out<impl Requester, Pricing>,
         Out(outcomes): Out<impl Publisher, Outcomes>,
     ) -> HandlerOutcome {
-        let ask = Ask { id: order.id };
-        let question = pricing.message(&ask).with_codec(CborCodec).request();
-        say(outcomes, words(question.codec(JsonCodec).response().await)).await
+        let request = QuoteRequest { id: order.id };
+        let sending = pricing.message(&request).with_codec(CborCodec).request();
+        say(outcomes, words(sending.codec(JsonCodec).response().await)).await
     }
 
     // The subscribers of this scope read CBOR.
@@ -869,18 +886,18 @@ async fn the_codec_of_the_answer_stands_beside_the_one_of_the_question()
     Ok(())
 }
 
-/// A set that asks the codec for the variant takes the one named for the answer, in a body that
+/// A set whose variant the codec tells takes the one named for the response, in a body that
 /// does not know the codec of its slot.
 #[tokio::test]
-async fn a_set_that_asks_the_codec_takes_the_one_of_the_answer() -> Result<(), Box<dyn Error>> {
+async fn a_set_read_by_a_codec_takes_the_one_of_the_response() -> Result<(), Box<dyn Error>> {
     #[derive(Debug, Serialize, Outgoing)]
-    #[outgoing(name = "quotes.ask", response = FramedAnswer)]
-    struct AskFramed {
+    #[outgoing(name = "quotes.request", response = FramedResponse)]
+    struct FramedRequest {
         id: u64,
     }
 
     #[derive(OutSlot)]
-    #[publishes(AskFramed)]
+    #[publishes(FramedRequest)]
     struct Framed;
 
     #[subscriber("orders")]
@@ -889,17 +906,17 @@ async fn a_set_that_asks_the_codec_takes_the_one_of_the_answer() -> Result<(), B
         Out(framed): Out<impl Requester, Framed>,
         Out(outcomes): Out<impl Publisher, Outcomes>,
     ) -> HandlerOutcome {
-        let ask = AskFramed { id: order.id };
-        let question = framed.message(&ask).request().codec(Tagged);
-        say(outcomes, words(question.response().await)).await
+        let request = FramedRequest { id: order.id };
+        let sending = framed.message(&request).request().codec(Tagged);
+        say(outcomes, words(sending.response().await)).await
     }
 
-    let service = |answer: &'static [u8]| {
+    let service = |response: &'static [u8]| {
         service!().with_broker(MemoryBroker::new(), move |b| {
             b.include(price_framed)
                 .out(Framed, Request)
                 .out(Outcomes, Publish)
-                .include(subscriber("quotes.ask", Fixed { answer, kind: "" }).build())
+                .include(subscriber("quotes.request", Fixed { response, kind: "" }).build())
                 .out(DefaultSlot, Publish)
         })
     };
@@ -914,37 +931,37 @@ async fn a_set_that_asks_the_codec_takes_the_one_of_the_answer() -> Result<(), B
     Ok(())
 }
 
-/// The mount site reads the answers in CBOR, and one question names another codec for its own.
+/// The mount site reads the responses in CBOR, and one request names another codec for its own.
 #[tokio::test]
-async fn the_mount_site_names_the_codec_of_the_answers() -> Result<(), Box<dyn Error>> {
+async fn the_mount_site_names_the_codec_of_the_responses() -> Result<(), Box<dyn Error>> {
     #[subscriber("orders")]
     async fn price_wherever(
         order: &Order,
         Out(pricing): Out<impl Requester, Pricing>,
         Out(outcomes): Out<impl Publisher, Outcomes>,
     ) -> HandlerOutcome {
-        let ask = Ask { id: order.id };
-        let answer = match order.id {
-            1 => pricing.message(&ask).request().response().await,
-            2 => match pricing.message(&ask).request().await {
-                Ok(asked) => asked.response().await,
+        let request = QuoteRequest { id: order.id };
+        let response = match order.id {
+            1 => pricing.message(&request).request().response().await,
+            2 => match pricing.message(&request).request().await {
+                Ok(sent) => sent.response().await,
                 Err(err) => Err(err),
             },
-            // The codec of this question is its own, and the mount site still reads the answer.
+            // The codec of this request is its own, and the mount site still reads the response.
             3 => {
-                let question = pricing.message(&ask).with_codec(JsonCodec).request();
-                question.response().await
+                let sending = pricing.message(&request).with_codec(JsonCodec).request();
+                sending.response().await
             }
             // The call wins over the mount site.
             _ => {
-                let question = pricing.message(&ask).request().codec(JsonCodec);
-                question.response().await
+                let sending = pricing.message(&request).request().codec(JsonCodec);
+                sending.response().await
             }
         };
-        say(outcomes, words(answer)).await
+        say(outcomes, words(response)).await
     }
 
-    /// Puts four orders through `app`, which reads the answers in CBOR.
+    /// Puts four orders through `app`, which reads the responses in CBOR.
     async fn reads_cbor(app: impl App) -> Result<(), Box<dyn Error>> {
         let tb = TestApp::start(app).await?;
         let broker = tb.broker::<MemoryBroker>();
@@ -955,14 +972,14 @@ async fn the_mount_site_names_the_codec_of_the_answers() -> Result<(), Box<dyn E
         let quote = |price: u64| Said(format!("Quote {{ price: {price} }}"));
         assert_eq!(said[..3], [quote(10), quote(20), quote(30)]);
         assert_eq!(said[3..], [Said("did not decode".to_owned())]);
-        // The questions keep the codec of the slot.
-        let asked = tb.out::<Pricing>().decoded_as::<Ask>().decoded();
-        assert_eq!(asked, [1, 2, 3, 4].map(|id| Ask { id }));
+        // The requests keep the codec of the slot.
+        let sent = tb.out::<Pricing>().decoded_as::<QuoteRequest>().decoded();
+        assert_eq!(sent, [1, 2, 3, 4].map(|id| QuoteRequest { id }));
         tb.shutdown().await?;
         Ok(())
     }
 
-    /// The service that answers, in CBOR.
+    /// The service that responds, in CBOR.
     fn quotes() -> impl RouterDef<MemoryBroker> {
         Router::new()
             .include(quote)
@@ -1009,18 +1026,18 @@ async fn the_mount_site_names_the_codec_of_the_answers() -> Result<(), Box<dyn E
     .await
 }
 
-/// A handler that names the codec of its answers in the type of the slot reads a set that asks
-/// the codec, and says nothing at the call.
+/// A handler that names the codec of its responses in the type of the slot reads a set
+/// through that codec, and says nothing at the call.
 #[tokio::test]
-async fn a_handler_names_the_codec_of_its_answers_in_the_slot() -> Result<(), Box<dyn Error>> {
+async fn a_handler_names_the_codec_of_its_responses_in_the_slot() -> Result<(), Box<dyn Error>> {
     #[derive(Debug, Serialize, Deserialize, Outgoing)]
-    #[outgoing(name = "quotes.ask", response = FramedAnswer)]
-    struct AskFramed {
+    #[outgoing(name = "quotes.request", response = FramedResponse)]
+    struct FramedRequest {
         id: u64,
     }
 
     #[derive(OutSlot)]
-    #[publishes(AskFramed)]
+    #[publishes(FramedRequest)]
     struct Framed;
 
     #[subscriber("orders")]
@@ -1029,15 +1046,15 @@ async fn a_handler_names_the_codec_of_its_answers_in_the_slot() -> Result<(), Bo
         Out(framed): Out<impl Requester<Tagged>, Framed>,
         Out(outcomes): Out<impl Publisher, Outcomes>,
     ) -> HandlerOutcome {
-        let ask = AskFramed { id: order.id };
-        let answer = if order.id == 4 {
-            framed.message(&ask).request().response().await
+        let request = FramedRequest { id: order.id };
+        let response = if order.id == 4 {
+            framed.message(&request).request().response().await
         } else {
-            // One question may still name its own.
-            let question = framed.message(&ask).request().codec(Untagged);
-            question.response().await
+            // One request may still name its own.
+            let sending = framed.message(&request).request().codec(Untagged);
+            sending.response().await
         };
-        say(outcomes, words(answer)).await
+        say(outcomes, words(response)).await
     }
 
     /// JSON with no tag: every frame is a quote.
@@ -1072,27 +1089,27 @@ async fn a_handler_names_the_codec_of_its_answers_in_the_slot() -> Result<(), Bo
         }
     }
 
-    let answering = |answer: &'static [u8]| {
+    let responding = |response: &'static [u8]| {
         service!().with_broker(MemoryBroker::new(), move |b| {
             b.include(price_framed)
                 .out(Framed, Request)
                 .response_codec(Tagged)
                 .out(Outcomes, Publish)
-                .include(subscriber("quotes.ask", Fixed { answer, kind: "" }).build())
+                .include(subscriber("quotes.request", Fixed { response, kind: "" }).build())
                 .out(DefaultSlot, Publish)
         })
     };
     assert_eq!(
-        said_by(answering(br#"N{"reason":"gone"}"#)).await?,
+        said_by(responding(br#"N{"reason":"gone"}"#)).await?,
         r#"NotSold(NotSold { reason: "gone" })"#
     );
-    let tb = TestApp::start(answering(br#"{"price":40}"#)).await?;
+    let tb = TestApp::start(responding(br#"{"price":40}"#)).await?;
     let broker = tb.broker::<MemoryBroker>();
     broker.message(&Order { id: 5 }).publish().await?;
     let said = tb.out::<Outcomes>().decoded_as::<Said>().decoded();
     assert_eq!(said, [Said("Quote(Quote { price: 40 })".to_owned())]);
 
-    // The codec of the slot is the one of its answers where nothing names another.
+    // The codec of the slot is the one of its responses where nothing names another.
     let own = service!().with_broker(MemoryBroker::new(), |b| {
         b.include(price_framed)
             .out(Framed, Request)
@@ -1100,9 +1117,9 @@ async fn a_handler_names_the_codec_of_its_answers_in_the_slot() -> Result<(), Bo
             .out(Outcomes, Publish)
             .include(
                 subscriber(
-                    "quotes.ask",
+                    "quotes.request",
                     Fixed {
-                        answer: br#"Q{"price":40}"#,
+                        response: br#"Q{"price":40}"#,
                         kind: "",
                     },
                 )
@@ -1116,16 +1133,16 @@ async fn a_handler_names_the_codec_of_its_answers_in_the_slot() -> Result<(), Bo
 
 /// The step follows a rendered address too.
 #[tokio::test]
-async fn a_question_to_a_rendered_address_takes_a_codec_for_its_answer()
+async fn a_request_to_a_rendered_address_takes_a_codec_for_its_response()
 -> Result<(), Box<dyn Error>> {
     #[derive(Debug, Serialize, Deserialize, Outgoing)]
     #[outgoing(name = "quotes.{region}", response = Quote)]
-    struct AskRegion {
+    struct RegionRequest {
         id: u64,
     }
 
     #[derive(OutSlot)]
-    #[publishes(AskRegion)]
+    #[publishes(RegionRequest)]
     struct Regional;
 
     #[subscriber("orders")]
@@ -1134,14 +1151,16 @@ async fn a_question_to_a_rendered_address_takes_a_codec_for_its_answer()
         Out(regional): Out<impl Requester, Regional>,
         Out(outcomes): Out<impl Publisher, Outcomes>,
     ) -> HandlerOutcome {
-        let ask = AskRegion { id: order.id };
-        let question = regional.message(&ask).to().region("eu").request();
-        say(outcomes, words(question.codec(CborCodec).response().await)).await
+        let request = RegionRequest { id: order.id };
+        let sending = regional.message(&request).to().region("eu").request();
+        say(outcomes, words(sending.codec(CborCodec).response().await)).await
     }
 
     #[subscriber("quotes.eu", reply("quotes.unrouted"))]
-    async fn quote_eu(ask: &AskRegion) -> Quote {
-        Quote { price: ask.id * 2 }
+    async fn quote_eu(request: &RegionRequest) -> Quote {
+        Quote {
+            price: request.id * 2,
+        }
     }
 
     let app = service!().with_broker(MemoryBroker::new(), |b| {
@@ -1157,9 +1176,9 @@ async fn a_question_to_a_rendered_address_takes_a_codec_for_its_answer()
     Ok(())
 }
 
-// ---- the settlement of an answer ----
+// ---- the settlement of a response ----
 
-/// How an answer was settled.
+/// How a response was settled.
 type Settled = Arc<Mutex<Vec<&'static str>>>;
 
 fn note<T>(log: &Mutex<Vec<T>>, entry: T) {
@@ -1170,25 +1189,25 @@ fn noted<T: Clone>(log: &Mutex<Vec<T>>) -> Vec<T> {
     log.lock().expect("no holder panics").clone()
 }
 
-/// A requester that answers every question itself, with a delivery that notes its settlement.
+/// A requester that responds to every request itself, with a delivery that notes its settlement.
 #[derive(Clone)]
 struct Noting {
     inner: MemoryRequester,
-    answer: &'static [u8],
+    response: &'static [u8],
     settled: Settled,
     refuses: bool,
-    asked: Arc<Mutex<Vec<HeaderMap>>>,
+    sent: Arc<Mutex<Vec<HeaderMap>>>,
     stamp: HeaderMap,
 }
 
-struct NotedAnswer {
+struct NotedResponse {
     from: Noting,
     headers: HeaderMap,
 }
 
-impl IncomingMessage for NotedAnswer {
+impl IncomingMessage for NotedResponse {
     fn payload(&self) -> &[u8] {
-        self.from.answer
+        self.from.response
     }
 
     fn headers(&self) -> &HeaderMap {
@@ -1196,7 +1215,7 @@ impl IncomingMessage for NotedAnswer {
     }
 }
 
-impl NotedAnswer {
+impl NotedResponse {
     fn settle(self, how: &'static str) -> Result<(), AckError> {
         note(&self.from.settled, how);
         if self.from.refuses {
@@ -1206,7 +1225,7 @@ impl NotedAnswer {
     }
 }
 
-impl Settle for NotedAnswer {
+impl Settle for NotedResponse {
     fn ack(self) -> impl Future<Output = Result<(), AckError>> {
         ready(self.settle("ack"))
     }
@@ -1216,7 +1235,7 @@ impl Settle for NotedAnswer {
     }
 }
 
-impl PendingResponse for NotedAnswer {
+impl PendingResponse for NotedResponse {
     type Response = Self;
     type Error = MemoryRequestError;
 
@@ -1249,7 +1268,7 @@ impl Publisher for Noting {
 }
 
 impl Requester for Noting {
-    type Pending = NotedAnswer;
+    type Pending = NotedResponse;
 
     fn send_request(
         &self,
@@ -1257,71 +1276,75 @@ impl Requester for Noting {
         _options: Option<&()>,
         _timeout: Option<Duration>,
         _by: FromFramework,
-    ) -> impl Future<Output = Result<NotedAnswer, MemoryRequestError>> {
-        note(&self.asked, msg.headers().clone());
-        ready(Ok(NotedAnswer {
+    ) -> impl Future<Output = Result<NotedResponse, MemoryRequestError>> {
+        note(&self.sent, msg.headers().clone());
+        ready(Ok(NotedResponse {
             from: self.clone(),
             headers: HeaderMap::new(),
         }))
     }
 }
 
-fn noting(answer: &'static [u8], refuses: bool) -> Noting {
+fn noting(response: &'static [u8], refuses: bool) -> Noting {
     let mut stamp = HeaderMap::new();
     stamp.insert("x-service", "orders");
     Noting {
         inner: MemoryBroker::new().requester(),
-        answer,
+        response,
         settled: Settled::default(),
         refuses,
-        asked: Arc::default(),
+        sent: Arc::default(),
         stamp,
     }
 }
 
-/// The constant headers of the publisher go out with a question as they do with a publish, under
+/// The constant headers of the publisher go out with a request as they do with a publish, under
 /// the ones the call names.
 #[tokio::test]
-async fn a_question_carries_the_headers_of_its_publisher() -> Result<(), Box<dyn Error>> {
+async fn a_request_carries_the_headers_of_its_publisher() -> Result<(), Box<dyn Error>> {
     let pricing = noting(br#"{"price":40}"#, false);
     let mut call = HeaderMap::new();
     call.insert("x-order", "4");
-    let ask = Ask { id: 4 };
-    let question = pricing.message(&ask).with_headers(call).request();
-    assert_eq!(question.response().await?, Quote { price: 40 });
+    let request = QuoteRequest { id: 4 };
+    let sending = pricing.message(&request).with_headers(call).request();
+    assert_eq!(sending.response().await?, Quote { price: 40 });
 
-    let asked = noted(&pricing.asked);
-    assert_eq!(asked.len(), 1);
-    assert_eq!(asked[0].get_str("x-service"), Some("orders"));
-    assert_eq!(asked[0].get_str("x-order"), Some("4"));
+    let sent = noted(&pricing.sent);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].get_str("x-service"), Some("orders"));
+    assert_eq!(sent[0].get_str("x-order"), Some("4"));
     Ok(())
 }
 
-/// The framework settles the answer: acknowledged when it reads, dropped when it does not. The
-/// service has the answer even where the broker refuses the settlement.
+/// The framework settles the response: acknowledged when it reads, dropped when it does not. The
+/// service has the response even where the broker refuses the settlement.
 #[tokio::test]
-async fn an_answer_is_settled_for_the_service() {
-    for (answer, refuses, settled) in [
+async fn a_response_is_settled_for_the_service() {
+    for (response, refuses, settled) in [
         (br#"{"price":40}"#.as_slice(), false, "ack"),
         (br#"{"price":40}"#.as_slice(), true, "ack"),
         (b"gibberish".as_slice(), false, "drop"),
     ] {
-        let pricing = noting(answer, refuses);
-        let quote = pricing.message(&Ask { id: 4 }).request().response().await;
+        let pricing = noting(response, refuses);
+        let quote = pricing
+            .message(&QuoteRequest { id: 4 })
+            .request()
+            .response()
+            .await;
         assert_eq!(quote.is_ok(), settled == "ack", "{quote:?}");
         assert_eq!(noted(&pricing.settled), [settled]);
     }
 }
 
-/// A publisher with places of its own asks as the one it wraps does, and the values between the
-/// steps say what they are and no more.
+/// A publisher with places of its own sends requests as the one it wraps does, and the values
+/// between the steps say what they are and no more.
 #[tokio::test]
-async fn a_publisher_with_places_of_its_own_asks() -> Result<(), Box<dyn Error>> {
+async fn a_publisher_with_places_of_its_own_sends_requests() -> Result<(), Box<dyn Error>> {
     let pricing = MemoryBroker::new().requester().refusal_capacity::<1>();
-    let ask = Ask { id: 4 };
-    let question = pricing.message(&ask).request();
-    assert_eq!(format!("{question:?}"), "Request { .. }");
-    let asked = question.await?;
-    assert_eq!(format!("{asked:?}"), "SentRequest { .. }");
+    let request = QuoteRequest { id: 4 };
+    let sending = pricing.message(&request).request();
+    assert_eq!(format!("{sending:?}"), "Request { .. }");
+    let sent = sending.await?;
+    assert_eq!(format!("{sent:?}"), "SentRequest { .. }");
     Ok(())
 }

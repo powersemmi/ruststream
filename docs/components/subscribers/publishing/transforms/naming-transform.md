@@ -1,7 +1,7 @@
 ---
 sidebar_position: 2
 title: Naming
-description: "A naming transform sets the destination of each message, on a position where nothing else declared it: a reply to the channel the question names."
+description: "A naming transform sets the destination of each message, on a position where nothing else declared it: a reply to the channel the request names."
 ---
 
 import Tabs from '@theme/Tabs';
@@ -9,7 +9,7 @@ import TabItem from '@theme/TabItem';
 
 # Naming
 
-A naming transform sets the destination of each message, on a position where nothing else declared it: a reply to the channel the question names.
+A naming transform sets the destination of each message, on a position where nothing else declared it: a reply to the channel the request names.
 
 A transform that declares `type Destination = Names` may call [`set_name`](api:ruststream::runtime::Outgoing::set_name) on the outgoing message.
 A position offers that right only where nothing declared the destination: a reply type with no `#[outgoing(name = ..)]`, or a slot whose whole `#[publishes(..)]` list leaves it open.

@@ -1,5 +1,5 @@
-//! The answering half of a question: the ready transform that sends a reply where the question
-//! asked for it.
+//! The responding half of request and response: the ready transform that sends a reply to the
+//! address its request names.
 
 #[cfg(not(ruststream_alloc))]
 use ruststream_core::diag::warn;
@@ -11,15 +11,15 @@ use crate::Str;
 
 use super::{ForReply, Names, Outgoing, PublishContext, PublishTransform};
 
-/// The header a question carries its own identity in, for a requester that matches answers by it.
+/// The header a request carries its own identity in, for a requester that matches responses by it.
 const CORRELATION_ID: &str = "correlation-id";
 
-/// Sends each reply to the address the question names, with the question's correlation id.
+/// Sends each reply to the address the request names, with the request's correlation id.
 ///
-/// The step a handler that answers questions mounts on its reply: the handler returns the answer,
-/// and the transform reads the `reply-to` and `correlation-id` headers of the delivery being
-/// answered. Every broker that can ask carries both, so one mount answers on any of them. A
-/// message that names no address is answered on the name of the mount site.
+/// A handler that responds to requests mounts it on its reply: the handler returns the response,
+/// and the transform reads the `reply-to` and `correlation-id` headers of the request. Every broker
+/// with a [`Requester`](crate::Requester) carries both, so one mount serves any of them. The reply
+/// to a message that names no address goes to the name of the mount site.
 ///
 /// It names the destination per delivery, so the reply type leaves its own open: it derives
 /// `Outgoing` without a `name`. It sets none of the broker's per-message settings.
@@ -35,7 +35,7 @@ const CORRELATION_ID: &str = "correlation-id";
 /// use serde::{Deserialize, Serialize};
 ///
 /// #[derive(Deserialize)]
-/// struct Ask {
+/// struct QuoteRequest {
 ///     id: u64,
 /// }
 ///
@@ -44,10 +44,10 @@ const CORRELATION_ID: &str = "correlation-id";
 ///     price: u64,
 /// }
 ///
-/// /// `quotes.unrouted` takes the answer to a message that names no address.
-/// #[subscriber("quotes.ask", reply("quotes.unrouted"))]
-/// async fn quote_price(ask: &Ask) -> Quote {
-///     Quote { price: ask.id * 10 }
+/// /// `quotes.unrouted` takes the response to a message that names no address.
+/// #[subscriber("quotes.request", reply("quotes.unrouted"))]
+/// async fn quote_price(request: &QuoteRequest) -> Quote {
+///     Quote { price: request.id * 10 }
 /// }
 ///
 /// fn app() -> RustStream {
@@ -64,8 +64,8 @@ pub struct ToRequester;
 impl<C, Options> PublishTransform<ForReply<C>, Options> for ToRequester {
     type Destination = Names;
 
-    // Both values travel as the buffers the delivery holds: the answer takes a reference count on
-    // the question's bytes. An address that is not UTF-8 is none.
+    // Both values travel as the buffers the delivery holds: the response takes a reference count on
+    // the request's bytes. An address that is not UTF-8 is none.
     #[cfg(ruststream_alloc)]
     fn apply(
         &self,
@@ -101,7 +101,7 @@ impl<C, Options> PublishTransform<ForReply<C>, Options> for ToRequester {
             warn!(
                 target: "ruststream::publish",
                 subscription = %cx.name(),
-                "the headers of the reply have no room for the correlation id of the question",
+                "the headers of the reply have no room for the correlation id of the request",
             );
         }
     }

@@ -192,7 +192,7 @@ pub use failure::DispatchFailure;
 pub use failure::{FailurePolicies, FailurePolicy};
 #[doc(hidden)]
 pub use handle::{
-    AnyOutPos, MaybeSendSink, SelectEntry, SlotAdmit, SlotAnswersIn, SlotEntry, SlotPublish,
+    AnyOutPos, MaybeSendSink, SelectEntry, SlotAdmit, SlotEntry, SlotPublish, SlotResponsesIn,
     SlotTransactions,
 };
 #[doc(hidden)]
@@ -325,10 +325,6 @@ pub use publish::{
     SinkOutcome, SinkRefusal, SlotPending, SlotStackUse, SlotTransforms, Transactional,
     TransactionalReply, TypedPublisher, WaitsForNothing, WireBytes, WirePayload, Within,
 };
-#[doc(hidden)]
-pub use publish::{
-    AnsweredBy, AnsweredIn, AnswersAs, KeepsPlaces, KeptPlaces, SharedPlaces, SlotAnswers,
-};
 pub use publish::{
     BatchPublishTransform, BatchPublishTransformStack, BatchTransformIdentity, BoundSegment,
     CallCodec, ContextKind, DecodedResponse, EncodedWire, ForBatch, ForReply, ForSlot,
@@ -341,6 +337,11 @@ pub use publish::{
     SentRequest, SerializedWire, SlotContext, SuppliedName, TemplateAddress,
     TransactionPublishError, TransactionScope, TypedHeaders, TypedTransaction, UnnamedCodec,
     WithPlaces, for_batch,
+};
+#[doc(hidden)]
+pub use publish::{
+    KeepsPlaces, KeptPlaces, MountResponseCodec, RequestWithCodec, ResponsesReadBy, SharedPlaces,
+    SlotResponseCodec,
 };
 #[cfg(ruststream_alloc)]
 pub use publish::{PublishDynLayer, PublishDynNext, PublishDynStack};
@@ -409,13 +410,13 @@ pub use settings::{
 pub use settings::{CapsBatches, CloneSource, DefinitionInputCodec, MountsWith, Sequential};
 #[doc(hidden)]
 pub use slot::{
-    AdmitsAt, AdmitsSlotAt, AnyTransform, AsksAt, BatchTransformLast, BindAt, BindSlot, Both,
-    CodecAt, CodecLast, DestinationOffer, InitSlots, IntoSlotSource, MapPolicyAt, MapPolicyLast,
+    AdmitsAt, AdmitsSlotAt, AnyTransform, BatchTransformLast, BindAt, BindSlot, Both, CodecAt,
+    CodecLast, DestinationOffer, InitSlots, IntoSlotSource, MapPolicyAt, MapPolicyLast,
     MissingSlot, MountOffer, NamedStep, NoOutBound, NoReply, OutAttachment, OutPosition,
-    PositionOptions, ReplyLast, ReplyOffer, ReplyOpen, ReplyProbe, ReplyStep, ResponseCodecAt,
-    ResponseCodecLast, ResponseCodecOpen, SlotCodec, SlotPolicy, SlotPos, SlotProbe, SlotStep,
-    TransactionalLast, TransformAt, TransformLast, TransformPosition, TransformProbe,
-    WithResponseCodec, WithSource,
+    PositionOptions, ReplyLast, ReplyOffer, ReplyOpen, ReplyProbe, ReplyStep, RequesterAt,
+    ResponseCodecAt, ResponseCodecLast, ResponseCodecOpen, SlotCodec, SlotPolicy, SlotPos,
+    SlotProbe, SlotStep, TransactionalLast, TransformAt, TransformLast, TransformPosition,
+    TransformProbe, WithResponseCodec, WithSource,
 };
 pub use slot::{
     BindSlots, ContainsMessage, DefaultSlot, HasSlots, ListOffer, OutMessages, OutSlot,

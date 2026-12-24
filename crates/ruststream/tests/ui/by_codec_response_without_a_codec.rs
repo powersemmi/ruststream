@@ -1,5 +1,5 @@
-//! A set that asks the codec for the variant, in a handler that does not say which codec reads its
-//! answers.
+//! A set whose variant the codec tells, in a handler that does not say which codec reads its
+//! responses.
 
 use ruststream::memory::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -22,27 +22,27 @@ struct NotSold {
 /// The frame of the codec names the variant.
 #[derive(InMessages)]
 #[in_messages(by_codec)]
-enum Answer {
+enum Response {
     Quote(Quote),
     NotSold(NotSold),
 }
 
 #[derive(Serialize, Outgoing)]
-#[outgoing(name = "quotes.ask", response = Answer)]
-struct Ask {
+#[outgoing(name = "quotes.request", response = Response)]
+struct QuoteRequest {
     id: u64,
 }
 
 #[derive(OutSlot)]
-#[publishes(Ask)]
+#[publishes(QuoteRequest)]
 struct Pricing;
 
 #[subscriber("orders")]
 async fn price(order: &Order, Out(pricing): Out<impl Requester, Pricing>) -> HandlerOutcome {
-    let ask = Ask { id: order.id };
-    match pricing.message(&ask).request().response().await {
-        Ok(Answer::Quote(quote)) if quote.price > 0 => HandlerOutcome::ack(),
-        Ok(Answer::NotSold(not_sold)) if not_sold.reason.is_empty() => HandlerOutcome::drop(),
+    let request = QuoteRequest { id: order.id };
+    match pricing.message(&request).request().response().await {
+        Ok(Response::Quote(quote)) if quote.price > 0 => HandlerOutcome::ack(),
+        Ok(Response::NotSold(not_sold)) if not_sold.reason.is_empty() => HandlerOutcome::drop(),
         _ => HandlerOutcome::retry(),
     }
 }

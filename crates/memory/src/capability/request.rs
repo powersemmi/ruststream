@@ -69,16 +69,16 @@ pub enum RequestError {
     ShutDown,
 }
 
-/// How long a question of [`MemoryRequest`](crate::MemoryRequest) waits for its answer when
+/// How long a request of [`MemoryRequest`](crate::MemoryRequest) waits for its response when
 /// neither the policy nor the call says.
 pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Publisher that asks questions, returned by
+/// Publisher that sends requests, returned by
 /// [`MemoryBroker::requester`](crate::MemoryBroker::requester).
 ///
-/// A question is published with an in-process inbox of its own in the `reply-to` header, and its
-/// answer is the first message delivered to that inbox. A responder reads `reply-to` from the
-/// headers of the question and publishes the answer there. A plain publish is the usual fanout.
+/// A request is published with an in-process inbox of its own in the `reply-to` header, and its
+/// response is the first message delivered to that inbox. A responder reads `reply-to` from the
+/// headers of the request and publishes the response there. A plain publish is the usual fanout.
 ///
 /// # Examples
 ///
@@ -98,18 +98,18 @@ pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 /// }
 ///
 /// #[derive(Serialize, Outgoing)]
-/// #[outgoing(name = "quotes.ask", response = Quote)]
-/// struct Ask {
+/// #[outgoing(name = "quotes.request", response = Quote)]
+/// struct QuoteRequest {
 ///     id: u64,
 /// }
 ///
 /// #[derive(OutSlot)]
-/// #[publishes(Ask)]
+/// #[publishes(QuoteRequest)]
 /// struct Pricing;
 ///
 /// #[subscriber("orders")]
 /// async fn price(order: &Order, Out(pricing): Out<impl Requester, Pricing>) -> HandlerOutcome {
-///     match pricing.message(&Ask { id: order.id }).request().response().await {
+///     match pricing.message(&QuoteRequest { id: order.id }).request().response().await {
 ///         Ok(quote) => {
 ///             tracing::info!(order.id, quote.price, "priced");
 ///             HandlerOutcome::ack()
@@ -165,8 +165,8 @@ impl Publisher for MemoryRequester {
     }
 }
 
-/// The registration of a question's inbox, taken off the bus when the question is answered or
-/// given up.
+/// The registration of a request's inbox, taken off the bus when the response has come or
+/// the request is given up.
 struct Inbox {
     state: Arc<MemoryState>,
     name: Arc<str>,
@@ -178,14 +178,14 @@ impl Drop for Inbox {
     }
 }
 
-/// What waits for the answer to a question asked through a [`MemoryRequester`].
+/// What waits for the response to a request sent through a [`MemoryRequester`].
 ///
-/// It holds the question's inbox: an answer that comes before [`wait`](PendingResponse::wait) is
+/// It holds the request's inbox: a response that comes before [`wait`](PendingResponse::wait) is
 /// called is kept there, and dropping this value takes the inbox off the bus.
 pub struct MemoryPendingResponse {
-    answers: mpsc::UnboundedReceiver<MemoryDelivery>,
+    responses: mpsc::UnboundedReceiver<MemoryDelivery>,
     until: Option<Instant>,
-    // Dropped with the value, whichever way the question ends.
+    // Dropped with the value, whichever way the request ends.
     _inbox: Inbox,
 }
 
@@ -197,24 +197,24 @@ impl fmt::Debug for MemoryPendingResponse {
 }
 
 impl PendingResponse for MemoryPendingResponse {
-    /// An answer arrives on a single-use inbox rather than a subscription, so it carries no
+    /// A response arrives on a single-use inbox rather than a subscription, so it carries no
     /// position and no seeker whichever broker the requester came from.
     type Response = MemoryMessage<Discarding>;
     type Error = RequestError;
 
     async fn wait(mut self) -> Result<Self::Response, NoResponse<RequestError>> {
-        let answer = match self.until {
-            Some(until) => timeout_at(until, self.answers.recv())
+        let response = match self.until {
+            Some(until) => timeout_at(until, self.responses.recv())
                 .await
                 .map_err(|_| NoResponse::TimedOut)?,
-            None => self.answers.recv().await,
+            None => self.responses.recv().await,
         };
         // The registration holds the only sender, so the channel closes when the bus shuts down.
-        let answer = answer.ok_or(NoResponse::Failed(RequestError::ShutDown))?;
+        let response = response.ok_or(NoResponse::Failed(RequestError::ShutDown))?;
         Ok(MemoryMessage {
-            delivery: Some(answer),
+            delivery: Some(response),
             subscription: None,
-            // The answer is consumed here, not by a dispatch loop, and its enqueue was not
+            // The response is consumed here, not by a dispatch loop, and its enqueue was not
             // counted (see `fanout`), so it carries no coordinator.
             #[cfg(feature = "testing")]
             coordinator: None,
@@ -239,20 +239,20 @@ impl Requester for MemoryRequester {
         timeout: Option<Duration>,
         _by: FromFramework,
     ) -> impl Future<Output = Result<Self::Pending, Self::Error>> {
-        ready(self.ask(msg, timeout.unwrap_or(self.timeout)))
+        ready(self.open(msg, timeout.unwrap_or(self.timeout)))
     }
 }
 
 impl MemoryRequester {
     /// Opens an inbox, publishes `msg` with its name, and hands the inbox over.
-    fn ask(
+    fn open(
         &self,
         msg: OutgoingMessage<'_, BytesMut>,
         timeout: Duration,
     ) -> Result<MemoryPendingResponse, RequestError> {
         let id = self.state.inbox_seq.fetch_add(1, Ordering::Relaxed);
         let name = inbox_name(id);
-        let (tx, answers) = mpsc::unbounded_channel();
+        let (tx, responses) = mpsc::unbounded_channel();
         self.state
             .register_shared(Arc::clone(&name), tx)
             .map_err(|_| RequestError::ShutDown)?;
@@ -261,7 +261,7 @@ impl MemoryRequester {
             name,
         };
 
-        // The inbox is written into the question's own map rather than into a copy of it.
+        // The inbox is written into the request's own map rather than into a copy of it.
         let (subject, payload, mut headers) = msg.into_parts();
         headers.insert(
             Str::from_static("reply-to"),
@@ -271,7 +271,7 @@ impl MemoryRequester {
             .fanout(subject, payload, headers)
             .map_err(|_| RequestError::ShutDown)?;
         Ok(MemoryPendingResponse {
-            answers,
+            responses,
             // A time too long for the clock to hold is no limit at all.
             until: Instant::now().checked_add(timeout),
             _inbox: inbox,
@@ -291,8 +291,8 @@ impl RequestReply for MemoryRequester {
     ) -> Result<Self::Reply, Self::Error> {
         // The name is the caller's buffer, so it outlives the message consumed here.
         let subject = msg.name();
-        let answer = self.ask(msg, wait)?.wait().await;
-        answer.map_err(|err| match err {
+        let response = self.open(msg, wait)?.wait().await;
+        response.map_err(|err| match err {
             NoResponse::Failed(source) => source,
             _ => RequestError::Timeout {
                 subject: subject.to_owned(),
@@ -318,15 +318,15 @@ mod tests {
         Broker, ConnectedBroker, IncomingMessage, PublishMessageError, Settle, Subscriber,
     };
 
-    /// Asks `ping` on `subject`, waiting as long as `timeout` says.
-    async fn ask(
+    /// Requests `ping` on `subject`, waiting as long as `timeout` says.
+    async fn send(
         requester: &MemoryRequester,
         subject: &str,
         timeout: Option<Duration>,
     ) -> Result<MemoryPendingResponse, RequestError> {
-        let question = OutgoingMessage::new(subject, b"ping".as_slice());
+        let request = OutgoingMessage::new(subject, b"ping".as_slice());
         requester
-            .send_request(question, None, timeout, FromFramework::__VALUE)
+            .send_request(request, None, timeout, FromFramework::__VALUE)
             .await
     }
 
@@ -346,13 +346,13 @@ mod tests {
             .map_err(PublishMessageError::into_error)
     }
 
-    /// The address the next question on `service` names.
-    async fn asked<Log: LogMode>(service: &mut MemorySubscriber<Log>) -> String {
+    /// The address the next request on `service` names.
+    async fn responder_inbox<Log: LogMode>(service: &mut MemorySubscriber<Log>) -> String {
         let mut stream = pin!(service.stream());
-        let question = stream.next().await.unwrap().unwrap();
-        assert_eq!(question.payload(), b"ping");
-        let inbox = question.headers().reply_to().unwrap().to_owned();
-        question.ack().await.unwrap();
+        let request = stream.next().await.unwrap().unwrap();
+        assert_eq!(request.payload(), b"ping");
+        let inbox = request.headers().reply_to().unwrap().to_owned();
+        request.ack().await.unwrap();
         inbox
     }
 
@@ -367,18 +367,18 @@ mod tests {
         }
     }
 
-    /// The answer comes before anybody waits for it, and stays even past the time of the
-    /// question; the inbox goes with it.
+    /// The response comes before anybody waits for it, and stays even past the time of the
+    /// request; the inbox goes with it.
     #[tokio::test(start_paused = true)]
-    async fn an_early_answer_waits_in_the_question() {
+    async fn an_early_response_waits_in_the_request() {
         let broker = MemoryBroker::new();
         let mut service = broker.subscribe("svc.echo");
         let requester = broker.requester();
 
-        let pending = ask(&requester, "svc.echo", Some(Duration::from_secs(1)))
+        let pending = send(&requester, "svc.echo", Some(Duration::from_secs(1)))
             .await
             .unwrap();
-        let inbox = asked(&mut service).await;
+        let inbox = responder_inbox(&mut service).await;
         publish(&requester, &inbox, b"pong").await.unwrap();
         advance(Duration::from_secs(5)).await;
 
@@ -389,11 +389,11 @@ mod tests {
 
     /// The time counts from the sending: work done before the wait is part of it.
     #[tokio::test(start_paused = true)]
-    async fn the_time_of_a_question_runs_from_its_sending() {
+    async fn the_time_of_a_request_runs_from_its_sending() {
         let broker = MemoryBroker::new();
         let requester = broker.requester();
 
-        let pending = ask(&requester, "svc.void", Some(Duration::from_secs(5)))
+        let pending = send(&requester, "svc.void", Some(Duration::from_secs(5)))
             .await
             .unwrap();
         advance(Duration::from_secs(3)).await;
@@ -410,39 +410,39 @@ mod tests {
 
     /// The policy says how long, and a time no clock can hold is no limit.
     #[tokio::test(start_paused = true)]
-    async fn a_question_takes_the_time_of_its_policy() {
+    async fn a_request_takes_the_time_of_its_policy() {
         let broker = MemoryBroker::new();
         let requester = broker.requester();
-        let pending = ask(&requester, "svc.void", None).await.unwrap();
+        let pending = send(&requester, "svc.void", None).await.unwrap();
         assert_eq!(pending.time_left(), DEFAULT_TIMEOUT);
 
         let mut service = broker.subscribe("svc.echo");
-        let endless = ask(&requester, "svc.echo", Some(Duration::MAX))
+        let endless = send(&requester, "svc.echo", Some(Duration::MAX))
             .await
             .unwrap();
-        let inbox = asked(&mut service).await;
+        let inbox = responder_inbox(&mut service).await;
         assert!(endless.time_left() > Duration::from_secs(1 << 30));
         publish(&requester, &inbox, b"pong").await.unwrap();
         assert_eq!(endless.wait().await.unwrap().payload(), b"pong");
     }
 
-    /// A question that is dropped, before or while it is waited for, takes its inbox with it, and
-    /// a late answer reaches nobody.
+    /// A request that is dropped, before or while it is waited for, takes its inbox with it, and
+    /// a late response reaches nobody.
     #[tokio::test]
-    async fn a_dropped_question_closes_its_inbox() {
+    async fn a_dropped_request_closes_its_inbox() {
         let broker = MemoryBroker::new();
         let mut service = broker.subscribe("svc.echo");
         let requester = broker.requester();
 
-        let pending = ask(&requester, "svc.echo", None).await.unwrap();
-        let inbox = asked(&mut service).await;
+        let pending = send(&requester, "svc.echo", None).await.unwrap();
+        let inbox = responder_inbox(&mut service).await;
         assert_eq!(open_inboxes(&broker), 1);
         drop(pending);
         assert_eq!(open_inboxes(&broker), 0);
         publish(&requester, &inbox, b"late").await.unwrap();
 
         {
-            let mut waiting = pin!(ask(&requester, "svc.echo", None).await.unwrap().wait());
+            let mut waiting = pin!(send(&requester, "svc.echo", None).await.unwrap().wait());
             let first = poll_fn(|cx| Poll::Ready(waiting.as_mut().poll(cx))).await;
             assert!(first.is_pending());
             assert_eq!(open_inboxes(&broker), 1);
@@ -451,11 +451,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn questions_after_shutdown_are_refused_and_open_ones_fail() {
+    async fn requests_after_shutdown_are_refused_and_open_ones_fail() {
         let broker = MemoryBroker::new();
         let requester = broker.requester();
         let connected = broker.connect().await.unwrap();
-        let open = ask(&requester, "svc.void", None).await.unwrap();
+        let open = send(&requester, "svc.void", None).await.unwrap();
         connected.shutdown().await.unwrap();
 
         assert!(matches!(
@@ -463,7 +463,7 @@ mod tests {
             Err(NoResponse::Failed(RequestError::ShutDown))
         ));
         assert!(matches!(
-            ask(&requester, "svc.echo", None).await,
+            send(&requester, "svc.echo", None).await,
             Err(RequestError::ShutDown)
         ));
         assert!(matches!(
@@ -494,17 +494,17 @@ mod tests {
         assert!(matches!(refused.into_error(), RequestError::ShutDown));
     }
 
-    /// The inbox is named once: the registry key and the `reply-to` value the answerer reads are
+    /// The inbox is named once: the registry key and the `reply-to` value the responder reads are
     /// the same bytes, so reading the header back is a reference count, not a copy.
     #[tokio::test]
     async fn the_reply_address_is_the_name_the_registry_holds() {
         let broker = MemoryBroker::new();
         let mut service = broker.subscribe("svc.echo");
-        let _pending = ask(&broker.requester(), "svc.echo", None).await.unwrap();
+        let _pending = send(&broker.requester(), "svc.echo", None).await.unwrap();
 
         let mut stream = pin!(service.stream());
-        let question = stream.next().await.unwrap().unwrap();
-        let reply_to = question.headers().get_shared("reply-to").unwrap();
+        let request = stream.next().await.unwrap().unwrap();
+        let reply_to = request.headers().get_shared("reply-to").unwrap();
         let registered = match &*broker.state.subscribers.lock().unwrap() {
             Bus::Live(registry) => registry
                 .names
@@ -514,20 +514,20 @@ mod tests {
             Bus::ShutDown(_) => None,
         };
         assert_eq!(Some(reply_to.as_ptr()), registered);
-        question.ack().await.unwrap();
+        request.ack().await.unwrap();
     }
 
     /// A request inbox is used once and never subscribed again, so what a retaining broker recorded
     /// under it goes with the registration. Otherwise every exchange would leave one name, and one
     /// reply, in the log for the life of the process.
     #[tokio::test]
-    async fn an_answered_question_leaves_no_log_entry_for_its_inbox() {
+    async fn a_request_with_a_response_leaves_no_log_entry_for_its_inbox() {
         let broker = replaying();
         let mut service = broker.subscribe("svc.echo");
         let requester = broker.requester();
 
-        let pending = ask(&requester, "svc.echo", None).await.unwrap();
-        let inbox = asked(&mut service).await;
+        let pending = send(&requester, "svc.echo", None).await.unwrap();
+        let inbox = responder_inbox(&mut service).await;
         publish(&requester, &inbox, b"pong").await.unwrap();
         assert_eq!(pending.wait().await.unwrap().payload(), b"pong");
 
@@ -543,7 +543,7 @@ mod tests {
         };
 
         assert_eq!(inboxes, Vec::<String>::new());
-        // The subject of the question itself is a real name, and stays.
+        // The subject of the request itself is a real name, and stays.
         assert!(kept_the_subject);
     }
 
@@ -558,22 +558,22 @@ mod tests {
     // The deprecated trait is the subject.
     #[allow(deprecated)]
     #[tokio::test(start_paused = true)]
-    async fn the_one_call_round_trip_answers_or_times_out() {
+    async fn the_one_call_round_trip_resolves_or_times_out() {
         let broker = MemoryBroker::new();
         let mut service = broker.subscribe("svc.echo");
         let requester = broker.requester();
 
-        let question = OutgoingMessage::new("svc.echo", b"ping".as_slice());
+        let request = OutgoingMessage::new("svc.echo", b"ping".as_slice());
         let respond = async {
-            let inbox = asked(&mut service).await;
+            let inbox = responder_inbox(&mut service).await;
             publish(&requester, &inbox, b"pong").await.unwrap();
         };
         let (reply, ()) =
-            futures::join!(requester.request(question, Duration::from_secs(1)), respond);
+            futures::join!(requester.request(request, Duration::from_secs(1)), respond);
         assert_eq!(reply.unwrap().payload(), b"pong");
 
-        let question = OutgoingMessage::new("svc.echo", b"ping".as_slice());
-        match requester.request(question, Duration::from_secs(5)).await {
+        let request = OutgoingMessage::new("svc.echo", b"ping".as_slice());
+        match requester.request(request, Duration::from_secs(5)).await {
             Err(RequestError::Timeout { subject, timeout }) => {
                 assert_eq!(subject, "svc.echo");
                 assert_eq!(timeout, Duration::from_secs(5));

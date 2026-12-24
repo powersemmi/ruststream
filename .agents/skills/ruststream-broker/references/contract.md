@@ -142,15 +142,15 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
   Declining it is still right where batching breaks a guarantee the transport carries (a ZeroMQ
   `ROUTER` answers each peer at its own address, and a batch's replies share one context); say so
   in your crate's docs.
-- `Requester::send_request` resolves once the question is sent and gives back a `PendingResponse` of
-  your own type: it owns what receives the answer (an inbox subscription, a channel fed by your
-  reply consumer), keeps an answer that comes before `wait`, counts its time from the sending and
+- `Requester::send_request` resolves once the request is sent and gives back a `PendingResponse` of
+  your own type: it owns what receives the response (an inbox subscription, a channel fed by your
+  reply consumer), keeps a response that comes before `wait`, counts its time from the sending and
   reports it through `time_left`, ends in `NoResponse::TimedOut` or `NoResponse::Failed`, and
-  gives the answer up when it is dropped. Implement `Requester` without its type
-  parameter: that is what a handler's bound says about the codec of its answers. The timeout is a setting of the policy with the call's
-  over it. Put the address of the answer in the `reply-to` header and, where you match answers by
-  it, the identity in `correlation-id`: the core's `ToRequester` reads both. Run
-  `capabilities::requester`, and `questions::in_process` / `questions::live`, which drive two
+  gives the response up when it is dropped. Implement `Requester` without its type parameter:
+  that is what a handler's bound says about the codec of its responses. The timeout is a setting
+  of the policy with the call's over it. Put the address of the response in the `reply-to` header
+  and, where you match responses by it, the identity in `correlation-id`: the core's `ToRequester` reads both. Run
+  `capabilities::requester`, and `requests::in_process` / `requests::live`, which drive two
   handlers of one app through `TestApp`. `RequestReply` is deprecated.
 - A delivery that already holds a decoded value (a row a database driver read) implements
   `Carries<T>`, answering `None` where the value is gone so the runtime settles it by the decode

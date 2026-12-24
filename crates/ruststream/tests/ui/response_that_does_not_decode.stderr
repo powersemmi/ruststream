@@ -1,8 +1,8 @@
 error[E0277]: `Quote` is not a handler input
-  --> tests/ui/response_that_does_not_decode.rs:11:44
+  --> tests/ui/response_that_does_not_decode.rs:11:48
    |
-11 | #[outgoing(name = "quotes.ask", response = Quote)]
-   |                                            ^^^^^ unsatisfied trait bound
+11 | #[outgoing(name = "quotes.request", response = Quote)]
+   |                                                ^^^^^ unsatisfied trait bound
    |
 help: the trait `for<'de> _serde::Deserialize<'de>` is not implemented for `Quote`
   --> tests/ui/response_that_does_not_decode.rs:6:1
@@ -26,15 +26,15 @@ note: required by a bound in `ruststream::prelude::MessageResponse::Response`
   --> $WORKSPACE/crates/runtime/src/publish/request.rs
    |
    | pub trait MessageResponse {
-   |     /// The answer: a type a handler could take as its input and that owns what it reads.
+   |     /// The response: a type a handler could take as its input and that owns what it reads.
    |     type Response: Input;
    |                    ^^^^^ required by this bound in `MessageResponse::Response`
 
 error[E0277]: `Quote` is not a handler input
-  --> tests/ui/response_that_does_not_decode.rs:11:44
+  --> tests/ui/response_that_does_not_decode.rs:11:48
    |
-11 | #[outgoing(name = "quotes.ask", response = Quote)]
-   |                                            ^^^^^ unsatisfied trait bound
+11 | #[outgoing(name = "quotes.request", response = Quote)]
+   |                                                ^^^^^ unsatisfied trait bound
    |
 help: the trait `for<'de> _serde::Deserialize<'de>` is not implemented for `Quote`
   --> tests/ui/response_that_does_not_decode.rs:6:1

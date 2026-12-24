@@ -1,4 +1,4 @@
-//! `.response_codec(..)` on a reply: a reply asks nothing.
+//! `.response_codec(..)` on a reply: a reply is no request.
 
 use ruststream::codec::CborCodec;
 use ruststream::memory::prelude::*;

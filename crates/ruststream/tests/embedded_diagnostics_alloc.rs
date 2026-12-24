@@ -33,7 +33,7 @@ mod unacknowledged;
 #[derive(Deserialized)]
 struct Job<'a>(&'a [u8]);
 
-/// A question for the board, and the answer the board cannot place.
+/// A request for the board, and the reply the board cannot place.
 #[derive(Outgoing, Serialized)]
 #[outgoing(name = "quoted")]
 struct Quote(&'static [u8]);

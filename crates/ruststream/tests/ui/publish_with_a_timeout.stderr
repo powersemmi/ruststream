@@ -1,8 +1,8 @@
-error[E0277]: `.timeout(..)` says how long a question waits for its answer, and a publish waits for none
-  --> tests/ui/publish_with_a_timeout.rs:28:65
+error[E0277]: `.timeout(..)` says how long a request waits for its response, and a publish waits for none
+  --> tests/ui/publish_with_a_timeout.rs:28:69
    |
-28 |     match pricing.message(&ask).timeout(Duration::from_secs(1)).publish().await {
-   |                                                                 ^^^^^^^ the trait `ruststream::runtime::WaitsForNothing` is not implemented for `ruststream::runtime::Within`
+28 |     match pricing.message(&request).timeout(Duration::from_secs(1)).publish().await {
+   |                                                                     ^^^^^^^ the trait `ruststream::runtime::WaitsForNothing` is not implemented for `ruststream::runtime::Within`
    |
    = note: end the chain with `.request()`, or leave the step out
 help: the trait `ruststream::runtime::WaitsForNothing` is implemented for `()`
@@ -20,11 +20,11 @@ note: required by a bound in `PublishBuilder::<Sink, MessageBody<'_, T, Wait>, E
    |         Wait: WaitsForNothing,
    |               ^^^^^^^^^^^^^^^ required by this bound in `PublishBuilder::<Sink, MessageBody<'_, T, Wait>, Enc, Hdrs, Dest>::publish`
 
-error[E0277]: `.timeout(..)` says how long a question waits for its answer, and a publish waits for none
+error[E0277]: `.timeout(..)` says how long a request waits for its response, and a publish waits for none
   --> tests/ui/publish_with_a_timeout.rs:28:11
    |
-28 |     match pricing.message(&ask).timeout(Duration::from_secs(1)).publish().await {
-   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `ruststream::runtime::WaitsForNothing` is not implemented for `ruststream::runtime::Within`
+28 |     match pricing.message(&request).timeout(Duration::from_secs(1)).publish().await {
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `ruststream::runtime::WaitsForNothing` is not implemented for `ruststream::runtime::Within`
    |
    = note: end the chain with `.request()`, or leave the step out
 help: the trait `ruststream::runtime::WaitsForNothing` is implemented for `()`
@@ -42,11 +42,11 @@ note: required by a bound in `PublishBuilder::<Sink, MessageBody<'_, T, Wait>, E
    |         Wait: WaitsForNothing,
    |               ^^^^^^^^^^^^^^^ required by this bound in `PublishBuilder::<Sink, MessageBody<'_, T, Wait>, Enc, Hdrs, Dest>::publish`
 
-error[E0277]: `.timeout(..)` says how long a question waits for its answer, and a publish waits for none
-  --> tests/ui/publish_with_a_timeout.rs:28:75
+error[E0277]: `.timeout(..)` says how long a request waits for its response, and a publish waits for none
+  --> tests/ui/publish_with_a_timeout.rs:28:79
    |
-28 |     match pricing.message(&ask).timeout(Duration::from_secs(1)).publish().await {
-   |                                                                           ^^^^^ the trait `ruststream::runtime::WaitsForNothing` is not implemented for `ruststream::runtime::Within`
+28 |     match pricing.message(&request).timeout(Duration::from_secs(1)).publish().await {
+   |                                                                               ^^^^^ the trait `ruststream::runtime::WaitsForNothing` is not implemented for `ruststream::runtime::Within`
    |
    = note: end the chain with `.request()`, or leave the step out
 help: the trait `ruststream::runtime::WaitsForNothing` is implemented for `()`

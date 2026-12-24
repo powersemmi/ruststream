@@ -102,11 +102,11 @@ pub struct OutgoingMessageMetadata {
     /// The header value that names this message, when it is a model of a message set that reads
     /// its variant from a header: the copy of a delivery carries the same rule as the delivery.
     pub discriminator: Option<HeaderDiscriminator>,
-    /// The messages that answer this one, when it is a question
+    /// The messages that may come back as the response, when this one is a request
     /// (`#[outgoing(response = ..)]`): one entry, or one per variant of an
-    /// [`InMessages`](crate::InMessages) enum. Empty for a message nothing answers.
+    /// [`InMessages`](crate::InMessages) enum. Empty for a message without a response.
     pub response: Vec<IncomingMessageMetadata>,
-    /// The runtime expression naming where the answer to this question goes: the publish
+    /// The runtime expression naming where the response to this request goes: the publish
     /// policy's [`reply_address_location`](crate::PublishPolicy::reply_address_location).
     pub response_address_location: Option<&'static str>,
     /// What the publish policy bound on this position adds to the generated document at each
@@ -147,12 +147,12 @@ impl OutgoingMessageMetadata {
         self
     }
 
-    /// Builder-style setter for the messages that answer this one (see
+    /// Builder-style setter for the messages that may come back as the response (see
     /// [`response`](Self::response)).
     ///
     /// # Examples
     ///
-    /// What a slot marker written by hand reports for a question:
+    /// What a slot marker written by hand reports for a request:
     ///
     /// ```
     /// use ruststream::prelude::*;
@@ -165,7 +165,7 @@ impl OutgoingMessageMetadata {
     ///
     ///     fn outgoing() -> Vec<OutgoingMessageMetadata> {
     ///         vec![
-    ///             OutgoingMessageMetadata::new("quotes.ask", "Ask")
+    ///             OutgoingMessageMetadata::new("quotes.request", "QuoteRequest")
     ///                 .with_response(vec![IncomingMessageMetadata::new("Quote")]),
     ///         ]
     ///     }
@@ -397,13 +397,13 @@ impl IncomingMessageMetadata {
 pub(crate) struct PublishDescription {
     /// The media type the position's codec encodes in, where one does.
     pub(crate) content_type: Option<&'static str>,
-    /// The media type its answers arrive in, when it is a question.
+    /// The media type its responses arrive in, when it is a request.
     pub(crate) response_content_type: Option<&'static str>,
     /// The policy's reply address expression, carried only where a transform on the position
     /// names the destination per delivery.
     pub(crate) reply_address_location: Option<&'static str>,
-    /// The same expression, for a question of the position: a question names no destination of its
-    /// own for the answer, so it is carried whatever the transforms do.
+    /// The same expression, for a request of the position: a request names no destination of its
+    /// own for the response, so it is carried whatever the transforms do.
     pub(crate) response_address_location: Option<&'static str>,
     /// What the policy adds to the document at each level.
     #[cfg(feature = "asyncapi")]
@@ -456,8 +456,8 @@ impl PublishDescription {
         description
     }
 
-    /// The media type of the answers, where the position names a codec for them.
-    pub(crate) fn answered_in(mut self, content_type: Option<&'static str>) -> Self {
+    /// The media type of the responses, where the position names a codec for them.
+    pub(crate) fn responses_in(mut self, content_type: Option<&'static str>) -> Self {
         if content_type.is_some() {
             self.response_content_type = content_type;
         }
@@ -474,9 +474,9 @@ impl PublishDescription {
         if !entry.response.is_empty() {
             entry.response_address_location = self.response_address_location;
         }
-        // The codec that encodes the question decodes its answer, unless the position names one.
-        for answer in &mut entry.response {
-            answer.content_type = (!answer.deserialized)
+        // The codec that encodes the request decodes its response, unless the position names one.
+        for response in &mut entry.response {
+            response.content_type = (!response.deserialized)
                 .then_some(self.response_content_type)
                 .flatten();
         }

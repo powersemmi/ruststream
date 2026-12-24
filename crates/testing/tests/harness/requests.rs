@@ -1,5 +1,6 @@
-//! A service that asks and a subscriber that answers, in one `TestApp`: both sides of a question,
-//! what comes between the sending and the answer, and what a test does when nobody answers.
+//! A service that sends a request and a subscriber that responds, in one `TestApp`: both sides of
+//! the request, what comes between the sending and the response, and what a test does when nobody
+//! responds.
 
 use std::convert::Infallible;
 use std::error::Error;
@@ -27,12 +28,12 @@ struct Quote {
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, Outgoing)]
-#[outgoing(name = "quotes.ask", response = Quote)]
-struct Ask {
+#[outgoing(name = "quotes.request", response = Quote)]
+struct QuoteRequest {
     id: u64,
 }
 
-/// What the asking handler made of the answer.
+/// What the requesting handler made of the response.
 #[derive(Debug, PartialEq, Serialize, Deserialize, Outgoing)]
 #[outgoing(name = "orders.priced")]
 struct Priced {
@@ -41,15 +42,15 @@ struct Priced {
 }
 
 #[derive(OutSlot)]
-#[publishes(Ask)]
+#[publishes(QuoteRequest)]
 struct Pricing;
 
 #[derive(OutSlot)]
 #[publishes(Priced)]
 struct Orders;
 
-fn outcome<E>(answer: Result<Quote, RequestError<E>>) -> String {
-    match answer {
+fn outcome<E>(response: Result<Quote, RequestError<E>>) -> String {
+    match response {
         Ok(quote) => format!("price {}", quote.price),
         Err(RequestError::NotSent(_)) => "not sent".to_owned(),
         Err(RequestError::TimedOut) => "timed out".to_owned(),
@@ -58,21 +59,21 @@ fn outcome<E>(answer: Result<Quote, RequestError<E>>) -> String {
     }
 }
 
-/// Asks, waits, and says what came of it.
+/// Sends a request, waits, and says what came of it.
 #[subscriber("orders")]
 async fn price(
     order: &Order,
     Out(pricing): Out<impl Requester, Pricing>,
     Out(orders): Out<impl Publisher, Orders>,
 ) -> HandlerOutcome {
-    let answer = pricing
-        .message(&Ask { id: order.id })
+    let response = pricing
+        .message(&QuoteRequest { id: order.id })
         .request()
         .response()
         .await;
     let priced = Priced {
         id: order.id,
-        outcome: outcome(answer),
+        outcome: outcome(response),
     };
     match orders.message(&priced).publish().await {
         Ok(()) => HandlerOutcome::ack(),
@@ -80,9 +81,11 @@ async fn price(
     }
 }
 
-#[subscriber("quotes.ask", reply("quotes.unrouted"))]
-async fn quote(ask: &Ask) -> Quote {
-    Quote { price: ask.id * 10 }
+#[subscriber("quotes.request", reply("quotes.unrouted"))]
+async fn quote(request: &QuoteRequest) -> Quote {
+    Quote {
+        price: request.id * 10,
+    }
 }
 
 fn service() -> impl App {
@@ -102,26 +105,26 @@ fn with_quotes() -> impl App {
     })
 }
 
-/// A subscriber on the name of the question receives it like any message, and its reply reaches
+/// A subscriber on the name of the request receives it like any message, and its reply reaches
 /// the waiting handler.
 #[tokio::test]
-async fn a_reply_handler_answers_the_question() -> Result<(), Box<dyn Error>> {
+async fn a_reply_handler_responds_to_the_request() -> Result<(), Box<dyn Error>> {
     let tb = TestApp::start(with_quotes()).await?;
     let broker = tb.broker::<MemoryBroker>();
     broker.message(&Order { id: 4 }).publish().await?;
 
     tb.out::<Pricing>()
         .assert_called_once()
-        .decoded_as::<Ask>()
-        .with(&Ask { id: 4 });
+        .decoded_as::<QuoteRequest>()
+        .with(&QuoteRequest { id: 4 });
     broker
-        .published::<Ask>("quotes.ask")
+        .published::<QuoteRequest>("quotes.request")
         .assert_called_once()
-        .with(&Ask { id: 4 });
+        .with(&QuoteRequest { id: 4 });
     broker
-        .subscriber("quotes.ask")
+        .subscriber("quotes.request")
         .assert_called_once()
-        .with(&Ask { id: 4 })
+        .with(&QuoteRequest { id: 4 })
         .settled(HandlerOutcome::ack());
     tb.out::<Orders>()
         .assert_called_once()
@@ -134,7 +137,7 @@ async fn a_reply_handler_answers_the_question() -> Result<(), Box<dyn Error>> {
         .subscriber("orders")
         .assert_called_once()
         .settled(HandlerOutcome::ack());
-    // The answer went to the question's own address, not to the name the reply declares.
+    // The response went to the request's own address, not to the name the reply declares.
     broker
         .published::<Quote>("quotes.unrouted")
         .assert_not_called();
@@ -144,35 +147,37 @@ async fn a_reply_handler_answers_the_question() -> Result<(), Box<dyn Error>> {
 
 #[derive(OutSlot)]
 #[publishes(Quote)]
-struct Answers;
+struct Responses;
 
-/// Answers by hand, on the address it reads off the question.
-#[subscriber("quotes.ask")]
+/// Responds by hand, to the address it reads off the request.
+#[subscriber("quotes.request")]
 async fn quote_by_hand(
-    ask: &Ask,
+    request: &QuoteRequest,
     ctx: &mut Context<'_>,
-    Out(answers): Out<impl Publisher, Answers>,
+    Out(responses): Out<impl Publisher, Responses>,
 ) -> HandlerOutcome {
     let Some(inbox) = ctx.headers().reply_to().map(str::to_owned) else {
         return HandlerOutcome::drop();
     };
-    let quote = Quote { price: ask.id + 1 };
-    match answers.message(&quote).to(inbox).publish().await {
+    let quote = Quote {
+        price: request.id + 1,
+    };
+    match responses.message(&quote).to(inbox).publish().await {
         Ok(()) => HandlerOutcome::ack(),
         Err(_) => HandlerOutcome::retry(),
     }
 }
 
-/// An answer published to the address the question names is as good as a reply.
+/// A response published to the address the request names is as good as a reply.
 #[tokio::test]
-async fn a_handler_answers_by_publishing_to_the_address() -> Result<(), Box<dyn Error>> {
+async fn a_handler_responds_by_publishing_to_the_address() -> Result<(), Box<dyn Error>> {
     let app =
         RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(price)
                 .out(Pricing, Request)
                 .out(Orders, Publish)
                 .include(quote_by_hand)
-                .out(Answers, Publish)
+                .out(Responses, Publish)
         });
     let tb = TestApp::start(app).await?;
     tb.broker::<MemoryBroker>()
@@ -180,7 +185,7 @@ async fn a_handler_answers_by_publishing_to_the_address() -> Result<(), Box<dyn 
         .publish()
         .await?;
 
-    tb.out::<Answers>()
+    tb.out::<Responses>()
         .assert_called_once()
         .decoded_as::<Quote>()
         .with(&Quote { price: 5 });
@@ -194,36 +199,40 @@ async fn a_handler_answers_by_publishing_to_the_address() -> Result<(), Box<dyn 
     Ok(())
 }
 
-/// The question is with its subscriber from `request().await` on, while the handler that asked is
-/// still at work: the handler goes on only once the subscriber has the question in its hands.
+/// The request is with its subscriber from `request().await` on, while the requester is
+/// still at work: the handler goes on only once the subscriber has the request in its hands.
 #[tokio::test]
-async fn the_question_arrives_before_anyone_waits_for_the_answer() -> Result<(), Box<dyn Error>> {
+async fn the_request_arrives_before_anyone_waits_for_the_response() -> Result<(), Box<dyn Error>> {
     #[derive(Clone, FromRef)]
     struct Seen {
         seen: Arc<Notify>,
     }
 
     #[subscriber("orders")]
-    async fn ask_and_work(
+    async fn request_and_work(
         order: &Order,
         State(seen): State<Arc<Notify>>,
         Out(pricing): Out<impl Requester, Pricing>,
         Out(orders): Out<impl Publisher, Orders>,
     ) -> HandlerOutcome {
-        let Ok(asked) = pricing.message(&Ask { id: order.id }).request().await else {
+        let Ok(sent) = pricing
+            .message(&QuoteRequest { id: order.id })
+            .request()
+            .await
+        else {
             return HandlerOutcome::retry();
         };
         seen.notified().await;
         let working = Priced {
             id: order.id,
-            outcome: "asked".to_owned(),
+            outcome: "sent".to_owned(),
         };
         if orders.message(&working).publish().await.is_err() {
             return HandlerOutcome::retry();
         }
         let priced = Priced {
             id: order.id,
-            outcome: outcome(asked.response().await),
+            outcome: outcome(sent.response().await),
         };
         match orders.message(&priced).publish().await {
             Ok(()) => HandlerOutcome::ack(),
@@ -231,10 +240,12 @@ async fn the_question_arrives_before_anyone_waits_for_the_answer() -> Result<(),
         }
     }
 
-    #[subscriber("quotes.ask", reply("quotes.unrouted"))]
-    async fn seen_quote(ask: &Ask, State(seen): State<Arc<Notify>>) -> Quote {
+    #[subscriber("quotes.request", reply("quotes.unrouted"))]
+    async fn seen_quote(request: &QuoteRequest, State(seen): State<Arc<Notify>>) -> Quote {
         seen.notify_one();
-        Quote { price: ask.id * 10 }
+        Quote {
+            price: request.id * 10,
+        }
     }
 
     let app = RustStream::new(AppInfo::new("orders", "0.1.0"))
@@ -244,7 +255,7 @@ async fn the_question_arrives_before_anyone_waits_for_the_answer() -> Result<(),
             })
         })
         .with_broker(MemoryBroker::new(), |b| {
-            b.include(ask_and_work)
+            b.include(request_and_work)
                 .out(Pricing, Request)
                 .out(Orders, Publish)
                 .include(seen_quote)
@@ -264,19 +275,20 @@ async fn the_question_arrives_before_anyone_waits_for_the_answer() -> Result<(),
         .into_iter()
         .map(|priced| priced.outcome)
         .collect();
-    assert_eq!(outcomes, ["asked", "price 40"]);
+    assert_eq!(outcomes, ["sent", "price 40"]);
     Ok(())
 }
 
-/// Nobody answers: the time of the question is the test's, and `advance` reaches its end.
+/// Nobody responds: the time of the request is the test's, and `advance` reaches its end.
 #[tokio::test(start_paused = true)]
-async fn an_unanswered_question_times_out_on_the_clock_of_the_test() -> Result<(), Box<dyn Error>> {
+async fn a_request_without_a_response_times_out_on_the_clock_of_the_test()
+-> Result<(), Box<dyn Error>> {
     let tb = TestApp::start(service()).await?;
     let started = Instant::now();
     let broker = tb.broker::<MemoryBroker>();
     let order = Order { id: 4 };
     let (published, advanced) = tokio::join!(broker.message(&order).publish(), async {
-        // The question goes out before the clock moves.
+        // The request goes out before the clock moves.
         yield_now().await;
         tb.advance(Duration::from_secs(10)).await
     });
@@ -295,17 +307,19 @@ async fn an_unanswered_question_times_out_on_the_clock_of_the_test() -> Result<(
 }
 
 /// A paused clock moves by itself only when nothing can run, and only to the next timer: a
-/// subscriber that is about to answer, or that takes its own time to, is never overtaken by the
-/// end of the question's time.
+/// subscriber that is about to respond, or that takes its own time to, is never overtaken by the
+/// end of the request's time.
 #[tokio::test(start_paused = true)]
-async fn a_slow_answer_is_not_overtaken_by_the_timeout() -> Result<(), Box<dyn Error>> {
-    #[subscriber("quotes.ask", reply("quotes.unrouted"))]
-    async fn slow_quote(ask: &Ask) -> Quote {
+async fn a_slow_response_is_not_overtaken_by_the_timeout() -> Result<(), Box<dyn Error>> {
+    #[subscriber("quotes.request", reply("quotes.unrouted"))]
+    async fn slow_quote(request: &QuoteRequest) -> Quote {
         for _ in 0..100 {
             yield_now().await;
         }
         time::sleep(Duration::from_secs(9)).await;
-        Quote { price: ask.id * 10 }
+        Quote {
+            price: request.id * 10,
+        }
     }
 
     let app =
@@ -332,18 +346,18 @@ async fn a_slow_answer_is_not_overtaken_by_the_timeout() -> Result<(), Box<dyn E
     Ok(())
 }
 
-/// What a handler does with a question it does not wait for itself.
+/// What a handler does with a request it does not wait for itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Leaves {
     /// Drops it.
     Dropped,
-    /// Hands it to a task of its own that waits for the answer.
+    /// Hands it to a task of its own that waits for the response.
     InATask,
     /// Keeps it aside, where nobody waits for it.
     Aside,
 }
 
-/// The state of the app that leaves its questions.
+/// The state of the app that leaves its requests.
 #[derive(Clone, FromRef)]
 struct Left {
     leaves: Leaves,
@@ -352,30 +366,34 @@ struct Left {
 
 fn leaving(leaves: Leaves, finished: Arc<Notify>) -> impl App {
     #[subscriber("orders")]
-    async fn ask_and_leave(
+    async fn request_and_leave(
         order: &Order,
         State(leaves): State<Leaves>,
         State(finished): State<Arc<Notify>>,
         Out(pricing): Out<impl Requester, Pricing>,
     ) -> HandlerOutcome {
-        let ask = Ask { id: order.id };
-        // The task outlives the handler, so the question takes a codec of its own along.
-        let asked = pricing.message(&ask).with_codec(JsonCodec).request().await;
-        let Ok(asked) = asked else {
+        let request = QuoteRequest { id: order.id };
+        // The task outlives the handler, so the request takes a codec of its own along.
+        let sent = pricing
+            .message(&request)
+            .with_codec(JsonCodec)
+            .request()
+            .await;
+        let Ok(sent) = sent else {
             return HandlerOutcome::retry();
         };
         match leaves {
-            Leaves::Dropped => drop(asked),
+            Leaves::Dropped => drop(sent),
             Leaves::InATask => {
                 tokio::spawn(async move {
-                    let _ = asked.response().await;
+                    let _ = sent.response().await;
                     finished.notify_one();
                 });
             }
             Leaves::Aside => {
                 tokio::spawn(async move {
                     finished.notified().await;
-                    drop(asked);
+                    drop(sent);
                 });
             }
         }
@@ -385,14 +403,14 @@ fn leaving(leaves: Leaves, finished: Arc<Notify>) -> impl App {
     RustStream::new(AppInfo::new("orders", "0.1.0"))
         .on_startup(async move |()| Ok::<_, Infallible>(Left { leaves, finished }))
         .with_broker(MemoryBroker::new(), |b| {
-            b.include(ask_and_leave).out(Pricing, Request)
+            b.include(request_and_leave).out(Pricing, Request)
         })
 }
 
-/// A question without an answer is work in progress for as long as it has time left: a settle
+/// A request without a response is work in progress for as long as it has time left: a settle
 /// waits for it wherever it is, and not at all for one that was dropped.
 #[tokio::test(start_paused = true)]
-async fn a_settle_waits_for_a_question_in_flight() -> Result<(), Box<dyn Error>> {
+async fn a_settle_waits_for_a_request_in_flight() -> Result<(), Box<dyn Error>> {
     for (leaves, waited) in [
         (Leaves::Dropped, Duration::ZERO),
         (Leaves::InATask, Duration::from_secs(10)),
@@ -412,7 +430,8 @@ async fn a_settle_waits_for_a_question_in_flight() -> Result<(), Box<dyn Error>>
     Ok(())
 }
 
-/// One worker asks and another subscription answers: the asker holds its only worker while it
+/// One worker sends requests and another subscription responds: the requester holds its only
+/// worker while it
 /// waits, and the orders behind it wait their turn.
 #[tokio::test(start_paused = true)]
 async fn orders_behind_one_worker_are_priced_in_turn() -> Result<(), Box<dyn Error>> {
@@ -438,14 +457,14 @@ async fn orders_behind_one_worker_are_priced_in_turn() -> Result<(), Box<dyn Err
         .map(|priced| priced.outcome)
         .collect();
     assert_eq!(outcomes, ["price 10", "price 20", "price 30"]);
-    assert_eq!(started.elapsed(), Duration::ZERO, "no question timed out");
+    assert_eq!(started.elapsed(), Duration::ZERO, "no request timed out");
     Ok(())
 }
 
-/// Two brokers of one app: the question goes out on the broker its policy was bound to, and the
-/// answer comes back on the same one.
+/// Two brokers of one app: the request goes out on the broker its policy was bound to, and the
+/// response comes back on the same one.
 #[tokio::test(start_paused = true)]
-async fn two_brokers_keep_their_questions_apart() -> Result<(), Box<dyn Error>> {
+async fn two_brokers_keep_their_requests_apart() -> Result<(), Box<dyn Error>> {
     let app = RustStream::new(AppInfo::new("orders", "0.1.0"))
         .with_broker_labeled("east", MemoryBroker::new(), |b| {
             b.include(price)
@@ -474,14 +493,14 @@ async fn two_brokers_keep_their_questions_apart() -> Result<(), Box<dyn Error>> 
     assert_eq!(priced("east")[0].outcome, "price 40");
     assert_eq!(priced("west")[0].outcome, "timed out");
     tb.broker_named("west")
-        .published::<Ask>("quotes.ask")
+        .published::<QuoteRequest>("quotes.request")
         .assert_called_once();
     Ok(())
 }
 
 /// Two apps in one test, driven at once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn two_apps_ask_at_once() -> Result<(), Box<dyn Error>> {
+async fn two_apps_send_requests_at_once() -> Result<(), Box<dyn Error>> {
     let first = TestApp::start(with_quotes()).await?;
     let second = TestApp::start(with_quotes()).await?;
     let (one, two) = (Order { id: 1 }, Order { id: 2 });

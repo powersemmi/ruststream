@@ -1,5 +1,5 @@
-//! A question in the generated document: the answer is the `reply` of the operation that asks,
-//! on a channel whose address is decided per question.
+//! A request in the generated document: the response is the `reply` of the operation that
+//! sends it, on a channel whose address is decided per request.
 
 use std::array::TryFromSliceError;
 
@@ -47,7 +47,7 @@ impl Receipt {
 #[derive(InMessages)]
 #[in_messages(header = "kind")]
 #[allow(dead_code)]
-enum Answer {
+enum Response {
     #[in_messages(value = "quote")]
     Quote(Quote),
     #[in_messages(value = "not-sold")]
@@ -65,31 +65,31 @@ enum Framed {
 }
 
 #[derive(Debug, Serialize, JsonSchema, Outgoing)]
-#[outgoing(name = "quotes.ask", response = Quote)]
-struct Ask {
+#[outgoing(name = "quotes.request", response = Quote)]
+struct QuoteRequest {
     id: u64,
 }
 
 #[derive(Debug, Serialize, JsonSchema, Outgoing)]
-#[outgoing(name = "any.ask", response = Answer)]
-struct AskAny {
+#[outgoing(name = "any.request", response = Response)]
+struct AnyRequest {
     id: u64,
 }
 
 #[derive(Debug, Serialize, JsonSchema, Outgoing)]
-#[outgoing(name = "framed.ask", response = Framed)]
-struct AskFramed {
+#[outgoing(name = "framed.request", response = Framed)]
+struct FramedRequest {
     id: u64,
 }
 
 #[derive(Debug, Serialize, JsonSchema, Outgoing)]
-#[outgoing(name = "receipts.ask", response = Receipt)]
-struct AskReceipt {
+#[outgoing(name = "receipts.request", response = Receipt)]
+struct ReceiptRequest {
     id: u64,
 }
 
 #[derive(OutSlot)]
-#[publishes(Ask, AskAny, AskFramed, AskReceipt)]
+#[publishes(QuoteRequest, AnyRequest, FramedRequest, ReceiptRequest)]
 struct Pricing;
 
 #[subscriber("orders")]
@@ -116,51 +116,51 @@ fn app() -> RustStream {
     })
 }
 
-/// The mount site names a codec for the answers: they carry its media type, the question that of
+/// The mount site names a codec for the responses: they carry its media type, the request that of
 /// its own, and a type that reads its own bytes none.
 #[test]
-fn the_answers_carry_the_media_type_of_their_codec() {
+fn the_responses_carry_the_media_type_of_their_codec() {
     let service = || RustStream::new(AppInfo::new("orders", "0.1.0"));
-    let cbor_answers = service().with_broker(MemoryBroker::new(), |b| {
+    let cbor_responses = service().with_broker(MemoryBroker::new(), |b| {
         b.include(price)
             .out(Pricing, Request)
             .codec(JsonCodec)
             .response_codec(CborCodec)
     });
-    let json_answers = service().with_broker(MemoryBroker::new(), |b| {
+    let json_responses = service().with_broker(MemoryBroker::new(), |b| {
         b.include(price)
             .out(Pricing, Request)
             .response_codec(JsonCodec)
             .codec(CborCodec)
     });
-    for (app, question, answer) in [
-        (cbor_answers, "application/json", "application/cbor"),
-        (json_answers, "application/cbor", "application/json"),
+    for (app, request, response) in [
+        (cbor_responses, "application/json", "application/cbor"),
+        (json_responses, "application/cbor", "application/json"),
     ] {
         let doc = document(&app);
         let messages = &doc["components"]["messages"];
-        assert_eq!(messages["Ask"]["contentType"], question);
-        assert_eq!(messages["Quote"]["contentType"], answer);
-        assert_eq!(messages["NotSold"]["contentType"], answer);
+        assert_eq!(messages["QuoteRequest"]["contentType"], request);
+        assert_eq!(messages["Quote"]["contentType"], response);
+        assert_eq!(messages["NotSold"]["contentType"], response);
         assert_eq!(messages["Receipt"]["contentType"], Value::Null);
     }
 }
 
-/// One answer: the reply names it, and the message carries its schema, its description and the
+/// One response: the reply names it, and the message carries its schema, its description and the
 /// media type of the slot's codec.
 #[test]
-fn the_answer_is_the_reply_of_the_question() {
+fn the_response_is_the_reply_of_the_request() {
     let doc = document(&app());
-    let asks = &doc["operations"]["send_orders_quotes_ask"];
-    assert_eq!(asks["action"], "send");
+    let operation = &doc["operations"]["send_orders_quotes_request"];
+    assert_eq!(operation["action"], "send");
     assert_eq!(
-        asks["reply"],
+        operation["reply"],
         json!({
-            "channel": { "$ref": "#/channels/quotes.ask.response" },
-            "messages": [{ "$ref": "#/channels/quotes.ask.response/messages/Quote" }],
+            "channel": { "$ref": "#/channels/quotes.request.response" },
+            "messages": [{ "$ref": "#/channels/quotes.request.response/messages/Quote" }],
         })
     );
-    let channel = &doc["channels"]["quotes.ask.response"];
+    let channel = &doc["channels"]["quotes.request.response"];
     assert_eq!(channel["address"], Value::Null);
     assert_eq!(
         channel["messages"],
@@ -170,15 +170,18 @@ fn the_answer_is_the_reply_of_the_question() {
     assert_eq!(quote["description"], "The price of one item.");
     assert_eq!(quote["contentType"], "application/json");
     assert!(quote["payload"]["properties"]["price"].is_object());
-    // The question itself is documented as any message of the slot.
-    assert_eq!(doc["channels"]["quotes.ask"]["address"], "quotes.ask");
+    // The request itself is documented as any message of the slot.
+    assert_eq!(
+        doc["channels"]["quotes.request"]["address"],
+        "quotes.request"
+    );
 }
 
 /// Every variant of a set is listed, under the rule that picks it.
 #[test]
-fn every_variant_of_an_answer_is_listed() {
+fn every_variant_of_a_response_is_listed() {
     let doc = document(&app());
-    let reply = &doc["operations"]["send_orders_any_ask"]["reply"];
+    let reply = &doc["operations"]["send_orders_any_request"]["reply"];
     let names = |reply: &Value| -> Vec<String> {
         let messages = reply["messages"].as_array().expect("a list of messages");
         messages
@@ -189,9 +192,9 @@ fn every_variant_of_an_answer_is_listed() {
     assert_eq!(
         names(reply),
         [
-            "#/channels/any.ask.response/messages/Quote",
-            "#/channels/any.ask.response/messages/NotSold",
-            "#/channels/any.ask.response/messages/Receipt",
+            "#/channels/any.request.response/messages/Quote",
+            "#/channels/any.request.response/messages/NotSold",
+            "#/channels/any.request.response/messages/Receipt",
         ]
     );
     let not_sold = &doc["components"]["messages"]["NotSold"];
@@ -199,19 +202,19 @@ fn every_variant_of_an_answer_is_listed() {
         not_sold["headers"]["properties"]["kind"],
         json!({ "const": "not-sold" })
     );
-    // A set that asks the codec lists its models too, whatever codec the slot has.
+    // A set read by a codec lists its models too, whatever codec the slot has.
     assert_eq!(
-        names(&doc["operations"]["send_orders_framed_ask"]["reply"]),
+        names(&doc["operations"]["send_orders_framed_request"]["reply"]),
         [
-            "#/channels/framed.ask.response/messages/Quote",
-            "#/channels/framed.ask.response/messages/NotSold",
+            "#/channels/framed.request.response/messages/Quote",
+            "#/channels/framed.request.response/messages/NotSold",
         ]
     );
 }
 
-/// An answer that reads its own bytes has no schema and no media type, by design.
+/// A response that reads its own bytes has no schema and no media type, by design.
 #[test]
-fn an_answer_in_its_own_format_is_listed_without_a_schema() {
+fn a_response_in_its_own_format_is_listed_without_a_schema() {
     let app = app();
     let doc = document(&app);
     let receipt = &doc["components"]["messages"]["Receipt"];
@@ -223,7 +226,7 @@ fn an_answer_in_its_own_format_is_listed_without_a_schema() {
     );
 }
 
-/// The policy that says where an answer is addressed.
+/// The policy that says where a response is addressed.
 #[derive(Clone, Copy)]
 struct AddressedRequest;
 
@@ -239,11 +242,11 @@ impl PublishPolicy<ConnectedMemoryBroker> for AddressedRequest {
     }
 }
 
-/// A broker that says where the answer goes has it in the document, two handlers asking one
-/// question share its answers' channel, and a real channel of that name stays its own.
+/// A broker that says where the response goes has it in the document, two handlers
+/// that send one request share its response channel, and a real channel of that name stays its own.
 #[test]
-fn the_answers_of_one_question_share_a_channel_of_their_own() {
-    #[subscriber("quotes.ask.response")]
+fn the_responses_of_one_request_share_a_channel_of_their_own() {
+    #[subscriber("quotes.request.response")]
     async fn unrelated(_order: &Order) -> HandlerOutcome {
         HandlerOutcome::ack()
     }
@@ -257,18 +260,21 @@ fn the_answers_of_one_question_share_a_channel_of_their_own() {
                 .include(unrelated)
         });
     let doc = document(&app);
-    let first = &doc["operations"]["send_orders_quotes_ask"]["reply"];
+    let first = &doc["operations"]["send_orders_quotes_request"]["reply"];
     assert_eq!(
         first["address"]["location"], "$message.header#/reply-to",
         "{first}"
     );
-    assert_eq!(first["channel"]["$ref"], "#/channels/quotes.ask.response_2");
     assert_eq!(
-        doc["operations"]["send_orders_again_quotes_ask"]["reply"],
+        first["channel"]["$ref"],
+        "#/channels/quotes.request.response_2"
+    );
+    assert_eq!(
+        doc["operations"]["send_orders_again_quotes_request"]["reply"],
         *first
     );
     assert_eq!(
-        doc["channels"]["quotes.ask.response"]["address"],
-        "quotes.ask.response"
+        doc["channels"]["quotes.request.response"]["address"],
+        "quotes.request.response"
     );
 }

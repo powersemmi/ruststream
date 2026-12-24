@@ -44,8 +44,8 @@ impl<Connected: ConnectedBroker> PublishPolicy<Connected> for Keep {
     }
 }
 
-#[subscriber(LocalMemorySource::new("questions"), reply)]
-async fn answer(_question: &Reading<'_>) -> Answer {
+#[subscriber(LocalMemorySource::new("requests"), reply)]
+async fn answer(_request: &Reading<'_>) -> Answer {
     Answer(b"yes")
 }
 

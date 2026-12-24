@@ -13,7 +13,7 @@ use crate::codec::ActiveCodec as Codec;
 use crate::publish::{Admits, TransactionScope, TypedTransaction};
 use crate::publish::{
     HeadersUnset, KeepsPlaces, KeptPlaces, MessageBody, OutPipeline, PublishBuilder, PublishSink,
-    ReadsResponses, SlotAnswers,
+    ReadsResponses, SlotResponseCodec,
 };
 use crate::slot::{ContainsMessage, OutSlot, PublishedThrough, SlotPublisher};
 use crate::{
@@ -78,7 +78,7 @@ where
     M: OutSlot,
     W: Publisher,
     E: SlotEncoding + MaybeSendSync,
-    Pipe: OutPipeline<W> + SlotAnswers<E, ResponseCodec: SlotEncoding>,
+    Pipe: OutPipeline<W> + SlotResponseCodec<E, ResponseCodec: SlotEncoding>,
 {
     type Enc = E;
     type Sink<'a>
@@ -98,18 +98,18 @@ where
     }
 }
 
-/// An entry whose live value asks, with its answers read by `ResponseCodec`: what a parameter
-/// `Out<impl Requester<ResponseCodec>, M>` comes to.
+/// An entry whose live value sends requests, with the responses read by `ResponseCodec`: what a
+/// parameter `Out<impl Requester<ResponseCodec>, M>` comes to.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "the handler reads the answers of the slot `{M}` with `{ResponseCodec}`, and its \
+    message = "the handler reads the responses of the slot `{M}` with `{ResponseCodec}`, and its \
                mount site with another codec",
-    label = "this handler is mounted with another codec for its answers",
+    label = "this handler is mounted with another codec for its responses",
     note = "the slot is mounted as `{Self}`",
     note = "name `{ResponseCodec}` where the slot is mounted: `.out({M}, ..).response_codec(..)`; \
             or bound the slot `Out<impl Requester, {M}>`, which takes the codec of the mount site"
 )]
-pub trait SlotAnswersIn<M, Body, ResponseCodec>:
+pub trait SlotResponsesIn<M, Body, ResponseCodec>:
     ReadsResponses<ResponseCodec = ResponseCodec> + Requester<ResponseCodec>
 {
 }
@@ -117,7 +117,7 @@ pub trait SlotAnswersIn<M, Body, ResponseCodec>:
 // A mount site with another codec is told so by the note of the trait, not by the projection that
 // did not match.
 #[diagnostic::do_not_recommend]
-impl<M, W, E, Pipe, Body, ResponseCodec> SlotAnswersIn<M, Body, ResponseCodec>
+impl<M, W, E, Pipe, Body, ResponseCodec> SlotResponsesIn<M, Body, ResponseCodec>
     for Slot<M, W, E, Pipe, Body>
 where
     Self: ReadsResponses<ResponseCodec = ResponseCodec> + Requester<ResponseCodec>,
@@ -225,7 +225,7 @@ where
     M: OutSlot + 'static,
     W: Publisher + 'static,
     E: Codec + MaybeSendSync + 'static,
-    Pipe: OutPipeline<W> + SlotAnswers<E, ResponseCodec: SlotEncoding>,
+    Pipe: OutPipeline<W> + SlotResponseCodec<E, ResponseCodec: SlotEncoding>,
 {
     fn begin(
         &self,

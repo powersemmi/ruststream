@@ -1,8 +1,8 @@
-//! The service of `examples/testing_questions.rs` written without the `macros` feature, under the
+//! The service of `examples/testing_requests.rs` written without the `macros` feature, under the
 //! same tests.
 //!
 //! ```text
-//! cargo test --example manual_testing_questions --no-default-features --features testing,memory,json,tokio
+//! cargo test --example manual_testing_requests --no-default-features --features testing,memory,json,tokio
 //! ```
 
 // A plain build compiles the service; the tests that use it exist only in the test build.
@@ -34,7 +34,7 @@ macro_rules! message {
 }
 
 message!(Order { id: u64 }, FixedName, "orders");
-message!(Ask { id: u64 }, FixedName, "quotes.ask");
+message!(QuoteRequest { id: u64 }, FixedName, "quotes.request");
 message!(Quote { price: u64 }, CallerName, "");
 message!(
     Priced {
@@ -45,7 +45,7 @@ message!(
     "orders.priced"
 );
 
-impl MessageResponse for Ask {
+impl MessageResponse for QuoteRequest {
     type Response = Quote;
 }
 
@@ -56,7 +56,7 @@ impl OutSlot for Pricing {
     type Destination = Reads;
 }
 
-impl PublishedThrough<Pricing> for Ask {}
+impl PublishedThrough<Pricing> for QuoteRequest {}
 impl PublishedThrough<Pricing> for Priced {}
 
 struct Price;
@@ -72,9 +72,9 @@ where
         _ctx: &mut Context<'_>,
     ) -> Result<(), HandlerOutcome> {
         let pricing = outs.get(Pricing);
-        let ask = Ask { id: order.id };
+        let request = QuoteRequest { id: order.id };
         let quote = pricing
-            .message(&ask)
+            .message(&request)
             .request()
             .response()
             .await
@@ -93,14 +93,16 @@ where
 
 struct QuotePrice;
 
-impl Handle<Ask, Quote> for QuotePrice {
+impl Handle<QuoteRequest, Quote> for QuotePrice {
     fn handle(
         &self,
-        ask: &Ask,
+        request: &QuoteRequest,
         _outs: &(),
         _ctx: &mut Context<'_>,
     ) -> impl Future<Output = Result<Quote, HandlerOutcome>> {
-        ready(Ok(Quote { price: ask.id * 10 }))
+        ready(Ok(Quote {
+            price: request.id * 10,
+        }))
     }
 }
 
@@ -109,7 +111,7 @@ fn app() -> impl App {
         b.include(subscriber("orders", Price).build())
             .out(Pricing, Request)
             .include(
-                subscriber("quotes.ask", QuotePrice)
+                subscriber("quotes.request", QuotePrice)
                     .reply()
                     .to("quotes.unrouted")
                     .build(),
@@ -119,7 +121,7 @@ fn app() -> impl App {
     })
 }
 
-/// The asking service alone: the one that answers is another service, and it is down.
+/// The requesting service alone: the one that responds is another service, and it is down.
 fn alone() -> impl App {
     RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
         b.include(subscriber("orders", Price).build())
@@ -137,7 +139,7 @@ mod tests {
     use ruststream::memory::prelude::*;
     use ruststream::testing::TestApp;
 
-    use super::{Ask, Order, Priced, Pricing, Quote, alone, app};
+    use super::{Order, Priced, Pricing, Quote, QuoteRequest, alone, app};
 
     // --8<-- [start:both_sides]
     #[tokio::test]
@@ -146,13 +148,13 @@ mod tests {
         let broker = tb.broker::<MemoryBroker>();
         broker.message(&Order { id: 4 }).publish().await?;
 
-        // The question, with the handler that answers it.
+        // The request, with the handler that responds to it.
         broker
-            .subscriber("quotes.ask")
+            .subscriber("quotes.request")
             .assert_called_once()
-            .with(&Ask { id: 4 })
+            .with(&QuoteRequest { id: 4 })
             .settled(HandlerOutcome::ack());
-        // What the asking handler made of the answer. Its slot shows the question as well.
+        // What the requesting handler made of the response. Its slot shows the request as well.
         broker
             .published::<Priced>("orders.priced")
             .assert_called_once()
@@ -162,14 +164,14 @@ mod tests {
     }
     // --8<-- [end:both_sides]
 
-    // --8<-- [start:answer]
+    // --8<-- [start:response]
     #[tokio::test]
     async fn a_quote_is_ten_times_the_id() -> Result<(), Box<dyn Error>> {
         let tb = TestApp::start(app()).await?;
         let broker = tb.broker::<MemoryBroker>();
-        // Published, the question names no address, so the answer goes to the name of the mount
+        // Published, the request names no address, so the response goes to the name of the mount
         // site.
-        broker.message(&Ask { id: 7 }).publish().await?;
+        broker.message(&QuoteRequest { id: 7 }).publish().await?;
 
         broker
             .published::<Quote>("quotes.unrouted")
@@ -177,14 +179,14 @@ mod tests {
             .with(&Quote { price: 70 });
         Ok(())
     }
-    // --8<-- [end:answer]
+    // --8<-- [end:response]
 
     // --8<-- [start:nobody]
     #[tokio::test(start_paused = true)]
     async fn an_order_nobody_prices_is_dropped() -> Result<(), Box<dyn Error>> {
         let tb = TestApp::start(alone()).await?;
         let broker = tb.broker::<MemoryBroker>();
-        // The handler waits ten seconds for its answer. On a paused clock they pass as soon as
+        // The handler waits ten seconds for its response. On a paused clock they pass as soon as
         // nothing of the app can run, so the publish returns at once.
         broker.message(&Order { id: 4 }).publish().await?;
 

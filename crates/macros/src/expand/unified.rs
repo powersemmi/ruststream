@@ -646,9 +646,9 @@ impl NeutralArena {
             // The bound is named through the facade, and the multi-thread runner checks `Send`
             // at its mount.
             // The codec a bound `Requester<Registry>` names is said of the entry; the publisher
-            // under it only asks.
-            let (asked, response_codec) = without_response_codec(out.bounds);
-            let capability = Runtime::Embassy.capability(&asked);
+            // under it only sends the requests.
+            let (capabilities, response_codec) = without_response_codec(out.bounds);
+            let capability = Runtime::Embassy.capability(&capabilities);
             let body = body_ty(out.bodies.as_ref());
             bounds.push(quote! {
                 #entry: ::ruststream::runtime::SlotEntry<#marker, #body, Wire: #capability>
@@ -682,7 +682,7 @@ impl NeutralArena {
                     <#entry as ::ruststream::runtime::SlotPublish<#marker, #body>>::Enc:
                         ::ruststream::runtime::MaybeSendSync
                 });
-                // A sent question keeps a codec to read its answer with, and may go on to a task
+                // A sent request keeps a codec to read its response with, and may go on to a task
                 // of the body's own.
                 if out
                     .bounds
@@ -696,7 +696,7 @@ impl NeutralArena {
                 }
                 if let Some(codec) = response_codec {
                     bounds.push(quote! {
-                        #entry: ::ruststream::runtime::SlotAnswersIn<#marker, #body, #codec>
+                        #entry: ::ruststream::runtime::SlotResponsesIn<#marker, #body, #codec>
                     });
                 }
             }
@@ -704,7 +704,7 @@ impl NeutralArena {
             // the slot (a broker grafts its own capability traits onto the entry types), so the
             // entry passes into positions that demand it. The plain publish is the entry's own
             // supertrait, and owned transactions open through the typed opener below.
-            let on_entry: Vec<&syn::TypeParamBound> = asked
+            let on_entry: Vec<&syn::TypeParamBound> = capabilities
                 .iter()
                 .filter(|bound| {
                     matches!(bound, syn::TypeParamBound::Trait(_))

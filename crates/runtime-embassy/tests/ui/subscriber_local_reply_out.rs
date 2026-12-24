@@ -13,9 +13,9 @@ struct Answer(Vec<u8>);
 struct Audit;
 
 // A handler with an `Out` slot cannot reply on the embedded runner.
-#[subscriber(LocalMemorySource::new("questions"), reply)]
-async fn answer(question: &Reading<'_>, Out(_audit): Out<impl Publisher, Audit>) -> Answer {
-    Answer(question.0.to_vec())
+#[subscriber(LocalMemorySource::new("requests"), reply)]
+async fn answer(request: &Reading<'_>, Out(_audit): Out<impl Publisher, Audit>) -> Answer {
+    Answer(request.0.to_vec())
 }
 
 #[ruststream::app(runtime = embassy)]

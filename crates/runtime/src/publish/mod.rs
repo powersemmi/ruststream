@@ -37,7 +37,6 @@ mod sealed {
     impl<P, C, PL, BL> Sealed for super::Transactional<P, C, PL, BL> {}
 }
 
-mod answers;
 mod builder;
 #[cfg(ruststream_alloc)]
 mod dynamic;
@@ -48,6 +47,7 @@ mod placed;
 mod publisher;
 mod reply;
 mod request;
+mod response_codec;
 mod scratch;
 mod sink;
 mod to_requester;
@@ -55,7 +55,6 @@ mod transaction;
 mod transform;
 mod wiring;
 
-pub use answers::{AnsweredBy, AnswersAs, SlotAnswers};
 pub use builder::message_of;
 #[cfg(test)]
 #[cfg(ruststream_alloc)]
@@ -80,11 +79,12 @@ pub use placed::{SharedPlaces, WithPlaces};
 pub use publisher::{Transactional, TypedPublisher};
 pub use reply::{BatchRefusal, ReplyPublisher};
 pub use request::{
-    AnsweredIn, CarriedCodec, DecodedResponse, MessageResponse, Patience, ReadsResponses, Request,
-    RequestError, RequestSink, ResponseLane, ResponseModel, SentRequest, SlotPending,
-    WaitsForNothing, Within,
+    CarriedCodec, DecodedResponse, MessageResponse, Patience, ReadsResponses, Request,
+    RequestError, RequestSink, RequestWithCodec, ResponseLane, ResponseModel, SentRequest,
+    SlotPending, WaitsForNothing, Within,
 };
-pub(crate) use request::{Asking, Withheld};
+pub(crate) use request::{RequestLeaf, Withheld};
+pub use response_codec::{MountResponseCodec, ResponsesReadBy, SlotResponseCodec};
 pub use sink::{
     CallCodec, KeepsPlaces, KeptPlaces, PublishCodec, PublishSink, SinkOutcome, SinkRefusal,
     UnnamedCodec,

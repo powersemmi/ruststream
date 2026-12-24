@@ -1,6 +1,6 @@
-//! Questions on the build without `alloc`: a handler that answers through `ToRequester`, and one
-//! that asks through a slot and reads the answer, under an allocator that fails the framework's
-//! own allocations.
+//! Requests on the build without `alloc`: a handler that responds through `ToRequester`, and one
+//! that sends a request through a slot and reads the response, under an allocator that fails the
+//! framework's own allocations.
 
 // The app and its handlers are not `Send`: the harness polls them inside the test's future.
 #![allow(clippy::future_not_send)]
@@ -15,20 +15,20 @@ use ruststream::memory::local::LocalMemoryBus;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-#[path = "support/device_questions.rs"]
-mod device_questions;
+#[path = "support/device_requests.rs"]
+mod device_requests;
 
-use device_questions::{
-    Bus, a_handler_asks_through_its_slot, an_answer_goes_to_its_address,
-    the_mount_reads_the_answers_with,
+use device_requests::{
+    Bus, a_handler_sends_a_request_through_its_slot, a_response_goes_to_its_address,
+    the_mount_reads_the_responses_with,
 };
 
 /// Fails an allocation made while the harness polls the app.
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
 
-static ANSWERING: LocalMemoryBus<4> = LocalMemoryBus::new();
-static ASKING: LocalMemoryBus<4> = LocalMemoryBus::new();
+static RESPONDING: LocalMemoryBus<4> = LocalMemoryBus::new();
+static REQUESTING: LocalMemoryBus<4> = LocalMemoryBus::new();
 static READING: LocalMemoryBus<4> = LocalMemoryBus::new();
 
 /// The format of the link: a digit that counts tens.
@@ -53,16 +53,19 @@ impl SliceCodec for Tens {
 }
 
 #[test]
-fn a_reply_goes_to_the_address_of_the_question_without_allocation() -> Result<(), Box<dyn Error>> {
-    block_on(an_answer_goes_to_its_address(Bus::new(&ANSWERING)))
+fn a_reply_goes_to_the_address_of_the_request_without_allocation() -> Result<(), Box<dyn Error>> {
+    block_on(a_response_goes_to_its_address(Bus::new(&RESPONDING)))
 }
 
 #[test]
-fn a_handler_asks_and_reads_the_answer_without_allocation() -> Result<(), Box<dyn Error>> {
-    block_on(a_handler_asks_through_its_slot(Bus::new(&ASKING)))
+fn a_handler_sends_a_request_and_reads_the_response_without_allocation()
+-> Result<(), Box<dyn Error>> {
+    block_on(a_handler_sends_a_request_through_its_slot(Bus::new(
+        &REQUESTING,
+    )))
 }
 
 #[test]
-fn the_mount_names_the_codec_of_the_answers_without_allocation() -> Result<(), Box<dyn Error>> {
-    block_on(the_mount_reads_the_answers_with(Bus::new(&READING), Tens))
+fn the_mount_names_the_codec_of_the_responses_without_allocation() -> Result<(), Box<dyn Error>> {
+    block_on(the_mount_reads_the_responses_with(Bus::new(&READING), Tens))
 }

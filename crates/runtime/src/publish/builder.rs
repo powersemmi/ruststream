@@ -34,7 +34,7 @@ use ruststream_core::codec::CodecFailure;
 use ruststream_core::wire::WireFailure;
 
 use super::request::{
-    Asked, CarriedCodec, MessageResponse, Patience, Request, RequestError, RequestSink,
+    CarriedCodec, MessageResponse, Patience, Request, RequestError, RequestOutcome, RequestSink,
     SentRequest, WaitsForNothing, Within,
 };
 use super::scratch::Scratch;
@@ -83,12 +83,12 @@ impl<Sink: PublishSink, Body, Enc, Hdrs, Dest> fmt::Debug
 
 /// The payload of a typed publish: the value to encode with the resolved codec.
 ///
-/// `Wait` is what [`timeout`](PublishBuilder::timeout) said about the answer, on a message that
+/// `Wait` is what [`timeout`](PublishBuilder::timeout) said about the response, on a message that
 /// has one.
 #[derive(Debug, Clone, Copy)]
 pub struct MessageBody<'a, T, Wait = ()> {
     value: &'a T,
-    // How long a question waits for its answer; nothing, and no bytes, on a publish.
+    // How long a request waits for its response; nothing, and no bytes, on a publish.
     wait: Wait,
 }
 
@@ -818,20 +818,20 @@ pub trait PublishAt {
     fn publish_at(self, name: &str) -> impl Future<Output = Result<(), PublishError<Self::Error>>>;
 }
 
-/// A question whose destination is rendered by a generated address builder: what [`PublishAt`]
+/// A request whose destination is rendered by a generated address builder: what [`PublishAt`]
 /// is to a publish.
 pub trait RequestAt {
     /// The sink's error, as reported through [`RequestError`].
     type Error;
 
-    /// The question once it is sent: the [`SentRequest`] its answer is read from.
+    /// The request once it is sent: the [`SentRequest`] its response is read from.
     type Sent;
 
-    /// Sends the question to the rendered address.
+    /// Sends the request to the rendered address.
     ///
     /// # Errors
     ///
-    /// Returns [`RequestError::NotSent`] when the question does not encode, its headers do not
+    /// Returns [`RequestError::NotSent`] when the request does not encode, its headers do not
     /// serialize, or the broker does not take it.
     fn request_at(
         self,
@@ -1002,31 +1002,31 @@ where
         .await
     }
 
-    /// Sends the value as a question, on a type that declares its answer
-    /// (`#[outgoing(response = Quote)]`) and through a publisher that can ask
+    /// Sends the value as a request, on a type that declares its response
+    /// (`#[outgoing(response = Quote)]`) and through a publisher that sends requests
     /// ([`Requester`](crate::Requester)).
     ///
-    /// Awaited, it sends the question and gives the [`SentRequest`] back, whose
-    /// [`response`](SentRequest::response) waits for the answer.
-    /// [`response`](Request::response) called on the question itself does both.
+    /// Awaited, it sends the request and gives the [`SentRequest`] back, whose
+    /// [`response`](SentRequest::response) waits for the response.
+    /// [`response`](Request::response) called on the unsent request does both.
     ///
-    /// The question leaves as a publish does: encoded with the resolved codec, with its headers,
-    /// through the transforms and the publish layers. The answer is decoded with the same codec,
+    /// The request leaves as a publish does: encoded with the resolved codec, with its headers,
+    /// through the transforms and the publish layers. The response is decoded with the same codec,
     /// unless the mount site names another with
     /// [`response_codec`](crate::RouterWith::response_codec), or the call with
     /// [`codec`](Request::codec).
     /// How long to wait is a setting of the publish policy, and [`timeout`](Self::timeout)
-    /// changes it for this question.
+    /// changes it for this request.
     ///
     /// # Errors
     ///
-    /// The future reports [`RequestError::NotSent`] when the question does not encode or the
+    /// The future reports [`RequestError::NotSent`] when the request does not encode or the
     /// broker does not take it.
     ///
     /// # Cancel safety
     ///
     /// As cancel-safe as the sink's own send: dropping the future mid-flight may leave the
-    /// question sent, with nobody to take its answer.
+    /// request sent, with nobody to take its response.
     ///
     /// # Examples
     ///
@@ -1047,8 +1047,8 @@ where
     /// }
     ///
     /// #[derive(Serialize, Outgoing)]
-    /// #[outgoing(name = "quotes.ask", response = Quote)]
-    /// struct Ask {
+    /// #[outgoing(name = "quotes.request", response = Quote)]
+    /// struct QuoteRequest {
     ///     id: u64,
     /// }
     ///
@@ -1059,20 +1059,20 @@ where
     /// }
     ///
     /// #[derive(OutSlot)]
-    /// #[publishes(Ask, Waiting)]
+    /// #[publishes(QuoteRequest, Waiting)]
     /// struct Pricing;
     ///
     /// #[subscriber("orders")]
     /// async fn price(order: &Order, Out(pricing): Out<impl Requester, Pricing>) -> HandlerOutcome {
-    ///     // The question is sent here.
-    ///     let Ok(asked) = pricing.message(&Ask { id: order.id }).request().await else {
+    ///     // The request is sent here.
+    ///     let Ok(sent) = pricing.message(&QuoteRequest { id: order.id }).request().await else {
     ///         return HandlerOutcome::retry();
     ///     };
-    ///     // The handler goes on while the answer is on its way.
+    ///     // The handler goes on while the response is on its way.
     ///     if pricing.message(&Waiting { id: order.id }).publish().await.is_err() {
     ///         return HandlerOutcome::retry();
     ///     }
-    ///     match asked.response().await {
+    ///     match sent.response().await {
     ///         Ok(quote) => {
     ///             tracing::info!(order.id, quote.price, "priced");
     ///             HandlerOutcome::ack()
@@ -1089,7 +1089,7 @@ where
     /// # }
     /// # fn main() {}
     /// ```
-    pub fn request(self) -> Request<impl Future<Output = Asked<Sink, T, Enc>>>
+    pub fn request(self) -> Request<impl Future<Output = RequestOutcome<Sink, T, Enc>>>
     where
         T: MessageResponse + MessageWire,
         Sink: RequestSink,
@@ -1109,7 +1109,7 @@ where
                 options,
             } = self;
             let name = dest.resolve(T::DESTINATION);
-            wire_and_ask(sink, codec, body, headers, name, options.as_ref()).await
+            wire_and_request(sink, codec, body, headers, name, options.as_ref()).await
         })
     }
 }
@@ -1117,9 +1117,9 @@ where
 impl<'a, Sink: PublishSink, T, Enc, Hdrs, Dest>
     PublishBuilder<Sink, MessageBody<'a, T>, Enc, Hdrs, Dest>
 {
-    /// Says how long this question waits for its answer, over what the publish policy says.
+    /// Says how long this request waits for its response, over what the publish policy says.
     ///
-    /// The time counts from the sending. The step exists for a question alone: a chain that has it
+    /// The time counts from the sending. The step exists for a request alone: a chain that has it
     /// ends in [`request`](Self::request), and one that ends in `publish` does not compile.
     ///
     /// # Examples
@@ -1138,15 +1138,15 @@ impl<'a, Sink: PublishSink, T, Enc, Hdrs, Dest>
     /// }
     ///
     /// #[derive(Serialize, Outgoing)]
-    /// #[outgoing(name = "quotes.ask", response = Quote)]
-    /// struct Ask {
+    /// #[outgoing(name = "quotes.request", response = Quote)]
+    /// struct QuoteRequest {
     ///     id: u64,
     /// }
     ///
     /// /// The price, unless it takes longer than the page that shows it can wait.
     /// async fn quick_price<P: Requester>(pricing: &P, id: u64) -> Option<u64> {
     ///     let quote = pricing
-    ///         .message(&Ask { id })
+    ///         .message(&QuoteRequest { id })
     ///         .timeout(Duration::from_millis(200))
     ///         .request()
     ///         .response()
@@ -1177,17 +1177,17 @@ impl<'a, Sink: PublishSink, T, Enc, Hdrs, Dest>
     }
 }
 
-/// Produces the question's wire payload and asks: what [`wire_and_send`] is to a publish, shared
-/// by the resolved and the rendered terminals. The codec position goes on with the sent question,
-/// to read the answer with.
-async fn wire_and_ask<Sink, T, Wait, Enc, Hdrs>(
+/// Produces the request's wire payload and sends it: what [`wire_and_send`] is to a publish, shared
+/// by the resolved and the rendered terminals. The codec position goes on with the sent request,
+/// to read the response with.
+async fn wire_and_request<Sink, T, Wait, Enc, Hdrs>(
     sink: Sink,
     codec: Enc,
     body: MessageBody<'_, T, Wait>,
     headers: Hdrs,
     name: &str,
     options: Option<&Sink::Options>,
-) -> Asked<Sink, T, Enc>
+) -> RequestOutcome<Sink, T, Enc>
 where
     Sink: RequestSink,
     T: MessageWire + MessageResponse + MaybeSync,
@@ -1212,8 +1212,8 @@ where
         <Sink::Payload as PayloadForm>::shortened(payload),
         &map,
     );
-    let asked = sink.send_request(msg, options, body.wait.timeout()).await;
-    let pending = asked.map_err(|source| {
+    let sent = sink.send_request(msg, options, body.wait.timeout()).await;
+    let pending = sent.map_err(|source| {
         RequestError::NotSent(PublishError::Publish {
             source,
             message: None,
@@ -1281,7 +1281,7 @@ where
             options,
             ..
         } = self;
-        wire_and_ask(sink, codec, body, headers, name, options.as_ref()).await
+        wire_and_request(sink, codec, body, headers, name, options.as_ref()).await
     }
 }
 

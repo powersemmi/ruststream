@@ -1,4 +1,4 @@
-//! Requesters that break what the sent question adds: when it is sent, what waits in it, how its
+//! Requesters that break what the sent request adds: when it is sent, what waits in it, how its
 //! time runs and what dropping it gives up.
 
 use std::fmt;
@@ -23,22 +23,22 @@ use ruststream_core::{
 /// The fault a double has.
 #[derive(Debug, Clone, Copy)]
 enum Fault {
-    /// The question goes out when somebody starts to wait for its answer.
+    /// The request goes out when somebody starts to wait for its response.
     SendsOnWait,
-    /// A wait that starts after the time of the question gives up without looking at its inbox.
-    ForgetsAnEarlyAnswer,
+    /// A wait that starts after the time of the request gives up without looking at its inbox.
+    ForgetsAnEarlyResponse,
     /// The time runs from the start of the wait.
     CountsFromTheWait,
-    /// The time runs from the sending, and the question says it has all of it left.
+    /// The time runs from the sending, and the request says it has all of it left.
     KeepsAllItsTime,
-    /// Every question of the publisher reads one inbox, a dropped one's answer included.
+    /// Every request of the publisher reads one inbox, a dropped one's response included.
     SharesItsInbox,
-    /// A question that is dropped leaves its inbox to the next one, with the answer in it.
+    /// A request that is dropped leaves its inbox to the next one, with the response in it.
     ReusesADroppedInbox,
 }
 
 #[derive(Clone)]
-struct FaultyAsker {
+struct RequesterWithFault {
     inner: MemoryRequester,
     publisher: MemoryPublisher,
     connected: ConnectedMemoryBroker,
@@ -48,10 +48,10 @@ struct FaultyAsker {
     fault: Fault,
 }
 
-/// The inbox a dropped question left behind, with its name.
+/// The inbox a dropped request left behind, with its name.
 type Spare = Arc<Mutex<Option<(String, MemorySubscriber)>>>;
 
-/// An inbox of one question, which goes to the next one when nobody waited on it.
+/// An inbox of one request, which goes to the next one when nobody waited on it.
 struct Reused {
     inbox: Option<(String, MemorySubscriber)>,
     spare: Spare,
@@ -65,20 +65,20 @@ impl Drop for Reused {
     }
 }
 
-impl FaultyAsker {
+impl RequesterWithFault {
     fn new(connected: &ConnectedMemoryBroker, fault: Fault) -> Self {
         Self {
             inner: connected.requester(),
             publisher: connected.publisher(),
             connected: connected.clone(),
-            inbox_name: unique_subject("faulty.asker"),
+            inbox_name: unique_subject("faulty.requester"),
             inbox: Arc::new(AsyncMutex::new(None)),
             spare: Spare::default(),
             fault,
         }
     }
 
-    /// Publishes `msg` as a question whose answer goes to `reply_to`.
+    /// Publishes `msg` as a request whose response goes to `reply_to`.
     async fn publish_from(
         &self,
         msg: OutgoingMessage<'_, BytesMut>,
@@ -87,15 +87,15 @@ impl FaultyAsker {
     ) -> Result<(), RequestError> {
         let (name, payload, mut headers) = msg.into_parts();
         headers.insert("reply-to", reply_to.to_owned());
-        let question = OutgoingMessage::with_payload(name, payload).with_headers(headers);
+        let request = OutgoingMessage::with_payload(name, payload).with_headers(headers);
         self.publisher
-            .send(question, None, by)
+            .send(request, None, by)
             .await
             .map_err(|_| RequestError::ShutDown)
     }
 }
 
-impl Publisher for FaultyAsker {
+impl Publisher for RequesterWithFault {
     type Payload = Take;
     type Error = RequestError;
     type Options = ();
@@ -110,7 +110,7 @@ impl Publisher for FaultyAsker {
     }
 }
 
-/// A question kept back until its wait.
+/// A request kept back until its wait.
 struct Unsent {
     requester: MemoryRequester,
     name: String,
@@ -137,14 +137,14 @@ enum FaultyPending {
     },
 }
 
-/// The next message on `inbox` before `until`, as the answer.
-async fn next_answer(
+/// The next message on `inbox` before `until`, as the response.
+async fn next_response(
     inbox: &mut MemorySubscriber,
     until: Instant,
 ) -> Result<MemoryMessage, NoResponse<RequestError>> {
     let mut stream = std::pin::pin!(inbox.stream());
     match timeout_at(until, stream.next()).await {
-        Ok(Some(Ok(answer))) => Ok(answer),
+        Ok(Some(Ok(response))) => Ok(response),
         Ok(_) => Err(NoResponse::Failed(RequestError::ShutDown)),
         Err(_) => Err(NoResponse::TimedOut),
     }
@@ -164,12 +164,12 @@ impl PendingResponse for FaultyPending {
     #[allow(clippy::significant_drop_tightening)]
     async fn wait(self) -> Result<MemoryMessage, NoResponse<RequestError>> {
         match self {
-            Self::Unsent(question) => {
-                let msg = OutgoingMessage::with_payload(&question.name, question.payload)
-                    .with_headers(question.headers);
-                question
+            Self::Unsent(request) => {
+                let msg = OutgoingMessage::with_payload(&request.name, request.payload)
+                    .with_headers(request.headers);
+                request
                     .requester
-                    .send_request(msg, None, Some(question.timeout), FromFramework::__VALUE)
+                    .send_request(msg, None, Some(request.timeout), FromFramework::__VALUE)
                     .await
                     .map_err(NoResponse::Failed)?
                     .wait()
@@ -181,7 +181,9 @@ impl PendingResponse for FaultyPending {
                 timeout: whole,
                 fault,
             } => match fault {
-                Fault::ForgetsAnEarlyAnswer if until <= Instant::now() => Err(NoResponse::TimedOut),
+                Fault::ForgetsAnEarlyResponse if until <= Instant::now() => {
+                    Err(NoResponse::TimedOut)
+                }
                 Fault::CountsFromTheWait => timeout(whole, inner.wait())
                     .await
                     .unwrap_or(Err(NoResponse::TimedOut)),
@@ -189,18 +191,18 @@ impl PendingResponse for FaultyPending {
             },
             Self::Shared { inbox, until } => {
                 let mut inbox = inbox.lock().await;
-                next_answer(inbox.as_mut().expect("the shared inbox is open"), until).await
+                next_response(inbox.as_mut().expect("the shared inbox is open"), until).await
             }
             Self::Reused { mut inbox, until } => {
-                let (_, mut inbox) = inbox.inbox.take().expect("a question has its inbox");
-                next_answer(&mut inbox, until).await
+                let (_, mut inbox) = inbox.inbox.take().expect("a request has its inbox");
+                next_response(&mut inbox, until).await
             }
         }
     }
 
     fn time_left(&self) -> Duration {
         match self {
-            Self::Unsent(question) => question.timeout,
+            Self::Unsent(request) => request.timeout,
             Self::Sent {
                 fault: Fault::KeepsAllItsTime,
                 timeout,
@@ -213,7 +215,7 @@ impl PendingResponse for FaultyPending {
     }
 }
 
-impl Requester for FaultyAsker {
+impl Requester for RequesterWithFault {
     type Pending = FaultyPending;
 
     async fn send_request(
@@ -255,7 +257,7 @@ impl Requester for FaultyAsker {
                 let (address, inbox) = if let Some(spare) = spare {
                     spare
                 } else {
-                    let address = unique_subject("faulty.asker");
+                    let address = unique_subject("faulty.requester");
                     let inbox = Subscribe::subscribe(&self.connected, &address)
                         .await
                         .map_err(|_| RequestError::ShutDown)?;
@@ -270,7 +272,7 @@ impl Requester for FaultyAsker {
                     until,
                 })
             }
-            // The inbox outlives the time of the question, so the fault alone decides.
+            // The inbox outlives the time of the request, so the fault alone decides.
             fault => Ok(FaultyPending::Sent {
                 inner: self
                     .inner
@@ -296,7 +298,7 @@ async fn check(fault: Fault) {
     requester(
         MemoryBroker::new,
         |name| MemorySource::new(name),
-        |broker| FaultyAsker::new(broker, fault),
+        |broker| RequesterWithFault::new(broker, fault),
         |broker| broker.publisher(),
     )
     .await;
@@ -304,14 +306,14 @@ async fn check(fault: Fault) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[should_panic(expected = "once it is sent, before anybody waits")]
-async fn the_suite_catches_a_question_sent_by_its_wait() {
+async fn the_suite_catches_a_request_sent_by_its_wait() {
     check(Fault::SendsOnWait).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[should_panic(expected = "must be kept for the one who asked")]
-async fn the_suite_catches_an_early_answer_that_is_lost() {
-    check(Fault::ForgetsAnEarlyAnswer).await;
+#[should_panic(expected = "must be kept for the requester")]
+async fn the_suite_catches_an_early_response_that_is_lost() {
+    check(Fault::ForgetsAnEarlyResponse).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -322,18 +324,18 @@ async fn the_suite_catches_time_that_runs_from_the_wait() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[should_panic(expected = "it must have none left")]
-async fn the_suite_catches_a_question_that_never_runs_out() {
+async fn the_suite_catches_a_request_that_never_runs_out() {
     check(Fault::KeepsAllItsTime).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[should_panic(expected = "resolved the next request; a late reply must be discarded")]
-async fn the_suite_catches_questions_that_share_an_inbox() {
+async fn the_suite_catches_requests_that_share_an_inbox() {
     check(Fault::SharesItsInbox).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[should_panic(expected = "the answer to a dropped question was handed to the next one")]
-async fn the_suite_catches_a_dropped_answer_handed_on() {
+#[should_panic(expected = "the response to a dropped request was handed to the next one")]
+async fn the_suite_catches_a_dropped_response_handed_on() {
     check(Fault::ReusesADroppedInbox).await;
 }

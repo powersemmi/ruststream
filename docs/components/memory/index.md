@@ -57,7 +57,7 @@ Two subscriptions to `orders` each receive the order, and one of them replies ov
 
 The broker implements the optional capabilities on its own in-process semantics.
 
-- [Questions](../subscribers/publishing/publishers/request-reply.md): `Request` is the policy of a slot that asks. A question names an inbox of its own in the `reply-to` header, and its answer is the first message delivered there. It waits ten seconds, or as long as `Request.timeout(..)` says.
+- [Requests](../subscribers/publishing/publishers/request-reply.md): `Request` is the policy of a slot that sends requests. A request names an inbox of its own in the `reply-to` header, and its response is the first message delivered there. It waits ten seconds, or as long as `Request.timeout(..)` says.
 - [Batches](../subscribers/batches.md): a batch is the first delivery to arrive plus everything already buffered, up to the size the registration names.
 - Transactions: the publisher behind `Publish` implements [`TransactionalPublisher`](../subscribers/publishing/publishers/transactional-publisher.md) and [`OwnedTransactions`](../subscribers/publishing/publishers/owned-transactions.md). A commit delivers the buffered messages at once, in publish order; an abort discards them.
 - Partition keys: a `MemoryMessage` reads its key from the `partition-key` header.

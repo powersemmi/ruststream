@@ -178,7 +178,7 @@ fn park<S: Stream>(stream: Pin<&mut S>, wakes: &Arc<Wakes>) -> usize {
     at
 }
 
-/// The probe's answer to a wake, with the wake count read before the question: a wake that
+/// The probe's answer to a wake, with the wake count read before the call: a wake that
 /// lands while the probe answers is one the app still sees.
 #[derive(Clone, Copy)]
 struct Asked {
@@ -335,7 +335,7 @@ mod tests {
 
     use super::local_readiness;
 
-    /// A source whose probe answers `true` for its first `true_for` questions and `false` after.
+    /// A source whose probe answers `true` for its first `true_for` calls and `false` after.
     struct Lying<Src> {
         inner: Src,
         true_for: usize,
@@ -504,7 +504,7 @@ mod tests {
     /// With `racing` the transport's task first only announces the delivery with a wake, and the
     /// arrival lands right after the probe answered that wake with `false`: a second wake follows
     /// the probe's answer, as when a socket's receiver queues the delivery between the app's
-    /// question and its next wait.
+    /// call and its next wait.
     struct InTransit<Src> {
         inner: Src,
         racing: bool,

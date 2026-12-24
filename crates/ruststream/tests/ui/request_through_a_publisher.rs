@@ -1,5 +1,5 @@
-//! `.request()` through a slot bounded `Publisher`: the error says the publisher cannot ask and
-//! which bound asks.
+//! `.request()` through a slot bounded `Publisher`: the error says the publisher sends no
+//! requests and which bound does.
 
 use ruststream::memory::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -15,14 +15,14 @@ struct Quote {
 }
 
 #[derive(Serialize, Outgoing)]
-#[outgoing(name = "quotes.ask", response = Quote)]
-struct Ask {
+#[outgoing(name = "quotes.request", response = Quote)]
+struct QuoteRequest {
     id: u64,
 }
 
 #[subscriber("orders")]
 async fn price(order: &Order, Out(pricing): Out<impl Publisher>) -> HandlerOutcome {
-    match pricing.message(&Ask { id: order.id }).request().response().await {
+    match pricing.message(&QuoteRequest { id: order.id }).request().response().await {
         Ok(quote) if quote.price > 0 => HandlerOutcome::ack(),
         _ => HandlerOutcome::drop(),
     }

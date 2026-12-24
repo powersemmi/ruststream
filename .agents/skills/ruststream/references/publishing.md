@@ -150,21 +150,21 @@ manual path the same bound sits on the entry's wired value,
 typed form - `message(..)`, `begin()`, `transaction()` - over the include site's codec and the
 marker's list.
 
-### Asking a question
+### Sending a request
 
-A message type that names its answer is a question, and a slot bounded `Requester` asks it. Encode
+A message type that names its response is a request, and a slot bounded `Requester` sends it. Encode
 and decode nothing by hand, and never assemble an `OutgoingMessage` in a service.
 
 ```rust
 #[derive(Serialize, Outgoing)]
-#[outgoing(name = "quotes.ask", response = Quote)]
-struct Ask { id: u64 }
+#[outgoing(name = "quotes.request", response = Quote)]
+struct QuoteRequest { id: u64 }
 
 #[subscriber("orders")]
 async fn price(order: &Order, Out(pricing): Out<impl Requester, Pricing>) -> HandlerOutcome {
-    // the answer at once; `.request().await` alone gives the sent question back, whose
+    // the response at once; `.request().await` alone gives the sent request back, whose
     // `.response()` waits, so the handler may work in between
-    match pricing.message(&Ask { id: order.id }).request().response().await {
+    match pricing.message(&QuoteRequest { id: order.id }).request().response().await {
         Ok(quote) => ..,
         Err(RequestError::NotSent(_) | RequestError::TimedOut) => HandlerOutcome::retry(),
         Err(_) => HandlerOutcome::drop(),
@@ -175,16 +175,16 @@ b.include(price).out(Pricing, Request)
 ```
 
 - `response` takes a `serde` type, an owning `Deserialized` type, or a `#[derive(InMessages)]` enum
-  for several answers. For a `by_codec` set the handler names the codec in the slot's type,
+  for several responses. For a `by_codec` set the handler names the codec in the slot's type,
   `Out<impl Requester<Registry>, Pricing>`; every other handler writes `impl Requester`.
-- The answer is read with the slot's codec. Where the other service answers in another format, name
-  it at the mount site: `.out(Pricing, Request).response_codec(CborCodec)`. For one question only,
+- The response is read with the slot's codec. Where the other service responds in another format, name
+  it at the mount site: `.out(Pricing, Request).response_codec(CborCodec)`. For one request only,
   `.request().codec(CborCodec)`, which wins over the mount site. Do not use `.with_codec(..)` for
-  this: it encodes the question.
+  this: it encodes the request.
 - `.timeout(..)` goes before `.request()`; the policy holds the default.
-- The answering handler is a plain `reply("fallback")` handler mounted with
+- The responding handler is a plain `reply("fallback")` handler mounted with
   `.out_reply(Publish).transform(ToRequester)`. Its reply type declares no `name`.
-- Under `TestApp` a subscriber on the question's name answers it. A question nobody answers times
+- Under `TestApp` a subscriber on the request's name responds to it. A request nobody responds to times
   out at once on a paused clock.
 
 ### Narrowing one path to a set of types
@@ -366,8 +366,9 @@ impl PublishTransform<ForSlot, MqttOptions> for Expedite {
 
 ### Naming a destination from a transform
 
-Some answers have no destination to declare: an AMQP request carries the queue to answer on in its
-`reply-to` header, a ZeroMQ `ROUTER` addresses each answer to the peer that asked. A transform
+Some replies have no destination to declare: an AMQP request carries the address of its response in
+the `reply-to` header, a ZeroMQ `ROUTER` addresses each reply to the peer that sent the request. A
+transform
 declaring `Destination = Names` sets the name per delivery, and it mounts with the ordinary
 `.transform(..)` step.
 
@@ -393,8 +394,8 @@ impl<C, Options> PublishTransform<ForReply<C>, Options> for ReplyTo {
 }
 
 // `Response` leaves its destination open, so this position offers the naming right;
-// "answers" is the declared fallback and what the document reports
-b.include(answer).out_reply(Publish).transform(ReplyTo)
+// "responses" is the declared fallback and what the document reports
+b.include(respond).out_reply(Publish).transform(ReplyTo)
 ```
 
 `get_shared` hands the header value over as the buffer the delivery holds, and `Str::try_from`

@@ -1,7 +1,7 @@
-//! A question and its answer: the second way to end the message builder.
+//! A request and its response: the second way to end the message builder.
 //!
-//! `.request()` sends the message as a question and gives the sent question back;
-//! [`SentRequest::response`] waits for its answer. The question travels the path a publish
+//! `.request()` sends the message as a request and gives the sent request back;
+//! [`SentRequest::response`] waits for the response. The request travels the path a publish
 //! travels, codec, headers, transforms and layers included, and ends in the broker's
 //! [`Requester::send_request`].
 
@@ -29,18 +29,18 @@ use crate::codec::{ActiveCodec as Codec, CodecError, decode_error};
 use crate::handle::{Deserialized, Input, SlotEncoding, Solo, SoloDeserialized, SoloSet};
 use crate::in_messages::InMessages;
 #[cfg(feature = "testing")]
-use crate::testing::coordinator::{QuestionHold, asking};
+use crate::testing::coordinator::{RequestHold, hold_request};
 use crate::{
     AckError, FromFramework, IncomingMessage, NoResponse, OutgoingFor, PendingResponse,
     PublishMessageError, PublishOutcome, Publisher, Requester, Settle,
 };
 
-/// Declares the type of the answer to a message: what makes the message a question.
+/// Declares the type of the response to a message: what makes the message a request.
 ///
 /// `#[derive(Outgoing)]` implements it from `#[outgoing(response = Quote)]`, and the message
 /// builder then ends in [`request`](super::PublishBuilder::request) as well as in `publish`. The
-/// answer is read by the rules of a handler's input: a `serde` type through the codec the
-/// question was encoded with, a [`Deserialized`] type from the bytes themselves, an
+/// response is read by the rules of a handler's input: a `serde` type through the codec the
+/// request was encoded with, a [`Deserialized`] type from the bytes themselves, an
 /// [`InMessages`] enum by its own rule.
 ///
 /// # Examples
@@ -49,7 +49,7 @@ use crate::{
 /// use ruststream::prelude::*;
 /// use serde::Deserialize;
 ///
-/// struct Ask {
+/// struct QuoteRequest {
 ///     id: u64,
 /// }
 ///
@@ -59,35 +59,35 @@ use crate::{
 /// }
 ///
 /// // What `#[derive(Outgoing)]` + `#[outgoing(response = Quote)]` generates:
-/// impl MessageResponse for Ask {
+/// impl MessageResponse for QuoteRequest {
 ///     type Response = Quote;
 /// }
 /// ```
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` declares no response, so it is not a question",
-    note = "name the type of the answer on the message: `#[outgoing(response = Quote)]`; a \
-            message nothing answers leaves with `.publish()`"
+    message = "`{Self}` declares no response, so it is not a request",
+    note = "name the type of the response on the message: `#[outgoing(response = Quote)]`; a \
+            message nothing responds to leaves with `.publish()`"
 )]
 pub trait MessageResponse {
-    /// The answer: a type a handler could take as its input and that owns what it reads.
+    /// The response: a type a handler could take as its input and that owns what it reads.
     type Response: Input;
 }
 
-/// A sink that can also ask: the publisher under it is a [`Requester`].
+/// A sink that also sends requests: the publisher under it is a [`Requester`].
 ///
 /// You never implement it. A broker implements [`Requester`], which is what makes its publisher
 /// one.
 #[diagnostic::on_unimplemented(
-    message = "the publisher of this chain cannot ask a question",
+    message = "the publisher of this chain cannot send a request",
     label = "this publisher only publishes",
-    note = "`.request()` goes out through a publisher that waits for answers, on a slot bounded \
+    note = "`.request()` goes out through a publisher that waits for responses, on a slot bounded \
             `Out<impl Requester, _>`; a transaction only publishes"
 )]
 pub trait RequestSink: PublishSink {
-    /// What waits for the answer.
+    /// What waits for the response.
     type Pending: PendingResponse<Error = Self::Error> + 'static;
 
-    /// What reads the answer to a question whose codec position is `Enc`.
+    /// What reads the response to a request whose codec position is `Enc`.
     #[doc(hidden)]
     type Reader<Enc: CarriedCodec>;
 
@@ -95,11 +95,11 @@ pub trait RequestSink: PublishSink {
     #[doc(hidden)]
     fn reader<Enc: CarriedCodec>(&self, codec: Enc) -> Self::Reader<Enc>;
 
-    /// Sends one question into the sink.
+    /// Sends one request into the sink.
     ///
     /// # Errors
     ///
-    /// Returns the broker's error when it did not take the question.
+    /// Returns the broker's error when it did not take the request.
     #[doc(hidden)]
     fn send_request(
         &self,
@@ -113,7 +113,7 @@ pub trait RequestSink: PublishSink {
 #[diagnostic::do_not_recommend]
 impl<P: Requester> RequestSink for &P {
     type Pending = P::Pending;
-    // A publisher that no mount site wired: the codec of the question reads its answer.
+    // A publisher that no mount site wired: the codec of the request reads its response.
     type Reader<Enc: CarriedCodec> = Enc::Carried;
 
     fn reader<Enc: CarriedCodec>(&self, codec: Enc) -> Enc::Carried {
@@ -170,7 +170,7 @@ impl<P: Requester, const N: usize> RequestSink for SharedPlaces<'_, P, N> {
     }
 }
 
-/// How long one question waits, as the builder carries it: the policy's own time until
+/// How long one request waits, as the builder carries it: the policy's own time until
 /// [`timeout`](super::PublishBuilder::timeout) names another. Machinery; never named in user code.
 #[doc(hidden)]
 pub trait Patience {
@@ -184,7 +184,7 @@ impl Patience for () {
     }
 }
 
-/// The time one question waits for its answer, named at the call.
+/// The time one request waits for its response, named at the call.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy)]
 pub struct Within(pub(crate) Duration);
@@ -196,10 +196,10 @@ impl Patience for Within {
 }
 
 /// A message on its way out with no waiting time named on it, which is what a publish takes: a
-/// publish waits for no answer.
+/// publish waits for no response.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "`.timeout(..)` says how long a question waits for its answer, and a publish waits \
+    message = "`.timeout(..)` says how long a request waits for its response, and a publish waits \
                for none",
     note = "end the chain with `.request()`, or leave the step out"
 )]
@@ -207,29 +207,29 @@ pub trait WaitsForNothing {}
 
 impl WaitsForNothing for () {}
 
-/// The codec position of a question, as the sent question keeps it: a value of its own rather than
-/// the borrow of the slot's, so the sent question outlives the statement that sent it. Machinery;
+/// The codec position of a request, as the sent request keeps it: a value of its own rather than
+/// the borrow of the slot's, so the sent request outlives the statement that sent it. Machinery;
 /// never named in user code.
 ///
 /// The copy is the codec's own clone: nothing for the built-in codecs, which hold no state, and a
 /// count for one that shares a cache.
 #[doc(hidden)]
 pub trait CarriedCodec {
-    /// The position the sent question keeps.
+    /// The position the sent request keeps.
     type Carried;
 
     /// The value it keeps.
     fn carried(self) -> Self::Carried;
 
-    /// The position it keeps when it is asked through a slot, whose mount site may have named a
-    /// codec for the answers.
+    /// The position it keeps when it is sent through a slot, whose mount site may have named a
+    /// codec for the responses.
     type CarriedOver<Slot: ReadsResponses>;
 
     /// That value.
     fn carried_over<Slot: ReadsResponses>(self, slot: &Slot) -> Self::CarriedOver<Slot>;
 }
 
-// The slot's own position: what reads the answers is the slot's to say.
+// The slot's own position: the slot says what reads the responses.
 impl<C: Clone> CarriedCodec for &C {
     type Carried = CallCodec<C>;
 
@@ -244,7 +244,7 @@ impl<C: Clone> CarriedCodec for &C {
     }
 }
 
-// Named at the call for the whole question: the mount site's codec of the answers stands.
+// Named at the call for the request: a response codec the mount site named still stands.
 impl<C: Codec + 'static> CarriedCodec for CallCodec<C> {
     type Carried = Self;
 
@@ -273,43 +273,46 @@ impl CarriedCodec for UnnamedCodec {
     }
 }
 
-/// A slot, as a question asked through it finds the codec of its answers.
+/// A slot, as a request sent through it finds the codec of its responses.
 ///
 /// You never implement it: a [`Slot`](crate::Slot) is one. A hand-written body names the codec
 /// with [`OutEntry::ResponseCodec`](crate::OutEntry::ResponseCodec).
 pub trait ReadsResponses {
-    /// What reads the answers: the codec `.response_codec(..)` names at the mount site, and the
+    /// What reads the responses: the codec `.response_codec(..)` names at the mount site, and the
     /// slot's own when it names none.
     type ResponseCodec: SlotEncoding;
 
     /// The codec itself.
     fn response_codec(&self) -> &Self::ResponseCodec;
 
-    /// What reads the answer to a question the call encodes with `Asked`: the codec
-    /// `.response_codec(..)` names, and `Asked` when it names none.
+    /// What reads the response to a request the call encodes with `RequestCodec`: the
+    /// codec `.response_codec(..)` names, and `RequestCodec` when it names none.
     #[doc(hidden)]
-    type ResponseOver<Asked: Codec + 'static>: Codec + 'static;
+    type ResponseOver<RequestCodec: Codec + 'static>: Codec + 'static;
 
     /// The codec itself.
     #[doc(hidden)]
-    fn response_over<Asked: Codec + 'static>(&self, asked: Asked) -> Self::ResponseOver<Asked>;
+    fn response_over<RequestCodec: Codec + 'static>(
+        &self,
+        codec: RequestCodec,
+    ) -> Self::ResponseOver<RequestCodec>;
 }
 
-/// How one axis reads an answer into an owned `T`, with the codec position of the question.
+/// How one axis reads a response into an owned `T`, with the codec position of the request.
 /// Machinery behind [`ResponseModel`]; never named in user code.
 #[doc(hidden)]
 pub trait ResponseLane<T, Enc> {
-    /// Reads one answer.
+    /// Reads one response.
     ///
     /// # Errors
     ///
-    /// Returns [`CodecError`] when the answer does not read as `T`.
-    fn read<M: IncomingMessage>(codec: &Enc, answer: &M) -> Result<T, CodecError>;
+    /// Returns [`CodecError`] when the response does not read as `T`.
+    fn read<M: IncomingMessage>(codec: &Enc, response: &M) -> Result<T, CodecError>;
 }
 
 impl<T: DeserializeOwned, Enc: PublishCodec> ResponseLane<T, Enc> for Solo<T> {
-    fn read<M: IncomingMessage>(codec: &Enc, answer: &M) -> Result<T, CodecError> {
-        codec.codec().decode(answer.payload())
+    fn read<M: IncomingMessage>(codec: &Enc, response: &M) -> Result<T, CodecError> {
+        codec.codec().decode(response.payload())
     }
 }
 
@@ -318,42 +321,42 @@ where
     Enc: PublishCodec,
     S: InMessages<Enc::Codec>,
 {
-    fn read<M: IncomingMessage>(codec: &Enc, answer: &M) -> Result<S, CodecError> {
-        <S as InMessages<Enc::Codec>>::decode(codec.codec(), answer)
+    fn read<M: IncomingMessage>(codec: &Enc, response: &M) -> Result<S, CodecError> {
+        <S as InMessages<Enc::Codec>>::decode(codec.codec(), response)
     }
 }
 
-// The answer outlives the delivery it came in, so only an owning construction fits; no codec is
-// asked for.
+// The response outlives the delivery it came in, so only an owning construction fits; it takes
+// no codec.
 impl<F, Enc> ResponseLane<F, Enc> for SoloDeserialized<F>
 where
     F: for<'p> Deserialized<Output<'p> = F>,
 {
-    fn read<M: IncomingMessage>(_codec: &Enc, answer: &M) -> Result<F, CodecError> {
-        F::from_payload(answer.payload()).map_err(decode_error)
+    fn read<M: IncomingMessage>(_codec: &Enc, response: &M) -> Result<F, CodecError> {
+        F::from_payload(response.payload()).map_err(decode_error)
     }
 }
 
-/// A type an answer reads into, given the codec position `Enc` of the question.
+/// A type a response reads into, given the codec position `Enc` of the request.
 ///
 /// You never implement it: a `serde::Deserialize` type, a [`Deserialized`] one that owns what it
 /// constructs and an [`InMessages`] enum all are.
 #[diagnostic::on_unimplemented(
-    message = "an answer cannot be read into `{Self}`",
-    note = "a response is a `serde::Deserialize` type (the codec of the question decodes it), a \
+    message = "a response cannot be read into `{Self}`",
+    note = "a response is a `serde::Deserialize` type (the codec of the request decodes it), a \
             `#[derive(Deserialized)]` type that owns its bytes, or a `#[derive(InMessages)]` enum",
     note = "a set declared `by_codec` is read by a codec whose frames name its variants, so the \
             handler says which one: `Out<impl Requester<Registry>, _>` for the slot, or \
-            `.request().codec(Registry)` for one question"
+            `.request().codec(Registry)` for one request"
 )]
 pub trait ResponseModel<Enc>: Sized {
-    /// Reads one answer.
+    /// Reads one response.
     ///
     /// # Errors
     ///
-    /// Returns [`CodecError`] when the answer does not read as this type.
+    /// Returns [`CodecError`] when the response does not read as this type.
     #[doc(hidden)]
-    fn read<M: IncomingMessage>(codec: &Enc, answer: &M) -> Result<Self, CodecError>;
+    fn read<M: IncomingMessage>(codec: &Enc, response: &M) -> Result<Self, CodecError>;
 }
 
 #[diagnostic::do_not_recommend]
@@ -362,33 +365,33 @@ where
     T: Input,
     T::Axis: ResponseLane<T, Enc>,
 {
-    fn read<M: IncomingMessage>(codec: &Enc, answer: &M) -> Result<Self, CodecError> {
-        <T::Axis as ResponseLane<T, Enc>>::read(codec, answer)
+    fn read<M: IncomingMessage>(codec: &Enc, response: &M) -> Result<Self, CodecError> {
+        <T::Axis as ResponseLane<T, Enc>>::read(codec, response)
     }
 }
 
-/// An axis whose answers a codec reads. Machinery behind [`DecodedResponse`]; never named in user
+/// An axis whose responses a codec reads. Machinery behind [`DecodedResponse`]; never named in user
 /// code.
 #[doc(hidden)]
-pub trait AsksCodec {}
+pub trait ReadByCodec {}
 
-impl<T> AsksCodec for Solo<T> {}
-impl<S> AsksCodec for SoloSet<S> {}
+impl<T> ReadByCodec for Solo<T> {}
+impl<S> ReadByCodec for SoloSet<S> {}
 
-/// An answer a codec reads, which is what [`Request::codec`] and [`SentRequest::codec`] take one
+/// A response a codec reads, which is what [`Request::codec`] and [`SentRequest::codec`] take one
 /// for: a `serde` type or an [`InMessages`] enum.
 ///
 /// You never implement it.
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` reads its own bytes, so a codec named for the answer would do nothing",
-    note = "leave `.codec(..)` out: the answer is constructed from the payload itself"
+    message = "`{Self}` reads its own bytes, so a codec named for the response would do nothing",
+    note = "leave `.codec(..)` out: the response is constructed from the payload itself"
 )]
 pub trait DecodedResponse {}
 
 #[diagnostic::do_not_recommend]
-impl<T: Input> DecodedResponse for T where T::Axis: AsksCodec {}
+impl<T: Input> DecodedResponse for T where T::Axis: ReadByCodec {}
 
-/// The error of a question, by the step that failed.
+/// The error of a request, by the step that failed.
 ///
 /// `E` is the publisher's own error, as in [`PublishError`].
 ///
@@ -412,25 +415,25 @@ impl<T: Input> DecodedResponse for T where T::Axis: AsksCodec {}
 /// }
 ///
 /// #[derive(Serialize, Outgoing)]
-/// #[outgoing(name = "quotes.ask", response = Quote)]
-/// struct Ask {
+/// #[outgoing(name = "quotes.request", response = Quote)]
+/// struct QuoteRequest {
 ///     id: u64,
 /// }
 ///
 /// #[derive(OutSlot)]
-/// #[publishes(Ask)]
+/// #[publishes(QuoteRequest)]
 /// struct Pricing;
 ///
 /// #[subscriber("orders")]
 /// async fn price(order: &Order, Out(pricing): Out<impl Requester, Pricing>) -> HandlerOutcome {
-///     match pricing.message(&Ask { id: order.id }).request().response().await {
+///     match pricing.message(&QuoteRequest { id: order.id }).request().response().await {
 ///         Ok(quote) => {
 ///             tracing::info!(order.id, quote.price, "priced");
 ///             HandlerOutcome::ack()
 ///         }
-///         // Nobody answered: the pricing service may be back by the next attempt.
+///         // Nobody responded: the pricing service may be back by the next attempt.
 ///         Err(RequestError::NotSent(_) | RequestError::TimedOut) => HandlerOutcome::retry(),
-///         // The answer is not a quote, and asking again brings the same one.
+///         // The response is not a quote, and another request brings the same one.
 ///         Err(_) => HandlerOutcome::drop(),
 ///     }
 /// }
@@ -440,16 +443,16 @@ impl<T: Input> DecodedResponse for T where T::Axis: AsksCodec {}
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum RequestError<E> {
-    /// The question was not sent: it did not encode, or the broker did not take it.
-    #[error("the question was not sent: {0}")]
+    /// The request was not sent: it did not encode, or the broker did not take it.
+    #[error("the request was not sent: {0}")]
     NotSent(#[source] PublishError<E>),
-    /// The question was sent, and no answer came in time.
+    /// The request was sent, and no response came in time.
     #[error("no response came in time")]
     TimedOut,
-    /// The question was sent, and the broker failed before an answer came.
+    /// The request was sent, and the broker failed before a response came.
     #[error("the broker failed before a response came: {0}")]
     Failed(#[source] E),
-    /// The answer came, and it does not read as the response type.
+    /// The response came, and it does not read as the response type.
     #[error("the response does not decode: {0}")]
     Decode(#[source] CodecError),
 }
@@ -458,33 +461,33 @@ impl<E> From<NoResponse<E>> for RequestError<E> {
     fn from(err: NoResponse<E>) -> Self {
         match err {
             NoResponse::Failed(source) => Self::Failed(source),
-            // Every other reason is the absence of an answer.
+            // Every other reason is the absence of a response.
             _ => Self::TimedOut,
         }
     }
 }
 
-/// What sending a question comes to, on one sink with one codec position.
-pub(super) type Asked<Sink, Question, Enc> = Result<
+/// What sending a request comes to, on one sink with one codec position.
+pub(super) type RequestOutcome<Sink, Message, Enc> = Result<
     SentRequest<
         <Sink as RequestSink>::Pending,
-        <Question as MessageResponse>::Response,
+        <Message as MessageResponse>::Response,
         <Sink as RequestSink>::Reader<Enc>,
     >,
     RequestError<<Sink as PublishSink>::Error>,
 >;
 
 pin_project! {
-    /// A question on its way out: what [`request`](super::PublishBuilder::request) returns.
+    /// A request on its way out: what [`request`](super::PublishBuilder::request) returns.
     ///
-    /// Awaiting it sends the question and gives the [`SentRequest`] back.
-    /// [`response`](Self::response) sends the question and waits for the answer. Nothing is sent
+    /// Awaiting it sends the request and gives the [`SentRequest`] back.
+    /// [`response`](Self::response) sends it and waits for the response. Nothing is sent
     /// before one of the two is awaited.
     ///
     /// # Examples
     ///
     /// See [`request`](super::PublishBuilder::request).
-    #[must_use = "a question is sent when it is awaited, or when its response() is"]
+    #[must_use = "a request is sent when it is awaited, or when its response() is"]
     pub struct Request<Sending> {
         #[pin]
         sending: Sending,
@@ -492,7 +495,7 @@ pin_project! {
 }
 
 impl<Sending> Request<Sending> {
-    /// The question that `sending` sends. Machinery: the generated address builders wrap theirs.
+    /// The request that `sending` sends. Machinery: the generated address builders wrap theirs.
     #[doc(hidden)]
     pub const fn new(sending: Sending) -> Self {
         Self { sending }
@@ -514,18 +517,18 @@ impl<Sending> fmt::Debug for Request<Sending> {
 }
 
 impl<Sending> Request<Sending> {
-    /// Sends the question and waits for its answer.
+    /// Sends the request and waits for its response.
     ///
-    /// The same as awaiting the question and then [`SentRequest::response`].
+    /// The same as awaiting the request and then [`SentRequest::response`].
     ///
     /// # Cancel safety
     ///
-    /// Dropping the future may leave the question sent; its answer is then given up.
+    /// Dropping the future may leave the request sent; its response is then given up.
     ///
     /// # Errors
     ///
     /// Returns [`RequestError`], which says which step failed.
-    // The bounds sit on the method: on the block, a question that does not compile is reported a
+    // The bounds sit on the method: on the block, a request that does not compile is reported a
     // second time as a missing method.
     pub async fn response<Pending, Response, Enc, E>(self) -> Result<Response, RequestError<E>>
     where
@@ -536,16 +539,16 @@ impl<Sending> Request<Sending> {
         self.sending.await?.response().await
     }
 
-    /// Names the codec of this one answer. The question keeps its own codec, and a codec named
+    /// Names the codec of this one response. The request keeps its own codec, and a codec named
     /// twice is the last one.
     ///
-    /// The format of the answers is as a rule the mount site's to say, with
+    /// The format of the responses is as a rule the mount site's to say, with
     /// [`response_codec`](crate::RouterWith::response_codec), and this wins over it. Where
-    /// neither is named, the codec that encoded the question reads the answer: the one of the
+    /// neither is named, the codec that encoded the request reads the response: the one of the
     /// slot, or the one [`with_codec`](super::PublishBuilder::with_codec) named. The generated
     /// document reports the codec of the mount site and not this one.
     ///
-    /// An answer that reads its own bytes takes no codec, so naming one does not compile.
+    /// A response that reads its own bytes takes no codec, so naming one does not compile.
     ///
     /// # Examples
     ///
@@ -567,21 +570,21 @@ impl<Sending> Request<Sending> {
     /// }
     ///
     /// #[derive(Serialize, Outgoing)]
-    /// #[outgoing(name = "quotes.ask", response = Quote)]
-    /// struct Ask {
+    /// #[outgoing(name = "quotes.request", response = Quote)]
+    /// struct QuoteRequest {
     ///     id: u64,
     /// }
     ///
     /// #[derive(OutSlot)]
-    /// #[publishes(Ask)]
+    /// #[publishes(QuoteRequest)]
     /// struct Pricing;
     ///
     /// #[subscriber("orders")]
     /// async fn price(order: &Order, Out(pricing): Out<impl Requester, Pricing>) -> HandlerOutcome {
-    ///     let ask = Ask { id: order.id };
-    ///     // The question goes out in the codec of the slot, and the answer comes in CBOR.
-    ///     let question = pricing.message(&ask).request().codec(CborCodec);
-    ///     match question.response().await {
+    ///     let request = QuoteRequest { id: order.id };
+    ///     // The request goes out in the codec of the slot, and the response comes in CBOR.
+    ///     let sending = pricing.message(&request).request().codec(CborCodec);
+    ///     match sending.response().await {
     ///         Ok(quote) => {
     ///             tracing::info!(order.id, quote.price, "priced");
     ///             HandlerOutcome::ack()
@@ -592,16 +595,16 @@ impl<Sending> Request<Sending> {
     /// # }
     /// # fn main() {}
     /// ```
-    pub fn codec<Pending, Response, Enc, E, AnswerCodec>(
+    pub fn codec<Pending, Response, Enc, E, ResponseCodec>(
         self,
-        codec: AnswerCodec,
-    ) -> Request<AnsweredIn<Sending, AnswerCodec>>
+        codec: ResponseCodec,
+    ) -> Request<RequestWithCodec<Sending, ResponseCodec>>
     where
         Sending: Future<Output = Result<SentRequest<Pending, Response, Enc>, RequestError<E>>>,
         Response: DecodedResponse,
-        AnswerCodec: Codec,
+        ResponseCodec: Codec,
     {
-        Request::new(AnsweredIn {
+        Request::new(RequestWithCodec {
             sending: self.sending,
             codec: Some(codec),
         })
@@ -609,24 +612,25 @@ impl<Sending> Request<Sending> {
 }
 
 pin_project! {
-    /// A question on its way out whose answer has a codec of its own. Machinery behind
+    /// A request on its way out whose response has a codec of its own. Machinery behind
     /// [`Request::codec`]; never named in user code.
     // A future of its own rather than an async block, which would hold the sending twice: as it
     // was captured and as it is awaited.
     #[doc(hidden)]
-    pub struct AnsweredIn<Sending, AnswerCodec> {
+    pub struct RequestWithCodec<Sending, ResponseCodec> {
         #[pin]
         sending: Sending,
         // Taken by the poll that finishes the sending.
-        codec: Option<AnswerCodec>,
+        codec: Option<ResponseCodec>,
     }
 }
 
-impl<Sending, AnswerCodec, Pending, Response, Enc, E> Future for AnsweredIn<Sending, AnswerCodec>
+impl<Sending, ResponseCodec, Pending, Response, Enc, E> Future
+    for RequestWithCodec<Sending, ResponseCodec>
 where
     Sending: Future<Output = Result<SentRequest<Pending, Response, Enc>, RequestError<E>>>,
 {
-    type Output = Result<SentRequest<Pending, Response, CallCodec<AnswerCodec>>, RequestError<E>>;
+    type Output = Result<SentRequest<Pending, Response, CallCodec<ResponseCodec>>, RequestError<E>>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.project();
@@ -634,20 +638,20 @@ where
         let codec = this
             .codec
             .take()
-            .expect("a finished question is not polled again");
+            .expect("a finished request is not polled again");
         Poll::Ready(sent.map(|sent| sent.read_with(CallCodec(codec))))
     }
 }
 
-/// A question that is sent, waiting for its answer.
+/// A request that is sent, waiting for its response.
 ///
-/// An answer that comes while the service is busy with something else waits here. Dropping the
-/// value gives the answer up.
+/// A response that comes while the service is busy with something else waits here. Dropping the
+/// value gives the response up.
 ///
 /// # Examples
 ///
 /// See [`request`](super::PublishBuilder::request).
-#[must_use = "dropping a sent question gives its answer up: await response()"]
+#[must_use = "dropping a sent request gives its response up: await response()"]
 pub struct SentRequest<Pending, Response, Enc> {
     pending: Pending,
     codec: Enc,
@@ -663,20 +667,20 @@ impl<Pending, Response, Enc> SentRequest<Pending, Response, Enc> {
         }
     }
 
-    /// Replaces the codec position the answer is read with.
+    /// Replaces the codec position that reads the response.
     fn read_with<Named>(self, codec: Named) -> SentRequest<Pending, Response, Named> {
         SentRequest::new(self.pending, codec)
     }
 
-    /// Names the codec of the answer: [`Request::codec`], on the question that is sent.
+    /// Names the codec of the response: [`Request::codec`], on the request that is sent.
     ///
     /// # Examples
     ///
     /// See [`Request::codec`].
-    pub fn codec<AnswerCodec: Codec>(
+    pub fn codec<ResponseCodec: Codec>(
         self,
-        codec: AnswerCodec,
-    ) -> SentRequest<Pending, Response, CallCodec<AnswerCodec>>
+        codec: ResponseCodec,
+    ) -> SentRequest<Pending, Response, CallCodec<ResponseCodec>>
     where
         Response: DecodedResponse,
     {
@@ -691,40 +695,40 @@ impl<Pending, Response, Enc> fmt::Debug for SentRequest<Pending, Response, Enc> 
 }
 
 impl<Pending: PendingResponse, Response, Enc> SentRequest<Pending, Response, Enc> {
-    /// Waits for the answer and reads it.
+    /// Waits for the response and reads it.
     ///
-    /// The time the question waits counts from its sending, so work done in between is part of
-    /// it. The answer is settled here: acknowledged when it reads, dropped when it does not.
+    /// The time the request waits counts from its sending, so work done in between is part of
+    /// it. The response is settled here: acknowledged when it reads, dropped when it does not.
     ///
     /// # Cancel safety
     ///
-    /// Dropping the future gives the answer up.
+    /// Dropping the future gives the response up.
     ///
     /// # Errors
     ///
-    /// Returns [`RequestError::TimedOut`] when no answer came in time,
-    /// [`RequestError::Failed`] when the broker failed while the question waited, and
-    /// [`RequestError::Decode`] when the answer does not read as the response type.
-    // The bound sits on the method: on the block, an answer that does not read is reported as a
+    /// Returns [`RequestError::TimedOut`] when no response came in time,
+    /// [`RequestError::Failed`] when the broker failed while the request waited, and
+    /// [`RequestError::Decode`] when the response does not read as the response type.
+    // The bound sits on the method: on the block, a response that does not read is reported as a
     // missing method, without what to do about it.
     pub async fn response(self) -> Result<Response, RequestError<Pending::Error>>
     where
         Response: ResponseModel<Enc>,
     {
-        let answer = self.pending.wait().await?;
-        let read = Response::read(&self.codec, &answer);
-        settle::<Response, _>(answer, read.is_ok()).await;
+        let response = self.pending.wait().await?;
+        let read = Response::read(&self.codec, &response);
+        settle::<Response, _>(response, read.is_ok()).await;
         read.map_err(RequestError::Decode)
     }
 }
 
-/// Settles one answer. The service has it either way, so a broker that refuses the settlement is
-/// a warning and not the question's error.
-async fn settle<Response, M: Settle>(answer: M, read: bool) {
+/// Settles one response. The service has it either way, so a broker that refuses the settlement is
+/// a warning and not the request's error.
+async fn settle<Response, M: Settle>(response: M, read: bool) {
     let settled = if read {
-        answer.ack().await
+        response.ack().await
     } else {
-        answer.nack(false).await
+        response.nack(false).await
     };
     match settled {
         // An inbox that takes no acknowledgement has nothing to settle.
@@ -738,25 +742,25 @@ async fn settle<Response, M: Settle>(answer: M, read: bool) {
     }
 }
 
-/// A question sent through a slot, as its publish path hands it back.
+/// A request sent through a slot, as its publish path hands it back.
 pub(crate) struct Sent<Pending> {
     pending: Pending,
-    /// The harness's count of the question.
+    /// The harness's count of the request.
     #[cfg(feature = "testing")]
-    hold: Option<QuestionHold>,
+    hold: Option<RequestHold>,
 }
 
-/// The leaf a question gives a slot's publish path: a publisher whose send asks.
+/// The leaf a request gives a slot's publish path: a publisher whose `send` sends a request.
 ///
-/// A path (transforms, publish layers) ends in a publish and returns no value, so the question
-/// ends in this publisher, and what waits for the answer is left in `sent`.
-pub(crate) struct Asking<'a, P: Requester> {
+/// A path (transforms, publish layers) ends in a publish and returns no value, so the request
+/// ends in this publisher, and what waits for the response is left in `sent`.
+pub(crate) struct RequestLeaf<'a, P: Requester> {
     publisher: &'a P,
     timeout: Option<Duration>,
     sent: &'a Handover<Sent<P::Pending>>,
 }
 
-impl<'a, P: Requester> Asking<'a, P> {
+impl<'a, P: Requester> RequestLeaf<'a, P> {
     pub(crate) const fn new(
         publisher: &'a P,
         timeout: Option<Duration>,
@@ -770,13 +774,13 @@ impl<'a, P: Requester> Asking<'a, P> {
     }
 }
 
-impl<P: Requester> Clone for Asking<'_, P> {
+impl<P: Requester> Clone for RequestLeaf<'_, P> {
     fn clone(&self) -> Self {
         Self::new(self.publisher, self.timeout, self.sent)
     }
 }
 
-impl<P: Requester> Publisher for Asking<'_, P> {
+impl<P: Requester> Publisher for RequestLeaf<'_, P> {
     type Payload = P::Payload;
     type Error = P::Error;
     type Options = P::Options;
@@ -788,7 +792,7 @@ impl<P: Requester> Publisher for Asking<'_, P> {
         by: FromFramework,
     ) -> PublishOutcome<'msg, Self::Error, Self::Payload> {
         #[cfg(feature = "testing")]
-        let hold = asking();
+        let hold = hold_request();
         let pending = self
             .publisher
             .send_request(msg, options, self.timeout, by)
@@ -805,7 +809,7 @@ impl<P: Requester> Publisher for Asking<'_, P> {
     }
 }
 
-/// What waits for the answer to a question asked through a slot: the broker's own, reporting its
+/// What waits for the response to a request sent through a slot: the broker's own, reporting its
 /// failure in the error type of the slot's publish path. Machinery; never named in user code.
 #[doc(hidden)]
 pub struct SlotPending<Pending: PendingResponse, Error> {
@@ -835,11 +839,11 @@ where
     type Error = Error;
 
     async fn wait(self) -> Result<Self::Response, NoResponse<Self::Error>> {
-        let answer = self.sent.pending.wait().await;
-        // The question counts as work in progress until its answer is here.
+        let response = self.sent.pending.wait().await;
+        // The request counts as work in progress until its response is here.
         #[cfg(feature = "testing")]
         drop(self.sent.hold);
-        answer.map_err(|err| match err {
+        response.map_err(|err| match err {
             NoResponse::Failed(source) => NoResponse::Failed((self.report)(source)),
             _ => NoResponse::TimedOut,
         })
@@ -850,8 +854,8 @@ where
     }
 }
 
-/// The error of a question a publish layer did not pass on: the layer reported success, and
+/// The error of a request a publish layer did not pass on: the layer reported success, and
 /// nothing was sent.
 #[derive(Debug, Clone, Copy, Error)]
-#[error("a publish layer did not pass the question on to the broker")]
+#[error("a publish layer did not pass the request on to the broker")]
 pub(crate) struct Withheld;

@@ -97,8 +97,9 @@ pub fn build_spec<A: Described>(app: &A) -> Spec {
     let mut channels = BTreeMap::new();
     let mut operations = BTreeMap::new();
     let mut messages = BTreeMap::new();
-    // The questions of the service, answered once every channel of it is in the document.
-    let mut questions = Vec::new();
+    // The requests of the service, given their responses once every channel of it is in the
+    // document.
+    let mut requests = Vec::new();
 
     for handler in app.described_handlers() {
         let server = resolve_server(handler.server.as_deref(), &servers);
@@ -111,7 +112,7 @@ pub fn build_spec<A: Described>(app: &A) -> Spec {
             .unwrap_or_default();
 
         // The reply contributes its channel and its message before the `receive` operation
-        // points at them, and it takes no `send` operation of its own: what answers a request
+        // points at them, and it takes no `send` operation of its own: what responds to a request
         // is the request operation's `reply`.
         let reply = handler
             .outgoing
@@ -148,7 +149,7 @@ pub fn build_spec<A: Described>(app: &A) -> Spec {
             let refs = add_outgoing(outgoing, &on_servers, &mut channels, &mut messages);
             let operation = send_operation_id(&operations, handler.name.as_ref(), &refs.channel);
             if !outgoing.response.is_empty() {
-                questions.push((operation.clone(), outgoing, on_servers.clone()));
+                requests.push((operation.clone(), outgoing, on_servers.clone()));
             }
             operations.insert(
                 operation,
@@ -166,8 +167,8 @@ pub fn build_spec<A: Described>(app: &A) -> Spec {
         }
     }
 
-    for (operation, question, on_servers) in questions {
-        let reply = add_response(question, &on_servers, &mut channels, &mut messages);
+    for (operation, request, on_servers) in requests {
+        let reply = add_response(request, &on_servers, &mut channels, &mut messages);
         if let Some(operation) = operations.get_mut(&operation) {
             operation.reply = Some(reply);
         }

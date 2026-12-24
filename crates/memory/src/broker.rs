@@ -270,7 +270,7 @@ impl<Log: LogMode> MemoryBroker<Log> {
 
     /// Returns a request / reply-capable publisher bound to this broker.
     ///
-    /// Its questions wait ten seconds for their answers, unless the call says otherwise. Its
+    /// Its requests wait ten seconds for their responses, unless the call says otherwise. Its
     /// operations report [`RequestError`].
     #[must_use]
     pub fn requester(&self) -> MemoryRequester {
@@ -464,10 +464,10 @@ impl<Log: LogMode> DefaultPublish for ConnectedMemoryBroker<Log> {
     type Policy = MemoryPublish;
 }
 
-/// The policy of the in-memory broker for asking questions; pairs into a [`MemoryRequester`].
+/// The policy of the in-memory broker for sending requests; pairs into a [`MemoryRequester`].
 ///
-/// A question waits ten seconds for its answer. [`timeout`](Self::timeout) changes that for the
-/// mount site, and `.timeout(..)` on the message builder for one question.
+/// A request waits ten seconds for its response. [`timeout`](Self::timeout) changes that for the
+/// mount site, and `.timeout(..)` on the message builder for one request.
 ///
 /// # Examples
 ///
@@ -487,18 +487,18 @@ impl<Log: LogMode> DefaultPublish for ConnectedMemoryBroker<Log> {
 /// }
 ///
 /// #[derive(Serialize, Outgoing)]
-/// #[outgoing(name = "quotes.ask", response = Quote)]
-/// struct Ask {
+/// #[outgoing(name = "quotes.request", response = Quote)]
+/// struct QuoteRequest {
 ///     id: u64,
 /// }
 ///
 /// #[derive(OutSlot)]
-/// #[publishes(Ask)]
+/// #[publishes(QuoteRequest)]
 /// struct Pricing;
 ///
 /// #[subscriber("orders")]
 /// async fn price(order: &Order, Out(pricing): Out<impl Requester, Pricing>) -> HandlerOutcome {
-///     match pricing.message(&Ask { id: order.id }).request().response().await {
+///     match pricing.message(&QuoteRequest { id: order.id }).request().response().await {
 ///         Ok(quote) => {
 ///             tracing::info!(order.id, quote.price, "priced");
 ///             HandlerOutcome::ack()
@@ -520,7 +520,7 @@ impl<Log: LogMode> DefaultPublish for ConnectedMemoryBroker<Log> {
 pub struct MemoryRequest;
 
 impl MemoryRequest {
-    /// The same policy, whose questions wait `timeout` for their answers.
+    /// The same policy, whose requests wait `timeout` for their responses.
     ///
     /// # Examples
     ///
@@ -535,14 +535,14 @@ impl MemoryRequest {
     /// # #[derive(Deserialize)]
     /// # struct Quote { price: u64 }
     /// # #[derive(Serialize, Outgoing)]
-    /// # #[outgoing(name = "quotes.ask", response = Quote)]
-    /// # struct Ask { id: u64 }
+    /// # #[outgoing(name = "quotes.request", response = Quote)]
+    /// # struct QuoteRequest { id: u64 }
     /// # #[derive(OutSlot)]
-    /// # #[publishes(Ask)]
+    /// # #[publishes(QuoteRequest)]
     /// # struct Pricing;
     /// # #[subscriber("orders")]
     /// # async fn price(order: &Order, Out(pricing): Out<impl Requester, Pricing>) -> HandlerOutcome {
-    /// #     match pricing.message(&Ask { id: order.id }).request().response().await {
+    /// #     match pricing.message(&QuoteRequest { id: order.id }).request().response().await {
     /// #         Ok(quote) if quote.price > 0 => HandlerOutcome::ack(),
     /// #         _ => HandlerOutcome::retry(),
     /// #     }
@@ -562,7 +562,7 @@ impl MemoryRequest {
     }
 }
 
-/// [`MemoryRequest`] with a time of its own for the answers, made by
+/// [`MemoryRequest`] with a time of its own for the responses, made by
 /// [`MemoryRequest::timeout`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]

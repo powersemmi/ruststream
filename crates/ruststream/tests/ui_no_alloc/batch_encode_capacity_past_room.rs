@@ -50,7 +50,7 @@ impl<Connected: ConnectedBroker> PublishPolicy<Connected> for Keep {
     }
 }
 
-#[subscriber(LocalMemorySource::new("questions"), reply)]
+#[subscriber(LocalMemorySource::new("requests"), reply)]
 async fn answer(readings: &[Reading]) -> Outcomes<Answer, 3> {
     readings
         .iter()

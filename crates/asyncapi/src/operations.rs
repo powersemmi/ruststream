@@ -349,26 +349,26 @@ pub(super) fn add_outgoing(
     }
 }
 
-/// Adds the answer to one question to the document: a channel of its own, whose address is decided
-/// when the question is sent, with every message that may come back on it. Answers what the
-/// question's `send` operation carries as its reply.
+/// Adds the response to one request to the document: a channel of its own, whose address is decided
+/// when the request is sent, with every message that may come back on it. Returns what the
+/// request's `send` operation carries as its reply.
 pub(super) fn add_response(
-    question: &OutgoingMessageMetadata,
+    request: &OutgoingMessageMetadata,
     on_servers: &[Reference],
     channels: &mut BTreeMap<String, Channel>,
     messages: &mut BTreeMap<String, MessageObject>,
 ) -> OperationReply {
-    let id = response_channel_id(channels, question.channel.as_ref());
+    let id = response_channel_id(channels, request.channel.as_ref());
     let channel = channels.entry(id.clone()).or_insert_with(|| Channel {
-        // The broker opens the address with the question, so there is none to report.
+        // The broker opens the address with the request, so there is none to report.
         address: None,
         messages: BTreeMap::new(),
         parameters: BTreeMap::new(),
         servers: on_servers.to_vec(),
         bindings: Bindings::new(),
     });
-    let mut refs = Vec::with_capacity(question.response.len());
-    for model in &question.response {
+    let mut refs = Vec::with_capacity(request.response.len());
+    for model in &request.response {
         let contribution = Received::of_model(model).contribution(&id, None, Bindings::new());
         let message = contribution.name.clone();
         channel.messages.insert(
@@ -381,14 +381,14 @@ pub(super) fn add_response(
         merge_message(messages, contribution, &id);
     }
     OperationReply {
-        address: question.response_address_location.map(ReplyAddress::new),
+        address: request.response_address_location.map(ReplyAddress::new),
         channel: Reference::new(format!("#/channels/{id}")),
         messages: refs,
     }
 }
 
-/// The id of the channel the answers to a question on `channel` come back on: one for every
-/// handler that asks there, and never a channel the service gave that name itself.
+/// The id of the channel the responses to a request on `channel` come back on: one for every
+/// handler that sends the request there, and never a channel the service gave that name itself.
 fn response_channel_id(channels: &BTreeMap<String, Channel>, channel: &str) -> String {
     let base = format!("{channel}.response");
     let free = |id: &String| channels.get(id).is_none_or(|taken| taken.address.is_none());

@@ -2,12 +2,12 @@ error[E0277]: this slot's response codec is already named
   --> tests/ui/response_codec_named_twice.rs:45:29
    |
 45 |             .response_codec(JsonCodec)
-   |              -------------- ^^^^^^^^^ one codec reads the answers of a slot, and it is named
+   |              -------------- ^^^^^^^^^ one codec reads the responses of a slot, and it is named
    |              |
    |              required by a bound introduced by this call
    |
    = help: the trait `ruststream::runtime::ResponseCodecOpen` is not implemented for `ruststream::runtime::WithResponseCodec<UnnamedCodec, CborCodec>`
-   = note: drop one of the `.response_codec(..)` calls; one question takes another codec at the call, with `.request().codec(..)`
+   = note: drop one of the `.response_codec(..)` calls; one request takes another codec at the call, with `.request().codec(..)`
 help: the following other types implement trait `ruststream::runtime::ResponseCodecOpen`
   --> $WORKSPACE/crates/runtime/src/slot/position.rs
    |

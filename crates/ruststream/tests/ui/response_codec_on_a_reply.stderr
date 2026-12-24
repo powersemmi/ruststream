@@ -1,4 +1,4 @@
-error[E0277]: `.response_codec(..)` rides a slot that asks questions
+error[E0277]: `.response_codec(..)` rides a slot that sends requests
   --> tests/ui/response_codec_on_a_reply.rs:26:29
    |
 26 |             .response_codec(CborCodec)

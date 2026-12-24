@@ -1,10 +1,10 @@
-error[E0277]: the handler reads the answers of the slot `Pricing` with `CborCodec`, and its mount site with another codec
+error[E0277]: the handler reads the responses of the slot `Pricing` with `CborCodec`, and its mount site with another codec
   --> tests/ui/requester_codec_the_mount_does_not_have.rs:45:19
    |
 45 |         b.include(price).out(Pricing, Request)
-   |                   ^^^^^ this handler is mounted with another codec for its answers
+   |                   ^^^^^ this handler is mounted with another codec for its responses
    |
-   = help: the trait `ruststream::runtime::SlotAnswersIn<Pricing, (), CborCodec>` is not implemented for `Slot<Pricing, MemoryRequester, JsonCodec>`
+   = help: the trait `ruststream::runtime::SlotResponsesIn<Pricing, (), CborCodec>` is not implemented for `Slot<Pricing, MemoryRequester, JsonCodec>`
    = note: the slot is mounted as `Slot<Pricing, MemoryRequester, JsonCodec>`
    = note: name `CborCodec` where the slot is mounted: `.out(Pricing, ..).response_codec(..)`; or bound the slot `Out<impl Requester, Pricing>`, which takes the codec of the mount site
 note: required by a bound in `price`

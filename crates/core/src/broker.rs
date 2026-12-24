@@ -142,7 +142,7 @@ use crate::bindable::Bindable;
 /// | [`BatchSubscriber`](crate::BatchSubscriber) | receiving messages in batches (step 6) |
 /// | [`TransactionalPublisher`](crate::TransactionalPublisher) | begin, commit and abort around publishes on the publisher handle |
 /// | [`OwnedTransactions`](crate::OwnedTransactions) / [`Transaction`](crate::Transaction) | many transactions open at once per handle, each with its own buffer |
-/// | [`Requester`](crate::Requester) | sending a question and bringing its answer back |
+/// | [`Requester`](crate::Requester) | sending a request and bringing its response back |
 /// | [`Partitioned`](crate::Partitioned) | a partition key on outgoing messages |
 /// | [`Seekable`](crate::Seekable) / [`Seeker`](crate::Seeker) | repositioning a live subscription in a replayable log |
 /// | [`Positioned`](crate::Positioned) | reporting a delivery's own position in the log |

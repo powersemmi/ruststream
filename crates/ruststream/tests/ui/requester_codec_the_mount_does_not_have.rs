@@ -1,4 +1,4 @@
-//! A handler that names the codec of its answers, on a mount site that reads them with another.
+//! A handler that names the codec of its responses, on a mount site that reads them with another.
 
 use ruststream::codec::CborCodec;
 use ruststream::memory::prelude::*;
@@ -15,13 +15,13 @@ struct Quote {
 }
 
 #[derive(Serialize, Outgoing)]
-#[outgoing(name = "quotes.ask", response = Quote)]
-struct Ask {
+#[outgoing(name = "quotes.request", response = Quote)]
+struct QuoteRequest {
     id: u64,
 }
 
 #[derive(OutSlot)]
-#[publishes(Ask)]
+#[publishes(QuoteRequest)]
 struct Pricing;
 
 #[subscriber("orders")]
@@ -30,7 +30,7 @@ async fn price(
     Out(pricing): Out<impl Requester<CborCodec>, Pricing>,
 ) -> HandlerOutcome {
     match pricing
-        .message(&Ask { id: order.id })
+        .message(&QuoteRequest { id: order.id })
         .request()
         .response()
         .await

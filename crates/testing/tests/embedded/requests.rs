@@ -1,5 +1,5 @@
-//! Questions on a device service with a heap: a handler that answers through `ToRequester`, and one
-//! that asks through a slot and reads the answer.
+//! Requests on a device service with a heap: a handler that responds through `ToRequester`, and one
+//! that sends a request through a slot and reads the response.
 
 // The app and its handlers are not `Send`: the harness polls them inside the test's future.
 #![allow(clippy::future_not_send)]
@@ -12,12 +12,12 @@ use ruststream::codec::{Codec, CodecError, JsonCodec};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-#[path = "../../../ruststream/tests/support/device_questions.rs"]
-mod device_questions;
+#[path = "../../../ruststream/tests/support/device_requests.rs"]
+mod device_requests;
 
-use device_questions::{
-    Bus, a_handler_asks_through_its_slot, an_answer_goes_to_its_address,
-    the_mount_reads_the_answers_with,
+use device_requests::{
+    Bus, a_handler_sends_a_request_through_its_slot, a_response_goes_to_its_address,
+    the_mount_reads_the_responses_with,
 };
 
 /// The format of the link: a digit that counts tens.
@@ -41,16 +41,16 @@ impl Codec for Tens {
 }
 
 #[test]
-fn a_reply_goes_to_the_address_of_the_question() -> Result<(), Box<dyn Error>> {
-    block_on(an_answer_goes_to_its_address(Bus::new()))
+fn a_reply_goes_to_the_address_of_the_request() -> Result<(), Box<dyn Error>> {
+    block_on(a_response_goes_to_its_address(Bus::new()))
 }
 
 #[test]
-fn a_handler_asks_and_reads_the_answer() -> Result<(), Box<dyn Error>> {
-    block_on(a_handler_asks_through_its_slot(Bus::new()))
+fn a_handler_sends_a_request_and_reads_the_response() -> Result<(), Box<dyn Error>> {
+    block_on(a_handler_sends_a_request_through_its_slot(Bus::new()))
 }
 
 #[test]
-fn the_mount_names_the_codec_of_the_answers() -> Result<(), Box<dyn Error>> {
-    block_on(the_mount_reads_the_answers_with(Bus::new(), Tens))
+fn the_mount_names_the_codec_of_the_responses() -> Result<(), Box<dyn Error>> {
+    block_on(the_mount_reads_the_responses_with(Bus::new(), Tens))
 }

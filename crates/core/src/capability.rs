@@ -562,26 +562,26 @@ pub trait OwnedTransactions: Publisher {
     ) -> impl Future<Output = Result<Self::Transaction, Self::Error>> + MaybeSend;
 }
 
-/// A publisher that asks a question and hands back what waits for its answer.
+/// A publisher that sends a request and hands back what waits for its response.
 ///
-/// Implemented by a broker that correlates an answer with its question: a `NATS` inbox, an
-/// exclusive reply queue, a dealer socket. A service asks through the message builder
-/// (`pricing.message(&ask).request()`), on a slot bounded `Out<impl Requester, Marker>`.
+/// Implemented by a broker that correlates a response with its request: a `NATS` inbox, an
+/// exclusive reply queue, a dealer socket. A service sends one through the message builder
+/// (`pricing.message(&request).request()`), on a slot bounded `Out<impl Requester, Marker>`.
 ///
-/// [`send_request`](Self::send_request) resolves once the question is sent, and the value it
-/// gives back holds everything the answer needs: whatever receives it, and when to stop waiting.
-/// An answer that comes before anybody waits is kept there. Dropping the value gives the answer
+/// [`send_request`](Self::send_request) resolves once the request is sent, and the value it
+/// gives back holds everything the response needs: whatever receives it, and when to stop waiting.
+/// A response that comes before anybody waits is kept there. Dropping the value gives the response
 /// up, and the broker releases what it held for it.
 ///
 /// A broker implements the trait without its parameter. The parameter is what a handler says about
-/// the codec its answers are read with: `Out<impl Requester, _>` leaves it to the mount site
+/// the codec its responses are read with: `Out<impl Requester, _>` leaves it to the mount site
 /// ([`Mounted`]), and `Out<impl Requester<Registry>, _>` names it, so a mount site that reads the
-/// answers with another codec does not compile. An answer whose variants the codec tells apart is
-/// read that way.
+/// responses with another codec does not compile. A response whose variants the codec tells apart
+/// is read that way.
 ///
 /// # Examples
 ///
-/// A broker whose client opens an inbox per question:
+/// A broker whose client opens an inbox per request:
 ///
 /// ```
 /// # mod client {
@@ -640,7 +640,7 @@ pub trait OwnedTransactions: Publisher {
 ///     }
 /// }
 ///
-/// /// The inbox the answer comes to; dropping it closes the inbox.
+/// /// The inbox the response comes to; dropping it closes the inbox.
 /// struct PendingInbox {
 ///     inbox: Inbox,
 ///     until: Instant,
@@ -652,7 +652,7 @@ pub trait OwnedTransactions: Publisher {
 ///
 ///     async fn wait(mut self) -> Result<Delivery, NoResponse<io::Error>> {
 ///         match timeout_at(self.until, self.inbox.next()).await {
-///             Ok(answer) => answer.map_err(NoResponse::Failed),
+///             Ok(response) => response.map_err(NoResponse::Failed),
 ///             Err(_) => Err(NoResponse::TimedOut),
 ///         }
 ///     }
@@ -681,32 +681,32 @@ pub trait OwnedTransactions: Publisher {
 /// }
 /// ```
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` cannot ask: it is not a `Requester`",
-    note = "`.request()` needs a publisher that correlates an answer with its question: bound the \
+    message = "`{Self}` cannot send a request: it is not a `Requester`",
+    note = "`.request()` needs a publisher that correlates a response with its request: bound the \
             slot `Out<impl Requester, _>`, and attach a policy whose live publisher is one"
 )]
 pub trait Requester<ResponseCodec = Mounted>: Publisher {
-    /// What waits for the answer to one question.
+    /// What waits for the response to one request.
     ///
-    /// It borrows nothing from the publisher, so a service may hand a sent question to a task of
+    /// It borrows nothing from the publisher, so a service may hand a sent request to a task of
     /// its own.
     type Pending: PendingResponse<Error = Self::Error> + 'static;
 
-    /// Sends `msg` as a question, and gives back what waits for its answer.
+    /// Sends `msg` as a request, and gives back what waits for its response.
     ///
-    /// The message is the question as the builder and the transforms left it, and `options` is
+    /// The message is the request as the builder and the transforms left it, and `options` is
     /// what the call site adjusted, as in [`Publisher::send`]. `timeout` is what the call site
     /// said about how long to wait, and `None` leaves it to the policy; either way the time counts
     /// from the sending.
     ///
     /// # Cancel safety
     ///
-    /// As [`Publisher::send`]: dropping the future may leave the question sent, and its answer is
+    /// As [`Publisher::send`]: dropping the future may leave the request sent, and its response is
     /// then nobody's.
     ///
     /// # Errors
     ///
-    /// Returns [`Publisher::Error`] when the broker did not take the question.
+    /// Returns [`Publisher::Error`] when the broker did not take the request.
     fn send_request(
         &self,
         msg: OutgoingFor<'_, Self::Payload>,
@@ -716,8 +716,8 @@ pub trait Requester<ResponseCodec = Mounted>: Publisher {
     ) -> impl Future<Output = Result<Self::Pending, Self::Error>> + MaybeSend;
 }
 
-/// The codec the mount site reads the answers with, whichever that is: what [`Requester`] says about
-/// it unless a handler names one.
+/// The codec the mount site reads the responses with, whichever that is: what [`Requester`] says
+/// about it unless a handler names one.
 ///
 /// # Examples
 ///
@@ -725,47 +725,47 @@ pub trait Requester<ResponseCodec = Mounted>: Publisher {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Mounted;
 
-/// What waits for the answer to a question that is sent, as [`Requester::send_request`] gives it
+/// What waits for the response to a request that is sent, as [`Requester::send_request`] gives it
 /// back.
 ///
-/// It owns whatever receives the answer, so an answer that comes before [`wait`](Self::wait) is
-/// called is kept. Dropping it gives the answer up.
+/// It owns whatever receives the response, so a response that comes before [`wait`](Self::wait) is
+/// called is kept. Dropping it gives the response up.
 ///
 /// # Examples
 ///
 /// See [`Requester`].
 pub trait PendingResponse: MaybeSend {
-    /// The answer, as the broker delivers it. The framework decodes it and settles it.
+    /// The response, as the broker delivers it. The framework decodes it and settles it.
     type Response: Settle;
 
     /// The broker's error.
     type Error: StdError + Send + Sync + 'static;
 
-    /// Waits for the answer until the time the question was given runs out.
+    /// Waits for the response until the time the request was given runs out.
     ///
-    /// An answer that is already here is returned even when that time has passed.
+    /// A response that is already here is returned even when that time has passed.
     ///
     /// # Cancel safety
     ///
-    /// Dropping the future gives the answer up, as dropping the value does.
+    /// Dropping the future gives the response up, as dropping the value does.
     ///
     /// # Errors
     ///
-    /// Returns [`NoResponse::TimedOut`] when no answer came in time, and [`NoResponse::Failed`]
+    /// Returns [`NoResponse::TimedOut`] when no response came in time, and [`NoResponse::Failed`]
     /// when the broker failed before it came.
     fn wait(
         self,
     ) -> impl Future<Output = Result<Self::Response, NoResponse<Self::Error>>> + MaybeSend;
 
-    /// How much longer the question waits, and zero once its time has run out.
+    /// How much longer the request waits, and zero once its time has run out.
     ///
-    /// The test harness reads it when the question is sent: a question without an answer keeps a
-    /// test's reaction open for this long and no longer, so a test that never reads the answer
+    /// The test harness reads it when the request is sent: a request without a response keeps a
+    /// test's reaction open for this long and no longer, so a test that never reads the response
     /// still ends.
     fn time_left(&self) -> Duration;
 }
 
-/// Why a question that was sent has no answer: what [`PendingResponse::wait`] reports.
+/// Why a request that was sent has no response: what [`PendingResponse::wait`] reports.
 ///
 /// # Examples
 ///
@@ -773,22 +773,22 @@ pub trait PendingResponse: MaybeSend {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum NoResponse<E> {
-    /// No answer came in time.
+    /// No response came in time.
     #[error("no response came in time")]
     TimedOut,
-    /// The broker failed while the question waited for its answer.
+    /// The broker failed while the request waited for its response.
     #[error("the broker failed before a response came: {0}")]
     Failed(#[source] E),
 }
 
-/// A publisher that sends a question and waits for its answer in one call.
+/// A publisher that sends a request and waits for its response in one call.
 ///
 /// [`Requester`] takes its place: it separates the sending from the waiting, and a service
 /// reaches it through the message builder.
 #[deprecated(
     since = "0.8.1",
-    note = "a service asks with `publisher.message(&question).request()`, on a slot bounded \
-            `Out<impl Requester, _>`; a broker implements `Requester`"
+    note = "a service sends a request with `publisher.message(&request).request()`, on a slot \
+            bounded `Out<impl Requester, _>`; a broker implements `Requester`"
 )]
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not support request / reply messaging",

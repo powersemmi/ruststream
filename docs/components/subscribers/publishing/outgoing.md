@@ -22,7 +22,7 @@ The generated AsyncAPI document reports each declared destination, a template as
 Without the macros, the type implements [`OutgoingDestination`](api:ruststream::OutgoingDestination) by hand: `FixedName`, `NameTemplate` or `CallerName` as its `Form`.
 A template there also names the builder of its setters through [`TemplateAddress`](api:ruststream::runtime::TemplateAddress).
 The same attribute declares the message's header contract, `#[outgoing(headers = Meta)]`, described on the [Outgoing](../typed-headers/outgoing.md) page of typed headers.
-`#[outgoing(response = Quote)]` declares the type of the answer, which makes the message a question a [`Requester`](./publishers/request-reply.md) asks.
+`#[outgoing(response = Quote)]` declares the type of the response, which makes the message a request, sent through a [`Requester`](./publishers/request-reply.md).
 
 ## Example
 

@@ -1,5 +1,5 @@
-//! `Requester`: a handler asks a question and gets the answer another handler returns, on a broker
-//! that brings answers back to the one who asked. The scenarios are tests.
+//! `Requester`: a handler sends a request and gets the response another handler returns, on a
+//! broker that brings responses back to the requester. The scenarios are tests.
 //!
 //! ```text
 //! cargo test --example requester --features testing,macros,memory,json
@@ -32,11 +32,11 @@ struct Priced {
     price: u64,
 }
 
-// --8<-- [start:question]
-/// The question names the type of its answer.
+// --8<-- [start:request]
+/// The request names the type of its response.
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
-#[outgoing(name = "quotes.ask", response = Quote)]
-struct Ask {
+#[outgoing(name = "quotes.request", response = Quote)]
+struct QuoteRequest {
     id: u64,
 }
 
@@ -44,25 +44,25 @@ struct Ask {
 struct Quote {
     price: u64,
 }
-// --8<-- [end:question]
+// --8<-- [end:request]
 
 #[derive(OutSlot)]
-#[publishes(Ask, Waiting, Priced, AskStock)]
+#[publishes(QuoteRequest, Waiting, Priced, StockRequest)]
 struct Pricing;
 
 // --8<-- [start:requester]
 #[subscriber("orders")]
 async fn price(order: &Order, Out(pricing): Out<impl Requester, Pricing>) -> HandlerOutcome {
     let quote = match pricing
-        .message(&Ask { id: order.id })
+        .message(&QuoteRequest { id: order.id })
         .request()
         .response()
         .await
     {
         Ok(quote) => quote,
-        // Nobody answered: the quote service may be back by the next attempt.
+        // Nobody responded: the quote service may be back by the next attempt.
         Err(RequestError::NotSent(_) | RequestError::TimedOut) => return HandlerOutcome::retry(),
-        // The answer is not a quote, and the next one would not be either.
+        // The response is not a quote, and the next one would not be either.
         Err(_) => return HandlerOutcome::drop(),
     };
     let priced = Priced {
@@ -79,13 +79,13 @@ async fn price(order: &Order, Out(pricing): Out<impl Requester, Pricing>) -> Han
 // --8<-- [start:between]
 #[subscriber("orders.slow")]
 async fn price_later(order: &Order, Out(pricing): Out<impl Requester, Pricing>) -> HandlerOutcome {
-    // The question is sent here, and waits two seconds for its answer.
-    let ask = Ask { id: order.id };
-    let question = pricing.message(&ask).timeout(Duration::from_secs(2));
-    let Ok(asked) = question.request().await else {
+    // The request is sent here, and waits two seconds for its response.
+    let request = QuoteRequest { id: order.id };
+    let sending = pricing.message(&request).timeout(Duration::from_secs(2));
+    let Ok(sent) = sending.request().await else {
         return HandlerOutcome::retry();
     };
-    // The handler goes on while the answer is on its way.
+    // The handler goes on while the response is on its way.
     if pricing
         .message(&Waiting { id: order.id })
         .publish()
@@ -94,8 +94,8 @@ async fn price_later(order: &Order, Out(pricing): Out<impl Requester, Pricing>) 
     {
         return HandlerOutcome::retry();
     }
-    // An answer that came in the meantime waits in the sent question.
-    let Ok(quote) = asked.response().await else {
+    // A response that came in the meantime waits in the sent request.
+    let Ok(quote) = sent.response().await else {
         return HandlerOutcome::retry();
     };
     let priced = Priced {
@@ -120,7 +120,7 @@ struct SoldOut {
     back_in_days: u32,
 }
 
-/// One of two answers: the first variant that decodes.
+/// One of two responses: the first variant that decodes.
 #[derive(Debug, InMessages)]
 enum Stock {
     InStock(InStock),
@@ -128,15 +128,15 @@ enum Stock {
 }
 
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
-#[outgoing(name = "stock.ask", response = Stock)]
-struct AskStock {
+#[outgoing(name = "stock.request", response = Stock)]
+struct StockRequest {
     id: u64,
 }
 
 #[subscriber("orders.stock")]
 async fn reserve(order: &Order, Out(pricing): Out<impl Requester, Pricing>) -> HandlerOutcome {
-    let ask = AskStock { id: order.id };
-    match pricing.message(&ask).request().response().await {
+    let request = StockRequest { id: order.id };
+    match pricing.message(&request).request().response().await {
         Ok(Stock::InStock(stock)) => {
             tracing::info!(order.id, stock.left, "reserved");
             HandlerOutcome::ack()
@@ -150,33 +150,35 @@ async fn reserve(order: &Order, Out(pricing): Out<impl Requester, Pricing>) -> H
 }
 // --8<-- [end:enum]
 
-/// What the stock service answers with once nothing is left.
+/// What the stock service responds with once nothing is left.
 #[derive(Serialize, Outgoing)]
 struct NothingLeft {
     back_in_days: u32,
 }
 
-#[subscriber("stock.ask", reply("stock.unrouted"))]
-async fn check_stock(ask: &AskStock) -> NothingLeft {
-    tracing::info!(ask.id, "nothing left");
+#[subscriber("stock.request", reply("stock.unrouted"))]
+async fn check_stock(request: &StockRequest) -> NothingLeft {
+    tracing::info!(request.id, "nothing left");
     NothingLeft { back_in_days: 3 }
 }
 
 // --8<-- [start:responder]
-/// Returns the answer and nothing else.
-#[subscriber("quotes.ask", reply("quotes.unrouted"))]
-async fn quote_price(ask: &Ask) -> Quote {
-    Quote { price: ask.id * 10 }
+/// Returns the response and nothing else.
+#[subscriber("quotes.request", reply("quotes.unrouted"))]
+async fn quote_price(request: &QuoteRequest) -> Quote {
+    Quote {
+        price: request.id * 10,
+    }
 }
 // --8<-- [end:responder]
 
 // --8<-- [start:app]
 fn app() -> impl App {
     RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-        // The broker's request policy: its live publisher asks.
+        // The broker's request policy: its live publisher sends requests.
         b.include(price)
             .out(Pricing, Request)
-            // The reply goes to the address the question names.
+            // The reply goes to the address the request names.
             .include(quote_price)
             .out_reply(Publish)
             .transform(ToRequester)
@@ -227,14 +229,14 @@ mod tests {
             .assert_called_once()
             .with(&Priced { id: 4, price: 40 });
         broker
-            .subscriber("quotes.ask")
+            .subscriber("quotes.request")
             .assert_called_once()
             .settled(HandlerOutcome::ack());
         Ok(())
     }
 
     #[tokio::test]
-    async fn the_handler_works_on_while_the_question_is_out() -> Result<(), Box<dyn Error>> {
+    async fn the_handler_works_on_while_the_request_is_out() -> Result<(), Box<dyn Error>> {
         let tb = TestApp::start(full_app()).await?;
         let broker = tb.broker::<MemoryBroker>();
         broker

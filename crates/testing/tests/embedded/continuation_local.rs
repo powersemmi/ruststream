@@ -25,7 +25,7 @@ struct Job<'a>(&'a [u8]);
 #[derive(Outgoing, Serialized)]
 struct Sent(&'static [u8]);
 
-/// The answer to a job.
+/// The response to a job.
 #[derive(Outgoing, Serialized)]
 #[outgoing(name = "receipts")]
 struct Receipt(Vec<u8>);

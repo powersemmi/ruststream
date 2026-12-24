@@ -45,11 +45,11 @@ message!(
     FixedName,
     "orders.priced"
 );
-message!(Ask { id: u64 }, FixedName, "quotes.ask");
+message!(QuoteRequest { id: u64 }, FixedName, "quotes.request");
 message!(Quote { price: u64 }, CallerName, "");
-message!(AskStock { id: u64 }, FixedName, "stock.ask");
+message!(StockRequest { id: u64 }, FixedName, "stock.request");
 
-impl MessageResponse for Ask {
+impl MessageResponse for QuoteRequest {
     type Response = Quote;
 }
 
@@ -60,7 +60,7 @@ impl OutSlot for Pricing {
     type Destination = Reads;
 }
 
-impl PublishedThrough<Pricing> for Ask {}
+impl PublishedThrough<Pricing> for QuoteRequest {}
 impl PublishedThrough<Pricing> for Priced {}
 
 // --8<-- [start:mount]
@@ -77,9 +77,9 @@ where
         _ctx: &mut Context<'_>,
     ) -> Result<(), HandlerOutcome> {
         let pricing = outs.get(Pricing);
-        let ask = Ask { id: order.id };
-        let answer = pricing.message(&ask).request().response().await;
-        let quote = answer.map_err(|_| HandlerOutcome::retry())?;
+        let request = QuoteRequest { id: order.id };
+        let response = pricing.message(&request).request().response().await;
+        let quote = response.map_err(|_| HandlerOutcome::retry())?;
         let priced = Priced {
             id: order.id,
             price: quote.price,
@@ -96,11 +96,11 @@ fn app() -> impl App {
     RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
         b.include(subscriber("orders", Price).build())
             .out(Pricing, Request)
-            // What leaves through the slot, and the answers that come back.
+            // What leaves through the slot, and the responses that come back.
             .codec(JsonCodec)
             .response_codec(CborCodec)
             .include(
-                subscriber("quotes.ask", QuotePrice)
+                subscriber("quotes.request", QuotePrice)
                     .reply()
                     .to("quotes.unrouted")
                     .build(),
@@ -112,17 +112,19 @@ fn app() -> impl App {
 }
 // --8<-- [end:mount]
 
-/// The service that answers, in CBOR.
+/// The service that responds, in CBOR.
 struct QuotePrice;
 
-impl Handle<Ask, Quote> for QuotePrice {
+impl Handle<QuoteRequest, Quote> for QuotePrice {
     fn handle(
         &self,
-        ask: &Ask,
+        request: &QuoteRequest,
         _outs: &(),
         _ctx: &mut Context<'_>,
     ) -> impl Future<Output = Result<Quote, HandlerOutcome>> {
-        ready(Ok(Quote { price: ask.id * 10 }))
+        ready(Ok(Quote {
+            price: request.id * 10,
+        }))
     }
 }
 
@@ -139,21 +141,25 @@ where
         outs: &Outs<(P,)>,
         _ctx: &mut Context<'_>,
     ) -> Result<(), HandlerOutcome> {
-        let ask = Ask { id: order.id };
-        // This one answer is in CBOR, whatever the mount site says.
-        let question = outs.get(Pricing).message(&ask).request().codec(CborCodec);
-        let answer = question.response().await;
-        let quote = answer.map_err(|_| HandlerOutcome::retry())?;
+        let request = QuoteRequest { id: order.id };
+        // This one response is in CBOR, whatever the mount site says.
+        let sending = outs
+            .get(Pricing)
+            .message(&request)
+            .request()
+            .codec(CborCodec);
+        let response = sending.response().await;
+        let quote = response.map_err(|_| HandlerOutcome::retry())?;
         tracing::info!(order.id, quote.price, "priced");
         Ok(())
     }
 }
 // --8<-- [end:call]
 
-/// The record an answer of the stock service is, as its first byte says.
+/// The record a response of the stock service is, as its first byte says.
 struct Record(Option<&'static str>);
 
-/// The answers of the stock service: JSON behind a byte that says which record it is.
+/// The responses of the stock service: JSON behind a byte that says which record it is.
 #[derive(Debug, Clone, Copy)]
 struct Registry;
 
@@ -229,7 +235,7 @@ where
         } else if <DecodeCodec as FrameNames<SoldOut>>::names(&frame) {
             <SoldOut as InVariant<Self>>::decode_variant(codec, payload).map(Self::SoldOut)
         } else {
-            Err(CodecError::Decode("the frame names no answer".into()))
+            Err(CodecError::Decode("the frame names no response".into()))
         }
     }
 
@@ -245,7 +251,7 @@ impl Input for Stock {
     type Axis = SoloSet<Self>;
 }
 
-impl MessageResponse for AskStock {
+impl MessageResponse for StockRequest {
     type Response = Stock;
 }
 
@@ -256,9 +262,9 @@ impl OutSlot for Warehouse {
     type Destination = Reads;
 }
 
-impl PublishedThrough<Warehouse> for AskStock {}
+impl PublishedThrough<Warehouse> for StockRequest {}
 
-/// The slot's entry says which codec reads the answers, and the mount site has to name it.
+/// The slot's entry says which codec reads the responses, and the mount site has to name it.
 struct Reserve;
 
 impl<W> Handle<Order, (), Outs<(W,)>> for Reserve
@@ -271,9 +277,9 @@ where
         outs: &Outs<(W,)>,
         _ctx: &mut Context<'_>,
     ) -> Result<(), HandlerOutcome> {
-        let ask = AskStock { id: order.id };
-        let question = outs.get(Warehouse).message(&ask).request();
-        match question.response().await {
+        let request = StockRequest { id: order.id };
+        let sending = outs.get(Warehouse).message(&request).request();
+        match sending.response().await {
             Ok(Stock::InStock(stock)) => {
                 tracing::info!(order.id, stock.left, "reserved");
                 Ok(())
@@ -319,34 +325,34 @@ impl MessageWire for Framed {
     type Wire = SerializedWire;
 }
 
-struct Answers;
+struct Responses;
 
-impl OutSlot for Answers {
-    const NAME: &'static str = "Answers";
+impl OutSlot for Responses {
+    const NAME: &'static str = "Responses";
     type Destination = Reads;
 }
 
-impl PublishedThrough<Answers> for Framed {}
+impl PublishedThrough<Responses> for Framed {}
 
 struct CheckStock;
 
-impl<A> Handle<AskStock, (), Outs<(A,)>> for CheckStock
+impl<A> Handle<StockRequest, (), Outs<(A,)>> for CheckStock
 where
-    A: OutEntry<Answers, Wire: Publisher>,
+    A: OutEntry<Responses, Wire: Publisher>,
 {
     async fn handle(
         &self,
-        ask: &AskStock,
+        request: &StockRequest,
         outs: &Outs<(A,)>,
         ctx: &mut Context<'_>,
     ) -> Result<(), HandlerOutcome> {
         let inbox = ctx.headers().reply_to().ok_or_else(HandlerOutcome::drop)?;
-        let record: &[u8] = if ask.id < 10 {
+        let record: &[u8] = if request.id < 10 {
             b"\x01{\"left\":3}"
         } else {
             b"\x02{\"back_in_days\":5}"
         };
-        outs.get(Answers)
+        outs.get(Responses)
             .message(&Framed(record.to_vec()))
             .to(inbox.to_owned())
             .publish()
@@ -359,12 +365,12 @@ where
 fn full_app() -> impl App {
     RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
         b.include_router(stock())
-            .include(subscriber("stock.ask", CheckStock).build())
-            .out(Answers, Publish)
+            .include(subscriber("stock.request", CheckStock).build())
+            .out(Responses, Publish)
             .include(subscriber("orders.legacy", PriceLegacy).build())
             .out(Pricing, Request)
             .include(
-                subscriber("quotes.ask", QuotePrice)
+                subscriber("quotes.request", QuotePrice)
                     .reply()
                     .to("quotes.unrouted")
                     .build(),
@@ -385,11 +391,11 @@ mod tests {
     use ruststream::memory::prelude::*;
     use ruststream::testing::TestApp;
 
-    use super::{Ask, Order, Priced, Pricing, app, full_app};
+    use super::{Order, Priced, Pricing, QuoteRequest, app, full_app};
 
     #[tokio::test]
-    async fn the_question_leaves_in_json_and_the_answer_comes_in_cbor() -> Result<(), Box<dyn Error>>
-    {
+    async fn the_request_leaves_in_json_and_the_response_comes_in_cbor()
+    -> Result<(), Box<dyn Error>> {
         let tb = TestApp::start(app()).await?;
         tb.broker::<MemoryBroker>()
             .message(&Order { id: 4 })
@@ -397,10 +403,13 @@ mod tests {
             .publish()
             .await?;
 
-        // The codec of the slot, JSON, is what the question is read back with.
+        // The codec of the slot, JSON, is what the request is read back with.
         assert_eq!(
-            tb.out::<Pricing>().decoded_as::<Ask>().decoded().first(),
-            Some(&Ask { id: 4 }),
+            tb.out::<Pricing>()
+                .decoded_as::<QuoteRequest>()
+                .decoded()
+                .first(),
+            Some(&QuoteRequest { id: 4 }),
         );
         tb.broker::<MemoryBroker>()
             .published::<Priced>("orders.priced")
@@ -411,7 +420,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn one_question_names_the_codec_of_its_answer() -> Result<(), Box<dyn Error>> {
+    async fn one_request_names_the_codec_of_its_response() -> Result<(), Box<dyn Error>> {
         let tb = TestApp::start(full_app()).await?;
         tb.broker::<MemoryBroker>()
             .message(&Order { id: 4 })
@@ -428,7 +437,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_codec_tells_the_answers_apart() -> Result<(), Box<dyn Error>> {
+    async fn the_codec_tells_the_responses_apart() -> Result<(), Box<dyn Error>> {
         for (id, outcome) in [(4, HandlerOutcome::ack()), (14, HandlerOutcome::drop())] {
             let tb = TestApp::start(full_app()).await?;
             tb.broker::<MemoryBroker>()

@@ -1,5 +1,5 @@
-//! A device service that answers questions and one that asks, for both variants of the embedded
-//! build: the including test hands the apps their bus.
+//! A device service that responds to requests and one that sends them, for both variants of the
+//! embedded build: the including test hands the apps their bus.
 
 use std::array::TryFromSliceError;
 use std::error::Error;
@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 /// The board's bus: each subscription holds four messages.
 pub(crate) type Bus = LocalMemoryBroker<4>;
 
-/// Where a question wants its answer, as the headers a requester sends.
+/// Where a request wants its response, as the headers a requester sends.
 #[derive(Serialize)]
 struct Address {
     #[serde(rename = "reply-to")]
@@ -33,17 +33,17 @@ struct Address {
     correlation_id: &'static str,
 }
 
-/// A question with its address.
+/// A request with its address.
 #[derive(Serialize, Deserialize, Outgoing)]
-#[outgoing(name = "levels.ask", headers = Address, response = Level)]
-struct AddressedAsk {
+#[outgoing(name = "levels.request", headers = Address, response = Level)]
+struct AddressedRequest {
     tank: u8,
 }
 
-/// The same question as a handler asks it.
+/// The same request without its address, as the responding handler reads it.
 #[derive(Serialize, Deserialize, Outgoing)]
-#[outgoing(name = "levels.ask", response = Level)]
-struct Ask {
+#[outgoing(name = "levels.request", response = Level)]
+struct LevelRequest {
     tank: u8,
 }
 
@@ -52,24 +52,24 @@ struct Level {
     percent: u8,
 }
 
-/// The answers a requester would wait for.
+/// The responses a requester would wait for.
 #[derive(Deserialize)]
-struct Answered {
+struct Correlated {
     #[serde(rename = "correlation-id")]
     correlation_id: u8,
 }
 
-#[subscriber(LocalMemorySource::new("levels.ask"), reply("levels.unrouted"))]
-async fn on_ask(ask: &Ask) -> Level {
+#[subscriber(LocalMemorySource::new("levels.request"), reply("levels.unrouted"))]
+async fn on_request(request: &LevelRequest) -> Level {
     Level {
-        percent: ask.tank * 10,
+        percent: request.tank * 10,
     }
 }
 
-/// The inbox: it takes an answer that is the right one, under the id of its question.
+/// The inbox: it takes a response that is the right one, under the id of its request.
 #[subscriber(LocalMemorySource::new("inbox.7"))]
-async fn on_answer(level: &Level, Contract(answered): Contract<Answered>) -> HandlerOutcome {
-    if level.percent == 40 && answered.correlation_id == 42 {
+async fn on_response(level: &Level, Contract(matched): Contract<Correlated>) -> HandlerOutcome {
+    if level.percent == 40 && matched.correlation_id == 42 {
         HandlerOutcome::ack()
     } else {
         HandlerOutcome::drop()
@@ -77,24 +77,24 @@ async fn on_answer(level: &Level, Contract(answered): Contract<Answered>) -> Han
 }
 
 #[ruststream::app(runtime = embassy)]
-fn answering(bus: Bus) -> EmbeddedApp<impl Mounts> {
+fn responding(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
-        b.include(on_ask)
+        b.include(on_request)
             .out_reply(LocalMemoryPublish)
             .transform(ToRequester)
-            .include(on_answer)
+            .include(on_response)
     })
 }
 
-/// `ToRequester` sends the reply to the address the question names, under the question's id.
-pub(crate) async fn an_answer_goes_to_its_address(bus: Bus) -> Result<(), Box<dyn Error>> {
-    let tb = TestApp::start(answering(bus)).await?;
+/// `ToRequester` sends the reply to the address the request names, under the request's id.
+pub(crate) async fn a_response_goes_to_its_address(bus: Bus) -> Result<(), Box<dyn Error>> {
+    let tb = TestApp::start(responding(bus)).await?;
     let address = Address {
         reply_to: "inbox.7",
         correlation_id: "42",
     };
     tb.broker::<Bus>()
-        .message(&AddressedAsk { tank: 4 })
+        .message(&AddressedRequest { tank: 4 })
         .with_headers(&address)
         .publish()
         .await?;
@@ -106,7 +106,8 @@ pub(crate) async fn an_answer_goes_to_its_address(bus: Bus) -> Result<(), Box<dy
     Ok(())
 }
 
-/// The policy of a link that answers every question itself: the local bus brings no answers back.
+/// The policy of a link that responds to every request itself: the local bus brings no responses
+/// back.
 #[derive(Clone, Copy)]
 struct LinkRequest;
 
@@ -139,7 +140,7 @@ impl Publisher for Link {
     }
 }
 
-/// The answer of the link: the first byte of the question, back.
+/// The response of the link: the first byte of the request, back.
 struct Echoed {
     payload: [u8; 1],
     headers: Headers,
@@ -190,16 +191,16 @@ impl Requester for Link {
         _timeout: Option<Duration>,
         _by: FromFramework,
     ) -> impl Future<Output = Result<Echo, Self::Error>> {
-        // A question without a tank gets no answer.
-        let answer = msg.payload().first().map(|tank| Echoed {
+        // A request without a tank gets no response.
+        let response = msg.payload().first().map(|tank| Echoed {
             payload: [*tank],
             headers: Headers::new(),
         });
-        ready(Ok(Echo(answer)))
+        ready(Ok(Echo(response)))
     }
 }
 
-/// The answer in the link's own format.
+/// The response in the link's own format.
 #[derive(Deserialized)]
 #[wire(decode = Gauge::read)]
 struct Gauge(u8);
@@ -210,10 +211,10 @@ impl Gauge {
     }
 }
 
-/// A question in the link's own format: the tank, if any.
+/// A request in the link's own format: the tank, if any.
 #[derive(Outgoing, Serialized)]
-#[outgoing(name = "gauges.ask", response = Gauge)]
-struct AskGauge(&'static [u8]);
+#[outgoing(name = "gauges.request", response = Gauge)]
+struct GaugeRequest(&'static [u8]);
 
 #[derive(Serialize, Deserialize, Outgoing)]
 #[outgoing(name = "checks")]
@@ -228,13 +229,13 @@ struct Reading {
 }
 
 #[derive(OutSlot)]
-#[publishes(AskGauge, Reading)]
+#[publishes(GaugeRequest, Reading)]
 struct Gauges;
 
 #[subscriber(LocalMemorySource::new("checks"))]
 async fn on_check(check: &Check, Out(gauges): Out<impl Requester, Gauges>) -> HandlerOutcome {
-    let ask = AskGauge(if check.known { b"4" } else { b"" });
-    let level = match gauges.message(&ask).request().response().await {
+    let request = GaugeRequest(if check.known { b"4" } else { b"" });
+    let level = match gauges.message(&request).request().response().await {
         Ok(Gauge(level)) => Some(level),
         Err(RequestError::TimedOut) => None,
         Err(_) => return HandlerOutcome::drop(),
@@ -246,13 +247,15 @@ async fn on_check(check: &Check, Out(gauges): Out<impl Requester, Gauges>) -> Ha
 }
 
 #[ruststream::app(runtime = embassy)]
-fn asking(bus: Bus) -> EmbeddedApp<impl Mounts> {
+fn requesting(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| b.include(on_check).out(Gauges, LinkRequest))
 }
 
-/// A handler asks through its slot and reads the answer, or learns that none came.
-pub(crate) async fn a_handler_asks_through_its_slot(bus: Bus) -> Result<(), Box<dyn Error>> {
-    let tb = TestApp::start(asking(bus)).await?;
+/// A handler sends a request through its slot and reads the response, or learns that none came.
+pub(crate) async fn a_handler_sends_a_request_through_its_slot(
+    bus: Bus,
+) -> Result<(), Box<dyn Error>> {
+    let tb = TestApp::start(requesting(bus)).await?;
     for known in [true, false] {
         tb.broker::<Bus>()
             .message(&Check { known })
@@ -264,16 +267,16 @@ pub(crate) async fn a_handler_asks_through_its_slot(bus: Bus) -> Result<(), Box<
             .published::<Reading>("gauges.read")
             .decoded(),
         [Reading { level: Some(b'4') }, Reading { level: None }],
-        "the tank with a gauge answers, and the other question times out",
+        "the tank with a gauge responds, and the other request times out",
     );
     tb.shutdown().await?;
     Ok(())
 }
 
-/// A question in the link's own format whose answer the codec of the mount site reads.
+/// A request in the link's own format whose response the codec of the mount site reads.
 #[derive(Outgoing, Serialized)]
-#[outgoing(name = "tanks.ask", response = Volume)]
-struct AskVolume(&'static [u8]);
+#[outgoing(name = "tanks.request", response = Volume)]
+struct VolumeRequest(&'static [u8]);
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, Outgoing)]
 #[outgoing(name = "tanks.read")]
@@ -283,13 +286,13 @@ struct Volume {
 }
 
 #[derive(OutSlot)]
-#[publishes(AskVolume, Volume)]
+#[publishes(VolumeRequest, Volume)]
 struct Tanks;
 
 #[subscriber(LocalMemorySource::new("checks"))]
 async fn on_volume_check(_check: &Check, Out(tanks): Out<impl Requester, Tanks>) -> HandlerOutcome {
-    let ask = AskVolume(b"4");
-    let Ok(volume) = tanks.message(&ask).request().response().await else {
+    let request = VolumeRequest(b"4");
+    let Ok(volume) = tanks.message(&request).request().response().await else {
         return HandlerOutcome::drop();
     };
     match tanks.message(&volume).publish().await {
@@ -298,9 +301,9 @@ async fn on_volume_check(_check: &Check, Out(tanks): Out<impl Requester, Tanks>)
     }
 }
 
-/// The mount site reads the answers with `codec`, which makes forty litres of the link's `4`; the
+/// The mount site reads the responses with `codec`, which makes forty litres of the link's `4`; the
 /// reading leaves in the codec of the slot.
-pub(crate) async fn the_mount_reads_the_answers_with(
+pub(crate) async fn the_mount_reads_the_responses_with(
     bus: Bus,
     codec: impl ActiveCodec + 'static,
 ) -> Result<(), Box<dyn Error>> {

@@ -10,7 +10,7 @@ use syn::{Attribute, DeriveInput, Expr, Ident, LitStr, Meta, Token, Type};
 use crate::parse::{derive_generics, doc_description};
 
 /// The parsed `#[outgoing(..)]` attribute: the declared destination, the header contract and the
-/// type of the answer.
+/// type of the response.
 struct OutgoingArgs {
     name: Option<LitStr>,
     headers: Option<Type>,
@@ -155,7 +155,7 @@ fn declared_entries(
     parameters: &TokenStream2,
     response: Option<&Type>,
 ) -> TokenStream2 {
-    let answer = response.map(answer_models);
+    let response = response.map(response_models);
     if !declares {
         return quote!(::ruststream::__private::Vec::new());
     }
@@ -191,30 +191,30 @@ fn declared_entries(
                 use ::ruststream::__private::NoSerializedProbe as _;
                 ::ruststream::__private::Probe::<#name #ty_generics>::new().serialized_wire()
             })
-            #answer,
+            #response,
         ]
     }
 }
 
-/// What the document lists as the answer to a question: every model of a message set, or the one
+/// What the document lists as the response to a request: every model of a message set, or the one
 /// type.
-fn answer_models(response: &Type) -> TokenStream2 {
+fn response_models(response: &Type) -> TokenStream2 {
     quote! {
         .with_response({
             #[allow(unused_imports)]
             use ::ruststream::__private::{
                 NoHeadersSchemaProbe as _, NoMessageProbe as _, NoSchemaProbe as _, NoSetProbe as _,
             };
-            let answer = ::ruststream::__private::Probe::<#response>::new();
-            answer.set_models().unwrap_or_else(|| {
+            let response = ::ruststream::__private::Probe::<#response>::new();
+            response.set_models().unwrap_or_else(|| {
                 ::ruststream::__private::vec![
                     ::ruststream::runtime::IncomingMessageMetadata::new(
                         ::core::any::type_name::<#response>(),
                     )
-                    .with_message_name(answer.message_name())
-                    .with_message_description(answer.message_description())
-                    .with_payload_schema(answer.schema_json())
-                    .with_headers_schema(answer.headers_schema_json())
+                    .with_message_name(response.message_name())
+                    .with_message_description(response.message_description())
+                    .with_payload_schema(response.schema_json())
+                    .with_headers_schema(response.headers_schema_json())
                     .with_deserialized(::ruststream::__private::reads_own_bytes::<#response>()),
                 ]
             })
@@ -260,7 +260,7 @@ fn parse_args(attrs: &[Attribute]) -> syn::Result<OutgoingArgs> {
                 if args.response.replace(response).is_some() {
                     return Err(syn::Error::new_spanned(
                         &meta,
-                        "duplicate `response`: a question declares one answer; for several, an \
+                        "duplicate `response`: a request declares one response; for several, an \
                          enum deriving `InMessages`",
                     ));
                 }
@@ -354,7 +354,7 @@ fn template_builder(
     vis: &syn::Visibility,
     template: &Template,
     generics: &syn::Generics,
-    asks: bool,
+    request: bool,
 ) -> TokenStream2 {
     let module = format_ident!("__ruststream_{}_address", to_snake_case(&name.to_string()));
     let markers: Vec<Ident> = template
@@ -412,7 +412,7 @@ fn template_builder(
     let mut template_generics = generics.clone();
     template_generics.params.push(syn::parse_quote!(__RsCont));
     let (template_impl_generics, _, template_where_clause) = template_generics.split_for_impl();
-    let request = asks.then(|| request_terminal(&template.format_string(), &fields, &states));
+    let request = request.then(|| request_terminal(&template.format_string(), &fields, &states));
     let module_doc = format!(
         "The address builder of [`{name}`](super::{name}): one setter per placeholder of its \
          declared name."
@@ -488,24 +488,24 @@ fn template_builder(
     }
 }
 
-/// The second terminal of an address builder, which asks instead of publishing.
+/// The second terminal of an address builder, which sends a request instead of publishing.
 ///
-/// Generated for a question alone, so a name with a `{request}` placeholder keeps its setter.
+/// Generated for a request alone, so a name with a `{request}` placeholder keeps its setter.
 fn request_terminal(format_string: &str, fields: &[Ident], states: &[Ident]) -> TokenStream2 {
     let bound = states
         .iter()
         .map(|state| quote!(#state: ::ruststream::runtime::BoundSegment));
     let args = fields.iter().map(|field| quote!(self.#field));
     quote! {
-    /// Renders the declared name with the bound segments and sends the question to it.
+    /// Renders the declared name with the bound segments and sends the request to it.
     ///
-    /// Awaited, it gives the sent question back; `response()` on it sends the
-    /// question and waits for the answer.
+    /// Awaited, it gives the sent request back; `response()` on it sends the
+    /// request and waits for the response.
     ///
     /// # Errors
     ///
     /// The future reports [`RequestError`](::ruststream::runtime::RequestError) when
-    /// the question was not sent.
+    /// the request was not sent.
     pub fn request(
         self,
     ) -> ::ruststream::runtime::Request<
@@ -661,9 +661,9 @@ mod tests {
         assert_eq!(
             refusal(&parse_quote!(
                 #[outgoing(response = Quote, response = NotSold)]
-                struct Ask;
+                struct QuoteRequest;
             )),
-            "duplicate `response`: a question declares one answer; for several, an enum deriving \
+            "duplicate `response`: a request declares one response; for several, an enum deriving \
              `InMessages`"
         );
     }
@@ -673,7 +673,7 @@ mod tests {
         assert_eq!(
             refusal(&parse_quote!(
                 #[outgoing(reply = Quote)]
-                struct Ask;
+                struct QuoteRequest;
             )),
             "unknown #[outgoing(..)] parameter: expected `name`, `headers` or `response`"
         );

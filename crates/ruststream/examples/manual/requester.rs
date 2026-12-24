@@ -46,30 +46,30 @@ message!(
     "orders.priced"
 );
 message!(Quote { price: u64 }, CallerName, "");
-message!(AskStock { id: u64 }, FixedName, "stock.ask");
+message!(StockRequest { id: u64 }, FixedName, "stock.request");
 message!(NothingLeft { back_in_days: u32 }, CallerName, "");
 
-// --8<-- [start:question]
+// --8<-- [start:request]
 #[derive(Debug, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
-struct Ask {
+struct QuoteRequest {
     id: u64,
 }
 
-impl OutgoingDestination for Ask {
+impl OutgoingDestination for QuoteRequest {
     type Form = FixedName;
 
-    const DESTINATION: &'static str = "quotes.ask";
+    const DESTINATION: &'static str = "quotes.request";
 }
 
-impl MessageHeaders for Ask {
+impl MessageHeaders for QuoteRequest {
     type Contract = NoHeaders;
 }
 
-/// The question names the type of its answer.
-impl MessageResponse for Ask {
+/// The request names the type of its response.
+impl MessageResponse for QuoteRequest {
     type Response = Quote;
 }
-// --8<-- [end:question]
+// --8<-- [end:request]
 
 struct Pricing;
 
@@ -78,10 +78,10 @@ impl OutSlot for Pricing {
     type Destination = Reads;
 }
 
-impl PublishedThrough<Pricing> for Ask {}
+impl PublishedThrough<Pricing> for QuoteRequest {}
 impl PublishedThrough<Pricing> for Waiting {}
 impl PublishedThrough<Pricing> for Priced {}
-impl PublishedThrough<Pricing> for AskStock {}
+impl PublishedThrough<Pricing> for StockRequest {}
 
 // --8<-- [start:requester]
 struct Price;
@@ -98,14 +98,14 @@ where
     ) -> Result<(), HandlerOutcome> {
         let pricing = outs.get(Pricing);
         let quote = pricing
-            .message(&Ask { id: order.id })
+            .message(&QuoteRequest { id: order.id })
             .request()
             .response()
             .await
             .map_err(|err| match err {
-                // Nobody answered: the quote service may be back by the next attempt.
+                // Nobody responded: the quote service may be back by the next attempt.
                 RequestError::NotSent(_) | RequestError::TimedOut => HandlerOutcome::retry(),
-                // The answer is not a quote, and the next one would not be either.
+                // The response is not a quote, and the next one would not be either.
                 _ => HandlerOutcome::drop(),
             })?;
         let priced = Priced {
@@ -135,24 +135,21 @@ where
         _ctx: &mut Context<'_>,
     ) -> Result<(), HandlerOutcome> {
         let pricing = outs.get(Pricing);
-        // The question is sent here, and waits two seconds for its answer.
-        let asked = pricing
-            .message(&Ask { id: order.id })
+        // The request is sent here, and waits two seconds for its response.
+        let sent = pricing
+            .message(&QuoteRequest { id: order.id })
             .timeout(Duration::from_secs(2))
             .request()
             .await
             .map_err(|_| HandlerOutcome::retry())?;
-        // The handler goes on while the answer is on its way.
+        // The handler goes on while the response is on its way.
         pricing
             .message(&Waiting { id: order.id })
             .publish()
             .await
             .map_err(|_| HandlerOutcome::retry())?;
-        // An answer that came in the meantime waits in the sent question.
-        let quote = asked
-            .response()
-            .await
-            .map_err(|_| HandlerOutcome::retry())?;
+        // A response that came in the meantime waits in the sent request.
+        let quote = sent.response().await.map_err(|_| HandlerOutcome::retry())?;
         let priced = Priced {
             id: order.id,
             price: quote.price,
@@ -185,7 +182,7 @@ impl MessageInfo for SoldOut {
     const NAME: &'static str = "SoldOut";
 }
 
-/// One of two answers: the first variant that decodes.
+/// One of two responses: the first variant that decodes.
 #[derive(Debug)]
 enum Stock {
     InStock(InStock),
@@ -224,7 +221,7 @@ impl Input for Stock {
     type Axis = SoloSet<Self>;
 }
 
-impl MessageResponse for AskStock {
+impl MessageResponse for StockRequest {
     type Response = Stock;
 }
 
@@ -240,9 +237,9 @@ where
         outs: &Outs<(P,)>,
         _ctx: &mut Context<'_>,
     ) -> Result<(), HandlerOutcome> {
-        let ask = AskStock { id: order.id };
-        let question = outs.get(Pricing).message(&ask).request();
-        match question.response().await {
+        let request = StockRequest { id: order.id };
+        let sending = outs.get(Pricing).message(&request).request();
+        match sending.response().await {
             Ok(Stock::InStock(stock)) => {
                 tracing::info!(order.id, stock.left, "reserved");
                 Ok(())
@@ -259,30 +256,32 @@ where
 
 struct CheckStock;
 
-impl Handle<AskStock, NothingLeft> for CheckStock {
+impl Handle<StockRequest, NothingLeft> for CheckStock {
     fn handle(
         &self,
-        ask: &AskStock,
+        request: &StockRequest,
         _outs: &(),
         _ctx: &mut Context<'_>,
     ) -> impl Future<Output = Result<NothingLeft, HandlerOutcome>> {
-        tracing::info!(ask.id, "nothing left");
+        tracing::info!(request.id, "nothing left");
         ready(Ok(NothingLeft { back_in_days: 3 }))
     }
 }
 
 // --8<-- [start:responder]
-/// Returns the answer and nothing else.
+/// Returns the response and nothing else.
 struct QuotePrice;
 
-impl Handle<Ask, Quote> for QuotePrice {
+impl Handle<QuoteRequest, Quote> for QuotePrice {
     fn handle(
         &self,
-        ask: &Ask,
+        request: &QuoteRequest,
         _outs: &(),
         _ctx: &mut Context<'_>,
     ) -> impl Future<Output = Result<Quote, HandlerOutcome>> {
-        ready(Ok(Quote { price: ask.id * 10 }))
+        ready(Ok(Quote {
+            price: request.id * 10,
+        }))
     }
 }
 // --8<-- [end:responder]
@@ -290,12 +289,12 @@ impl Handle<Ask, Quote> for QuotePrice {
 // --8<-- [start:app]
 fn app() -> impl App {
     RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-        // The broker's request policy: its live publisher asks.
+        // The broker's request policy: its live publisher sends requests.
         b.include(subscriber("orders", Price).build())
             .out(Pricing, Request)
-            // The reply goes to the address the question names.
+            // The reply goes to the address the request names.
             .include(
-                subscriber("quotes.ask", QuotePrice)
+                subscriber("quotes.request", QuotePrice)
                     .reply()
                     .to("quotes.unrouted")
                     .build(),
@@ -314,7 +313,7 @@ fn full_app() -> impl App {
             .include(subscriber("orders.stock", Reserve).build())
             .out(Pricing, Request)
             .include(
-                subscriber("quotes.ask", QuotePrice)
+                subscriber("quotes.request", QuotePrice)
                     .reply()
                     .to("quotes.unrouted")
                     .build(),
@@ -322,7 +321,7 @@ fn full_app() -> impl App {
             .out_reply(Publish)
             .transform(ToRequester)
             .include(
-                subscriber("stock.ask", CheckStock)
+                subscriber("stock.request", CheckStock)
                     .reply()
                     .to("stock.unrouted")
                     .build(),
@@ -359,14 +358,14 @@ mod tests {
             .assert_called_once()
             .with(&Priced { id: 4, price: 40 });
         broker
-            .subscriber("quotes.ask")
+            .subscriber("quotes.request")
             .assert_called_once()
             .settled(HandlerOutcome::ack());
         Ok(())
     }
 
     #[tokio::test]
-    async fn the_handler_works_on_while_the_question_is_out() -> Result<(), Box<dyn Error>> {
+    async fn the_handler_works_on_while_the_request_is_out() -> Result<(), Box<dyn Error>> {
         let tb = TestApp::start(full_app()).await?;
         let broker = tb.broker::<MemoryBroker>();
         broker

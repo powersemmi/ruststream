@@ -11,9 +11,9 @@
     // purpose; releasing it earlier would end the measurement.
     clippy::significant_drop_tightening
 )]
-//! A question and its answer: the requester waits on a single-use inbox, and the reply goes back
-//! to the inbox the question names, which `ToRequester` on the reply position reads off the
-//! delivery. The question is encoded and the answer decoded, as a service does.
+//! A request and its response: the requester waits on a single-use inbox, and the reply goes back
+//! to the inbox the request names, which `ToRequester` on the reply position reads off the
+//! delivery. The request is encoded and the response decoded, as a service does.
 
 mod common;
 
@@ -34,26 +34,26 @@ const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 /// The reply declares no destination, which is what lets the mount site's transform name one per
 /// delivery; the clause's name is the fallback.
 #[derive(Debug, Serialize, Deserialize, Outgoing)]
-struct Answer {
+struct Confirmation {
     id: u64,
 }
 
 #[subscriber("orders", reply("confirmations"))]
-async fn answer(order: &Order) -> Answer {
-    Answer {
+async fn confirm(order: &Order) -> Confirmation {
+    Confirmation {
         id: black_box(order.id),
     }
 }
 
-/// What the requester asks: the body every other scenario delivers.
+/// The request: the body every other scenario delivers.
 #[derive(Debug, Serialize, Outgoing)]
-#[outgoing(name = "orders", response = Answer)]
-struct Ask {
+#[outgoing(name = "orders", response = Confirmation)]
+struct ConfirmationRequest {
     id: u64,
     quantity: u32,
 }
 
-/// The request side: a requester and the service that answers it, not started yet.
+/// The request side: a requester and the service that responds, not started yet.
 struct Requests {
     runtime: Runtime,
     requester: MemoryRequester,
@@ -65,7 +65,7 @@ fn app(messages: usize) -> Requests {
     let runtime = common::runtime();
     let broker = MemoryBroker::new();
     let app = RustStream::new(AppInfo::new("bench", "0.0.0")).with_broker(broker.clone(), |b| {
-        b.include(answer).out_reply(Publish).transform(ToRequester)
+        b.include(confirm).out_reply(Publish).transform(ToRequester)
     });
     Requests {
         runtime,
@@ -90,8 +90,8 @@ fn service(requests: Requests) {
     common::measure(|| {
         runtime.block_on(async {
             for id in 0..messages {
-                let answer = requester
-                    .message(&Ask {
+                let response = requester
+                    .message(&ConfirmationRequest {
                         id: 1_000_000 + id as u64,
                         quantity: 37,
                     })
@@ -99,8 +99,8 @@ fn service(requests: Requests) {
                     .request()
                     .response()
                     .await
-                    .expect("an answer");
-                black_box(answer.id);
+                    .expect("a response");
+                black_box(response.id);
             }
         });
     });

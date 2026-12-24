@@ -39,11 +39,11 @@ use crate::RequestReply;
 mod position;
 
 pub use position::{
-    AdmitsAt, AdmitsSlotAt, AnyTransform, AsksAt, BatchTransformLast, BindAt, CodecAt, CodecLast,
+    AdmitsAt, AdmitsSlotAt, AnyTransform, BatchTransformLast, BindAt, CodecAt, CodecLast,
     MapPolicyAt, MapPolicyLast, MountOffer, NamedStep, NoOutBound, OutAttachment, OutPosition,
-    PositionOptions, ReplyLast, ReplyOffer, ReplyOpen, ReplyProbe, ReplyStep, ResponseCodecAt,
-    ResponseCodecLast, ResponseCodecOpen, SlotCodec, SlotPolicy, SlotProbe, SlotStep,
-    TransactionalLast, TransformAt, TransformLast, TransformPosition, TransformProbe,
+    PositionOptions, ReplyLast, ReplyOffer, ReplyOpen, ReplyProbe, ReplyStep, RequesterAt,
+    ResponseCodecAt, ResponseCodecLast, ResponseCodecOpen, SlotCodec, SlotPolicy, SlotProbe,
+    SlotStep, TransactionalLast, TransformAt, TransformLast, TransformPosition, TransformProbe,
     WithResponseCodec,
 };
 
@@ -650,13 +650,13 @@ impl<P: Requester, M: OutSlot> Requester for SlotPublisher<P, M> {
         timeout: Option<Duration>,
         by: FromFramework,
     ) -> Result<Self::Pending, Self::Error> {
-        // A question leaves through the slot as a publish does, and is recorded as one.
+        // A request leaves through the slot as a publish does, and is recorded as one.
         #[cfg(feature = "testing")]
         let hooks = record_slot_publish(M::NAME, &msg, options);
-        let asked = self.inner.send_request(msg, options, timeout, by).await;
+        let sent = self.inner.send_request(msg, options, timeout, by).await;
         #[cfg(feature = "testing")]
         hooks.run().await;
-        asked
+        sent
     }
 }
 

@@ -258,7 +258,7 @@ where
 }
 
 /// A codec that only stands in the codec position of a set, so the document can list the models of
-/// a set where no mount named a codec: the answer to a question, on the question's own type. It
+/// a set where no mount named a codec: the response to a request, on the request's own type. It
 /// encodes and decodes nothing. Machinery; never named in user code.
 #[cfg(ruststream_alloc)]
 #[doc(hidden)]

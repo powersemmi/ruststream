@@ -21,8 +21,8 @@ use ruststream_core::NameText;
 use crate::RetryDeclaration;
 use crate::router::{AttachDeclaration, RouterCommit};
 use crate::slot::{
-    AdmitsAt, AsksAt, BatchTransformLast, BindAt, CodecLast, MapPolicyLast, NoReply, Reply,
-    ReplyLast, ResponseCodecLast, SlotPos, TransactionalLast, TransformLast, TransformPosition,
+    AdmitsAt, BatchTransformLast, BindAt, CodecLast, MapPolicyLast, NoReply, Reply, ReplyLast,
+    RequesterAt, ResponseCodecLast, SlotPos, TransactionalLast, TransformLast, TransformPosition,
 };
 
 use super::{Retried, RetryOpen};
@@ -311,9 +311,9 @@ macro_rules! forward_steps {
             }
         }
 
-        impl<Under, Cap, Dead, B, $($extra)*> AsksAt<$index, B> for Declaring<Under, Cap, Dead>
+        impl<Under, Cap, Dead, B, $($extra)*> RequesterAt<$index, B> for Declaring<Under, Cap, Dead>
         where
-            Under: AsksAt<$index, B>,
+            Under: RequesterAt<$index, B>,
         {
         }
 

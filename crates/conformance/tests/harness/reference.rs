@@ -3,7 +3,7 @@
 //! If this test fails, either `MemoryBroker` regressed or the harness expectations are
 //! inconsistent.
 
-use ruststream::conformance::questions::{self, Answers, Asks, Questions, SuiteNames};
+use ruststream::conformance::requests::{self, Requests, Responds, SendsRequests, SuiteNames};
 use ruststream::conformance::{capabilities, harness, lifecycle};
 use ruststream::memory::prelude::*;
 use ruststream::testing::Backlog;
@@ -84,15 +84,15 @@ async fn memory_broker_passes_requester_suite() {
     .await;
 }
 
-/// The app the question suites drive, as a broker crate writes it.
+/// The app the request suites drive, as a broker crate writes it.
 // The suite hands the names over.
 #[allow(clippy::needless_pass_by_value)]
-fn questions_app(names: SuiteNames, asks: Asks, answers: Answers) -> impl App {
-    RustStream::new(AppInfo::new("questions", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-        b.include(subscriber(MemorySource::new(names.orders()), asks).build())
-            .out(Questions, Request)
+fn requests_app(names: SuiteNames, requesting: SendsRequests, responding: Responds) -> impl App {
+    RustStream::new(AppInfo::new("requests", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+        b.include(subscriber(MemorySource::new(names.orders()), requesting).build())
+            .out(Requests, Request)
             .include(
-                subscriber(MemorySource::new(names.questions()), answers)
+                subscriber(MemorySource::new(names.requests()), responding)
                     .reply()
                     .to(names.unrouted().to_owned())
                     .build(),
@@ -103,13 +103,13 @@ fn questions_app(names: SuiteNames, asks: Asks, answers: Answers) -> impl App {
 }
 
 #[test]
-fn memory_broker_answers_questions_in_process() {
-    questions::in_process::<MemoryBroker, _, _>(questions_app);
+fn memory_broker_responds_to_requests_in_process() {
+    requests::in_process::<MemoryBroker, _, _>(requests_app);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn memory_broker_answers_questions_live() {
-    questions::live::<MemoryBroker, _, _>(questions_app).await;
+async fn memory_broker_responds_to_requests_live() {
+    requests::live::<MemoryBroker, _, _>(requests_app).await;
 }
 
 #[allow(clippy::redundant_closure, clippy::redundant_closure_for_method_calls)]

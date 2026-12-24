@@ -1,6 +1,6 @@
-//! What the AsyncAPI document reports beyond a subscriber's channel: the reply of a request, the
-//! answer to a question, the parameters of a name template, a header contract, and the retry declaration of a
-//! registration. The tests check what the document says.
+//! What the AsyncAPI document reports beyond a subscriber's channel: the reply of a handler, the
+//! response to a request, the parameters of a name template, a header contract, and the retry
+//! declaration of a registration. The tests check what the document says.
 //!
 //! ```text
 //! cargo test --example asyncapi_reports --features macros,memory,asyncapi
@@ -85,11 +85,11 @@ async fn ship(shipment: &Shipment, Headers(meta): Headers<ShipmentMeta>) -> Hand
 }
 // --8<-- [end:headers]
 
-// --8<-- [start:question]
-/// Asks what an item costs.
+// --8<-- [start:request]
+/// Requests the price of an item.
 #[derive(Debug, Serialize, Outgoing, JsonSchema)]
-#[outgoing(name = "quotes.ask", response = Quote)]
-struct Ask {
+#[outgoing(name = "quotes.request", response = Quote)]
+struct QuoteRequest {
     id: u64,
 }
 
@@ -100,19 +100,19 @@ struct Quote {
 }
 
 #[derive(OutSlot)]
-#[publishes(Ask)]
+#[publishes(QuoteRequest)]
 struct Pricing;
 
 #[subscriber("price-checks")]
 async fn check(order: &Order, Out(pricing): Out<impl Requester, Pricing>) -> HandlerOutcome {
-    let ask = Ask { id: order.id };
-    let Ok(quote) = pricing.message(&ask).request().response().await else {
+    let request = QuoteRequest { id: order.id };
+    let Ok(quote) = pricing.message(&request).request().response().await else {
         return HandlerOutcome::retry();
     };
     tracing::info!(order.id, quote.price, "checked");
     HandlerOutcome::ack()
 }
-// --8<-- [end:question]
+// --8<-- [end:request]
 
 // --8<-- [start:retry]
 /// A payment to charge.
@@ -160,15 +160,15 @@ mod tests {
     }
 
     #[test]
-    fn the_answer_rides_the_operation_that_asks() -> Result<(), Box<dyn Error>> {
+    fn the_response_rides_the_operation_that_sends_the_request() -> Result<(), Box<dyn Error>> {
         let spec = document()?;
-        let operation = &spec["operations"]["send_price_checks_quotes_ask"];
+        let operation = &spec["operations"]["send_price_checks_quotes_request"];
 
         assert_eq!(
             operation["reply"],
             json!({
-                "channel": { "$ref": "#/channels/quotes.ask.response" },
-                "messages": [{ "$ref": "#/channels/quotes.ask.response/messages/Quote" }],
+                "channel": { "$ref": "#/channels/quotes.request.response" },
+                "messages": [{ "$ref": "#/channels/quotes.request.response/messages/Quote" }],
             })
         );
         let quote = &spec["components"]["messages"]["Quote"];

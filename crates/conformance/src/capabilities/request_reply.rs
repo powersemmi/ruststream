@@ -22,14 +22,14 @@ use ruststream_core::{
 #[allow(deprecated)]
 use ruststream_core::RequestReply;
 
-/// One question and its answer in one call: the face the suites drive a publisher through,
+/// One request and its response in one call: the face the suites drive a publisher through,
 /// whichever trait it implements.
 pub(super) trait RoundTrip: Send + Sync {
-    /// The answer.
+    /// The response.
     type Reply: Settle + Send;
 
-    /// Asks `payload` on `subject` and waits `wait` for the answer.
-    fn ask(
+    /// Requests `payload` on `subject` and waits `wait` for the response.
+    fn round_trip(
         &self,
         subject: &str,
         payload: &[u8],
@@ -45,7 +45,7 @@ struct OneCall<Req>(Req);
 impl<Req: RequestReply> RoundTrip for OneCall<Req> {
     type Reply = Req::Reply;
 
-    async fn ask(
+    async fn round_trip(
         &self,
         subject: &str,
         payload: &[u8],
@@ -61,10 +61,10 @@ impl<Req: RequestReply> RoundTrip for OneCall<Req> {
 /// Verifies the [`RequestReply`] contract.
 ///
 /// A broker that implements [`Requester`](ruststream_core::Requester) is held to
-/// [`requester`](super::requester), which covers this and what the sent question adds.
+/// [`requester`](super::requester), which covers this and what the sent request adds.
 ///
 /// A request reaches a responder with a usable `reply-to` header, the correlated reply resolves
-/// the request, and a request nobody answers fails once its timeout elapses. Two requests in
+/// the request, and a request nobody responds to fails once its timeout elapses. Two requests in
 /// flight at once each resolve with their own reply, a reply that arrives after its request timed
 /// out resolves no later request, and a request through the requester after the broker shut down
 /// returns an error at once.
@@ -144,9 +144,9 @@ pub(super) async fn round_trips<B, MkBroker, Src, MkSrc, Req, MkReq, Pub, MkPub>
     MkPub: Fn(&Connected<B>) -> Pub,
 {
     let subject = unique_subject("conformance.request_reply");
-    // Derived from the same run, so the "nobody answers" leg cannot collide with a responder
+    // Derived from the same run, so the "nobody responds" leg cannot collide with a responder
     // another run of this suite left listening.
-    let unanswered_subject = format!("{subject}.void");
+    let silent_subject = format!("{subject}.void");
 
     let connected = within(make_broker().connect(), "request_reply: connect")
         .await
@@ -167,20 +167,20 @@ pub(super) async fn round_trips<B, MkBroker, Src, MkSrc, Req, MkReq, Pub, MkPub>
     late_reply_resolves_no_later_request(&requester, &publisher, &mut inbox, &subject).await;
     concurrent_requests_get_their_own_replies(&requester, &publisher, &mut inbox, &subject).await;
 
-    let unanswered = within(
-        requester.ask(&unanswered_subject, b"ping", MISS_TIMEOUT),
-        "request_reply: a request nobody answers",
+    let without_response = within(
+        requester.round_trip(&silent_subject, b"ping", MISS_TIMEOUT),
+        "request_reply: a request nobody responds to",
     )
     .await;
     assert!(
-        unanswered.is_err(),
-        "a request nobody answers must fail once its timeout elapses",
+        without_response.is_err(),
+        "a request nobody responds to must fail once its timeout elapses",
     );
 
     shutdown_within(connected, "request_reply").await;
 
     let after_shutdown = promptly(
-        requester.ask(&subject, b"ping", AFTER_SHUTDOWN_REQUEST_TIMEOUT),
+        requester.round_trip(&subject, b"ping", AFTER_SHUTDOWN_REQUEST_TIMEOUT),
         "request_reply: a request after shutdown",
     )
     .await;
@@ -191,7 +191,7 @@ pub(super) async fn round_trips<B, MkBroker, Src, MkSrc, Req, MkReq, Pub, MkPub>
     );
 }
 
-/// One request from a runtime that stops once it is answered, then one from the suite's runtime:
+/// One request from a runtime that stops once its reply is in, then one from the suite's runtime:
 /// both resolve with the responder's reply. Hands the requester back for the rest of the suite.
 async fn requests_across_runtimes<Req, Pub, S, M, E>(
     requester: Req,
@@ -218,21 +218,21 @@ where
                 b"ping",
                 "responder must receive the request payload"
             );
-            answer(publisher, &msg, b"pong".as_slice())
+            respond(publisher, &msg, b"pong".as_slice())
                 .await
                 .expect("reply publish failed");
             ack_or_unsupported(msg, label).await;
         }
     };
     let requests = async {
-        // The first request comes from a runtime that stops once it is answered, the way a
+        // The first request comes from a runtime that stops once its reply is in, the way a
         // handler on a dedicated thread requests: whatever the requester starts on it (a reply
         // dispatcher, a correlation table's reader) must run on the broker's runtime, or the
         // second request finds it gone.
         let first = subject.to_owned();
         let requester = on_foreign_runtime(async move || {
             let reply = within(
-                requester.ask(&first, b"ping", DEFAULT_TIMEOUT),
+                requester.round_trip(&first, b"ping", DEFAULT_TIMEOUT),
                 "request_reply: the request from another runtime",
             )
             .await
@@ -247,7 +247,7 @@ where
         })
         .await;
         let reply = within(
-            requester.ask(subject, b"ping", DEFAULT_TIMEOUT),
+            requester.round_trip(subject, b"ping", DEFAULT_TIMEOUT),
             "request_reply: the request after that runtime stopped",
         )
         .await
@@ -287,7 +287,7 @@ async fn late_reply_resolves_no_later_request<Req, Pub, S, M, E>(
 
     let requests = async move {
         let late = within(
-            requester.ask(subject, b"late", MISS_TIMEOUT),
+            requester.round_trip(subject, b"late", MISS_TIMEOUT),
             "request_reply: the request that times out",
         )
         .await;
@@ -301,11 +301,13 @@ async fn late_reply_resolves_no_later_request<Req, Pub, S, M, E>(
             .await
             .expect("request_reply: the responder sends the late reply before the next request");
         let fresh = within(
-            requester.ask(subject, b"fresh", DEFAULT_TIMEOUT),
+            requester.round_trip(subject, b"fresh", DEFAULT_TIMEOUT),
             "request_reply: the request after the timeout",
         )
         .await
-        .expect("request_reply: a request after a timed-out one must resolve once answered");
+        .expect(
+            "request_reply: a request after a timed-out one must resolve once its reply is sent",
+        );
         assert_eq!(
             fresh.payload(),
             b"re:fresh",
@@ -325,7 +327,7 @@ async fn late_reply_resolves_no_later_request<Req, Pub, S, M, E>(
             .expect("request_reply: the requester reports the timeout");
         // Nobody waits on that reply address any more, so a transport may refuse the publish;
         // either way the reply must reach no other request.
-        let _ = answer(publisher, &late, b"re:late".as_slice()).await;
+        let _ = respond(publisher, &late, b"re:late".as_slice()).await;
         ack_or_unsupported(late, "request_reply responder, the request that timed out").await;
         let _ = late_sent.send(());
 
@@ -334,7 +336,7 @@ async fn late_reply_resolves_no_later_request<Req, Pub, S, M, E>(
             "request_reply responder, the request after the timeout",
         )
         .await;
-        answer(publisher, &fresh, b"re:fresh".as_slice())
+        respond(publisher, &fresh, b"re:fresh".as_slice())
             .await
             .expect("reply publish failed");
         ack_or_unsupported(
@@ -346,9 +348,9 @@ async fn late_reply_resolves_no_later_request<Req, Pub, S, M, E>(
     futures::join!(requests, respond);
 }
 
-/// Two requests in flight at once, answered in the reverse of their arrival order: each must
-/// resolve with the reply to itself, so a requester that hands out replies in arrival order, or
-/// that shares one reply address between requests, is caught.
+/// Two requests in flight at once, whose replies come in the reverse of their arrival order: each
+/// must resolve with the reply to itself, so a requester that hands out replies in arrival order,
+/// or that shares one reply address between requests, is caught.
 async fn concurrent_requests_get_their_own_replies<Req, Pub, S, M, E>(
     requester: &Req,
     publisher: &Pub,
@@ -365,8 +367,8 @@ async fn concurrent_requests_get_their_own_replies<Req, Pub, S, M, E>(
         let (alpha, beta) = within(
             async {
                 futures::join!(
-                    requester.ask(subject, b"alpha", DEFAULT_TIMEOUT),
-                    requester.ask(subject, b"beta", DEFAULT_TIMEOUT),
+                    requester.round_trip(subject, b"alpha", DEFAULT_TIMEOUT),
+                    requester.round_trip(subject, b"beta", DEFAULT_TIMEOUT),
                 )
             },
             "request_reply: two concurrent requests",
@@ -374,7 +376,7 @@ async fn concurrent_requests_get_their_own_replies<Req, Pub, S, M, E>(
         .await;
         for (reply, expected) in [(alpha, b"re:alpha".as_slice()), (beta, b"re:beta")] {
             let reply = reply.expect(
-                "request_reply: each of two concurrent requests must resolve once answered",
+                "request_reply: each of two concurrent requests must resolve once its reply is sent",
             );
             assert_eq!(
                 reply.payload(),
@@ -398,7 +400,7 @@ async fn concurrent_requests_get_their_own_replies<Req, Pub, S, M, E>(
         .await;
         for request in [&second, &first] {
             let echoed = [b"re:".as_slice(), request.payload()].concat();
-            answer(publisher, request, &echoed)
+            respond(publisher, request, &echoed)
                 .await
                 .expect("reply publish failed");
         }
@@ -418,7 +420,7 @@ async fn concurrent_requests_get_their_own_replies<Req, Pub, S, M, E>(
 
 /// Replies to `request` with `payload` at its `reply-to` address, echoing its correlation id when
 /// the requester set one.
-pub(super) async fn answer<Pub, M>(
+pub(super) async fn respond<Pub, M>(
     publisher: &Pub,
     request: &M,
     payload: &[u8],
@@ -452,7 +454,7 @@ where
 
 /// Settles a reply the way a caller that read it does. A reply is a delivery, and one left
 /// unsettled may be handed back to whatever reads the reply subscription next. A transport with no
-/// settlement for replies answers what it answers; the check asserts the reply, not the answer.
+/// settlement for replies says so; the check asserts the reply, not its settlement.
 pub(super) async fn settle_reply<M: Settle>(reply: M) {
     let _settled = within(reply.ack(), "request_reply: settling a reply").await;
 }

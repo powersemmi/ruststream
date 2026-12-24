@@ -17,9 +17,9 @@ use ruststream_core::{Handover, MaybeSend, MaybeSendSync, MaybeSync, PlaceRoom, 
 use crate::codec::ActiveCodec as Codec;
 use crate::inject::FromStartup;
 use crate::publish::{
-    Admits, AnswersAs, Asking, HeadersUnset, KeepsPlaces, KeptPlaces, MessageBody, OutPipeline,
-    PublishBuilder, PublishIdentity, ReadsResponses, SinkOutcome, SinkRefusal, SlotAnswers,
-    SlotPending, TransactionScope, TypedTransaction, message_of,
+    Admits, HeadersUnset, KeepsPlaces, KeptPlaces, MessageBody, MountResponseCodec, OutPipeline,
+    PublishBuilder, PublishIdentity, ReadsResponses, RequestLeaf, SinkOutcome, SinkRefusal,
+    SlotPending, SlotResponseCodec, TransactionScope, TypedTransaction, message_of,
 };
 use crate::slot::{ContainsMessage, OutSlot, PublishedThrough, SlotPublisher};
 #[cfg(feature = "testing")]
@@ -436,7 +436,7 @@ impl<M: OutSlot, W: Publisher, E: Clone + MaybeSendSync, Pipe: OutPipeline<W>, B
 
 impl<M, W, E, Pipe, Body> ReadsResponses for Slot<M, W, E, Pipe, Body>
 where
-    Pipe: SlotAnswers<E, ResponseCodec: SlotEncoding>,
+    Pipe: SlotResponseCodec<E, ResponseCodec: SlotEncoding>,
 {
     type ResponseCodec = Pipe::ResponseCodec;
 
@@ -444,10 +444,13 @@ where
         self.pipeline.response_codec(&self.codec)
     }
 
-    type ResponseOver<Asked: Codec + 'static> = Pipe::ResponseOver<Asked>;
+    type ResponseOver<RequestCodec: Codec + 'static> = Pipe::ResponseOver<RequestCodec>;
 
-    fn response_over<Asked: Codec + 'static>(&self, asked: Asked) -> Self::ResponseOver<Asked> {
-        self.pipeline.response_over(asked)
+    fn response_over<RequestCodec: Codec + 'static>(
+        &self,
+        codec: RequestCodec,
+    ) -> Self::ResponseOver<RequestCodec> {
+        self.pipeline.response_over(codec)
     }
 }
 
@@ -483,13 +486,13 @@ impl<M: OutSlot, W: OwnedTransactions, E: Clone + MaybeSendSync, Pipe: OutPipeli
     }
 }
 
-// A question is a publish that brings something back, so it travels the slot's publish path like
-// one, down to a leaf that asks. One implementation for every codec a handler may name: the path
-// says whether it is the one its mount site reads the answers with.
+// A request is a publish that brings something back, so it travels the slot's publish path like
+// one, down to a leaf that sends a request. One implementation for every codec a handler may name:
+// the path says whether it is the one its mount site reads the responses with.
 impl<M: OutSlot, W: Requester, E: Clone + MaybeSendSync, Pipe, Body, Named> Requester<Named>
     for Slot<M, W, E, Pipe, Body>
 where
-    Pipe: OutPipeline<W> + AnswersAs<E, Named>,
+    Pipe: OutPipeline<W> + MountResponseCodec<E, Named>,
 {
     type Pending = SlotPending<W::Pending, Self::Error>;
 
@@ -501,12 +504,12 @@ where
         _by: FromFramework,
     ) -> Result<Self::Pending, Self::Error> {
         let sent = Handover::new();
-        let leaf = Asking::new(&self.wired, timeout, &sent);
+        let leaf = RequestLeaf::new(&self.wired, timeout, &sent);
         // The outcome carries no message, so no place is taken for one.
-        let asking = self.pipeline.send(&leaf, msg, options, Places::none());
+        let sending = self.pipeline.send(&leaf, msg, options, Places::none());
         #[cfg(feature = "testing")]
-        let asking = self.anchor.scoped(publishing_to(self.origin, asking));
-        asking.await.map_err(SinkRefusal::into_error)?;
+        let sending = self.anchor.scoped(publishing_to(self.origin, sending));
+        sending.await.map_err(SinkRefusal::into_error)?;
         let Some(sent) = sent.into_value() else {
             return Err(Pipe::withheld::<W::Error>()
                 .expect("a publish path with no layer reaches the publisher"));
@@ -682,18 +685,19 @@ pub trait OutEntry<M, Body = ()>: MaybeSendSync {
     /// `.codec(..)` named for this slot.
     type Enc: Codec;
 
-    /// The codec that reads the answers to the entry's questions: the one `.response_codec(..)`
+    /// The codec that reads the responses to the entry's requests: the one `.response_codec(..)`
     /// names for this slot, and [`Enc`](Self::Enc) where it names none.
     ///
-    /// A body leaves it open, or names it (`ResponseCodec = Registry`) where the answer is a set
-    /// whose variants the codec tells apart; a mount site that reads the answers with another
+    /// A body leaves it open, or names it (`ResponseCodec = Registry`) where the response is a set
+    /// whose variants the codec tells apart; a mount site that reads the responses with another
     /// codec then does not compile.
     type ResponseCodec: Codec;
 
     /// The publish path every message leaving the entry travels: the app's publish pipeline with
     /// the slot's `.transform(..)` steps composed on top. It is stated over the wired value,
     /// because a transform there writes that publisher's own per-message options.
-    type Pipe: OutPipeline<Self::Wire> + SlotAnswers<Self::Enc, ResponseCodec = Self::ResponseCodec>;
+    type Pipe: OutPipeline<Self::Wire>
+        + SlotResponseCodec<Self::Enc, ResponseCodec = Self::ResponseCodec>;
 
     /// The entry behind the bound. Machinery: [`Outs::get`](super::Outs::get) resolves the concrete slot through
     /// it, and only a [`Slot`] can produce one.
@@ -705,7 +709,7 @@ impl<M, W, E, Pipe, Body> OutEntry<M, Body> for Slot<M, W, E, Pipe, Body>
 where
     W: MaybeSendSync,
     E: Codec,
-    Pipe: OutPipeline<W> + SlotAnswers<E, ResponseCodec: Codec>,
+    Pipe: OutPipeline<W> + SlotResponseCodec<E, ResponseCodec: Codec>,
 {
     type Wire = W;
     type Enc = E;

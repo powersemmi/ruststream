@@ -12,8 +12,8 @@ type Room<Value> = RefCell<Option<Value>>;
 type Room<Value> = spin::Mutex<Option<Value>>;
 
 /// A place for one value, filled through a shared borrow and emptied by its owner. Machinery: a
-/// question that travels a publish pipeline, whose stages return no value, leaves what waits for
-/// its answer here.
+/// request that travels a publish pipeline, whose stages return no value, leaves what waits for
+/// its response here.
 #[doc(hidden)]
 pub struct Handover<Value>(Room<Value>);
 

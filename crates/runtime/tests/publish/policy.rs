@@ -60,19 +60,19 @@ async fn a_request_policy_pairs_into_a_requester() {
         .expect("memory pairing is infallible");
     // No responder is subscribed; the requester must fail fast on timeout, proving it is live
     // and bound to this broker's bus.
-    let unanswered = requester
+    let without_response = requester
         .message(&Void { id: 1 })
         .timeout(Duration::from_millis(50))
         .request()
         .response()
         .await;
     assert!(
-        matches!(unanswered, Err(RequestError::TimedOut)),
-        "{unanswered:?}"
+        matches!(without_response, Err(RequestError::TimedOut)),
+        "{without_response:?}"
     );
 }
 
-/// A question nobody answers.
+/// A request nobody responds to.
 #[derive(Serialize, Outgoing)]
 #[outgoing(name = "policy.void", response = Receipt)]
 struct Void {

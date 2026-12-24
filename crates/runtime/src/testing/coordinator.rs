@@ -39,8 +39,8 @@ mod scope;
 
 pub(crate) use scope::{
     Anchor, Delivered, HarnessScope, PendingRecord, PipelinePublish, Record, RecordedValue,
-    SlotRecord, asking, calls_in_harness_scope, in_harness_scope, publishing_to, record_batch,
-    record_slot_publish,
+    SlotRecord, calls_in_harness_scope, hold_request, in_harness_scope, publishing_to,
+    record_batch, record_slot_publish,
 };
 pub use scope::{Outcome, TestHooks};
 
@@ -154,45 +154,45 @@ impl Drop for InFlightHold {
     }
 }
 
-/// A question of the app without an answer, counted as work in progress from its sending until
-/// its answer is read, the question is dropped or its time has run out.
-// Bookkept: the app drops the question inside the polled section, and the count is the harness's.
-pub(crate) struct QuestionHold(Bookkept<Question>);
+/// A request the app sent, counted as work in progress from its sending until
+/// its response is read, the request is dropped or its time has run out.
+// Bookkept: the app drops the request inside the polled section, and the count is the harness's.
+pub(crate) struct RequestHold(Bookkept<OpenRequest>);
 
-struct Question {
+struct OpenRequest {
     hold: Arc<Mutex<Option<InFlightHold>>>,
-    // Ends the count of a question nobody waits on once its time is out; without one, a question
+    // Ends the count of a request nobody waits on once its time is out; without one, a request
     // kept aside would hold a settle for good.
     expiry: Option<AbortHandle>,
 }
 
-impl QuestionHold {
+impl RequestHold {
     fn new(coordinator: &Coordinator) -> Self {
-        Self(Bookkept::new(Question {
+        Self(Bookkept::new(OpenRequest {
             hold: Arc::new(Mutex::new(Some(coordinator.hold()))),
             expiry: None,
         }))
     }
 
-    /// Bounds the count by the time the question has left, now that it is sent.
+    /// Bounds the count by the time the request has left, now that it is sent.
     pub(crate) fn within(self, time_left: Duration) -> Self {
         harness_section(|| {
-            let mut question = self.0.into_inner();
-            // A runner without a tokio clock ends the count with the question alone.
+            let mut request = self.0.into_inner();
+            // A runner without a tokio clock ends the count with the request alone.
             if let Ok(runtime) = Handle::try_current() {
-                let hold = Arc::clone(&question.hold);
+                let hold = Arc::clone(&request.hold);
                 let expiry = runtime.spawn(async move {
                     time::sleep(time_left).await;
                     release(&hold);
                 });
-                question.expiry = Some(expiry.abort_handle());
+                request.expiry = Some(expiry.abort_handle());
             }
-            Self(Bookkept::new(question))
+            Self(Bookkept::new(request))
         })
     }
 }
 
-impl Drop for Question {
+impl Drop for OpenRequest {
     fn drop(&mut self) {
         if let Some(expiry) = &self.expiry {
             expiry.abort();
@@ -202,7 +202,7 @@ impl Drop for Question {
 }
 
 fn release(hold: &Mutex<Option<InFlightHold>>) {
-    let released = hold.lock().expect("question hold mutex poisoned").take();
+    let released = hold.lock().expect("request hold mutex poisoned").take();
     drop(released);
 }
 

@@ -96,7 +96,7 @@ async fn on_long_stuck(held: &Job<'_>) -> HandlerOutcome {
 #[outgoing(name = "a-destination-name-that-is-longer-than-the-fixed-room-of-sixty-four-bytes")]
 struct ToLong(&'static [u8]);
 
-/// A question for the redirecting handler.
+/// A request for the redirecting handler.
 #[derive(Outgoing, Serialized)]
 #[outgoing(name = "redirect")]
 struct Redirect(&'static [u8]);
@@ -176,7 +176,7 @@ async fn on_answers_stuck(held: &Job<'_>) -> HandlerOutcome {
     HandlerOutcome::ack()
 }
 
-/// A question for the answering handler.
+/// A request for the replying handler.
 #[derive(Outgoing, Serialized)]
 #[outgoing(name = "asks")]
 struct Ask(&'static [u8]);

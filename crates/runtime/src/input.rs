@@ -60,7 +60,7 @@ pub trait InputKind: MaybeSendSync + 'static {
 }
 
 /// Whether `T` reads its own bytes, so that no codec decodes it and it has no schema by design:
-/// what the document says about the answer to a question. Machinery behind the derive.
+/// what the document says about the response to a request. Machinery behind the derive.
 #[doc(hidden)]
 #[must_use]
 pub const fn reads_own_bytes<T: Input>() -> bool {
