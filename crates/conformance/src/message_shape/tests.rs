@@ -25,8 +25,8 @@ use ruststream::memory::{
 };
 use ruststream_core::PublishOutcome;
 use ruststream_core::{
-    AckError, AddressedCopies, HeaderMap, IncomingMessage, OutgoingMessage, PairError,
-    PublishMessageError, PublishPolicy, Publisher, Settle, Subscribe, Subscriber,
+    AckError, AddressedCopies, FromFramework, HeaderMap, IncomingMessage, OutgoingMessage,
+    PairError, PublishMessageError, PublishPolicy, Publisher, Settle, Subscribe, Subscriber,
     SubscriptionSource, Take,
 };
 
@@ -109,7 +109,7 @@ impl Faulty {
         let msg = OutgoingMessage::produced(&held.name, held.payload).with_headers(held.headers);
         Ok(self
             .inner
-            .publish(msg, None)
+            .send(msg, None, FromFramework::__VALUE)
             .await
             .map_err(PublishMessageError::into_error)?)
     }
@@ -126,7 +126,11 @@ impl Faulty {
                     loop {
                         sleep(Duration::from_secs(3)).await;
                         let copy = OutgoingMessage::produced(&name, payload.clone());
-                        if publisher.publish(copy, None).await.is_err() {
+                        if publisher
+                            .send(copy, None, FromFramework::__VALUE)
+                            .await
+                            .is_err()
+                        {
                             break;
                         }
                     }
@@ -237,7 +241,7 @@ impl Faulty {
                     sleep(delay).await;
                     let msg = OutgoingMessage::produced(&held.name, held.payload)
                         .with_headers(held.headers);
-                    let _delivered = publisher.publish(msg, None).await;
+                    let _delivered = publisher.send(msg, None, FromFramework::__VALUE).await;
                 }));
                 Ok(())
             }
@@ -256,10 +260,11 @@ impl Publisher for Faulty {
     type Error = DoubleError;
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, BytesMut>,
         _options: Option<&()>,
+        _by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, DoubleError, Take>> + Send {
         let (name, payload, headers) = msg.into_parts();
         let held = Held {
@@ -654,7 +659,7 @@ impl PriorityPublisher {
         let msg = OutgoingMessage::produced(&held.name, held.payload).with_headers(held.headers);
         Ok(self
             .inner
-            .publish(msg, None)
+            .send(msg, None, FromFramework::__VALUE)
             .await
             .map_err(PublishMessageError::into_error)?)
     }
@@ -665,10 +670,11 @@ impl Publisher for PriorityPublisher {
     type Error = DoubleError;
     type Options = Priority;
 
-    async fn publish<'msg>(
+    async fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, BytesMut>,
         options: Option<&Priority>,
+        _by: FromFramework,
     ) -> PublishOutcome<'msg, DoubleError, Take> {
         let resolved = self.resolve(options.and_then(|options| options.priority));
         let (name, payload, headers) = msg.into_parts();

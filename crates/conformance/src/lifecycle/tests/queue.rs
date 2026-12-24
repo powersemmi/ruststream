@@ -21,8 +21,8 @@ use tokio::{sync::Notify, time::sleep};
 use crate::lifecycle::{ladder, shutdown_flushes};
 use ruststream_core::PublishOutcome;
 use ruststream_core::{
-    AckError, Broker, ConnectedBroker, HeaderMap, IncomingMessage, Lend, NamedCopies,
-    OutgoingMessage, Publisher, Settle, Subscriber, SubscriptionSource,
+    AckError, Broker, ConnectedBroker, FromFramework, HeaderMap, IncomingMessage, Lend,
+    NamedCopies, OutgoingMessage, Publisher, Settle, Subscriber, SubscriptionSource,
 };
 use ruststream_runtime::testing::Backlog;
 
@@ -166,10 +166,11 @@ impl Publisher for QueuePublisher {
     type Error = LinkClosed;
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, &'msg [u8]>,
         _options: Option<&Self::Options>,
+        _by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, Self::Error, Lend>> + Send {
         if self.link.closed.load(Ordering::SeqCst) {
             return ready(Err(LinkClosed.into()));

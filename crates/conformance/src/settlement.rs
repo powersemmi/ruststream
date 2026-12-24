@@ -57,8 +57,8 @@ use tokio::time::{Instant, timeout, timeout_at};
 use super::harness::{InProcessBroker, on_foreign_runtime};
 use super::helpers::unique_subject;
 use ruststream_core::{
-    AckError, Connected, ConnectedBroker, IncomingMessage, OutgoingMessage, Publisher, SendBroker,
-    Settle, Subscriber, SubscriptionSource,
+    AckError, Connected, ConnectedBroker, FromFramework, IncomingMessage, OutgoingMessage,
+    Publisher, SendBroker, Settle, Subscriber, SubscriptionSource,
 };
 use ruststream_runtime::testing::InProcess;
 
@@ -638,7 +638,11 @@ async fn shutdown<C: ConnectedBroker>(connected: C, label: &str) {
 
 /// Publishes `payload` under `subject`, panicking with `label` when the publish fails or hangs.
 async fn publish<Pub: Publisher>(publisher: &Pub, subject: &str, payload: &[u8], label: &str) {
-    let publishing = publisher.publish(OutgoingMessage::new(subject, payload), None);
+    let publishing = publisher.send(
+        OutgoingMessage::new(subject, payload),
+        None,
+        FromFramework::__VALUE,
+    );
     if let Err(err) = bounded(publishing, label, "publish").await {
         panic!("{label}: the publish must succeed, got: {err:?}");
     }

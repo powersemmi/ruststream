@@ -37,7 +37,7 @@ use ruststream_core::ConnectedBroker;
 #[cfg(feature = "asyncapi")]
 use ruststream_core::DescribeServer;
 use ruststream_core::{
-    AckError, Connected, HeaderMap, IncomingMessage, OutgoingFor, OutgoingMessage,
+    AckError, Connected, FromFramework, HeaderMap, IncomingMessage, OutgoingFor, OutgoingMessage,
     PublishMessageError, PublishPolicy, Publisher, SendBroker, Settle, Subscriber,
     SubscriptionSource,
 };
@@ -906,7 +906,7 @@ async fn publish_within<Pub: Publisher>(
     options: Option<&Pub::Options>,
     what: &str,
 ) -> Result<(), Pub::Error> {
-    within(publisher.publish(msg, options), what)
+    within(publisher.send(msg, options, FromFramework::__VALUE), what)
         .await
         .map_err(PublishMessageError::into_error)
 }

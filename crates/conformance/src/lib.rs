@@ -25,6 +25,8 @@ pub mod lifecycle {
 }
 #[cfg(ruststream_send_family)]
 pub mod message_shape;
+#[cfg(all(ruststream_send_family, feature = "tokio"))]
+pub mod questions;
 #[cfg(ruststream_send_family)]
 pub mod retry;
 #[cfg(ruststream_send_family)]

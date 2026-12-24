@@ -1036,7 +1036,7 @@ tokio = [
     "dep:ruststream-runtime-tokio",
     "dep:ruststream-cli",
     "ruststream-cli/tokio",
-    "ruststream-conformance?/alloc",
+    "ruststream-conformance?/tokio",
     "ruststream-memory?/std",
     "ruststream-testing?/tokio",
 ]

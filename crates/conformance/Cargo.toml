@@ -30,6 +30,13 @@ alloc = [
     "ruststream-core/send",
     "ruststream-runtime/std",
 ]
+# The checks that drive an app of the tokio runner through `TestApp`, as a service's own test does.
+tokio = [
+    "alloc",
+    "dep:ruststream-runtime-tokio",
+    "dep:ruststream-testing",
+    "ruststream-testing/tokio",
+]
 # The checks on the document a broker's descriptors and bindings produce.
 asyncapi = [
     "alloc",
@@ -44,6 +51,7 @@ ruststream-core = { workspace = true, features = ["testing"] }
 ruststream-runtime = { workspace = true, features = ["testing"] }
 ruststream-runtime-tokio = { workspace = true, optional = true }
 ruststream-asyncapi = { workspace = true, optional = true }
+ruststream-testing = { workspace = true, optional = true }
 bytes = { workspace = true, features = ["std"] }
 inventory.workspace = true
 futures = { workspace = true, features = ["std", "async-await", "executor"] }

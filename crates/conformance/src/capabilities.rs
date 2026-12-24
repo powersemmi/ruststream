@@ -1,6 +1,6 @@
 //! Optional conformance suites, one per capability trait.
 //!
-//! A broker crate that implements a capability ([`RequestReply`](ruststream_core::RequestReply),
+//! A broker crate that implements a capability ([`Requester`](ruststream_core::Requester),
 //! [`BatchSubscriber`](ruststream_core::BatchSubscriber),
 //! [`TransactionalPublisher`](ruststream_core::TransactionalPublisher),
 //! [`OwnedTransactions`](ruststream_core::OwnedTransactions), [`Seekable`], [`Carries`](ruststream_core::Carries),
@@ -17,7 +17,7 @@
 //! a durable queue, a key namespace. The suites are therefore re-runnable against one server, and
 //! two of them can run at once in one process.
 //!
-//! [`request_reply`], [`transactions`], [`owned_transactions`] and [`seeking`] also call the
+//! [`requester`], [`transactions`], [`owned_transactions`] and [`seeking`] also call the
 //! capability the way a service reaches it: from a current-thread runtime on a thread of its own
 //! that stops right after the call (a handler on a dedicated thread), and through a handle that
 //! outlives the broker's shutdown; [`batches`] settles a batch from such a runtime. What the
@@ -30,7 +30,9 @@ use futures::{Stream, StreamExt};
 use tokio::time::timeout;
 
 use super::harness::expect_next;
-use ruststream_core::{AckError, OutgoingMessage, Publisher, Seekable, Seeker, Settle, Subscriber};
+use ruststream_core::{
+    AckError, FromFramework, OutgoingMessage, Publisher, Seekable, Seeker, Settle, Subscriber,
+};
 
 #[cfg(test)]
 mod tests;
@@ -62,6 +64,7 @@ type SubscriberMessage<S> = <S as Subscriber>::Message;
 mod batches;
 mod carries;
 mod request_reply;
+mod requester;
 mod seeking;
 mod slots;
 mod transactions;
@@ -71,6 +74,7 @@ pub use batches::{batch_seeking, batches};
 pub use carries::CopyPathCheck;
 pub use carries::{carries, carries_batch};
 pub use request_reply::request_reply;
+pub use requester::requester;
 pub use seeking::{seeking, seeking_unknown_position};
 pub use transactions::{owned_transactions, transactions};
 
@@ -94,7 +98,11 @@ where
 async fn publish_all<Pub: Publisher>(publisher: &Pub, subject: &str, payloads: &[&[u8]]) {
     for payload in payloads {
         within(
-            publisher.publish(OutgoingMessage::new(subject, payload), None),
+            publisher.send(
+                OutgoingMessage::new(subject, payload),
+                None,
+                FromFramework::__VALUE,
+            ),
             "a publish",
         )
         .await

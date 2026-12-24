@@ -3,12 +3,10 @@
 //! If this test fails, either `MemoryBroker` regressed or the harness expectations are
 //! inconsistent.
 
-use ruststream::{
-    conformance::{capabilities, harness, lifecycle},
-    memory::{MemoryBroker, MemorySource, Retaining, Retention},
-    nonzero,
-    testing::Backlog,
-};
+use ruststream::conformance::questions::{self, Answers, Asks, Questions, SuiteNames};
+use ruststream::conformance::{capabilities, harness, lifecycle};
+use ruststream::memory::prelude::*;
+use ruststream::testing::Backlog;
 
 /// The suites that read a broker's publish log back - the routing contract's log check and the
 /// seeking capability - need a broker that keeps one.
@@ -72,6 +70,46 @@ async fn memory_broker_passes_request_reply_suite() {
         |broker| broker.publisher(),
     )
     .await;
+}
+
+#[allow(clippy::redundant_closure, clippy::redundant_closure_for_method_calls)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn memory_broker_passes_requester_suite() {
+    capabilities::requester(
+        MemoryBroker::new,
+        |name| MemorySource::new(name),
+        |broker| broker.requester(),
+        |broker| broker.publisher(),
+    )
+    .await;
+}
+
+/// The app the question suites drive, as a broker crate writes it.
+// The suite hands the names over.
+#[allow(clippy::needless_pass_by_value)]
+fn questions_app(names: SuiteNames, asks: Asks, answers: Answers) -> impl App {
+    RustStream::new(AppInfo::new("questions", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+        b.include(subscriber(MemorySource::new(names.orders()), asks).build())
+            .out(Questions, Request)
+            .include(
+                subscriber(MemorySource::new(names.questions()), answers)
+                    .reply()
+                    .to(names.unrouted().to_owned())
+                    .build(),
+            )
+            .out_reply(Publish)
+            .transform(ToRequester)
+    })
+}
+
+#[test]
+fn memory_broker_answers_questions_in_process() {
+    questions::in_process::<MemoryBroker, _, _>(questions_app);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn memory_broker_answers_questions_live() {
+    questions::live::<MemoryBroker, _, _>(questions_app).await;
 }
 
 #[allow(clippy::redundant_closure, clippy::redundant_closure_for_method_calls)]

@@ -2013,6 +2013,7 @@ dependencies = [
  "ruststream-memory",
  "ruststream-runtime",
  "ruststream-runtime-tokio",
+ "ruststream-testing",
  "schemars",
  "serde",
  "serde_json",

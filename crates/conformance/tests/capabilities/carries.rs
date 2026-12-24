@@ -3,14 +3,15 @@
 //! catch.
 
 use crate::carrying;
-
 use std::cell::Cell;
 use std::time::Duration;
 
 use carrying::{Fault, Row, Rows};
 use ruststream::conformance::capabilities;
 use ruststream::memory::{ConnectedMemoryBroker, MemoryBroker, MemoryError, MemoryPublisher};
-use ruststream::{BrokerMoves, NamedCopies, OutgoingMessage, PublishMessageError, Publisher};
+use ruststream::{
+    BrokerMoves, FromFramework, NamedCopies, OutgoingMessage, PublishMessageError, Publisher,
+};
 use tokio::time::timeout;
 
 /// How long a check that must fail at once may run before the test calls it a hang.
@@ -40,9 +41,10 @@ async fn publish_row(
 ) -> Result<(), MemoryError> {
     connected
         .publisher()
-        .publish(
+        .send(
             OutgoingMessage::new(subject, row.payload().as_bytes()),
             None,
+            FromFramework::__VALUE,
         )
         .await
         .map_err(PublishMessageError::into_error)
@@ -52,7 +54,11 @@ async fn publish_row(
 async fn publish_gone(connected: &ConnectedMemoryBroker, subject: &str) -> Result<(), MemoryError> {
     connected
         .publisher()
-        .publish(OutgoingMessage::new(subject, b"gone".as_slice()), None)
+        .send(
+            OutgoingMessage::new(subject, b"gone".as_slice()),
+            None,
+            FromFramework::__VALUE,
+        )
         .await
         .map_err(PublishMessageError::into_error)
 }

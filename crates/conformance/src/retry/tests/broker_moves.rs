@@ -11,8 +11,9 @@ use ruststream::memory::{
     MemorySubscriber,
 };
 use ruststream_core::{
-    AckError, BrokerMoves, DeclareRetryError, HeaderMap, IncomingMessage, OutgoingMessage,
-    Publisher, RetryDeclaration, Settle, Subscribe, Subscriber, SubscriptionSource, nonzero,
+    AckError, BrokerMoves, DeclareRetryError, FromFramework, HeaderMap, IncomingMessage,
+    OutgoingMessage, Publisher, RetryDeclaration, Settle, Subscribe, Subscriber,
+    SubscriptionSource, nonzero,
 };
 
 // The factories stay closures throughout: their bounds are higher-ranked, which a method path
@@ -361,7 +362,11 @@ impl Settle for MovesMessage {
                 };
                 for _ in 0..moves {
                     self.publisher
-                        .publish(OutgoingMessage::new(dead, self.inner.payload()), None)
+                        .send(
+                            OutgoingMessage::new(dead, self.inner.payload()),
+                            None,
+                            FromFramework::__VALUE,
+                        )
                         .await
                         .map_err(|failed| AckError::Broker(Box::new(failed.into_error())))?;
                 }

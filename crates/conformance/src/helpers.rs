@@ -210,13 +210,17 @@ mod tests {
     #[tokio::test]
     async fn next_message_returns_the_next_delivery() {
         use ruststream::memory::MemoryBroker;
-        use ruststream_core::{IncomingMessage, OutgoingMessage, Publisher, Settle};
+        use ruststream_core::{FromFramework, IncomingMessage, OutgoingMessage, Publisher, Settle};
 
         let broker = MemoryBroker::new();
         let mut sub = broker.subscribe("conf-next");
         broker
             .publisher()
-            .publish(OutgoingMessage::new("conf-next", b"hi".as_slice()), None)
+            .send(
+                OutgoingMessage::new("conf-next", b"hi".as_slice()),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .unwrap();
 
@@ -228,7 +232,7 @@ mod tests {
     #[tokio::test]
     async fn wait_for_no_messages_distinguishes_quiet_from_delivery() {
         use ruststream::memory::MemoryBroker;
-        use ruststream_core::{OutgoingMessage, Publisher};
+        use ruststream_core::{FromFramework, OutgoingMessage, Publisher};
 
         let broker = MemoryBroker::new();
         let mut sub = broker.subscribe("conf-quiet");
@@ -242,9 +246,10 @@ mod tests {
 
         broker
             .publisher()
-            .publish(
+            .send(
                 OutgoingMessage::new("conf-quiet", b"surprise".as_slice()),
                 None,
+                FromFramework::__VALUE,
             )
             .await
             .unwrap();

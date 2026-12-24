@@ -21,8 +21,8 @@ use ruststream::memory::{
 };
 use ruststream_core::PublishOutcome;
 use ruststream_core::{
-    AckError, AddressedCopies, Broker, ConnectedBroker, HeaderMap, IncomingMessage, Lend,
-    OutgoingMessage, Publisher, RawMessage, Subscriber, SubscriptionSource,
+    AckError, AddressedCopies, Broker, ConnectedBroker, FromFramework, HeaderMap, IncomingMessage,
+    Lend, OutgoingMessage, Publisher, RawMessage, Subscriber, SubscriptionSource,
 };
 use ruststream_runtime::testing::{Coordinator, InProcess, TestableBroker};
 
@@ -450,10 +450,11 @@ impl Publisher for Refusing {
     type Error = MemoryError;
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &self,
         _msg: OutgoingMessage<'msg, &'msg [u8]>,
         _options: Option<&Self::Options>,
+        _by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, Self::Error, Lend>> + Send {
         ready(Err(MemoryError::ShutDown.into()))
     }

@@ -39,7 +39,7 @@ type SubscriberMessage<S> = <S as Subscriber>::Message;
 ///
 /// This is the routing contract and nothing else. A capability
 /// ([`BatchSubscriber`](ruststream_core::BatchSubscriber),
-/// [`RequestReply`](ruststream_core::RequestReply), [`TransactionalPublisher`](ruststream_core::TransactionalPublisher),
+/// [`Requester`](ruststream_core::Requester), [`TransactionalPublisher`](ruststream_core::TransactionalPublisher),
 /// [`OwnedTransactions`](ruststream_core::OwnedTransactions), [`Seekable`](ruststream_core::Seekable),
 /// [`Carries`](ruststream_core::Carries), [`CarriesBatch`](ruststream_core::CarriesBatch)) has a suite of
 /// its own in [`capabilities`](crate::capabilities), which the broker calls for each capability it

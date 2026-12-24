@@ -1,4 +1,4 @@
-//! Requesters whose correlation or shutdown is broken.
+//! Requesters whose correlation or shutdown is broken, on the deprecated one-call trait.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,8 +15,11 @@ use ruststream::memory::{
 };
 use ruststream_core::PublishOutcome;
 use ruststream_core::{
-    BytesMut, OutgoingMessage, Publisher, RequestReply, Subscribe, Subscriber, Take,
+    BytesMut, FromFramework, OutgoingMessage, Publisher, Subscribe, Subscriber, Take,
 };
+// The suite of the deprecated trait is the subject.
+#[allow(deprecated)]
+use ruststream_core::RequestReply;
 
 /// Publishes a request with `reply_to` in its headers, through a plain publisher.
 async fn publish_request(
@@ -29,9 +32,10 @@ async fn publish_request(
     // Set the way a requester that matches replies by it sets one, so the responder echoes it.
     headers.insert("correlation-id", unique_subject("faulty.correlation"));
     publisher
-        .publish(
+        .send(
             OutgoingMessage::with_payload(name, payload).with_headers(headers),
             None,
+            FromFramework::__VALUE,
         )
         .await
         .map_err(|_| RequestError::ShutDown)
@@ -95,15 +99,18 @@ impl Publisher for FaultyRequester {
     type Error = RequestError;
     type Options = ();
 
-    async fn publish<'msg>(
+    async fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, BytesMut>,
         options: Option<&()>,
+        by: FromFramework,
     ) -> PublishOutcome<'msg, RequestError, Take> {
-        self.requester.publish(msg, options).await
+        self.requester.send(msg, options, by).await
     }
 }
 
+// The double of the deprecated trait's own suite.
+#[allow(deprecated)]
 impl RequestReply for FaultyRequester {
     type Reply = MemoryMessage;
 

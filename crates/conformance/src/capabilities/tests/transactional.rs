@@ -17,8 +17,8 @@ use ruststream::memory::{
 };
 use ruststream_core::PublishOutcome;
 use ruststream_core::{
-    BytesMut, HeaderMap, OutgoingMessage, OwnedTransactions, PublishMessageError, Publisher, Take,
-    Transaction, TransactionalPublisher,
+    BytesMut, FromFramework, HeaderMap, OutgoingMessage, OwnedTransactions, PublishMessageError,
+    Publisher, Take, Transaction, TransactionalPublisher,
 };
 
 /// A transaction fault of [`FaultyTxPublisher`] and [`FaultyTransaction`].
@@ -67,9 +67,10 @@ async fn publish_buffer(
     } in buffer
     {
         publisher
-            .publish(
+            .send(
                 OutgoingMessage::with_payload(&name, payload).with_headers(headers),
                 None,
+                FromFramework::__VALUE,
             )
             .await
             .map_err(PublishMessageError::into_error)?;
@@ -105,7 +106,10 @@ async fn publish_directly<'msg>(
     msg: OutgoingMessage<'msg, BytesMut>,
     fault: TxFault,
 ) -> PublishOutcome<'msg, MemoryError, Take> {
-    match (publisher.publish(msg, None).await, fault) {
+    match (
+        publisher.send(msg, None, FromFramework::__VALUE).await,
+        fault,
+    ) {
         (Err(failed), TxFault::PublishSucceedsAfterShutdown)
             if matches!(failed.error(), MemoryError::ShutDown) =>
         {
@@ -143,10 +147,11 @@ impl Publisher for FaultyTxPublisher {
     type Error = MemoryError;
     type Options = ();
 
-    async fn publish<'msg>(
+    async fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, BytesMut>,
         _options: Option<&()>,
+        _by: FromFramework,
     ) -> PublishOutcome<'msg, MemoryError, Take> {
         let msg = {
             let mut open = self.open();
@@ -213,10 +218,11 @@ impl Publisher for FaultyOwnedPublisher {
     type Error = MemoryError;
     type Options = ();
 
-    async fn publish<'msg>(
+    async fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, BytesMut>,
         _options: Option<&()>,
+        _by: FromFramework,
     ) -> PublishOutcome<'msg, MemoryError, Take> {
         let outcome = publish_directly(&self.inner, msg, self.fault).await;
         if matches!(&outcome, Err(failed) if matches!(failed.error(), MemoryError::ShutDown)) {
@@ -255,10 +261,11 @@ impl Transaction for FaultyTransaction {
     type Error = MemoryError;
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &mut self,
         msg: OutgoingMessage<'msg, BytesMut>,
         _options: Option<&()>,
+        _by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, MemoryError, Take>> {
         self.buffer.push(Buffered::from(msg));
         ready(Ok(()))

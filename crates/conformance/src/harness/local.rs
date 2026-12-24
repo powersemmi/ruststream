@@ -14,8 +14,9 @@ use std::time::Duration;
 
 use futures::{FutureExt, Stream};
 use ruststream_core::{
-    AckError, Broker, ConnectedBroker, DefaultPublish, Headers, IncomingMessage, OutgoingMessage,
-    PublishPolicy, Publisher, RawMessage, Settle, Subscribe, Subscriber, SubscriptionSource,
+    AckError, Broker, ConnectedBroker, DefaultPublish, FromFramework, Headers, IncomingMessage,
+    OutgoingMessage, PublishPolicy, Publisher, RawMessage, Settle, Subscribe, Subscriber,
+    SubscriptionSource,
 };
 use ruststream_runtime::testing::{Coordinator, InProcess, TestableBroker};
 use tokio::time::timeout;
@@ -113,9 +114,10 @@ where
         .unwrap_or_else(|err| panic!("the broker's default policy must pair: {err}"));
     let (name, payload, headers) = msg.into_parts();
     publisher
-        .publish(
+        .send(
             outgoing::<<LocalLive<C> as Publisher>::Payload>(name, payload).with_headers(headers),
             None,
+            FromFramework::__VALUE,
         )
         .await
         .unwrap_or_else(|err| {
@@ -410,7 +412,11 @@ where
     {
         let late = within(
             "publish after shutdown",
-            handle.publish(outgoing::<Pub::Payload>(subject, b"late".as_slice()), None),
+            handle.send(
+                outgoing::<Pub::Payload>(subject, b"late".as_slice()),
+                None,
+                FromFramework::__VALUE,
+            ),
         )
         .await;
         assert!(
@@ -496,7 +502,7 @@ pub async fn local_refused_publish_returns_message<B, MkBroker, Pub, MkPub>(
     let outgoing = with_map(outgoing::<Pub::Payload>(&subject, UNSENT), &headers);
     let answer = within(
         "the publish after the shutdown",
-        publisher.publish(outgoing, None),
+        publisher.send(outgoing, None, FromFramework::__VALUE),
     )
     .await;
     let Err(failed) = answer else {
@@ -533,7 +539,11 @@ pub async fn local_refused_publish_returns_message<B, MkBroker, Pub, MkPub>(
 async fn publish<Pub: Publisher>(publisher: &Pub, subject: &str, payload: &[u8]) {
     within(
         "publish",
-        publisher.publish(outgoing::<Pub::Payload>(subject, payload), None),
+        publisher.send(
+            outgoing::<Pub::Payload>(subject, payload),
+            None,
+            FromFramework::__VALUE,
+        ),
     )
     .await
     .unwrap_or_else(|err| panic!("local_lifecycle: a publish to {subject:?} failed: {err}"));

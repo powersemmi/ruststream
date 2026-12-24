@@ -34,8 +34,9 @@ use ruststream::memory::{
 };
 use ruststream_core::PublishOutcome;
 use ruststream_core::{
-    AckError, Broker, ConnectedBroker, HeaderMap, IncomingMessage, Lend, NamedCopies,
-    OutgoingMessage, PublishMessageError, Publisher, Subscribe, Subscriber, SubscriptionSource,
+    AckError, Broker, ConnectedBroker, FromFramework, HeaderMap, IncomingMessage, Lend,
+    NamedCopies, OutgoingMessage, PublishMessageError, Publisher, Subscribe, Subscriber,
+    SubscriptionSource,
 };
 use ruststream_runtime::testing::{Backlog, TestableBroker};
 
@@ -219,9 +220,10 @@ fn attach_socket(publisher: MemoryPublisher) -> mpsc::UnboundedSender<Frame> {
     drop(tokio::spawn(async move {
         while let Some((name, payload, headers, attached)) = incoming.recv().await {
             let _ = publisher
-                .publish(
+                .send(
                     OutgoingMessage::new(&name, &payload).with_headers(headers),
                     None,
+                    FromFramework::__VALUE,
                 )
                 .await;
             if let Some(attached) = attached {
@@ -261,9 +263,10 @@ impl FaultyPublisher {
             self.lazy.get_or_init(|| attached.publisher())
         };
         publisher
-            .publish(
+            .send(
                 OutgoingMessage::new(name, payload).with_headers(headers),
                 None,
+                FromFramework::__VALUE,
             )
             .await
             .map_err(PublishMessageError::into_error)
@@ -302,10 +305,11 @@ impl Publisher for FaultyPublisher {
     type Error = MemoryError;
     type Options = ();
 
-    async fn publish<'msg>(
+    async fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, &[u8]>,
         _options: Option<&Self::Options>,
+        _by: FromFramework,
     ) -> PublishOutcome<'msg, Self::Error, Lend> {
         let name = msg.name().to_owned();
         let payload = Bytes::copy_from_slice(msg.payload());
@@ -316,9 +320,10 @@ impl Publisher for FaultyPublisher {
             Fault::ManglesPayload => {
                 let mangled = [payload.as_ref(), b"~"].concat();
                 self.paired
-                    .publish(
+                    .send(
                         OutgoingMessage::new(&name, mangled.as_slice()).with_headers(headers),
                         None,
+                        FromFramework::__VALUE,
                     )
                     .await
                     .map_err(PublishMessageError::without_message)
@@ -343,9 +348,10 @@ impl Publisher for FaultyPublisher {
             }
             _ => self
                 .paired
-                .publish(
+                .send(
                     OutgoingMessage::new(&name, &payload).with_headers(headers),
                     None,
+                    FromFramework::__VALUE,
                 )
                 .await
                 .map_err(PublishMessageError::without_message),
@@ -897,13 +903,14 @@ impl Publisher for Forgetful {
     type Error = MemoryError;
     type Options = ();
 
-    async fn publish<'msg>(
+    async fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, ruststream_core::BytesMut>,
         options: Option<&()>,
+        by: FromFramework,
     ) -> PublishOutcome<'msg, MemoryError, ruststream_core::Take> {
         self.0
-            .publish(msg, options)
+            .send(msg, options, by)
             .await
             .map_err(|failed| PublishMessageError::new(failed.into_error()))
     }

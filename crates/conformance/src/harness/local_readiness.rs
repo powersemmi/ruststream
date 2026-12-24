@@ -12,7 +12,8 @@ use std::time::Duration;
 use futures::Stream;
 use futures::task::{ArcWake, waker};
 use ruststream_core::{
-    AckError, Broker, ConnectedBroker, Publisher, ReadyHint, Settle, Subscriber, SubscriptionSource,
+    AckError, Broker, ConnectedBroker, FromFramework, Publisher, ReadyHint, Settle, Subscriber,
+    SubscriptionSource,
 };
 use tokio::sync::Notify;
 use tokio::time::{Instant, timeout, timeout_at};
@@ -296,7 +297,11 @@ async fn settle<M: Settle>(message: M) {
 async fn publish<Pub: Publisher>(publisher: &Pub, subject: &str, payload: &[u8]) {
     within(
         "publish",
-        publisher.publish(outgoing::<Pub::Payload>(subject, payload), None),
+        publisher.send(
+            outgoing::<Pub::Payload>(subject, payload),
+            None,
+            FromFramework::__VALUE,
+        ),
     )
     .await
     .unwrap_or_else(|err| panic!("local_readiness: a publish to {subject:?} failed: {err}"));
