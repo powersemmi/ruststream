@@ -12,6 +12,7 @@
 // A test drives the app on its own task; the app's cold path carries no Send.
 #![allow(clippy::future_not_send)]
 
+use super::shape::{Filter, ShapedSubscriber, ToOriginalTopic};
 use crate::common;
 
 use std::convert::Infallible;
@@ -28,14 +29,14 @@ use ruststream::memory::{
     MemoryPublisher, MemorySubscriber,
 };
 use ruststream::runtime::{
-    AppInfo, ForReply, HandlerOutcome, Names, Outgoing, PublishContext, PublishTransform,
+    AppInfo, ForReply, HandlerOutcome, Outgoing, PublishContext, PublishTransform,
     RETRY_COUNT_HEADER, Reads, Router, RustStream, State,
 };
 use ruststream::testing::TestApp;
 use ruststream::{
     AckError, AddressedCopies, BrokerMoves, FromFramework, FromRef, HeaderMap, IncomingMessage,
-    NamedCopies, OutgoingMessage, Publisher, RedeliveryAddress, RedeliveryAddressed,
-    RetryDeclaration, Subscribe, Subscriber, SubscriptionSource, nonzero, subscriber,
+    OutgoingMessage, Publisher, RedeliveryAddress, RedeliveryAddressed, RetryDeclaration,
+    Subscribe, Subscriber, SubscriptionSource, nonzero, subscriber,
 };
 use serde::Serialize;
 
@@ -91,42 +92,6 @@ where
         _connected: &C,
     ) -> impl Future<Output = Result<RedeliveryAddress, C::Error>> {
         ready(Ok(RedeliveryAddress::new(self.name)))
-    }
-}
-
-/// The broker's subscriber, with its deliveries reshaped to report what most transports report.
-struct ShapedSubscriber<S>(S);
-
-impl<S: Subscriber> Subscriber for ShapedSubscriber<S> {
-    type Message = ShapedMessage<S::Message>;
-    type Error = S::Error;
-
-    fn stream(&mut self) -> impl Stream<Item = Result<Self::Message, Self::Error>> + Send + '_ {
-        self.0.stream().map(|item| item.map(ShapedMessage))
-    }
-}
-
-/// A delivery that settles like the broker's own and keeps the trait defaults for its delivery
-/// count and its delayed redelivery, which is what nearly every real broker ships.
-struct ShapedMessage<M>(M);
-
-impl<M: IncomingMessage> IncomingMessage for ShapedMessage<M> {
-    fn payload(&self) -> &[u8] {
-        self.0.payload()
-    }
-
-    fn headers(&self) -> &HeaderMap {
-        self.0.headers()
-    }
-}
-
-impl<M: Settle> Settle for ShapedMessage<M> {
-    async fn ack(self) -> Result<(), AckError> {
-        self.0.ack().await
-    }
-
-    async fn nack(self, requeue: bool) -> Result<(), AckError> {
-        self.0.nack(requeue).await
     }
 }
 
@@ -779,29 +744,6 @@ async fn the_cap_applies_where_a_native_delay_counts_through_the_header() {
         .with(&Order { id: 14 });
 }
 
-/// A subscription that reads many destinations and addresses none of them: a filter, a wildcard,
-/// a pattern. The mount site is what names where a copy goes.
-#[derive(Debug, Clone)]
-struct Filter {
-    name: &'static str,
-}
-
-impl<C: Subscribe> SubscriptionSource<C> for Filter
-where
-    C::Subscriber: Subscriber,
-{
-    type Subscriber = ShapedSubscriber<C::Subscriber>;
-    type Copies = NamedCopies;
-
-    fn name(&self) -> &str {
-        self.name
-    }
-
-    async fn subscribe(self, connected: &C) -> Result<Self::Subscriber, C::Error> {
-        Ok(ShapedSubscriber(connected.subscribe(self.name).await?))
-    }
-}
-
 /// Asks to come back once, then settles.
 #[subscriber(Filter { name: "sensors" })]
 async fn filtered(order: &Order, ctx: &mut Context) -> HandlerOutcome {
@@ -840,29 +782,6 @@ async fn a_named_destination_overrides_an_addressed_descriptor() {
         .published::<Order>("invoices.retry")
         .assert_called_once()
         .with(&Order { id: 22 });
-}
-
-/// Names the destination per delivery, from a header the delivery carries: what a wildcard
-/// subscription needs, and what only a transform reading the delivery can do.
-#[derive(Debug, Clone, Copy)]
-struct ToOriginalTopic;
-
-impl<C, Options> PublishTransform<ForReply<C>, Options> for ToOriginalTopic {
-    type Destination = Names;
-
-    fn apply(
-        &self,
-        out: &mut Outgoing<'_>,
-        _options: &mut Option<Options>,
-        cx: &PublishContext<'_, C>,
-    ) {
-        let topic = cx
-            .headers()
-            .get_str("x-topic")
-            .unwrap_or_else(|| cx.name())
-            .to_owned();
-        out.set_name(topic);
-    }
 }
 
 /// A transform on the position names where each copy goes, reading the delivery it is a copy of.

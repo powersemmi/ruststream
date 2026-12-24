@@ -21,6 +21,7 @@ A subscription whose [source](./subscription-source.md) descriptor declares [`Ad
 One that declares [`NamedCopies`](api:ruststream::NamedCopies) reads many destinations and addresses none: a wildcard, a filter, a pattern.
 On it the mount site names the destination with `.to(name)`, or a transform names one per delivery.
 Without either, a router chain does not compile, and a mount in a broker scope refuses to start.
+A naming transform names the copies that go back to the subscription; a dead letter keeps the name `dead_letter(..)` declared.
 A name given with `.to(name)` is a channel the registration sends to, and the generated document reports it.
 A broker that moves a spent delivery itself declares `BrokerMoves`, and `.out_retry(..)` does not compile there.
 

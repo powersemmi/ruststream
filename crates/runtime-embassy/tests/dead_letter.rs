@@ -15,8 +15,10 @@ use core::time::Duration;
 use embassy_executor::{Executor, Spawner};
 use embassy_futures::yield_now;
 use embassy_time::{Duration as Ticks, MockDriver};
-use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};
-use ruststream::runtime::{EmbeddedApp, HandlerOutcome, MountSteps, Mounts};
+use ruststream::memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemorySource};
+use ruststream::runtime::{
+    ContextKind, EmbeddedApp, HandlerOutcome, MountSteps, Mounts, Outgoing, PublishTransform, Reads,
+};
 use ruststream::{
     Broker, Deserialized, FromFramework, OutgoingMessage, Publisher, nonzero, subscriber,
 };
@@ -58,6 +60,19 @@ async fn on_dead(job: &Job<'_>) -> HandlerOutcome {
     HandlerOutcome::ack()
 }
 
+/// A transform that rewrites the name of every copy it sees. It declares no naming right, so the
+/// name it writes is not one a kept copy leaves under.
+#[derive(Clone)]
+struct Rename;
+
+impl<K: ContextKind, Options> PublishTransform<K, Options> for Rename {
+    type Destination = Reads;
+
+    fn apply(&self, out: &mut Outgoing<'_>, _options: &mut Option<Options>, _cx: &K::View<'_>) {
+        out.set_name("bus/elsewhere");
+    }
+}
+
 #[ruststream::app(runtime = embassy)]
 fn app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
@@ -65,6 +80,8 @@ fn app(bus: Bus) -> EmbeddedApp<impl Mounts> {
             .include(on_job)
             .max_attempts(nonzero!(2u32))
             .dead_letter("bus/jobs.dead")
+            .out_retry(LocalMemoryPublish)
+            .transform(Rename)
             .retry_capacity::<1>()
     })
 }
