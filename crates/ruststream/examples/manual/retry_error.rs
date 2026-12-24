@@ -78,6 +78,7 @@ mod error_continuation {
     use std::time::Duration;
 
     use ruststream::memory::prelude::*;
+    use ruststream::runtime::PipelinePublishError;
     use ruststream::testing::TestApp;
 
     use super::{Alert, BrokerDown, Payment};
@@ -104,8 +105,11 @@ mod error_continuation {
                 async move |failures: Failures| {
                     for failed in failures {
                         let error = failed.error();
-                        // With a publish layer in the app, the cause is the source of the error.
-                        let cause = error.source().unwrap_or(error);
+                        // The publish layers of the app wrap the cause of a copy that passed through them.
+                        let cause = error
+                            .downcast_ref::<PipelinePublishError>()
+                            .and_then(Error::source)
+                            .unwrap_or(error);
                         // A refused connection may pass later, anything else will not.
                         let transient = cause
                             .downcast_ref::<io::Error>()

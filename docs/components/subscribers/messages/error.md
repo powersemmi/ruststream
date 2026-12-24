@@ -43,7 +43,7 @@ The embedded runtime's forms, rooms and costs are in the rustdoc of [`HandlerOut
 ### On the outcome
 
 The handler retries once at its cap, so the retry becomes a dead letter, and the dead-letter copy does not go out.
-A publish layer of the app refused it, so the handler reads the cause from `source()`.
+A publish layer of the app refused it, so the cause is the `source()` of a `PipelinePublishError`.
 
 <Tabs groupId="api">
 <TabItem value="macros" label="Macros">

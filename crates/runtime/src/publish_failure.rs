@@ -574,6 +574,10 @@ impl Failed {
 
     /// Why the publish failed: the broker publisher's own error, the encode error, or the
     /// "no free record" kind.
+    ///
+    /// In an app with publish layers a retry or dead-letter copy that went through them fails with
+    /// a [`PipelinePublishError`](crate::PipelinePublishError), whose `source()` is the error the
+    /// layers returned: the publisher's own, or that of a layer that refused the message.
     #[must_use]
     pub fn error(&self) -> &(dyn StdError + Send + Sync + 'static) {
         match &self.error {
