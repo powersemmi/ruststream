@@ -1,9 +1,10 @@
 name: Claude
+run-name: ${{ inputs.pr && format('Claude, {0} of {1}', inputs.task, inputs.pr) || '' }}
 
 # Claude fixes what Greptile found on the maintainer's pull requests, and answers the maintainer's
 # `@claude` in a pull request or an issue. It works on its own: reads the discussion, changes the
-# code, checks it, pushes and replies. Greptile resolves its threads itself. While Greptile is out
-# of credits, the workflow `Claude review` starts it to review and approve in Greptile's place.
+# code, checks it, pushes and replies. Greptile resolves its threads itself. The workflow
+# `After CI` starts it to fix a failed CI run, and to review in place of a Greptile out of credits.
 #
 # Needs the secret CLAUDE_CODE_OAUTH_TOKEN and the instructions, the variable CLAUDE_PROMPT.
 
@@ -19,9 +20,14 @@ on:
   workflow_dispatch:
     inputs:
       pr:
-        description: "Pull request to review in Greptile's place"
+        description: "Pull request to work on"
         type: number
         required: true
+      task:
+        description: "Review it in Greptile's place, or fix its failed CI"
+        type: choice
+        options: [review, fix]
+        default: review
 
 permissions: {}
 
@@ -42,14 +48,17 @@ jobs:
     runs-on: ubuntu-latest
     # The token of the Claude App lives an hour.
     timeout-minutes: 60
-    # Greptile submits one pass as several reviews: one run works, one waits, the rest are dropped.
-    # Every mention gets a run of its own.
+    # One run at a time works on a pull request, and every other one waits its turn: Greptile
+    # submits one pass as several reviews, and a failed CI must not lose its place to them. Every
+    # mention gets a run of its own.
     concurrency:
       group: >-
         claude-${{ inputs.pr || github.event.sender.login == 'greptile-apps[bot]'
           && github.event.pull_request.number || github.run_id }}
+      queue: max
     permissions:
       actions: read
+      checks: read
       contents: read
       # The action trades it for the token of the Claude App, whose pushes start CI.
       id-token: write
@@ -87,6 +96,10 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           path_to_claude_code_executable: ${{ env.CLAUDE_BIN }}
           allowed_bots: greptile-apps[bot],github-actions[bot]
+          # The logs of a failed CI run.
+          additional_permissions: |
+            actions: read
+            checks: read
           # A squash merge credits any other author of a commit with a co-author trailer.
           bot_id: "40280212"
           bot_name: powersemmi
@@ -98,7 +111,8 @@ jobs:
             --allowedTools "Bash,Edit,Write,WebFetch,WebSearch"
             --disallowedTools "Edit(.github/**),Bash(gh pr merge *),Bash(gh release *)"
           prompt: |
-            ${{ inputs.pr && format('Greptile is out of credits. Review pull request {0} in its place.', inputs.pr)
+            ${{ inputs.task == 'fix' && format('CI failed on pull request {0}. Fix it.', inputs.pr)
+              || inputs.pr && format('Greptile is out of credits. Review pull request {0} in its place.', inputs.pr)
               || format('You were started by {0}:', github.event.sender.login) }}
             ${{ github.event.comment.html_url || github.event.review.html_url || github.event.issue.html_url }}
 

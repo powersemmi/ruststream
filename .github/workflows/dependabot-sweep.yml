@@ -1,16 +1,18 @@
 name: Dependabot sweep
 
-# Once a day: merges the green Dependabot pull requests of every repository the GitHub App is
-# installed on, and starts Claude on each red one. Claude reads the failed run, fixes the branch
-# and pushes; the next sweep merges it once CI is green. The label `needs-maintainer` keeps the
-# sweep away from a pull request.
+# Merges the green Dependabot pull requests of every repository the GitHub App is installed on, and
+# starts Claude on each red one. Claude reads the failed run, fixes the branch and pushes; a later
+# sweep merges it once CI is green. The label `needs-maintainer` keeps the sweep away from a pull
+# request.
+#
+# Runs every three hours, and after each CI run on a Dependabot pull request of this repository.
 #
 # Needs the App (variable DEPENDABOT_SWEEP_APP_ID, secret DEPENDABOT_SWEEP_APP_KEY), the secret
 # CLAUDE_CODE_OAUTH_TOKEN and the instructions for Claude, the variable CLAUDE_DEPENDABOT_PROMPT.
 
 on:
   schedule:
-    - cron: "41 3 * * *"
+    - cron: "41 */3 * * *"
   workflow_dispatch:
 
 permissions: {}

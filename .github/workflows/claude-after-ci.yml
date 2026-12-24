@@ -1,0 +1,80 @@
+name: After CI
+
+# What follows a CI run on a pull request.
+#
+# The maintainer's: when CI failed, Claude fixes it; when it passed, Claude reviews the pull
+# request and approves it when nothing is wrong, while Greptile, whose job that is, is out of
+# credits. Either way the work runs in the workflow `Claude`.
+#
+# Dependabot's: the workflow `Dependabot sweep` merges a green one and starts Claude on a red one.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+  SHA: ${{ github.event.workflow_run.head_sha }}
+  # An open, ready pull request of the maintainer that still stands at the commit CI ran on.
+  READY: >-
+    .state == "OPEN" and (.isDraft | not) and .author.login == "powersemmi"
+    and .headRefOid == env.SHA
+
+jobs:
+  fix:
+    name: Fix the failed CI
+    if: >-
+      github.event.workflow_run.event == 'pull_request'
+      && github.event.workflow_run.conclusion == 'failure'
+      && github.event.workflow_run.pull_requests[0]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      pull-requests: read
+    steps:
+      - run: |
+          if [ "$(gh pr view "$PR" --json state,isDraft,author,headRefOid --jq "$READY")" = true ]; then
+            gh workflow run claude.yml -f pr="$PR" -f task=fix
+          fi
+
+  review:
+    name: Review the green pull request
+    if: >-
+      github.event.workflow_run.event == 'pull_request'
+      && github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.pull_requests[0]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+      pull-requests: read
+    steps:
+      - run: |
+          no_credits=$(gh api "repos/$GH_REPO/commits/$SHA/check-runs?per_page=100" --jq '
+            any(.check_runs[]; .app.slug == "greptile-apps"
+              and ((.output.summary // "") | contains("credits are used up")))')
+          ready=$(gh pr view "$PR" --json state,isDraft,author,headRefOid --jq "$READY")
+          if [ "$ready" = true ] && [ "$no_credits" = true ]; then
+            gh workflow run claude.yml -f pr="$PR" -f task=review
+          fi
+
+  dependabot:
+    name: Sweep the Dependabot pull requests
+    if: >-
+      github.event.workflow_run.event == 'pull_request'
+      && contains(fromJSON('["success", "failure"]'), github.event.workflow_run.conclusion)
+      && startsWith(github.event.workflow_run.head_branch, 'dependabot/')
+      && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run dependabot-sweep.yml
