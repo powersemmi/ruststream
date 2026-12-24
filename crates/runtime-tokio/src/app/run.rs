@@ -570,6 +570,11 @@ async fn unwind_connected(brokers: Vec<ConnectedEntry>) {
 /// `select!`. A fresh call resolves on the next signal, not on one that arrived before its first
 /// poll.
 ///
+/// # Panics
+///
+/// On Unix, panics when polled outside a tokio runtime, or on one built without its IO driver
+/// ([`enable_io`](tokio::runtime::Builder::enable_io)). `#[tokio::main]` enables it.
+///
 /// # Examples
 ///
 /// An HTTP server that stops on a signal, or when the service beside it stops on its own; the

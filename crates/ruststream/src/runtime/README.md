@@ -209,8 +209,8 @@ below shows its attribute form and its manual form ([`subscriber`], [`Handle`]) 
 # Running beside another server
 
 - [HTTP](https://powersemmi.github.io/ruststream/latest/components/application/running/http/):
-  [`RustStream::start`] beside an HTTP server, [`RunningApp::stopping`] for its graceful
-  shutdown and [`RunningApp::publisher`] for a live publisher on the request path.
+  [`RustStream::start`] beside an HTTP server, [`shutdown_signal`] and [`RunningApp::stopping`] for
+  its graceful shutdown and [`RunningApp::publisher`] for a live publisher on the request path.
 
 # Runtimes
 
