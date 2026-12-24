@@ -1,8 +1,12 @@
 name: After CI
 
-# What follows a CI run on the maintainer's pull request. CI failed: Claude fixes it. CI passed:
-# Claude reviews the pull request and approves it when nothing is wrong, while Greptile, whose job
-# that is, is out of credits. Either way the work runs in the workflow `Claude`.
+# What follows a CI run on a pull request.
+#
+# The maintainer's: when CI failed, Claude fixes it; when it passed, Claude reviews the pull
+# request and approves it when nothing is wrong, while Greptile, whose job that is, is out of
+# credits. Either way the work runs in the workflow `Claude`.
+#
+# Dependabot's: the workflow `Dependabot sweep` merges a green one and starts Claude on a red one.
 
 on:
   workflow_run:
@@ -60,3 +64,17 @@ jobs:
           if [ "$ready" = true ] && [ "$no_credits" = true ]; then
             gh workflow run claude.yml -f pr="$PR" -f task=review
           fi
+
+  dependabot:
+    name: Sweep the Dependabot pull requests
+    if: >-
+      github.event.workflow_run.event == 'pull_request'
+      && contains(fromJSON('["success", "failure"]'), github.event.workflow_run.conclusion)
+      && startsWith(github.event.workflow_run.head_branch, 'dependabot/')
+      && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run dependabot-sweep.yml
