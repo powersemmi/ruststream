@@ -60,7 +60,7 @@
 //! | [`Publisher`] | [`message`](Slot::message) | the publish builder |
 //! | [`TransactionalPublisher`] | [`begin`](Slot::begin) | a [`TransactionScope`] |
 //! | [`OwnedTransactions`] | [`transaction`](Slot::transaction) | a [`TypedTransaction`] |
-//! | [`RequestReply`] | [`request`](RequestReply::request) | the correlated reply |
+//! | [`Requester`] | [`message`](Slot::message), ended with [`request`](crate::PublishBuilder::request) | the sent request, then its response |
 //!
 //! Each capability is also delegated raw on the entry, through the attributed leaf, so a body
 //! driving `begin_transaction` / `commit` / `abort` by hand keeps the slot's test-capture
@@ -85,7 +85,8 @@ mod cells;
 mod entry;
 
 pub use any_entry::{
-    AnyOutPos, MaybeSendSink, SelectEntry, SlotAdmit, SlotEntry, SlotPublish, SlotTransactions,
+    AnyOutPos, MaybeSendSink, SelectEntry, SlotAdmit, SlotEntry, SlotPublish, SlotResponsesIn,
+    SlotTransactions,
 };
 pub use arena::{EntryMarkers, OutPos, Outs, SelectSlot, SlotDictionary};
-pub use entry::{OutEntry, Slot};
+pub use entry::{OutEntry, Slot, SlotEncoding};

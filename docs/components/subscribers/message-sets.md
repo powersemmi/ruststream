@@ -34,6 +34,7 @@ A schema registry is the case: each record carries a schema id, and only the reg
 The codec declares what it reads from a payload in its `Frame` and maps the frame to a model with [`FrameNames`](api:ruststream::codec::FrameNames), implemented once per model it can name.
 The set then decodes the first model the frame names; a frame that names none is the same decode failure as a function returning `None`.
 A set mounted under a codec that cannot answer, JSON for one, is a compile error at the mount site that names the set, the codec and the model.
+The response to a request may be such a set too: the handler then names the codec in the type of its slot, `Out<impl Requester<Registry>, Marker>`, as the page on the [`Requester`](./publishing/publishers/request-reply.md) shows.
 The frame is read from the payload and the codec's own state, so the rule needs no header and works on every runtime.
 The call is static, so a delivery pays only for what the codec itself does.
 A set takes the decode codec as a parameter, `InMessages<DecodeCodec>`: a bound of your own on a set writes `T: InMessages<DecodeCodec>`.

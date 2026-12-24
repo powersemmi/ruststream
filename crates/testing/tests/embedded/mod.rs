@@ -26,6 +26,7 @@ mod manual;
 mod out_continuation;
 mod quiescence;
 mod readiness;
+mod requests;
 mod retry;
 mod retry_moved;
 mod retry_startup;

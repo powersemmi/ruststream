@@ -36,8 +36,9 @@ pub use ruststream_runtime::{
     AdmitsAt, AdmitsSlotAt, BatchTransformLast, BindAt, BindSlot, Both, CodecAt, CodecLast,
     DestinationOffer, InitSlots, IntoSlotSource, MapPolicyAt, MapPolicyLast, MissingSlot,
     MountOffer, NamedStep, NoOutBound, NoReply, OutAttachment, OutPosition, PositionOptions,
-    ReplyLast, ReplyOffer, ReplyOpen, ReplyStep, SlotCodec, SlotPolicy, SlotPos, TransactionalLast,
-    TransformAt, TransformLast, WithSource,
+    ReplyLast, ReplyOffer, ReplyOpen, ReplyStep, RequesterAt, ResponseCodecAt, ResponseCodecLast,
+    ResponseCodecOpen, SlotCodec, SlotPolicy, SlotPos, SlotStep, TransactionalLast, TransformAt,
+    TransformLast, WithResponseCodec, WithSource,
 };
 pub use ruststream_runtime::{After, AfterError, AfterThen, Context};
 pub use ruststream_runtime::{
@@ -49,7 +50,7 @@ pub use ruststream_runtime::{AnyContext, ContextOf, FoldedContext, JoinSlot};
 #[doc(hidden)]
 pub use ruststream_runtime::{
     AnyOutPos, BindSlotsBody, MaybeSendSink, MaybeSendSync, MaybeSync, SelectEntry, SlotEntry,
-    SlotPublish, SlotTransactions,
+    SlotPublish, SlotResponsesIn, SlotTransactions,
 };
 // The sharing a broker crate picks by the runtime of the build: a lock that is `Sync` beside a
 // multi-thread runtime, one that costs nothing without.
@@ -107,6 +108,10 @@ pub use ruststream_runtime::{
 };
 #[doc(hidden)]
 pub use ruststream_runtime::{CapsBatches, DefinitionInputCodec, MountsWith};
+#[doc(hidden)]
+pub use ruststream_runtime::{
+    CarriedCodec, Patience, ResponseLane, SlotPending, WaitsForNothing, Within,
+};
 pub use ruststream_runtime::{Clock, ShutdownWait};
 pub use ruststream_runtime::{ContinuationFuture, Handler, HandlerOutcome};
 pub use ruststream_runtime::{Ctx, CtxKey, FromContext, FromRef, Headers, State};
@@ -115,6 +120,10 @@ pub use ruststream_runtime::{
     DeclaresReply, EntryMarkers, OutPos, RedirectableReply, ReplyDest, ReplyDestination,
     ReplyFormFor, ReplyHeadersSchema, ReplyRoute, ResolveDestination, SelectSlot,
     UnbuiltDefinition, WireDocs, declared_reply_destination, reply_destination,
+};
+pub use ruststream_runtime::{
+    DecodedResponse, MessageResponse, ReadsResponses, Request, RequestAt, RequestError,
+    RequestSink, ResponseModel, SentRequest, ToRequester,
 };
 #[cfg(ruststream_alloc)]
 pub use ruststream_runtime::{DynMiddleware, DynStack, DynStackHandler, Next};
@@ -133,7 +142,9 @@ pub use ruststream_runtime::{
     RouterPublishingOut, RouterWith, forms,
 };
 #[doc(hidden)]
-pub use ruststream_runtime::{KeepsPlaces, KeptPlaces, SharedPlaces};
+pub use ruststream_runtime::{
+    KeepsPlaces, KeptPlaces, RequestWithCodec, ResponsesReadBy, SharedPlaces, SlotResponseCodec,
+};
 #[doc(hidden)]
 pub use ruststream_runtime::{
     NamedByFrame, VariantLane, every_variant_failed, frame_names_no_variant, header_missing,

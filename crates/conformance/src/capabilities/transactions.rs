@@ -9,8 +9,8 @@ use crate::harness::{expect_next, expect_no_more, on_foreign_runtime};
 use crate::helpers::unique_subject;
 use crate::lifecycle::shutdown_within;
 use ruststream_core::{
-    Connected, ConnectedBroker, IncomingMessage, OutgoingMessage, OwnedTransactions, SendBroker,
-    Settle, Subscriber, SubscriptionSource, Transaction, TransactionalPublisher,
+    Connected, ConnectedBroker, FromFramework, IncomingMessage, OutgoingMessage, OwnedTransactions,
+    SendBroker, Settle, Subscriber, SubscriptionSource, Transaction, TransactionalPublisher,
 };
 
 /// Verifies the [`TransactionalPublisher`] contract.
@@ -82,13 +82,21 @@ pub async fn transactions<B, MkBroker, Src, MkSrc, Pub, MkPub>(
     .await
     .expect("begin_transaction failed");
     within(
-        publisher.publish(OutgoingMessage::new(&subject, b"first".as_slice()), None),
+        publisher.send(
+            OutgoingMessage::new(&subject, b"first".as_slice()),
+            None,
+            FromFramework::__VALUE,
+        ),
         "transactions: a publish",
     )
     .await
     .expect("publish inside transaction failed");
     within(
-        publisher.publish(OutgoingMessage::new(&subject, b"second".as_slice()), None),
+        publisher.send(
+            OutgoingMessage::new(&subject, b"second".as_slice()),
+            None,
+            FromFramework::__VALUE,
+        ),
         "transactions: a publish",
     )
     .await
@@ -120,9 +128,10 @@ pub async fn transactions<B, MkBroker, Src, MkSrc, Pub, MkPub>(
     .await
     .expect("begin_transaction failed");
     within(
-        publisher.publish(
+        publisher.send(
             OutgoingMessage::new(&subject, b"discarded".as_slice()),
             None,
+            FromFramework::__VALUE,
         ),
         "transactions: a publish",
     )
@@ -176,7 +185,11 @@ where
     );
     // The rejected second begin must not have disturbed the open transaction.
     within(
-        publisher.publish(OutgoingMessage::new(subject, b"third".as_slice()), None),
+        publisher.send(
+            OutgoingMessage::new(subject, b"third".as_slice()),
+            None,
+            FromFramework::__VALUE,
+        ),
         "transactions: a publish",
     )
     .await
@@ -217,7 +230,11 @@ where
         .expect("transactions: begin_transaction from another runtime failed");
         for payload in [b"foreign-1".as_slice(), b"foreign-2"] {
             within(
-                publisher.publish(OutgoingMessage::new(&destination, payload), None),
+                publisher.send(
+                    OutgoingMessage::new(&destination, payload),
+                    None,
+                    FromFramework::__VALUE,
+                ),
                 "transactions: a publish",
             )
             .await
@@ -258,7 +275,11 @@ where
     .await
     .expect("begin_transaction failed");
     within(
-        publisher.publish(OutgoingMessage::new(subject, b"stranded".as_slice()), None),
+        publisher.send(
+            OutgoingMessage::new(subject, b"stranded".as_slice()),
+            None,
+            FromFramework::__VALUE,
+        ),
         "transactions: a publish",
     )
     .await
@@ -273,7 +294,11 @@ where
          the buffered messages never reached the broker",
     );
     let direct = promptly(
-        publisher.publish(OutgoingMessage::new(subject, b"after".as_slice()), None),
+        publisher.send(
+            OutgoingMessage::new(subject, b"after".as_slice()),
+            None,
+            FromFramework::__VALUE,
+        ),
         "transactions: a publish after shutdown",
     )
     .await;
@@ -360,7 +385,11 @@ pub async fn owned_transactions<B, MkBroker, Src, MkSrc, Pub, MkPub>(
     .await
     .expect("transaction must open");
     within(
-        stranded.publish(OutgoingMessage::new(&subject, b"stranded".as_slice()), None),
+        stranded.send(
+            OutgoingMessage::new(&subject, b"stranded".as_slice()),
+            None,
+            FromFramework::__VALUE,
+        ),
         "owned_transactions: a publish",
     )
     .await
@@ -394,7 +423,11 @@ where
         .expect("owned_transactions: a transaction must open from another runtime");
         for payload in [b"foreign-1".as_slice(), b"foreign-2"] {
             within(
-                transaction.publish(OutgoingMessage::new(&destination, payload), None),
+                transaction.send(
+                    OutgoingMessage::new(&destination, payload),
+                    None,
+                    FromFramework::__VALUE,
+                ),
                 "owned_transactions: a publish",
             )
             .await
@@ -438,7 +471,11 @@ where
          success after it; it must return an error, since the buffer never reached the broker",
     );
     let direct = promptly(
-        publisher.publish(OutgoingMessage::new(subject, b"after".as_slice()), None),
+        publisher.send(
+            OutgoingMessage::new(subject, b"after".as_slice()),
+            None,
+            FromFramework::__VALUE,
+        ),
         "owned_transactions: a direct publish after shutdown",
     )
     .await;
@@ -456,7 +493,11 @@ where
     .await
     {
         let _ = promptly(
-            late.publish(OutgoingMessage::new(subject, b"late".as_slice()), None),
+            late.send(
+                OutgoingMessage::new(subject, b"late".as_slice()),
+                None,
+                FromFramework::__VALUE,
+            ),
             "owned_transactions: a publish into a transaction opened after shutdown",
         )
         .await;
@@ -488,13 +529,21 @@ where
     .await
     .expect("transaction must open");
     within(
-        committed.publish(OutgoingMessage::new(subject, b"first".as_slice()), None),
+        committed.send(
+            OutgoingMessage::new(subject, b"first".as_slice()),
+            None,
+            FromFramework::__VALUE,
+        ),
         "owned_transactions: a publish",
     )
     .await
     .expect("publish into a transaction failed");
     within(
-        committed.publish(OutgoingMessage::new(subject, b"second".as_slice()), None),
+        committed.send(
+            OutgoingMessage::new(subject, b"second".as_slice()),
+            None,
+            FromFramework::__VALUE,
+        ),
         "owned_transactions: a publish",
     )
     .await
@@ -517,7 +566,11 @@ where
     .await
     .expect("transaction must open");
     within(
-        aborted.publish(OutgoingMessage::new(subject, b"discarded".as_slice()), None),
+        aborted.send(
+            OutgoingMessage::new(subject, b"discarded".as_slice()),
+            None,
+            FromFramework::__VALUE,
+        ),
         "owned_transactions: a publish",
     )
     .await
@@ -550,25 +603,41 @@ where
     .await
     .expect("a second transaction must open while the first is open");
     within(
-        kept.publish(OutgoingMessage::new(subject, b"kept-1".as_slice()), None),
+        kept.send(
+            OutgoingMessage::new(subject, b"kept-1".as_slice()),
+            None,
+            FromFramework::__VALUE,
+        ),
         "owned_transactions: a publish",
     )
     .await
     .expect("publish into a transaction failed");
     within(
-        dropped.publish(OutgoingMessage::new(subject, b"dropped-1".as_slice()), None),
+        dropped.send(
+            OutgoingMessage::new(subject, b"dropped-1".as_slice()),
+            None,
+            FromFramework::__VALUE,
+        ),
         "owned_transactions: a publish",
     )
     .await
     .expect("publish into a transaction failed");
     within(
-        kept.publish(OutgoingMessage::new(subject, b"kept-2".as_slice()), None),
+        kept.send(
+            OutgoingMessage::new(subject, b"kept-2".as_slice()),
+            None,
+            FromFramework::__VALUE,
+        ),
         "owned_transactions: a publish",
     )
     .await
     .expect("publish into a transaction failed");
     within(
-        dropped.publish(OutgoingMessage::new(subject, b"dropped-2".as_slice()), None),
+        dropped.send(
+            OutgoingMessage::new(subject, b"dropped-2".as_slice()),
+            None,
+            FromFramework::__VALUE,
+        ),
         "owned_transactions: a publish",
     )
     .await
@@ -611,19 +680,31 @@ where
     .await
     .expect("a second transaction must open while the first is open");
     within(
-        left.publish(OutgoingMessage::new(subject, b"left-1".as_slice()), None),
+        left.send(
+            OutgoingMessage::new(subject, b"left-1".as_slice()),
+            None,
+            FromFramework::__VALUE,
+        ),
         "owned_transactions: a publish",
     )
     .await
     .expect("publish into a transaction failed");
     within(
-        right.publish(OutgoingMessage::new(subject, b"right-1".as_slice()), None),
+        right.send(
+            OutgoingMessage::new(subject, b"right-1".as_slice()),
+            None,
+            FromFramework::__VALUE,
+        ),
         "owned_transactions: a publish",
     )
     .await
     .expect("publish into a transaction failed");
     within(
-        left.publish(OutgoingMessage::new(subject, b"left-2".as_slice()), None),
+        left.send(
+            OutgoingMessage::new(subject, b"left-2".as_slice()),
+            None,
+            FromFramework::__VALUE,
+        ),
         "owned_transactions: a publish",
     )
     .await
@@ -669,13 +750,21 @@ where
     .await
     .expect("transaction must open");
     within(
-        open.publish(OutgoingMessage::new(subject, b"buffered".as_slice()), None),
+        open.send(
+            OutgoingMessage::new(subject, b"buffered".as_slice()),
+            None,
+            FromFramework::__VALUE,
+        ),
         "owned_transactions: a publish",
     )
     .await
     .expect("publish into a transaction failed");
     within(
-        publisher.publish(OutgoingMessage::new(subject, b"direct".as_slice()), None),
+        publisher.send(
+            OutgoingMessage::new(subject, b"direct".as_slice()),
+            None,
+            FromFramework::__VALUE,
+        ),
         "owned_transactions: a publish",
     )
     .await

@@ -46,8 +46,11 @@ mod pipeline;
 mod placed;
 mod publisher;
 mod reply;
+mod request;
+mod response_codec;
 mod scratch;
 mod sink;
+mod to_requester;
 mod transaction;
 mod transform;
 mod wiring;
@@ -59,8 +62,8 @@ pub(crate) use builder::raw_of;
 pub use builder::{
     BoundSegment, EncodedWire, HeaderSource, HeadersUnset, MapHeaders, MessageBody, MessageWire,
     MissingSegment, PayloadError, PublishAt, PublishBuilder, PublishError, PublishHeaders,
-    ResolvedName, SatisfiesContract, SerializedWire, SuppliedName, TemplateAddress, TypedHeaders,
-    WirePayload,
+    RequestAt, ResolvedName, SatisfiesContract, SerializedWire, SuppliedName, TemplateAddress,
+    TypedHeaders, WirePayload,
 };
 pub use builder::{EncodeOutcome, SerializePayloadError};
 #[cfg(ruststream_alloc)]
@@ -75,10 +78,18 @@ pub use pipeline::{PublishIdentity, PublishLayer, PublishNext, PublishPipeline, 
 pub use placed::{SharedPlaces, WithPlaces};
 pub use publisher::{Transactional, TypedPublisher};
 pub use reply::{BatchRefusal, ReplyPublisher};
+pub use request::{
+    CarriedCodec, DecodedResponse, MessageResponse, Patience, ReadsResponses, Request,
+    RequestError, RequestSink, RequestWithCodec, ResponseLane, ResponseModel, SentRequest,
+    SlotPending, WaitsForNothing, Within,
+};
+pub(crate) use request::{RequestLeaf, Withheld};
+pub use response_codec::{MountResponseCodec, ResponsesReadBy, SlotResponseCodec};
 pub use sink::{
     CallCodec, KeepsPlaces, KeptPlaces, PublishCodec, PublishSink, SinkOutcome, SinkRefusal,
     UnnamedCodec,
 };
+pub use to_requester::ToRequester;
 pub use transaction::{
     Admits, AnyDeclared, TransactionPublishError, TransactionScope, TypedTransaction,
 };

@@ -7,7 +7,8 @@ use crate::codec::ActiveCodec as Codec;
 #[cfg(ruststream_default_codec)]
 use crate::codec::DefaultCodec;
 use crate::{
-    HeaderSet, MaybeSend, MaybeSendSync, OutgoingFor, PayloadForm, Publisher, Transaction,
+    FromFramework, HeaderSet, MaybeSend, MaybeSendSync, OutgoingFor, PayloadForm, Publisher,
+    Transaction,
 };
 use ruststream_core::{PlaceRoom, Places};
 pub use ruststream_core::{SinkOutcome, SinkRefusal};
@@ -154,7 +155,7 @@ impl<T: Transaction> PublishSink for &mut T {
         own: &'p PlaceRoom<1>,
     ) -> SinkOutcome<'p, Self::Error> {
         (**self)
-            .publish(msg, options)
+            .send(msg, options, FromFramework::__VALUE)
             .await
             .map_err(|failed| SinkRefusal::returned::<T::Payload>(failed, own.places()))
     }
@@ -316,10 +317,11 @@ mod tests {
         type Error = io::Error;
         type Options = ();
 
-        async fn publish<'msg>(
+        async fn send<'msg>(
             &mut self,
             msg: OutgoingMessage<'msg, &'msg [u8]>,
             _options: Option<&()>,
+            _by: FromFramework,
         ) -> PublishOutcome<'msg, io::Error, Lend> {
             let buffer = [0_u8; 8192];
             ready(()).await;
@@ -340,11 +342,21 @@ mod tests {
     fn a_transaction_sink_holds_the_publish_future_once() {
         let payload = b"order";
         let mut transaction = LargeTransaction;
-        let publish =
-            size_of_val(&transaction.publish(OutgoingMessage::new("orders", payload), None));
-        let mut sink = &mut transaction;
+        let publish = size_of_val(&transaction.send(
+            OutgoingMessage::new("orders", payload),
+            None,
+            FromFramework::__VALUE,
+        ));
         let own = PlaceRoom::<1>::new();
-        let sent = size_of_val(&sink.send(OutgoingMessage::new("orders", payload), None, &own));
+        // The sink of a transaction is its unique borrow, and it sends by a borrow of its own.
+        #[allow(clippy::mut_mut)]
+        let sink = &mut &mut transaction;
+        let sent = size_of_val(&PublishSink::send(
+            sink,
+            OutgoingMessage::new("orders", payload),
+            None,
+            &own,
+        ));
         let message = size_of::<OutgoingMessage<'_, &[u8]>>();
         // The sink adds the message it carries until the first poll, never a second copy of the
         // transaction's future.

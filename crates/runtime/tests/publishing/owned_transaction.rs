@@ -9,7 +9,8 @@ use futures::{FutureExt, Stream, StreamExt};
 use ruststream::Settle;
 use ruststream::memory::{MemoryBroker, MemoryMessage};
 use ruststream::{
-    IncomingMessage, OutgoingMessage, OwnedTransactions, Publisher, Subscriber, Transaction,
+    FromFramework, IncomingMessage, OutgoingMessage, OwnedTransactions, Publisher, Subscriber,
+    Transaction,
 };
 
 /// Drains the next already-enqueued delivery (acking it), or `None` when the queue is empty.
@@ -38,21 +39,37 @@ async fn concurrent_transactions_commit_independently_and_atomically() {
     let mut second = publisher.transaction().await.expect("second transaction");
 
     first
-        .publish(OutgoingMessage::new("orders", b"first-a".as_slice()), None)
+        .send(
+            OutgoingMessage::new("orders", b"first-a".as_slice()),
+            None,
+            FromFramework::__VALUE,
+        )
         .await
         .expect("publish into first failed");
     second
-        .publish(OutgoingMessage::new("orders", b"second-a".as_slice()), None)
+        .send(
+            OutgoingMessage::new("orders", b"second-a".as_slice()),
+            None,
+            FromFramework::__VALUE,
+        )
         .await
         .expect("publish into second failed");
     first
-        .publish(OutgoingMessage::new("orders", b"first-b".as_slice()), None)
+        .send(
+            OutgoingMessage::new("orders", b"first-b".as_slice()),
+            None,
+            FromFramework::__VALUE,
+        )
         .await
         .expect("publish into first failed");
 
     // The handle stays direct while both transactions are open.
     publisher
-        .publish(OutgoingMessage::new("orders", b"direct".as_slice()), None)
+        .send(
+            OutgoingMessage::new("orders", b"direct".as_slice()),
+            None,
+            FromFramework::__VALUE,
+        )
         .await
         .expect("direct publish failed");
 
@@ -93,9 +110,13 @@ async fn abort_discards_the_owned_buffer() {
     let publisher = broker.publisher();
 
     let mut txn = publisher.transaction().await.expect("transaction failed");
-    txn.publish(OutgoingMessage::new("orders", b"gone".as_slice()), None)
-        .await
-        .expect("publish into the transaction failed");
+    txn.send(
+        OutgoingMessage::new("orders", b"gone".as_slice()),
+        None,
+        FromFramework::__VALUE,
+    )
+    .await
+    .expect("publish into the transaction failed");
     txn.abort().await.expect("abort failed");
 
     let mut stream = pin!(subscriber.stream());
@@ -107,7 +128,11 @@ async fn abort_discards_the_owned_buffer() {
 
     // The handle is unaffected by the settled transaction.
     publisher
-        .publish(OutgoingMessage::new("orders", b"kept".as_slice()), None)
+        .send(
+            OutgoingMessage::new("orders", b"kept".as_slice()),
+            None,
+            FromFramework::__VALUE,
+        )
         .await
         .expect("direct publish failed");
     assert_eq!(

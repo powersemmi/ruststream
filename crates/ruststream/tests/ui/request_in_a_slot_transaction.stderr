@@ -1,0 +1,17 @@
+error[E0277]: the publisher of this chain cannot send a request
+  --> tests/ui/request_in_a_slot_transaction.rs:35:57
+   |
+35 |     match scope.message(&QuoteRequest { id: order.id }).request().response().await {
+   |                                                         ^^^^^^^ this publisher only publishes
+   |
+   = help: the trait `RequestSink` is not implemented for `&SlotPublisher<<__RsSlot0 as ruststream::runtime::SlotEntry<Pricing>>::Wire, Pricing>`
+   = note: `.request()` goes out through a publisher that waits for responses, on a slot bounded `Out<impl Requester, _>`; a transaction only publishes
+note: required by a bound in `PublishBuilder::<Sink, MessageBody<'_, T, Wait>, Enc, Hdrs, Dest>::request`
+  --> $WORKSPACE/crates/runtime/src/publish/builder.rs
+   |
+   | impl<Sink, T, Wait, Enc, Hdrs, Dest> PublishBuilder<Sink, MessageBody<'_, T, Wait>, Enc, Hdrs, Dest>
+...
+   |     pub fn request(self) -> Request<impl Future<Output = RequestOutcome<Sink, T, Enc>>>
+...
+   |         Sink: RequestSink,
+   |               ^^^^^^^^^^^ required by this bound in `PublishBuilder::<Sink, MessageBody<'_, T, Wait>, Enc, Hdrs, Dest>::request`

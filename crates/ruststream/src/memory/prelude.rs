@@ -58,5 +58,8 @@ pub use super::{
 // purpose - in scope it makes `msg.partition_key()` ambiguous with the defaulted
 // `IncomingMessage` method, so a service reading partition keys imports it explicitly.
 pub use crate::{
-    OwnedTransactions, Positioned, RequestReply, Seeker, Transaction, TransactionalPublisher,
+    OwnedTransactions, Positioned, Requester, Seeker, Transaction, TransactionalPublisher,
 };
+// The deprecated trait stays in scope for the services that still bound a slot with it.
+#[allow(deprecated)]
+pub use crate::RequestReply;

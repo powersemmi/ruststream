@@ -20,7 +20,7 @@ use tokio::time;
 use tokio::time::Instant;
 
 #[cfg(ruststream_alloc)]
-use crate::{BoxError, InProcessConnect, LocalBoxFuture, SendBroker};
+use crate::{BoxError, FromFramework, InProcessConnect, LocalBoxFuture, SendBroker};
 use crate::{Broker, OutgoingMessage, RawMessage};
 #[cfg(ruststream_alloc)]
 use crate::{DefaultPublish, PublishPolicy, Publisher};
@@ -409,9 +409,10 @@ where
             .map_err(BoxError::from)?;
         let (name, payload, headers) = msg.into_parts();
         publisher
-            .publish(
+            .send(
                 OutgoingMessage::new(name, payload).with_headers(headers),
                 None,
+                FromFramework::__VALUE,
             )
             .await
             .map_err(|failed| BoxError::from(failed.into_error()))

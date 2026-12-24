@@ -22,7 +22,7 @@ use serde::de::DeserializeOwned;
 
 use crate::Message;
 use crate::codec::{ActiveCodec as Codec, CodecError, decode_error};
-use crate::handle::{Input, Solo, SoloSet};
+use crate::handle::{Axis, Input, Solo, SoloSet};
 use crate::in_messages::InMessages;
 #[cfg(ruststream_alloc)]
 use crate::metadata::IncomingMessageMetadata;
@@ -57,6 +57,14 @@ pub trait InputKind: MaybeSendSync + 'static {
 
     /// The label `AsyncAPI` metadata uses for this input.
     fn input_label() -> &'static str;
+}
+
+/// Whether `T` reads its own bytes, so that no codec decodes it and it has no schema by design:
+/// what the document says about the response to a request. Machinery behind the derive.
+#[doc(hidden)]
+#[must_use]
+pub const fn reads_own_bytes<T: Input>() -> bool {
+    <<T::Axis as Axis>::Kind as InputKind>::DESERIALIZED
 }
 
 /// An [`InputKind`] that decodes one batch element with the codec `C`, owning the result.

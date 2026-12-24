@@ -8,8 +8,8 @@ use tokio::time::timeout;
 use super::{DELIVERY_TIMEOUT, QUIET, connect_in_process, settle_ack};
 use crate::helpers::unique_subject;
 use ruststream_core::{
-    Connected, ConnectedBroker, IncomingMessage, OutgoingMessage, Publisher, SendBroker, Settle,
-    Subscribe, Subscriber, SubscriptionSource,
+    Connected, ConnectedBroker, FromFramework, IncomingMessage, OutgoingMessage, Publisher,
+    SendBroker, Settle, Subscribe, Subscriber, SubscriptionSource,
 };
 use ruststream_runtime::testing::{Backlog, InProcess, TestableBroker};
 
@@ -132,25 +132,27 @@ pub async fn backlog_matches_server<B, MkBroker, Pub, MkPub>(
         let subject = unique_subject("conformance.backlog");
         let publisher = make_publisher(&connected);
         let before = publisher
-            .publish(
+            .send(
                 OutgoingMessage::new(subject.as_str(), b"before-subscribe".as_slice()),
                 None,
+                FromFramework::__VALUE,
             )
             .await
             .map_err(|err| err.to_string());
         // A refused first publish still leaves the subscription and the later message to check:
         // the subscription must open and receive what is published once it is there.
         let refused_before = refused_before(transport, before, &mut server_refused, &subject);
-        let publish = async |payload: &[u8]| {
-            publisher
-                .publish(OutgoingMessage::new(subject.as_str(), payload), None)
+        let publish =
+            async |payload: &[u8]| {
+                publisher
+                .send(OutgoingMessage::new(subject.as_str(), payload), None, FromFramework::__VALUE)
                 .await
                 .unwrap_or_else(|err| {
                     panic!(
                         "backlog_matches_server {transport}: a publish to {subject:?} failed: {err}"
                     )
                 });
-        };
+            };
 
         let mut subscriber = Subscribe::subscribe(&connected, &subject)
             .await
@@ -465,9 +467,10 @@ where
             probe_payload_over(connected, name, *limit, transport, make_publisher).await
         }
         Refusal::Publish { name } => make_publisher(connected)
-            .publish(
+            .send(
                 OutgoingMessage::new(name.as_str(), b"refused".as_slice()),
                 None,
+                FromFramework::__VALUE,
             )
             .await
             .is_err(),
@@ -509,7 +512,11 @@ where
     let publisher = make_publisher(connected);
     let at_limit = vec![b'x'; limit];
     if let Err(err) = publisher
-        .publish(OutgoingMessage::new(name, at_limit.as_slice()), None)
+        .send(
+            OutgoingMessage::new(name, at_limit.as_slice()),
+            None,
+            FromFramework::__VALUE,
+        )
         .await
     {
         panic!(
@@ -519,7 +526,11 @@ where
     }
     let over = vec![b'x'; limit + 1];
     let refused = publisher
-        .publish(OutgoingMessage::new(name, over.as_slice()), None)
+        .send(
+            OutgoingMessage::new(name, over.as_slice()),
+            None,
+            FromFramework::__VALUE,
+        )
         .await
         .is_err();
     let mut stream = pin!(subscriber.stream());

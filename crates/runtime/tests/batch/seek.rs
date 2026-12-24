@@ -11,7 +11,7 @@ use ruststream::memory::{
 };
 use ruststream::prelude::*;
 use ruststream::testing::TestApp;
-use ruststream::{OutgoingMessage, Seeker, nonzero};
+use ruststream::{Seeker, nonzero};
 
 /// The producer's cursor contract: an element carrying `resume_at` asks the consumer to
 /// reposition the subscription there once the batch is settled.
@@ -20,7 +20,8 @@ struct Cursor {
     resume_at: Option<u64>,
 }
 
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema, Outgoing)]
+#[outgoing(name = "replay.log", headers = Cursor)]
 struct Entry {
     id: u64,
 }
@@ -53,13 +54,11 @@ async fn replay(
 /// This seeds the log BEFORE the subscription exists, which is the point of the test, so it goes
 /// through the broker's own publisher rather than the harness's injection.
 async fn publish_entry(broker: &MemoryBroker<Retaining>, id: u64, resume_at: Option<u64>) {
-    let payload = serde_json::to_vec(&Entry { id }).expect("serializable");
-    let msg = OutgoingMessage::new("replay.log", payload.as_slice())
-        .with_typed_headers(&Cursor { resume_at })
-        .expect("a flat header contract");
     broker
         .publisher()
-        .publish(msg, None)
+        .message(&Entry { id })
+        .with_headers(&Cursor { resume_at })
+        .publish()
         .await
         .expect("publish");
 }

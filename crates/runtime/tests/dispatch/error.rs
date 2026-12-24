@@ -27,7 +27,7 @@ use ruststream::{
     AckError, AddressedCopies, BrokerMoves, Lend, OutgoingMessage, PairError, RedeliveryAddress,
     RedeliveryAddressed, Settle, Subscribe, Subscriber, SubscriptionSource, Take,
 };
-use ruststream_core::{PublishMessageError, PublishOutcome};
+use ruststream_core::{FromFramework, PublishMessageError, PublishOutcome};
 use serde::{Deserialize, Serialize};
 
 pub(crate) const RETRY_DELAY: Duration = Duration::from_secs(5);
@@ -131,10 +131,11 @@ impl Publisher for Down {
     type Error = io::Error;
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, &'msg [u8]>,
         _options: Option<&()>,
+        _by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, io::Error, Lend>> {
         ready(Err(PublishMessageError::with_message(
             io::Error::other("broker down"),
@@ -427,10 +428,11 @@ impl Publisher for RefusesDeadLetter {
     type Error = io::Error;
     type Options = ();
 
-    async fn publish<'msg>(
+    async fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, BytesMut>,
         options: Option<&()>,
+        by: FromFramework,
     ) -> PublishOutcome<'msg, io::Error, Take> {
         if msg.name() == "jobs.dead" {
             return Err(PublishMessageError::with_message(
@@ -439,7 +441,7 @@ impl Publisher for RefusesDeadLetter {
             ));
         }
         self.0
-            .publish(msg, options)
+            .send(msg, options, by)
             .await
             .map_err(|failed| PublishMessageError::new(io::Error::other(failed.into_error())))
     }

@@ -226,9 +226,13 @@ pub use ruststream_core::{
 pub use ruststream_core::{AppId, AppIdError, Contact, ExternalDocs, License, Tag};
 pub use ruststream_core::{
     BATCH_CAPACITY, BatchSlot, BatchStream, BatchSubscriber, BatchVec, Carries, CarriesBatch,
-    OwnedTransactions, Partitioned, Positioned, RequestReply, Seekable, Seeker, Subscribe,
-    Transaction, TransactionalPublisher,
+    Mounted, NoResponse, OwnedTransactions, Partitioned, PendingResponse, Positioned, Requester,
+    Seekable, Seeker, Subscribe, Transaction, TransactionalPublisher,
 };
+// The deprecated trait stays reachable for the services and crates written before `Requester`.
+pub use ruststream_core::FromFramework;
+#[allow(deprecated)]
+pub use ruststream_core::RequestReply;
 pub use ruststream_core::{Broker, Connected, ConnectedBroker};
 pub use ruststream_core::{BufferFull, EncodeBuf, Headers, PayloadBuf};
 pub use ruststream_core::{FixedBuf, FixedBufOf, FixedBufView};
@@ -478,6 +482,12 @@ pub mod __private {
     }
 
     use crate::runtime::Serialized;
+    #[cfg(ruststream_alloc)]
+    use crate::runtime::{InMessages, IncomingMessageMetadata};
+    #[cfg(ruststream_alloc)]
+    use ruststream_runtime::ListingCodec;
+    #[cfg(ruststream_alloc)]
+    pub use ruststream_runtime::reads_own_bytes;
     #[cfg(feature = "asyncapi")]
     use ruststream_runtime::schema_json;
 
@@ -554,6 +564,30 @@ pub mod __private {
         #[must_use]
         pub fn serialized_wire(&self) -> bool {
             true
+        }
+    }
+
+    /// The trait fallback for the models of a response: chosen for any `T` that is not a message
+    /// set.
+    #[cfg(ruststream_alloc)]
+    pub trait NoSetProbe {
+        /// Returns `None` (the probed type is one message).
+        fn set_models(&self) -> Option<Vec<IncomingMessageMetadata>>;
+    }
+
+    #[cfg(ruststream_alloc)]
+    impl<T> NoSetProbe for Probe<T> {
+        fn set_models(&self) -> Option<Vec<IncomingMessageMetadata>> {
+            None
+        }
+    }
+
+    #[cfg(ruststream_alloc)]
+    impl<T: InMessages<ListingCodec>> Probe<T> {
+        /// Returns the models of the set (inherent; preferred over the trait fallback).
+        #[must_use]
+        pub fn set_models(&self) -> Option<Vec<IncomingMessageMetadata>> {
+            Some(T::incoming())
         }
     }
 

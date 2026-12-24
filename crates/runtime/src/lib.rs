@@ -192,7 +192,8 @@ pub use failure::DispatchFailure;
 pub use failure::{FailurePolicies, FailurePolicy};
 #[doc(hidden)]
 pub use handle::{
-    AnyOutPos, MaybeSendSink, SelectEntry, SlotAdmit, SlotEntry, SlotPublish, SlotTransactions,
+    AnyOutPos, MaybeSendSink, SelectEntry, SlotAdmit, SlotEntry, SlotPublish, SlotResponsesIn,
+    SlotTransactions,
 };
 #[doc(hidden)]
 pub use handle::{AsBodyFn, BodyCall, BodyTag, DeclareBody, FnBody, FnDecl};
@@ -255,6 +256,9 @@ pub use handler::Continuation;
 #[cfg(any(feature = "metrics", feature = "otel", feature = "testing"))]
 #[doc(hidden)]
 pub use handler::HandlerResult;
+#[cfg(ruststream_alloc)]
+#[doc(hidden)]
+pub use in_messages::ListingCodec;
 pub use in_messages::{InMessages, InVariant, MessageDeclaration, VariantOf};
 #[doc(hidden)]
 pub use in_messages::{
@@ -272,7 +276,7 @@ pub use crate::bindable::ConnectedSlot;
 #[cfg(not(ruststream_alloc))]
 pub(crate) use bare_meta::Meta;
 #[doc(hidden)]
-pub use input::{Provided, TypedLane};
+pub use input::{Provided, TypedLane, reads_own_bytes};
 #[doc(hidden)]
 pub use lifecycle::BoxError;
 #[cfg(feature = "std")]
@@ -306,30 +310,39 @@ pub use poll_diagnostics::{PollDiagnostics, PollReport};
 // the chain resolves through: the chain names them for the user, so none of it is spelled in
 // service code.
 #[doc(hidden)]
+pub use handle::SlotEncoding;
+#[doc(hidden)]
 pub use publish::EncodeOutcome;
 pub use publish::SerializePayloadError;
+pub use publish::ToRequester;
 #[doc(hidden)]
 pub use publish::{
-    AddBatchReplyTransform, AddReplyTransform, Admits, AnyDeclared, BatchRefusal, CodecSlotOpen,
-    DestinationSettled, DestinationUse, Direct, Either, FitsOffer, FitsTaken, InTransaction,
-    LowerOutTransforms, MapReplyPolicy, NameReplyCodec, NamedDestinationSend, NamesDestination,
-    NamingOffered, NamingUntaken, NarrowToUse, PayloadError, PublishingDirectly, RawReplyWiring,
-    ReplyPublisher, ReplyWiring, SendOnlyPolicy, SinkOutcome, SinkRefusal, SlotStackUse,
-    SlotTransforms, Transactional, TransactionalReply, TypedPublisher, WireBytes, WirePayload,
+    AddBatchReplyTransform, AddReplyTransform, Admits, AnyDeclared, BatchRefusal, CarriedCodec,
+    CodecSlotOpen, DestinationSettled, DestinationUse, Direct, Either, FitsOffer, FitsTaken,
+    InTransaction, LowerOutTransforms, MapReplyPolicy, NameReplyCodec, NamedDestinationSend,
+    NamesDestination, NamingOffered, NamingUntaken, NarrowToUse, Patience, PayloadError,
+    PublishingDirectly, RawReplyWiring, ReplyPublisher, ReplyWiring, ResponseLane, SendOnlyPolicy,
+    SinkOutcome, SinkRefusal, SlotPending, SlotStackUse, SlotTransforms, Transactional,
+    TransactionalReply, TypedPublisher, WaitsForNothing, WireBytes, WirePayload, Within,
 };
 pub use publish::{
     BatchPublishTransform, BatchPublishTransformStack, BatchTransformIdentity, BoundSegment,
-    CallCodec, ContextKind, EncodedWire, ForBatch, ForReply, ForSlot, HeaderSource, HeadersUnset,
-    MapHeaders, MessageBody, MessageWire, MissingSegment, Names, OutPipeline, Outgoing,
-    OutgoingName, PipelinePublishError, PublishAt, PublishBuilder, PublishCodec, PublishContext,
-    PublishError, PublishExt, PublishHeaders, PublishIdentity, PublishLayer, PublishNext,
-    PublishPipeline, PublishSink, PublishStack, PublishTransform, PublishTransformIdentity,
-    PublishTransformStack, Reads, ResolvedName, SatisfiesContract, SerializedWire, SlotContext,
-    SuppliedName, TemplateAddress, TransactionPublishError, TransactionScope, TypedHeaders,
-    TypedTransaction, UnnamedCodec, WithPlaces, for_batch,
+    CallCodec, ContextKind, DecodedResponse, EncodedWire, ForBatch, ForReply, ForSlot,
+    HeaderSource, HeadersUnset, MapHeaders, MessageBody, MessageResponse, MessageWire,
+    MissingSegment, Names, OutPipeline, Outgoing, OutgoingName, PipelinePublishError, PublishAt,
+    PublishBuilder, PublishCodec, PublishContext, PublishError, PublishExt, PublishHeaders,
+    PublishIdentity, PublishLayer, PublishNext, PublishPipeline, PublishSink, PublishStack,
+    PublishTransform, PublishTransformIdentity, PublishTransformStack, Reads, ReadsResponses,
+    Request, RequestAt, RequestError, RequestSink, ResolvedName, ResponseModel, SatisfiesContract,
+    SentRequest, SerializedWire, SlotContext, SuppliedName, TemplateAddress,
+    TransactionPublishError, TransactionScope, TypedHeaders, TypedTransaction, UnnamedCodec,
+    WithPlaces, for_batch,
 };
 #[doc(hidden)]
-pub use publish::{KeepsPlaces, KeptPlaces, SharedPlaces};
+pub use publish::{
+    KeepsPlaces, KeptPlaces, MountResponseCodec, RequestWithCodec, ResponsesReadBy, SharedPlaces,
+    SlotResponseCodec,
+};
 #[cfg(ruststream_alloc)]
 pub use publish::{PublishDynLayer, PublishDynNext, PublishDynStack};
 // The builder's entry point, for the surfaces outside `runtime` that offer one: the test harness
@@ -400,9 +413,10 @@ pub use slot::{
     AdmitsAt, AdmitsSlotAt, AnyTransform, BatchTransformLast, BindAt, BindSlot, Both, CodecAt,
     CodecLast, DestinationOffer, InitSlots, IntoSlotSource, MapPolicyAt, MapPolicyLast,
     MissingSlot, MountOffer, NamedStep, NoOutBound, NoReply, OutAttachment, OutPosition,
-    PositionOptions, ReplyLast, ReplyOffer, ReplyOpen, ReplyProbe, ReplyStep, SlotCodec,
-    SlotPolicy, SlotPos, SlotProbe, TransactionalLast, TransformAt, TransformLast,
-    TransformPosition, TransformProbe, WithSource,
+    PositionOptions, ReplyLast, ReplyOffer, ReplyOpen, ReplyProbe, ReplyStep, RequesterAt,
+    ResponseCodecAt, ResponseCodecLast, ResponseCodecOpen, SlotCodec, SlotPolicy, SlotPos,
+    SlotProbe, SlotStep, TransactionalLast, TransformAt, TransformLast, TransformPosition,
+    TransformProbe, WithResponseCodec, WithSource,
 };
 pub use slot::{
     BindSlots, ContainsMessage, DefaultSlot, HasSlots, ListOffer, OutMessages, OutSlot,

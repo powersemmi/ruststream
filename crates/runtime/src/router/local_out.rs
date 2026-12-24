@@ -116,7 +116,7 @@ macro_rules! local_slot_source {
         (
             SlotPolicy<$layers, $attach, SlotLive<$attach, B>>,
             <$enc as SlotCodec<$surface>>::Codec,
-            SlotPipeline<$layers, $pipe>,
+            <$enc as SlotCodec<$surface>>::Path<SlotPipeline<$layers, $pipe>>,
         )
     };
 }

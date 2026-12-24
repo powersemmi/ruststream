@@ -1,0 +1,19 @@
+error[E0277]: `.response_codec(..)` rides a slot that sends requests
+  --> tests/ui/response_codec_on_a_reply.rs:26:29
+   |
+26 |             .response_codec(CborCodec)
+   |              -------------- ^^^^^^^^^ the position this chain named before it is not a slot
+   |              |
+   |              required by a bound introduced by this call
+   |
+   = help: the trait `ruststream::runtime::SlotStep` is not implemented for `ruststream::runtime::ReplyLast`
+   = note: name the slot's request policy first: `.out(Pricing, Request).response_codec(..)`; a reply is encoded with the codec `.codec(..)` names
+note: required by a bound in `RouterWith::<Mount, R, Def, Attach, Last>::response_codec`
+  --> $WORKSPACE/crates/runtime/src/router/builders.rs
+   |
+   | impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
+...
+   |     pub fn response_codec<Rd>(
+...
+   |         Attach: ResponseCodecLast<Rd, Last, Step: SlotStep, Position: ResponseCodecOpen>
+   |                                                   ^^^^^^^^ required by this bound in `RouterWith::<Mount, R, Def, Attach, Last>::response_codec`

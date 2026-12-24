@@ -30,7 +30,14 @@ use super::{ConnectedLocalMemoryBroker, LocalMemoryError};
 ///
 /// ```
 /// use futures::StreamExt;
+/// use ruststream::{Outgoing, Serialized};
 /// use ruststream_memory::local::prelude::*;
+/// use ruststream_runtime::PublishExt;
+///
+/// /// A reading, as its bytes.
+/// #[derive(Outgoing, Serialized)]
+/// #[outgoing(name = "sensors/temp")]
+/// struct Reading(Vec<u8>);
 ///
 /// /// The logger reads every reading the sensor task publishes.
 /// async fn logger(connected: &ConnectedLocalMemoryBroker<4>) -> Result<u8, LocalMemoryError> {
@@ -39,9 +46,10 @@ use super::{ConnectedLocalMemoryBroker, LocalMemoryError};
 ///         .await?;
 ///     connected
 ///         .publisher()
-///         .publish(OutgoingMessage::produced("sensors/temp", BytesMut::from(&[21u8][..])), None)
+///         .message(&Reading(vec![21u8]))
+///         .publish()
 ///         .await
-///         .map_err(PublishMessageError::into_error)?;
+///         .expect("the bus is open and has room");
 ///     let mut deliveries = core::pin::pin!(readings.stream());
 ///     let Some(Ok(reading)) = deliveries.next().await else {
 ///         unreachable!("the bus is open and its stream yields no error");
@@ -154,7 +162,14 @@ impl<const CAP: usize> RedeliveryAddressed<ConnectedLocalMemoryBroker<CAP>> for 
 ///
 /// ```
 /// use futures::StreamExt;
+/// use ruststream::{Outgoing, Serialized};
 /// use ruststream_memory::local::prelude::*;
+/// use ruststream_runtime::PublishExt;
+///
+/// /// A command, as its bytes.
+/// #[derive(Outgoing, Serialized)]
+/// #[outgoing(name = "actuator/cmd")]
+/// struct Command(Vec<u8>);
 ///
 /// /// The command loop of an actuator task: it ends when the bus shuts down.
 /// async fn commands(mut subscriber: LocalMemorySubscriber<4>) -> usize {
@@ -172,9 +187,10 @@ impl<const CAP: usize> RedeliveryAddressed<ConnectedLocalMemoryBroker<CAP>> for 
 ///     let subscriber = connected.subscribe("actuator/cmd").await?;
 ///     connected
 ///         .publisher()
-///         .publish(OutgoingMessage::produced("actuator/cmd", BytesMut::from("open")), None)
+///         .message(&Command(b"open".to_vec()))
+///         .publish()
 ///         .await
-///         .map_err(PublishMessageError::into_error)?;
+///         .expect("the bus is open and has room");
 ///     connected.shutdown().await?;
 ///     Ok::<_, LocalMemoryError>(commands(subscriber).await)
 /// })?;
@@ -319,16 +335,23 @@ impl<const CAP: usize> BatchStream<Vec<LocalMemoryMessage<CAP>>> for Batches<'_,
 ///
 /// ```
 /// use futures::StreamExt;
+/// use ruststream::{Outgoing, Serialized};
 /// use ruststream_memory::local::prelude::*;
+/// use ruststream_runtime::PublishExt;
+///
+/// /// A command, as its bytes.
+/// #[derive(Outgoing, Serialized)]
+/// #[outgoing(name = "actuator/cmd")]
+/// struct Command(Vec<u8>);
 ///
 /// /// A command the actuator cannot run yet goes back to the queue, and comes back counted.
 /// async fn retry_once(connected: &ConnectedLocalMemoryBroker<4>) -> Option<u64> {
 ///     let mut commands = connected.subscribe("actuator/cmd").await.ok()?;
 ///     connected
 ///         .publisher()
-///         .publish(OutgoingMessage::produced("actuator/cmd", BytesMut::from("open")), None)
+///         .message(&Command(b"open".to_vec()))
+///         .publish()
 ///         .await
-///         .map_err(PublishMessageError::into_error)
 ///         .ok()?;
 ///     let mut deliveries = core::pin::pin!(commands.stream());
 ///     let busy = deliveries.next().await?.ok()?;
@@ -359,7 +382,14 @@ impl<const CAP: usize> LocalMemoryMessage<CAP> {
     ///
     /// ```
     /// use futures::StreamExt;
+    /// use ruststream::{Outgoing, Serialized};
     /// use ruststream_memory::local::prelude::*;
+    /// use ruststream_runtime::PublishExt;
+    ///
+    /// /// A reading, as its bytes.
+    /// #[derive(Outgoing, Serialized)]
+    /// #[outgoing(name = "sensors/temp")]
+    /// struct Reading(Vec<u8>);
     ///
     /// /// The logger tags each line with the name the reading came from.
     /// fn line(reading: &LocalMemoryMessage<4>) -> String {
@@ -369,8 +399,8 @@ impl<const CAP: usize> LocalMemoryMessage<CAP> {
     /// let logged = embassy_futures::block_on(async {
     ///     let connected = LocalMemoryBroker::<4>::new().connect().await.ok()?;
     ///     let mut readings = connected.subscribe("sensors/temp").await.ok()?;
-    ///     let reading = OutgoingMessage::produced("sensors/temp", BytesMut::from(&[21u8][..]));
-    ///     connected.publisher().publish(reading, None).await.ok()?;
+    ///     let reading = Reading(vec![21u8]);
+    ///     connected.publisher().message(&reading).publish().await.ok()?;
     ///     let mut deliveries = core::pin::pin!(readings.stream());
     ///     let reading = deliveries.next().await?.ok()?;
     ///     Some(line(&reading))
@@ -458,7 +488,7 @@ mod tests {
     use embassy_futures::block_on;
     use futures::{FutureExt, StreamExt};
     use ruststream_core::{
-        Broker, BytesMut, ConnectedBroker, OutgoingMessage, Publisher, Subscribe,
+        Broker, BytesMut, ConnectedBroker, FromFramework, OutgoingMessage, Publisher, Subscribe,
     };
 
     #[cfg(feature = "testing")]
@@ -495,7 +525,11 @@ mod tests {
 
     async fn publish(connected: &ConnectedLocalMemoryBroker<4>, name: &str, payload: &[u8]) {
         let msg = OutgoingMessage::produced(name, BytesMut::from(payload));
-        connected.publisher().publish(msg, None).await.unwrap();
+        connected
+            .publisher()
+            .send(msg, None, FromFramework::__VALUE)
+            .await
+            .unwrap();
     }
 
     #[test]
@@ -528,7 +562,11 @@ mod tests {
         block_on(async {
             let (connected, mut subscriber) = open("cmd").await;
             let copy = copied("1");
-            connected.publisher().publish(copy, None).await.unwrap();
+            connected
+                .publisher()
+                .send(copy, None, FromFramework::__VALUE)
+                .await
+                .unwrap();
             let mut stream = pin!(subscriber.stream());
             let arrived = waiting(&mut stream).unwrap();
             assert_eq!(arrived.redelivery_count(), Some(2));
@@ -545,7 +583,11 @@ mod tests {
         block_on(async {
             let (connected, mut subscriber) = open("cmd").await;
             let copy = copied("many");
-            connected.publisher().publish(copy, None).await.unwrap();
+            connected
+                .publisher()
+                .send(copy, None, FromFramework::__VALUE)
+                .await
+                .unwrap();
             let arrived = waiting(&mut pin!(subscriber.stream())).unwrap();
             assert_eq!(arrived.redelivery_count(), Some(1));
         });
@@ -597,7 +639,11 @@ mod tests {
             headers.insert("x-origin", "panel");
             let msg =
                 OutgoingMessage::produced("cmd", BytesMut::from("open")).with_headers(headers);
-            connected.publisher().publish(msg, None).await.unwrap();
+            connected
+                .publisher()
+                .send(msg, None, FromFramework::__VALUE)
+                .await
+                .unwrap();
             let delivery = waiting(&mut pin!(subscriber.stream())).unwrap();
             assert_eq!(
                 delivery.headers().get("x-origin"),

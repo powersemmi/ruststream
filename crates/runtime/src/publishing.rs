@@ -16,7 +16,7 @@ use alloc::string::String;
 #[cfg(ruststream_alloc)]
 use alloc::vec::Vec;
 use core::{any, fmt};
-use ruststream_core::{MaybeSend, MaybeSendSync, MaybeSync, Places};
+use ruststream_core::{FromFramework, MaybeSend, MaybeSendSync, MaybeSync, Places};
 
 use crate::copied::{CopiedPayload, copy_or_empty, empty_payload, freeze, take_frozen};
 use ruststream_core::diag::warn;
@@ -254,7 +254,7 @@ where
     let msg = OutgoingMessage::with_payload(name, payload);
     #[cfg(feature = "testing")]
     let recorded = PipelinePublish::capture::<_, Bare::Options>(&msg, None);
-    let sent = bare.publish(msg, None).await;
+    let sent = bare.send(msg, None, FromFramework::__VALUE).await;
     #[cfg(feature = "testing")]
     if sent.is_ok() {
         recorded.sent().await;
@@ -716,7 +716,7 @@ mod tests {
         use crate::testkit::log_capture::{find, start};
         use crate::{HeaderSet, Lend, OutgoingMessage, Publisher};
         use ruststream::memory::{MemoryBroker, MemoryError};
-        use ruststream_core::{PublishMessageError, PublishOutcome};
+        use ruststream_core::{FromFramework, PublishMessageError, PublishOutcome};
 
         /// A publisher that always refuses, modelling a broker rejecting the reply.
         #[derive(Clone)]
@@ -727,10 +727,11 @@ mod tests {
             type Error = MemoryError;
             type Options = ();
 
-            fn publish<'msg>(
+            fn send<'msg>(
                 &self,
                 msg: OutgoingMessage<'msg, &'msg [u8]>,
                 _options: Option<&Self::Options>,
+                _by: FromFramework,
             ) -> impl Future<Output = PublishOutcome<'msg, Self::Error, Lend>> {
                 ready(Err(PublishMessageError::with_message(
                     MemoryError::ShutDown,

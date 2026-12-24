@@ -28,19 +28,23 @@ use crate::publish::{DestinationUse, Names, Reads};
 #[cfg(feature = "testing")]
 use crate::testing::coordinator::{PipelinePublish, record_slot_publish};
 use crate::{
-    CallerName, ConnectedBroker, FixedName, HeaderSet, NameTemplate, OutgoingDestination,
-    OutgoingFor, OwnedTransactions, PublishOutcome, Publisher, RequestReply,
+    CallerName, ConnectedBroker, FixedName, FromFramework, HeaderSet, NameTemplate,
+    OutgoingDestination, OutgoingFor, OwnedTransactions, PublishOutcome, Publisher, Requester,
     TransactionalPublisher,
 };
+// The slot forwards the deprecated trait too.
+#[allow(deprecated)]
+use crate::RequestReply;
 
 mod position;
 
 pub use position::{
     AdmitsAt, AdmitsSlotAt, AnyTransform, BatchTransformLast, BindAt, CodecAt, CodecLast,
     MapPolicyAt, MapPolicyLast, MountOffer, NamedStep, NoOutBound, OutAttachment, OutPosition,
-    PositionOptions, ReplyLast, ReplyOffer, ReplyOpen, ReplyProbe, ReplyStep, SlotCodec,
-    SlotPolicy, SlotProbe, TransactionalLast, TransformAt, TransformLast, TransformPosition,
-    TransformProbe,
+    PositionOptions, ReplyLast, ReplyOffer, ReplyOpen, ReplyProbe, ReplyStep, RequesterAt,
+    ResponseCodecAt, ResponseCodecLast, ResponseCodecOpen, SlotCodec, SlotPolicy, SlotProbe,
+    SlotStep, TransactionalLast, TransformAt, TransformLast, TransformPosition, TransformProbe,
+    WithResponseCodec,
 };
 
 /// A slot marker: the identity of one [`Out`](super::Out) injection.
@@ -95,7 +99,7 @@ pub use position::{
 ///
 /// An `Out<impl X, Marker>` parameter accepts any `X` the live value behind the slot implements,
 /// and the core delegates its own capabilities ([`Publisher`],
-/// [`TransactionalPublisher`], [`OwnedTransactions`], [`RequestReply`]). A broker whose live value
+/// [`TransactionalPublisher`], [`OwnedTransactions`], [`Requester`]). A broker whose live value
 /// offers more, or is not a publisher at all (a per-partition producer cache, a shard router),
 /// declares a capability trait of its own and implements it for that value.
 ///
@@ -518,11 +522,11 @@ where
 /// wrapped with the slot identity.
 ///
 /// The wrapper is a zero-cost newtype (static dispatch, no boxing): every capability of the
-/// underlying publisher ([`Publisher`], [`TransactionalPublisher`], [`OwnedTransactions`],
-/// [`RequestReply`]) is delegated, so an `Out<impl OwnedTransactions, M>` bound holds exactly
-/// when the attached policy's live form supports it. Under the `testing` feature, publishes made
-/// through the wrapper inside a `TestApp`-driven handler are also recorded against the slot,
-/// which is what backs the harness's per-slot assertions.
+/// underlying publisher ([`Publisher`], [`TransactionalPublisher`], [`OwnedTransactions`]) is
+/// delegated, and [`Requester`] by the entry around it, so an `Out<impl OwnedTransactions, M>`
+/// bound holds exactly when the attached policy's live form supports it. Under the `testing`
+/// feature, publishes made through the wrapper inside a `TestApp`-driven handler are also recorded
+/// against the slot, which is what backs the harness's per-slot assertions.
 ///
 /// You never name this type: the handler sees it as `impl Publisher` (or a capability
 /// refinement), and the include machinery constructs it.
@@ -547,7 +551,7 @@ impl<P, M> SlotPublisher<P, M> {
     /// ([`Slot`](crate::Slot)), never this wrapper, so a trait grafted here is
     /// unreachable from one. A broker whose paired value offers more than the core capability
     /// vocabulary ([`Publisher`], [`TransactionalPublisher`], [`OwnedTransactions`],
-    /// [`RequestReply`]) - or is not a publisher at all (a per-partition producer cache, a shard
+    /// [`Requester`]) - or is not a publisher at all (a per-partition producer cache, a shard
     /// router) - implements its capability trait for the live value and grafts it onto the entry
     /// instead, as [`Slot`](crate::Slot) documents.
     ///
@@ -591,14 +595,15 @@ impl<P: Publisher, M: OutSlot> Publisher for SlotPublisher<P, M> {
     type Error = P::Error;
     type Options = P::Options;
 
-    async fn publish<'msg>(
+    async fn send<'msg>(
         &self,
         msg: OutgoingFor<'msg, Self::Payload>,
         options: Option<&Self::Options>,
+        by: FromFramework,
     ) -> PublishOutcome<'msg, Self::Error, Self::Payload> {
         #[cfg(feature = "testing")]
         let hooks = record_slot_publish(M::NAME, &msg, options);
-        let sent = self.inner.publish(msg, options).await;
+        let sent = self.inner.send(msg, options, by).await;
         #[cfg(feature = "testing")]
         hooks.run().await;
         sent
@@ -635,6 +640,30 @@ impl<P: OwnedTransactions, M: OutSlot> OwnedTransactions for SlotPublisher<P, M>
     }
 }
 
+impl<P: Requester, M: OutSlot> SlotPublisher<P, M> {
+    /// Sends a request, recorded against the slot.
+    // Not an implementation of `Requester`: a transaction scope of the slot publishes into this
+    // value, and a request sent there would wait for a response the open transaction holds back,
+    // and read it past the codec the mount site named for the responses.
+    pub(crate) async fn send_request(
+        &self,
+        msg: OutgoingFor<'_, P::Payload>,
+        options: Option<&P::Options>,
+        timeout: Option<Duration>,
+        by: FromFramework,
+    ) -> Result<P::Pending, P::Error> {
+        // A request leaves through the slot as a publish does, and is recorded as one.
+        #[cfg(feature = "testing")]
+        let hooks = record_slot_publish(M::NAME, &msg, options);
+        let sent = self.inner.send_request(msg, options, timeout, by).await;
+        #[cfg(feature = "testing")]
+        hooks.run().await;
+        sent
+    }
+}
+
+// The deprecated round trip, for the services written before the builder's `.request()`.
+#[allow(deprecated)]
 impl<P: RequestReply, M: OutSlot> RequestReply for SlotPublisher<P, M> {
     type Reply = P::Reply;
 

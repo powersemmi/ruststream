@@ -16,7 +16,7 @@ use ruststream::memory::prelude::*;
 use ruststream::runtime::RETRY_COUNT_HEADER;
 use ruststream::testing::TestApp;
 use ruststream::{Lend, OutgoingMessage, PairError, Take};
-use ruststream_core::{PublishMessageError, PublishOutcome};
+use ruststream_core::{FromFramework, PublishMessageError, PublishOutcome};
 use ruststream_runtime::{Failed, Outgoing, PublishContext};
 use serde::{Deserialize, Serialize};
 
@@ -32,10 +32,11 @@ impl Publisher for StampingDown {
     type Error = io::Error;
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, &'msg [u8]>,
         _options: Option<&()>,
+        _by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, io::Error, Lend>> {
         let (name, payload, mut headers) = msg.into_parts();
         headers.insert("x-client", "stamped");
@@ -206,10 +207,11 @@ impl Publisher for ConsumingDown {
     type Error = io::Error;
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &self,
         _msg: OutgoingMessage<'msg, BytesMut>,
         _options: Option<&()>,
+        _by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, io::Error, Take>> {
         ready(Err(PublishMessageError::new(io::Error::other(
             "broker down",

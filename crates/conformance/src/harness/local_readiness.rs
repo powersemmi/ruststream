@@ -12,7 +12,8 @@ use std::time::Duration;
 use futures::Stream;
 use futures::task::{ArcWake, waker};
 use ruststream_core::{
-    AckError, Broker, ConnectedBroker, Publisher, ReadyHint, Settle, Subscriber, SubscriptionSource,
+    AckError, Broker, ConnectedBroker, FromFramework, Publisher, ReadyHint, Settle, Subscriber,
+    SubscriptionSource,
 };
 use tokio::sync::Notify;
 use tokio::time::{Instant, timeout, timeout_at};
@@ -177,7 +178,7 @@ fn park<S: Stream>(stream: Pin<&mut S>, wakes: &Arc<Wakes>) -> usize {
     at
 }
 
-/// The probe's answer to a wake, with the wake count read before the question: a wake that
+/// The probe's answer to a wake, with the wake count read before the call: a wake that
 /// lands while the probe answers is one the app still sees.
 #[derive(Clone, Copy)]
 struct Asked {
@@ -296,7 +297,11 @@ async fn settle<M: Settle>(message: M) {
 async fn publish<Pub: Publisher>(publisher: &Pub, subject: &str, payload: &[u8]) {
     within(
         "publish",
-        publisher.publish(outgoing::<Pub::Payload>(subject, payload), None),
+        publisher.send(
+            outgoing::<Pub::Payload>(subject, payload),
+            None,
+            FromFramework::__VALUE,
+        ),
     )
     .await
     .unwrap_or_else(|err| panic!("local_readiness: a publish to {subject:?} failed: {err}"));
@@ -330,7 +335,7 @@ mod tests {
 
     use super::local_readiness;
 
-    /// A source whose probe answers `true` for its first `true_for` questions and `false` after.
+    /// A source whose probe answers `true` for its first `true_for` calls and `false` after.
     struct Lying<Src> {
         inner: Src,
         true_for: usize,
@@ -499,7 +504,7 @@ mod tests {
     /// With `racing` the transport's task first only announces the delivery with a wake, and the
     /// arrival lands right after the probe answered that wake with `false`: a second wake follows
     /// the probe's answer, as when a socket's receiver queues the delivery between the app's
-    /// question and its next wait.
+    /// call and its next wait.
     struct InTransit<Src> {
         inner: Src,
         racing: bool,

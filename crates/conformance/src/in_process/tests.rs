@@ -20,9 +20,9 @@ use ruststream::memory::{
 };
 use ruststream_core::PublishOutcome;
 use ruststream_core::{
-    AckError, AddressedCopies, Broker, BytesMut, ConnectedBroker, DefaultPublish, HeaderMap,
-    IncomingMessage, Name, OutgoingFor, OutgoingMessage, PairError, PublishPolicy, Publisher,
-    RawMessage, Seekable, Seeker, Settle, Subscribe, Subscriber, Take, nonzero,
+    AckError, AddressedCopies, Broker, BytesMut, ConnectedBroker, DefaultPublish, FromFramework,
+    HeaderMap, IncomingMessage, Name, OutgoingFor, OutgoingMessage, PairError, PublishPolicy,
+    Publisher, RawMessage, Seekable, Seeker, Settle, Subscribe, Subscriber, Take, nonzero,
 };
 use ruststream_runtime::testing::{Backlog, Coordinator, InProcess, TestableBroker};
 
@@ -518,10 +518,11 @@ impl Publisher for FaultyPublisher {
     type Error = FaultyError;
     type Options = ();
 
-    async fn publish<'msg>(
+    async fn send<'msg>(
         &self,
         msg: OutgoingFor<'msg, Self::Payload>,
         _options: Option<&Self::Options>,
+        by: FromFramework,
     ) -> PublishOutcome<'msg, Self::Error, Self::Payload> {
         let unread = |opened: &Opened| !opened.lock().expect("opened").contains_key(msg.name());
         let refusal = if self
@@ -541,7 +542,7 @@ impl Publisher for FaultyPublisher {
         if let Some(refusal) = refusal {
             if self.stores_refused {
                 self.inner
-                    .publish(msg, None)
+                    .send(msg, None, by)
                     .await
                     .map_err(|failed| FaultyError::from(failed.into_error()))?;
             }
@@ -558,7 +559,7 @@ impl Publisher for FaultyPublisher {
             for name in names {
                 let copy = OutgoingMessage::produced(&name, BytesMut::from(msg.payload()));
                 self.inner
-                    .publish(copy, None)
+                    .send(copy, None, by)
                     .await
                     .map_err(|failed| FaultyError::from(failed.into_error()))?;
             }
@@ -566,7 +567,7 @@ impl Publisher for FaultyPublisher {
         }
         Ok(self
             .inner
-            .publish(msg, None)
+            .send(msg, None, by)
             .await
             .map_err(|failed| FaultyError::from(failed.into_error()))?)
     }

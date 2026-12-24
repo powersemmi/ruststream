@@ -1,0 +1,26 @@
+error[E0277]: a response cannot be read into `Response`
+  --> tests/ui/by_codec_response_without_a_codec.rs:43:47
+   |
+43 |     match pricing.message(&request).request().response().await {
+   |                                               ^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `ResponseModel<CallCodec<<__RsSlot0 as ReadsResponses>::ResponseCodec>>` is not implemented for `Response`
+  --> tests/ui/by_codec_response_without_a_codec.rs:25:1
+   |
+25 | enum Response {
+   | ^^^^^^^^^^^^^
+   = note: a response is a `serde::Deserialize` type (the codec of the request decodes it), a `#[derive(Deserialized)]` type that owns its bytes, or a `#[derive(InMessages)]` enum
+   = note: a set declared `by_codec` is read by a codec whose frames name its variants, so the handler says which one: `Out<impl Requester<Registry>, _>` for the slot, or `.request().codec(Registry)` for one request
+note: required by a bound in `ruststream::runtime::Request::<Sending>::response`
+  --> $WORKSPACE/crates/runtime/src/publish/request.rs
+   |
+   | impl<Sending> Request<Sending> {
+...
+   |     pub async fn response<Pending, Response, Enc, E>(self) -> Result<Response, RequestError<E>>
+...
+   |         Response: ResponseModel<Enc>,
+   |                   ^^^^^^^^^^^^^^^^^^ required by this bound in `Request::<Sending>::response`
+help: consider extending the `where` clause, but there might be an alternative better way to express this requirement
+   |
+40 | #[subscriber("orders")], Response: ResponseModel<CallCodec<<__RsSlot0 as ReadsResponses>::ResponseCodec>>
+   |                        ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++

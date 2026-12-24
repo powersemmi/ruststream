@@ -20,8 +20,8 @@ use crate::helpers::unique_subject;
 use crate::lifecycle::shutdown_within;
 use ruststream_core::{
     AckError, AddressedCopies, BatchSlot, BatchSubscriber, BrokerMoves, Carries, CarriesBatch,
-    Connected, NamedCopies, OutgoingMessage, Publisher, SendBroker, Settle, Subscriber,
-    SubscriptionSource,
+    Connected, FromFramework, NamedCopies, OutgoingMessage, Publisher, SendBroker, Settle,
+    Subscriber, SubscriptionSource,
 };
 
 /// How many rounds the batch suite gives the broker to put two waiting values in one batch.
@@ -136,7 +136,12 @@ impl CopyPathCheck for BrokerMoves {
 /// # }
 /// use ruststream::conformance::capabilities;
 /// use ruststream::memory::MemoryBroker;
-/// use ruststream::{OutgoingMessage, Publisher};
+/// use ruststream::runtime::{PublishError, PublishExt};
+/// use ruststream::{Outgoing, Serialized};
+///
+/// /// The bytes a row is published as.
+/// #[derive(Outgoing, Serialized)]
+/// struct Written(Vec<u8>);
 ///
 /// pub async fn rows_conform() {
 ///     capabilities::carries(
@@ -144,14 +149,12 @@ impl CopyPathCheck for BrokerMoves {
 ///         |name| Rows(name.to_owned()),
 ///         ConnectedMemoryBroker::publisher,
 ///         async |connected: &ConnectedMemoryBroker, subject: &str, row: &Row| {
-///             let msg = OutgoingMessage::new(subject, row.0.as_bytes());
-///             let sent = connected.publisher().publish(msg, None).await;
-///             sent.map_err(PublishMessageError::into_error)
+///             let written = Written(row.0.clone().into_bytes());
+///             connected.publisher().message(&written).to(subject).publish().await
 ///         },
 ///         async |connected: &ConnectedMemoryBroker, subject: &str| {
-///             let msg = OutgoingMessage::new(subject, b"gone".as_slice());
-///             let sent = connected.publisher().publish(msg, None).await;
-///             sent.map_err(PublishMessageError::into_error)
+///             let written = Written(b"gone".to_vec());
+///             connected.publisher().message(&written).to(subject).publish().await
 ///         },
 ///         &[Row("ann".to_owned()), Row("bob".to_owned())],
 ///     )
@@ -390,7 +393,12 @@ pub async fn carries<
 /// # }
 /// use ruststream::conformance::capabilities;
 /// use ruststream::memory::MemoryBroker;
-/// use ruststream::{OutgoingMessage, Publisher};
+/// use ruststream::runtime::{PublishError, PublishExt};
+/// use ruststream::{Outgoing, Serialized};
+///
+/// /// The bytes a row is published as.
+/// #[derive(Outgoing, Serialized)]
+/// struct Written(Vec<u8>);
 ///
 /// pub async fn pages_conform() {
 ///     capabilities::carries_batch(
@@ -398,14 +406,12 @@ pub async fn carries<
 ///         |name| Rows(name.to_owned()),
 ///         ConnectedMemoryBroker::publisher,
 ///         async |connected: &ConnectedMemoryBroker, subject: &str, row: &Row| {
-///             let msg = OutgoingMessage::new(subject, row.0.as_bytes());
-///             let sent = connected.publisher().publish(msg, None).await;
-///             sent.map_err(PublishMessageError::into_error)
+///             let written = Written(row.0.clone().into_bytes());
+///             connected.publisher().message(&written).to(subject).publish().await
 ///         },
 ///         async |connected: &ConnectedMemoryBroker, subject: &str| {
-///             let msg = OutgoingMessage::new(subject, b"gone".as_slice());
-///             let sent = connected.publisher().publish(msg, None).await;
-///             sent.map_err(PublishMessageError::into_error)
+///             let written = Written(b"gone".to_vec());
+///             connected.publisher().message(&written).to(subject).publish().await
 ///         },
 ///         &[Row("ann".to_owned()), Row("bob".to_owned())],
 ///     )
@@ -658,7 +664,7 @@ async fn publish_copy<Pub: Publisher, M: Settle>(
 ) {
     let copy = OutgoingMessage::new(subject, msg.payload()).with_headers(msg.headers().clone());
     within(
-        publisher.publish(copy, None),
+        publisher.send(copy, None, FromFramework::__VALUE),
         &format!("{label}: publishing a copy"),
     )
     .await

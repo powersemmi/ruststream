@@ -5,10 +5,10 @@ use crate::common;
 
 use std::time::Duration;
 
-use ruststream::OutgoingMessage;
 use ruststream::memory::prelude::*;
-use ruststream::runtime::Outgoing;
+use ruststream::runtime::{Outgoing, RequestError};
 use ruststream::testing::expect_published;
+use serde::Serialize;
 
 use common::{Order, Receipt, Wire, connected};
 
@@ -60,13 +60,23 @@ async fn a_request_policy_pairs_into_a_requester() {
         .expect("memory pairing is infallible");
     // No responder is subscribed; the requester must fail fast on timeout, proving it is live
     // and bound to this broker's bus.
-    let unanswered = RequestReply::request(
-        &requester,
-        OutgoingMessage::new("policy.void", b"ping".as_slice()),
-        Duration::from_millis(50),
-    )
-    .await;
-    assert!(unanswered.is_err(), "{unanswered:?}");
+    let without_response = requester
+        .message(&Void { id: 1 })
+        .timeout(Duration::from_millis(50))
+        .request()
+        .response()
+        .await;
+    assert!(
+        matches!(without_response, Err(RequestError::TimedOut)),
+        "{without_response:?}"
+    );
+}
+
+/// A request nobody responds to.
+#[derive(Serialize, Outgoing)]
+#[outgoing(name = "policy.void", response = Receipt)]
+struct Void {
+    id: u64,
 }
 
 #[subscriber("policy.requests", reply("policy.replies"))]

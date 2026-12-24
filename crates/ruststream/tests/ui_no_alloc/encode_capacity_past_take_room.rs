@@ -4,7 +4,7 @@ use core::future::{Future, ready};
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};
 use ruststream::runtime::{EmbeddedApp, MountSteps, Mounts};
 use ruststream::{
-    ConnectedBroker, Deserialized, Outgoing, OutgoingMessage, PairError, PayloadBuf, PublishOutcome,
+    ConnectedBroker, Deserialized, FromFramework, Outgoing, OutgoingMessage, PairError, PayloadBuf, PublishOutcome,
     PublishPolicy, Publisher, Serialized, Take, subscriber,
 };
 
@@ -24,10 +24,11 @@ impl Publisher for Keeping {
     type Error = Infallible;
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &self,
         _msg: OutgoingMessage<'msg, PayloadBuf>,
         _options: Option<&()>,
+        _by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, Infallible, Take>> {
         ready(Ok(()))
     }
@@ -43,8 +44,8 @@ impl<Connected: ConnectedBroker> PublishPolicy<Connected> for Keep {
     }
 }
 
-#[subscriber(LocalMemorySource::new("questions"), reply)]
-async fn answer(_question: &Reading<'_>) -> Answer {
+#[subscriber(LocalMemorySource::new("requests"), reply)]
+async fn answer(_request: &Reading<'_>) -> Answer {
     Answer(b"yes")
 }
 

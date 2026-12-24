@@ -65,7 +65,7 @@ Depth:
    runtime lends, and the runtime takes each batch out with `BatchSlot::hand_over`. A transport
    that delivers one message at a time assembles batches with the core's `BufferedSubscriber`.
 7. **Capabilities**, only where the transport has them: `TransactionalPublisher`,
-   `OwnedTransactions`, `RequestReply`, `Partitioned`, `Seekable` / `Seeker`, `Positioned`,
+   `OwnedTransactions`, `Requester`, `Partitioned`, `Seekable` / `Seeker`, `Positioned`,
    `Carries` / `CarriesBatch`. Each passes its `conformance::capabilities` suite.
 8. **`DescribeServer` and bindings.** The server spec is a coordinate, built with
    `ServerSpec::from_url`; channel, operation and message bindings ride the descriptor.

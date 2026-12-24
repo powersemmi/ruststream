@@ -4,8 +4,8 @@ use core::fmt;
 use core::future::ready;
 
 use ruststream_core::{
-    DefaultPublish, Lend, OutgoingMessage, PairError, PublishMessageError, PublishOutcome,
-    PublishPolicy, Publisher,
+    DefaultPublish, FromFramework, Lend, OutgoingMessage, PairError, PublishMessageError,
+    PublishOutcome, PublishPolicy, Publisher,
 };
 
 use super::bus::LocalMemoryBus;
@@ -19,21 +19,39 @@ use super::{ConnectedLocalMemoryBroker, LocalMemoryError};
 ///
 /// ```
 /// use ruststream_memory::local::prelude::*;
+/// use ruststream_runtime::{PublishError, PublishExt};
+///
+/// /// A reading, as its bytes, for `sensors/temp`.
+/// struct Reading([u8; 2]);
+/// # use ruststream_core::wire::{Serialized, WireBytes};
+/// # use ruststream_core::{EncodeBuf, FixedName, MessageHeaders, NoHeaders, OutgoingDestination};
+/// # use ruststream_runtime::{MessageWire, SerializedWire};
+/// # impl Serialized for Reading {
+/// #     type Error = core::convert::Infallible;
+/// #     fn wire_bytes(&self, _: &mut EncodeBuf) -> Result<WireBytes<'_>, Self::Error> {
+/// #         Ok(WireBytes::Own(&self.0))
+/// #     }
+/// # }
+/// # impl MessageWire for Reading { type Wire = SerializedWire; }
+/// # impl MessageHeaders for Reading { type Contract = NoHeaders; }
+/// # impl OutgoingDestination for Reading {
+/// #     type Form = FixedName;
+/// #     const DESTINATION: &'static str = "sensors/temp";
+/// # }
 ///
 /// static BUS: LocalMemoryBus<4> = LocalMemoryBus::new();
 ///
 /// /// The policy is declared before the bus connects and paired once it has.
-/// async fn sensor(policy: LocalMemoryPublish) -> Result<(), LocalMemoryError> {
-///     let connected = LocalMemoryBroker::new(&BUS).connect().await?;
+/// async fn sensor(policy: LocalMemoryPublish) -> Result<(), PublishError<LocalMemoryError>> {
+///     let connected = LocalMemoryBroker::new(&BUS).connect().await.expect("connects");
 ///     let publisher = policy.pair(&connected).await.expect("the bus pairs");
-///     let reading = &b"21"[..];
 ///     publisher
-///         .publish(OutgoingMessage::with_payload("sensors/temp", reading), None)
+///         .message(&Reading(*b"21"))
+///         .publish()
 ///         .await
-///         .map_err(PublishMessageError::into_error)
 /// }
 ///
-/// assert_eq!(embassy_futures::block_on(sensor(LocalMemoryPublish)), Ok(()));
+/// assert!(embassy_futures::block_on(sensor(LocalMemoryPublish)).is_ok());
 /// ```
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[must_use]
@@ -69,16 +87,34 @@ impl<const MESSAGES: usize, const PAYLOAD: usize, const SUBSCRIPTIONS: usize> De
 ///
 /// ```
 /// use ruststream_memory::local::prelude::*;
+/// use ruststream_runtime::{PublishError, PublishExt};
+///
+/// /// A reading, as its bytes, for `sensors/temp`.
+/// struct Reading([u8; 1]);
+/// # use ruststream_core::wire::{Serialized, WireBytes};
+/// # use ruststream_core::{EncodeBuf, FixedName, MessageHeaders, NoHeaders, OutgoingDestination};
+/// # use ruststream_runtime::{MessageWire, SerializedWire};
+/// # impl Serialized for Reading {
+/// #     type Error = core::convert::Infallible;
+/// #     fn wire_bytes(&self, _: &mut EncodeBuf) -> Result<WireBytes<'_>, Self::Error> {
+/// #         Ok(WireBytes::Own(&self.0))
+/// #     }
+/// # }
+/// # impl MessageWire for Reading { type Wire = SerializedWire; }
+/// # impl MessageHeaders for Reading { type Contract = NoHeaders; }
+/// # impl OutgoingDestination for Reading {
+/// #     type Form = FixedName;
+/// #     const DESTINATION: &'static str = "sensors/temp";
+/// # }
 ///
 /// static BUS: LocalMemoryBus<1> = LocalMemoryBus::new();
 ///
 /// /// A full subscription refuses the publish, and the sensor keeps the reading for later.
 /// async fn report(publisher: &LocalMemoryPublisher<1>, celsius: u8) -> bool {
-///     let reading = &[celsius][..];
-///     let reading = OutgoingMessage::with_payload("sensors/temp", reading);
-///     match publisher.publish(reading, None).await.map_err(PublishMessageError::into_error) {
+///     let reading = Reading([celsius]);
+///     match publisher.message(&reading).publish().await {
 ///         Ok(()) => true,
-///         Err(LocalMemoryError::Full { .. }) => false,
+///         Err(PublishError::Publish { source: LocalMemoryError::Full { .. }, .. }) => false,
 ///         Err(other) => panic!("the bus is open: {other}"),
 ///     }
 /// }
@@ -120,10 +156,11 @@ impl<const MESSAGES: usize, const PAYLOAD: usize, const SUBSCRIPTIONS: usize> Pu
     // The bus has no protocol field a message can differ in.
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, &'msg [u8]>,
         _options: Option<&Self::Options>,
+        _by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, Self::Error, Lend>> {
         ready(
             self.bus

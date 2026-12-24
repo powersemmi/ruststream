@@ -12,8 +12,8 @@ use ruststream::memory::prelude::*;
 use ruststream::memory::{ConnectedMemoryBroker, MemoryPublisher};
 use ruststream::runtime::{Outgoing, PublishLayer, PublishNext, PublishPipeline};
 use ruststream::testing::TestApp;
+use ruststream::{FromFramework, PublishMessageError, PublishOutcome};
 use ruststream::{OutgoingMessage, PairError, Take};
-use ruststream::{PublishMessageError, PublishOutcome};
 
 /// The app-wide middleware: it stamps every publish the service makes.
 #[derive(Clone)]
@@ -120,17 +120,18 @@ impl Publisher for PrefixedPublisher {
     type Error = MemoryError;
     type Options = ();
 
-    async fn publish<'msg>(
+    async fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, BytesMut>,
         options: Option<&Self::Options>,
+        by: FromFramework,
     ) -> PublishOutcome<'msg, Self::Error, Take> {
         let name = format!("{}{}", self.prefix, msg.name());
         let forwarded =
             OutgoingMessage::new(name.as_str(), msg.payload()).with_headers(msg.headers().clone());
         // The wrapper built the forwarded message, so the refusal carries none.
         self.inner
-            .publish(forwarded, options)
+            .send(forwarded, options, by)
             .await
             .map_err(PublishMessageError::without_message)
     }

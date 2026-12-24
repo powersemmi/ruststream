@@ -67,7 +67,7 @@
 //! on every broker and swapping brokers swaps the glob. The four publisher capabilities are
 //! already here. A broker never aliases a policy to a core trait name ([`Publisher`],
 //! [`TransactionalPublisher`],
-//! [`OwnedTransactions`], [`RequestReply`]): an
+//! [`OwnedTransactions`], [`Requester`]): an
 //! explicit re-export shadows a glob silently, so the trait would vanish from every service
 //! writing the glob, and the error would surface in the service's file. Two traits stay out of
 //! the manifest: [`Partitioned`](crate::Partitioned), whose method collides with the defaulted
@@ -107,10 +107,10 @@ pub use crate::HeaderMap;
 pub use crate::runtime::{
     Context, ContextKind, Ctx, DefaultSlot, Deserialized, FailurePolicies, FailurePolicy, Failures,
     ForReply, ForSlot, FromContext, FromRef, Handle, HandlerOutcome, Headers, InMessages,
-    InVariant, Input, MapPublisher, Message, MessageWire, Names, Out, OutEntry, OutMessages, Outs,
-    PublishExt, PublishTransform, PublishedThrough, Reads, Reply, ReplyShape, Retry, Router,
-    Serialized, SerializedReply, SerializedWire, Slot, SoloDeserialized, SoloSet, State,
-    SubscriberSettings, WireBytes, Workers, subscriber,
+    InVariant, Input, MapPublisher, Message, MessageResponse, MessageWire, Names, Out, OutEntry,
+    OutMessages, Outs, PublishExt, PublishTransform, PublishedThrough, Reads, Reply, ReplyShape,
+    Retry, Router, Serialized, SerializedReply, SerializedWire, Slot, SoloDeserialized, SoloSet,
+    State, SubscriberSettings, ToRequester, WireBytes, Workers, subscriber,
 };
 #[cfg(ruststream_alloc)]
 pub use crate::runtime::{
@@ -137,8 +137,11 @@ pub use crate::runtime::{EmbeddedApp, Mounts};
 pub use crate::{
     Broker, CallerName, EncodeBuf, FixedName, IncomingMessage, MessageHeaders, MessageInfo, Name,
     NameTemplate, NoHeaders, OutSlot, OutgoingDestination, OwnedTransactions, PayloadBuf,
-    PublishPolicy, Publisher, RequestReply, TransactionalPublisher, Unnamed, WithHeaders,
+    PublishPolicy, Publisher, Requester, TransactionalPublisher, Unnamed, WithHeaders,
 };
+// The deprecated trait stays in scope for the services that still bound a slot with it.
+#[allow(deprecated)]
+pub use crate::RequestReply;
 // The byte buffer and the string only the heap variant has.
 #[cfg(any(ruststream_alloc, feature = "testing"))]
 pub use crate::{BytesMut, Str};

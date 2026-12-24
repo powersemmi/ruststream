@@ -22,24 +22,25 @@ use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use core::time::Duration;
 use std::sync::Mutex;
 
+use tokio::runtime::Handle;
 use tokio::sync::Notify;
-use tokio::task::JoinHandle;
+use tokio::task::{AbortHandle, JoinHandle};
 use tokio::time;
 use tokio::time::Instant;
 
 pub(crate) use crate::pairing::{Origin, paired};
 use crate::{OutgoingMessage, RawMessage};
 
-use super::TestError;
 use super::attribution::{PublishedEntry, RecordedOptions, RuntimePublish, Span};
 use super::hooks::{DueCall, DuePublish, HookRunner, Hooks, PublishTarget, Within};
+use super::{Bookkept, TestError, harness_section};
 
 mod scope;
 
 pub(crate) use scope::{
     Anchor, Delivered, HarnessScope, PendingRecord, PipelinePublish, Record, RecordedValue,
-    SlotRecord, calls_in_harness_scope, in_harness_scope, publishing_to, record_batch,
-    record_slot_publish,
+    SlotRecord, calls_in_harness_scope, hold_request, in_harness_scope, publishing_to,
+    record_batch, record_slot_publish,
 };
 pub use scope::{Outcome, TestHooks};
 
@@ -141,18 +142,68 @@ struct Timer {
 }
 
 /// An open slot in the in-flight count, released on drop; see [`Coordinator::hold`].
-#[cfg(ruststream_alloc)]
 pub(crate) struct InFlightHold {
     coordinator: Coordinator,
 }
 
-#[cfg(ruststream_alloc)]
 impl Drop for InFlightHold {
     fn drop(&mut self) {
         let inner = &self.coordinator.inner;
         inner.in_flight.fetch_sub(1, Ordering::SeqCst);
         inner.notify.notify_waiters();
     }
+}
+
+/// A request the app sent, counted as work in progress from its sending until
+/// its response is read, the request is dropped or its time has run out.
+// Bookkept: the app drops the request inside the polled section, and the count is the harness's.
+pub(crate) struct RequestHold(Bookkept<OpenRequest>);
+
+struct OpenRequest {
+    hold: Arc<Mutex<Option<InFlightHold>>>,
+    // Ends the count of a request nobody waits on once its time is out; without one, a request
+    // kept aside would hold a settle for good.
+    expiry: Option<AbortHandle>,
+}
+
+impl RequestHold {
+    fn new(coordinator: &Coordinator) -> Self {
+        Self(Bookkept::new(OpenRequest {
+            hold: Arc::new(Mutex::new(Some(coordinator.hold()))),
+            expiry: None,
+        }))
+    }
+
+    /// Bounds the count by the time the request has left, now that it is sent.
+    pub(crate) fn within(self, time_left: Duration) -> Self {
+        harness_section(|| {
+            let mut request = self.0.into_inner();
+            // A runner without a tokio clock ends the count with the request alone.
+            if let Ok(runtime) = Handle::try_current() {
+                let hold = Arc::clone(&request.hold);
+                let expiry = runtime.spawn(async move {
+                    time::sleep(time_left).await;
+                    release(&hold);
+                });
+                request.expiry = Some(expiry.abort_handle());
+            }
+            Self(Bookkept::new(request))
+        })
+    }
+}
+
+impl Drop for OpenRequest {
+    fn drop(&mut self) {
+        if let Some(expiry) = &self.expiry {
+            expiry.abort();
+        }
+        release(&self.hold);
+    }
+}
+
+fn release(hold: &Mutex<Option<InFlightHold>>) {
+    let released = hold.lock().expect("request hold mutex poisoned").take();
+    drop(released);
 }
 
 impl Coordinator {
@@ -215,7 +266,6 @@ impl Coordinator {
     /// The runtime's immediate retry copy settles the original before it publishes the copy, and
     /// the copy's enqueue is what counts it; between the two the in-flight count would read zero
     /// and [`drive`](Self::drive) would return before the copy arrived.
-    #[cfg(ruststream_alloc)]
     pub(crate) fn hold(&self) -> InFlightHold {
         self.inner.in_flight.fetch_add(1, Ordering::SeqCst);
         InFlightHold {

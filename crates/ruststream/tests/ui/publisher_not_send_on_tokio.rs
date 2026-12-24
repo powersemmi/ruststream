@@ -3,7 +3,7 @@
 use std::convert::Infallible;
 use std::rc::Rc;
 
-use ruststream::{Lend, OutgoingMessage, PublishOutcome, Publisher};
+use ruststream::{FromFramework, Lend, OutgoingMessage, PublishOutcome, Publisher};
 
 #[derive(Clone)]
 struct RcPublisher {
@@ -15,10 +15,11 @@ impl Publisher for RcPublisher {
     type Error = Infallible;
     type Options = ();
 
-    async fn publish<'msg>(
+    async fn send<'msg>(
         &self,
         _msg: OutgoingMessage<'msg, &'msg [u8]>,
         _options: Option<&()>,
+        _by: FromFramework,
     ) -> PublishOutcome<'msg, Infallible, Lend> {
         let _ = &self.sent;
         Ok(())

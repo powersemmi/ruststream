@@ -12,8 +12,8 @@ use ruststream::memory::prelude::*;
 use ruststream::memory::{ConnectedMemoryBroker, LogMode, MemoryPublisher};
 use ruststream::runtime::{Outgoing, for_batch};
 use ruststream::testing::TestApp;
+use ruststream::{FromFramework, PublishMessageError, PublishOutcome};
 use ruststream::{OutgoingMessage, PairError, Take};
-use ruststream::{PublishMessageError, PublishOutcome};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize, Outgoing, Serialize, PartialEq)]
@@ -120,12 +120,13 @@ impl Publisher for Routed {
     type Error = MemoryError;
     type Options = ();
 
-    async fn publish<'msg>(
+    async fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, BytesMut>,
         options: Option<&Self::Options>,
+        by: FromFramework,
     ) -> PublishOutcome<'msg, Self::Error, Take> {
-        self.inner.publish(msg, options).await
+        self.inner.send(msg, options, by).await
     }
 
     fn base_headers(&self) -> Option<&HeaderMap> {
@@ -261,10 +262,11 @@ impl Publisher for Journaled {
     type Error = MemoryError;
     type Options = ();
 
-    async fn publish<'msg>(
+    async fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, BytesMut>,
         options: Option<&Self::Options>,
+        by: FromFramework,
     ) -> PublishOutcome<'msg, Self::Error, Take> {
         let open = if self.open.load(Ordering::SeqCst) {
             "open"
@@ -275,7 +277,7 @@ impl Publisher for Journaled {
         headers.insert("x-transaction", open);
         let marked = OutgoingMessage::new(msg.name(), msg.payload()).with_headers(headers);
         self.inner
-            .publish(marked, options)
+            .send(marked, options, by)
             .await
             .map_err(PublishMessageError::without_message)
     }

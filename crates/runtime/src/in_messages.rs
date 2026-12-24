@@ -20,10 +20,14 @@ use core::fmt;
 use core::hash::Hash;
 use ruststream_core::MaybeSendSync;
 
+#[cfg(ruststream_alloc)]
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 #[cfg(ruststream_alloc)]
 use thiserror::Error;
 
+#[cfg(ruststream_alloc)]
+use crate::BytesMut;
 use crate::codec::{ActiveCodec as Codec, CodecError, FrameNames, decode_error};
 use crate::handle::{Deserialized, Input, Solo, SoloDeserialized};
 #[cfg(ruststream_alloc)]
@@ -252,6 +256,44 @@ where
         <DecodeCodec as FrameNames<Model>>::names(frame)
     }
 }
+
+/// A codec that only stands in the codec position of a set, so the document can list the models of
+/// a set where no mount named a codec: the response to a request, on the request's own type. It
+/// encodes and decodes nothing. Machinery; never named in user code.
+#[cfg(ruststream_alloc)]
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ListingCodec;
+
+#[cfg(ruststream_alloc)]
+impl Codec for ListingCodec {
+    type Frame<'a> = ();
+
+    fn encode<T: Serialize>(&self, _value: &T) -> Result<BytesMut, CodecError> {
+        Err(CodecError::Encode(Box::new(ListsOnly)))
+    }
+
+    fn decode<T: DeserializeOwned>(&self, _bytes: &[u8]) -> Result<T, CodecError> {
+        Err(CodecError::Decode(Box::new(ListsOnly)))
+    }
+
+    fn frame<'a>(&'a self, _payload: &'a [u8]) -> Result<Self::Frame<'a>, CodecError> {
+        Err(CodecError::Decode(Box::new(ListsOnly)))
+    }
+}
+
+// A `by_codec` set lists its models under any codec that names them.
+#[cfg(ruststream_alloc)]
+impl<Model> FrameNames<Model> for ListingCodec {
+    fn names(_frame: &Self::Frame<'_>) -> bool {
+        false
+    }
+}
+
+#[cfg(ruststream_alloc)]
+#[derive(Debug, Error)]
+#[error("this codec lists the models of a set and carries no message")]
+struct ListsOnly;
 
 /// One model of an [`InMessages`] set: what every variant's type must be.
 ///

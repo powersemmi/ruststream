@@ -54,8 +54,9 @@ use tokio::time::{Instant, timeout, timeout_at};
 use super::harness::on_foreign_runtime;
 use super::helpers::unique_subject;
 use ruststream_core::{
-    AckError, BrokerMoves, Connected, ConnectedBroker, HeaderMap, OutgoingMessage, Publisher,
-    RedeliveryAddressed, RetryDeclaration, SendBroker, Settle, Subscriber, SubscriptionSource,
+    AckError, BrokerMoves, Connected, ConnectedBroker, FromFramework, HeaderMap, OutgoingMessage,
+    Publisher, RedeliveryAddressed, RetryDeclaration, SendBroker, Settle, Subscriber,
+    SubscriptionSource,
 };
 use ruststream_runtime::RETRY_COUNT_HEADER;
 
@@ -204,9 +205,10 @@ pub async fn redelivery_address<B, MkBroker, Src, MkSrc, Pub, MkPub>(
     let destination = address.as_str().to_owned();
     let (publisher, sent) = on_foreign_runtime(async move || {
         let sent = publisher
-            .publish(
+            .send(
                 OutgoingMessage::new(&destination, COPY).with_headers(headers),
                 None,
+                FromFramework::__VALUE,
             )
             .await
             .map_err(|err| err.to_string());
@@ -223,7 +225,11 @@ pub async fn redelivery_address<B, MkBroker, Src, MkSrc, Pub, MkPub>(
     // Then the control message from the suite's runtime, through the same publisher: what the
     // first publish attached must not have died with the runtime that made it.
     publisher
-        .publish(OutgoingMessage::new(&subject, CONTROL), None)
+        .send(
+            OutgoingMessage::new(&subject, CONTROL),
+            None,
+            FromFramework::__VALUE,
+        )
         .await
         .expect(
             "redelivery_address: publishing the control message to the descriptor's subject after \
@@ -572,7 +578,11 @@ pub async fn broker_moves<B, MkBroker, Src, MkSrc, Pub, MkPub>(
         )
     });
     make_publisher(&connected)
-        .publish(OutgoingMessage::new(&subject, POISON), None)
+        .send(
+            OutgoingMessage::new(&subject, POISON),
+            None,
+            FromFramework::__VALUE,
+        )
         .await
         .expect("broker_moves: publish to the subscription's name failed");
 

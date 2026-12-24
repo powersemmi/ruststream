@@ -11,9 +11,9 @@
     // purpose; releasing it earlier would end the measurement.
     clippy::significant_drop_tightening
 )]
-//! A request round trip: the requester waits for the answer on a single-use inbox, and the reply
-//! goes back to the inbox the request named, which a transform on the reply position reads off
-//! the delivery.
+//! A request and its response: the requester waits on a single-use inbox, and the reply goes back
+//! to the inbox the request names, which `ToRequester` on the reply position reads off the
+//! delivery. The request is encoded and the response decoded, as a service does.
 
 mod common;
 
@@ -22,11 +22,9 @@ use std::time::Duration;
 
 use common::{MESSAGES, Order};
 use gungraun::{library_benchmark, library_benchmark_group, main};
-use ruststream::OutgoingMessage;
 use ruststream::memory::MemoryRequester;
 use ruststream::memory::prelude::*;
-use ruststream::runtime::{Outgoing as OutgoingMessageView, PublishContext};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::runtime::Runtime;
 
 /// How long a request waits for its reply. Nothing here is slow, so the value only bounds a
@@ -35,40 +33,27 @@ const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The reply declares no destination, which is what lets the mount site's transform name one per
 /// delivery; the clause's name is the fallback.
-#[derive(Debug, Serialize, Outgoing)]
-struct Answer {
+#[derive(Debug, Serialize, Deserialize, Outgoing)]
+struct Confirmation {
     id: u64,
 }
 
-/// Answers where the request asked to be answered.
-#[derive(Clone)]
-struct ReplyTo;
-
-impl<C, Options> PublishTransform<ForReply<C>, Options> for ReplyTo {
-    type Destination = Names;
-
-    fn apply(
-        &self,
-        out: &mut OutgoingMessageView<'_>,
-        _options: &mut Option<Options>,
-        cx: &PublishContext<'_, C>,
-    ) {
-        if let Some(to) = cx.headers().get_shared("reply-to")
-            && let Ok(to) = Str::try_from(to)
-        {
-            out.set_name(to);
-        }
-    }
-}
-
 #[subscriber("orders", reply("confirmations"))]
-async fn answer(order: &Order) -> Answer {
-    Answer {
+async fn confirm(order: &Order) -> Confirmation {
+    Confirmation {
         id: black_box(order.id),
     }
 }
 
-/// The request side: a requester and the service that answers it, not started yet.
+/// The request: the body every other scenario delivers.
+#[derive(Debug, Serialize, Outgoing)]
+#[outgoing(name = "orders", response = Confirmation)]
+struct ConfirmationRequest {
+    id: u64,
+    quantity: u32,
+}
+
+/// The request side: a requester and the service that responds, not started yet.
 struct Requests {
     runtime: Runtime,
     requester: MemoryRequester,
@@ -80,7 +65,7 @@ fn app(messages: usize) -> Requests {
     let runtime = common::runtime();
     let broker = MemoryBroker::new();
     let app = RustStream::new(AppInfo::new("bench", "0.0.0")).with_broker(broker.clone(), |b| {
-        b.include(answer).out_reply(Publish).transform(ReplyTo)
+        b.include(confirm).out_reply(Publish).transform(ToRequester)
     });
     Requests {
         runtime,
@@ -102,15 +87,20 @@ fn service(requests: Requests) {
         app,
     } = requests;
     let running = common::measure(|| runtime.block_on(app.start()).expect("the service starts"));
-    let request = common::json_body(0);
     common::measure(|| {
         runtime.block_on(async {
-            for _ in 0..messages {
-                let reply = requester
-                    .request(OutgoingMessage::new(common::INPUT, &request), REPLY_TIMEOUT)
+            for id in 0..messages {
+                let response = requester
+                    .message(&ConfirmationRequest {
+                        id: 1_000_000 + id as u64,
+                        quantity: 37,
+                    })
+                    .timeout(REPLY_TIMEOUT)
+                    .request()
+                    .response()
                     .await
-                    .expect("a reply");
-                black_box(reply.payload()[0]);
+                    .expect("a response");
+                black_box(response.id);
             }
         });
     });

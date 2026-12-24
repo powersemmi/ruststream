@@ -56,7 +56,7 @@ mod fixtures {
     use crate::{Lend, OutgoingMessage, Publisher, TransactionalPublisher};
     use crate::{OwnedTransactions, PairError, PublishPolicy};
     use ruststream::memory::{ConnectedMemoryBroker, MemoryTransaction};
-    use ruststream_core::{PublishMessageError, PublishOutcome};
+    use ruststream_core::{FromFramework, PublishMessageError, PublishOutcome};
 
     /// A value JSON cannot encode: an object key must be a string, and this map's are
     /// tuples. Encoding one is a real codec failure, not a stubbed one.
@@ -93,10 +93,11 @@ mod fixtures {
         type Error = RiggedError;
         type Options = ();
 
-        fn publish<'msg>(
+        fn send<'msg>(
             &self,
             msg: OutgoingMessage<'msg, &'msg [u8]>,
             _options: Option<&Self::Options>,
+            _by: FromFramework,
         ) -> impl Future<Output = PublishOutcome<'msg, Self::Error, Lend>> {
             self.published.fetch_add(1, Ordering::SeqCst);
             ready(self.refusal.as_ref().map_or(Ok(()), |error| {
@@ -186,7 +187,7 @@ fn capture_events() -> (Arc<Mutex<Vec<String>>>, DefaultGuard) {
 async fn cancelled_commit_keeps_the_unsettled_drop_warning() {
     use core::future::{pending, ready};
 
-    use crate::{Lend, OutgoingMessage, Publisher, TransactionalPublisher};
+    use crate::{FromFramework, Lend, OutgoingMessage, Publisher, TransactionalPublisher};
     use ruststream_core::PublishOutcome;
 
     #[derive(Clone)]
@@ -197,10 +198,11 @@ async fn cancelled_commit_keeps_the_unsettled_drop_warning() {
         type Error = Infallible;
         type Options = ();
 
-        fn publish<'msg>(
+        fn send<'msg>(
             &self,
             _msg: OutgoingMessage<'msg, &'msg [u8]>,
             _options: Option<&Self::Options>,
+            _by: FromFramework,
         ) -> impl Future<Output = PublishOutcome<'msg, Self::Error, Lend>> {
             ready(Ok(()))
         }
@@ -947,7 +949,7 @@ async fn the_options_position_starts_empty_and_reaches_the_sink() {
     use core::future::ready;
     use std::sync::Mutex;
 
-    use crate::{Lend, OutgoingMessage, Publisher};
+    use crate::{FromFramework, Lend, OutgoingMessage, Publisher};
     use ruststream_core::PublishOutcome;
 
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -964,10 +966,11 @@ async fn the_options_position_starts_empty_and_reaches_the_sink() {
         type Error = Infallible;
         type Options = Settings;
 
-        fn publish<'msg>(
+        fn send<'msg>(
             &self,
             _msg: OutgoingMessage<'msg, &'msg [u8]>,
             options: Option<&Settings>,
+            _by: FromFramework,
         ) -> impl Future<Output = PublishOutcome<'msg, Infallible, Lend>> {
             self.0
                 .lock()
@@ -1018,7 +1021,7 @@ async fn concurrent_batches_take_the_transaction_in_turn() {
     use thiserror::Error;
     use tokio::task::yield_now;
 
-    use crate::{Lend, OutgoingMessage, Publisher, TransactionalPublisher};
+    use crate::{FromFramework, Lend, OutgoingMessage, Publisher, TransactionalPublisher};
     use ruststream_core::PublishOutcome;
 
     #[derive(Debug, Error)]
@@ -1036,10 +1039,11 @@ async fn concurrent_batches_take_the_transaction_in_turn() {
         type Error = Busy;
         type Options = ();
 
-        fn publish<'msg>(
+        fn send<'msg>(
             &self,
             _msg: OutgoingMessage<'msg, &'msg [u8]>,
             _options: Option<&Self::Options>,
+            _by: FromFramework,
         ) -> impl Future<Output = PublishOutcome<'msg, Self::Error, Lend>> {
             ready(Ok(()))
         }

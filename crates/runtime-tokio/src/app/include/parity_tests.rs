@@ -23,6 +23,7 @@ use crate::{
     RouterDef, Serialized, SerializedReply, SerializedWire, Slot, SoloDeserialized,
     SubscriberSettings, Verdict, WireBytes, for_batch, subscriber,
 };
+use ruststream::FromFramework;
 use ruststream::memory::{
     MemoryBatchContext, MemoryBroker, MemoryContext, MemoryPosition, MemoryPublish,
     MemoryPublisher, Position, Retaining, Retention, SeekHandle,
@@ -644,9 +645,10 @@ async fn seek_reaches_the_body_through_the_context() {
     let app = RustStream::new(AppInfo::new("handle-seek", "0.0.0")).with_broker(bus(), |b| {
         b.after_startup(MemoryPublish, async move |publisher| {
             publisher
-                .publish(
+                .send(
                     OutgoingMessage::new("orders", br#"{"id":7}"#.as_slice()),
                     None,
+                    FromFramework::__VALUE,
                 )
                 .await
         })
@@ -669,9 +671,10 @@ async fn a_subscriber_dispatches_end_to_end() {
     let app = RustStream::new(AppInfo::new("handle-parity", "0.0.0")).with_broker(bus(), |b| {
         b.after_startup(MemoryPublish, async move |publisher| {
             publisher
-                .publish(
+                .send(
                     OutgoingMessage::new("orders", br#"{"id":7}"#.as_slice()),
                     None,
+                    FromFramework::__VALUE,
                 )
                 .await
         })

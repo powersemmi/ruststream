@@ -239,7 +239,7 @@ check: && check-firmware
         --test embedded_no_alloc_batch --test embedded_no_alloc_batch_input \
         --test embedded_no_alloc_batch_reply --test embedded_no_alloc_batch_out \
         --test embedded_no_alloc_batch_lanes --test embedded_no_alloc_batch_carried \
-        --test embedded_no_alloc_name --test doc_device --test doc_device_manual \
+        --test embedded_no_alloc_name --test embedded_no_alloc_requests --test doc_device --test doc_device_manual \
         --test ui_no_alloc --test embedded_no_alloc_typed_out -- -D warnings
     cargo clippy --no-default-features --features embassy,memory,macros,testing,postcard,json-core \
         --test embedded_no_alloc_typed_out -- -D warnings
@@ -361,6 +361,7 @@ test-no-alloc:
     cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_batch_carried
     cargo test --no-default-features --features embassy,memory,macros,testing,log --test embedded_diagnostics
     cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_name
+    cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_requests
     # A typed value through an `Out` slot under the default codec: `postcard` alone selects it, and
     # `json-core` beside it takes its place.
     cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_typed_out

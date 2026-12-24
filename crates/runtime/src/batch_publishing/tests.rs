@@ -17,7 +17,8 @@ use crate::testkit::Tracked;
 use crate::testkit::batch::{publish_numbers, publish_payloads, pull_batch};
 use crate::testkit::log_capture;
 use crate::{
-    IncomingMessage, Name, OutgoingMessage, Publisher, Subscriber, SubscriptionSource, Take,
+    FromFramework, IncomingMessage, Name, OutgoingMessage, Publisher, Subscriber,
+    SubscriptionSource, Take,
 };
 use ruststream::memory::{ConnectedMemoryBroker, MemoryBroker, MemoryError, MemoryPublisher};
 use ruststream_core::PublishOutcome;
@@ -273,15 +274,16 @@ impl Publisher for HalfwayPublisher {
     type Error = MemoryError;
     type Options = ();
 
-    async fn publish<'msg>(
+    async fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, PayloadBuf>,
         options: Option<&Self::Options>,
+        by: FromFramework,
     ) -> PublishOutcome<'msg, MemoryError, Take> {
         if self.published.fetch_add(1, Ordering::SeqCst) >= self.succeed_first {
             return Err(MemoryError::ShutDown.into());
         }
-        self.inner.publish(msg, options).await
+        self.inner.send(msg, options, by).await
     }
 }
 

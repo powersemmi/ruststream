@@ -5,7 +5,7 @@
 //! [`ruststream::asyncapi`](https://docs.rs/ruststream/latest/ruststream/asyncapi/), whose overview
 //! teaches it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod messages;
 mod operations;
@@ -27,7 +27,7 @@ use ruststream_runtime::Described;
 use ruststream_core::Tag;
 use ruststream_runtime::OutgoingKind;
 
-use operations::{add_outgoing, add_receive, send_operation_id};
+use operations::{add_outgoing, add_receive, add_response, send_operation_id};
 use servers::{build_servers, resolve_server};
 use spec::ASYNCAPI_VERSION;
 
@@ -97,6 +97,9 @@ pub fn build_spec<A: Described>(app: &A) -> Spec {
     let mut channels = BTreeMap::new();
     let mut operations = BTreeMap::new();
     let mut messages = BTreeMap::new();
+    // The requests of the service, given their responses once every channel of it is in the
+    // document.
+    let mut requests = Vec::new();
 
     for handler in app.described_handlers() {
         let server = resolve_server(handler.server.as_deref(), &servers);
@@ -109,7 +112,7 @@ pub fn build_spec<A: Described>(app: &A) -> Spec {
             .unwrap_or_default();
 
         // The reply contributes its channel and its message before the `receive` operation
-        // points at them, and it takes no `send` operation of its own: what answers a request
+        // points at them, and it takes no `send` operation of its own: what responds to a request
         // is the request operation's `reply`.
         let reply = handler
             .outgoing
@@ -144,8 +147,12 @@ pub fn build_spec<A: Described>(app: &A) -> Spec {
                 continue;
             }
             let refs = add_outgoing(outgoing, &on_servers, &mut channels, &mut messages);
+            let operation = send_operation_id(&operations, handler.name.as_ref(), &refs.channel);
+            if !outgoing.response.is_empty() {
+                requests.push((operation.clone(), outgoing, on_servers.clone()));
+            }
             operations.insert(
-                send_operation_id(&operations, handler.name.as_ref(), &refs.channel),
+                operation,
                 Operation {
                     action: "send".to_owned(),
                     channel: refs.channel_ref(),
@@ -157,6 +164,20 @@ pub fn build_spec<A: Described>(app: &A) -> Spec {
                     bindings: outgoing.bindings.operation.clone(),
                 },
             );
+        }
+    }
+
+    let mut response_channels = BTreeSet::new();
+    for (operation, request, on_servers) in requests {
+        let reply = add_response(
+            request,
+            &on_servers,
+            &mut channels,
+            &mut messages,
+            &mut response_channels,
+        );
+        if let Some(operation) = operations.get_mut(&operation) {
+            operation.reply = Some(reply);
         }
     }
 

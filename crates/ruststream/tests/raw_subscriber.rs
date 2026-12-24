@@ -16,7 +16,7 @@ use ruststream::PublishOutcome;
 use ruststream::memory::prelude::*;
 use ruststream::memory::{ConnectedMemoryBroker, MemoryMessage, MemoryPublisher};
 use ruststream::testing::TestApp;
-use ruststream::{BuildContext, ContextField, OutgoingMessage, PairError, Take};
+use ruststream::{BuildContext, ContextField, FromFramework, OutgoingMessage, PairError, Take};
 
 /// Deliberately not valid JSON (or UTF-8): a decode step anywhere on the path would fail it.
 const FRAME: &[u8] = b"\x00\x01raw \xffbytes";
@@ -228,15 +228,16 @@ impl Publisher for FlakyPublisher {
     type Error = MemoryError;
     type Options = ();
 
-    async fn publish<'msg>(
+    async fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, BytesMut>,
         options: Option<&Self::Options>,
+        by: FromFramework,
     ) -> PublishOutcome<'msg, MemoryError, Take> {
         if self.fail_next.swap(false, Ordering::SeqCst) {
             return Err(MemoryError::ShutDown.into());
         }
-        self.inner.publish(msg, options).await
+        self.inner.send(msg, options, by).await
     }
 }
 

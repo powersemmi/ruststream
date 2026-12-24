@@ -449,6 +449,8 @@ dependencies = [
  "inventory",
  "ruststream-core",
  "ruststream-runtime",
+ "ruststream-runtime-tokio",
+ "ruststream-testing",
  "thiserror",
  "tokio",
 ]

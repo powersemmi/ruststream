@@ -56,7 +56,7 @@ without_alloc! {
     };
     use ruststream::memory::local::{LocalMemoryBus, LocalMemoryPublish};
     use ruststream::runtime::{Control, EmbeddedApp, Mounts};
-    use ruststream::{Broker, OutgoingMessage, Publisher};
+    use ruststream::{Broker, FromFramework, OutgoingMessage, Publisher};
 
     use scenario::{Bus, HANDLED, Publish, Relay, answer, relay, relay_traced};
 
@@ -150,7 +150,11 @@ without_alloc! {
                 }
                 for done in 0..deliveries {
                     publisher
-                        .publish(OutgoingMessage::with_payload("busy", &b"x"[..]), None)
+                        .send(
+                            OutgoingMessage::with_payload("busy", &b"x"[..]),
+                            None,
+                            FromFramework::__VALUE,
+                        )
                         .await
                         .expect("the bus takes the delivery");
                     while HANDLED.with(Cell::get) <= done {

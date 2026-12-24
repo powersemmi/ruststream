@@ -8,7 +8,7 @@ use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use ruststream_core::{BytesMut, OutgoingMessage, Publisher};
+use ruststream_core::{BytesMut, FromFramework, OutgoingMessage, Publisher};
 use ruststream_memory::local::{LocalMemoryBroker, LocalMemoryPublish};
 use ruststream_runtime::{
     AppInfo, BlanketLayer, Context, Handler, HandlerMetadata, HandlerOutcome, Router, subscriber,
@@ -134,12 +134,13 @@ fn a_scope_startup_publish_reaches_the_subscription_the_scope_opened() {
         |b| {
             b.after_startup(LocalMemoryPublish, async move |publisher| {
                 publisher
-                    .publish(
+                    .send(
                         OutgoingMessage::produced(
                             "seed",
                             BytesMut::from(&9_usize.to_be_bytes()[..]),
                         ),
                         None,
+                        FromFramework::__VALUE,
                     )
                     .await
             })

@@ -107,7 +107,7 @@ use crate::bindable::Bindable;
 /// - [`Options`](crate::Publisher::Options): the per-message settings of the broker's own, every
 ///   field optional, or `()`. A broker's publish-builder steps write them through an extension
 ///   trait over [`PublishBuilder`][publish-builder]. A setting never rides a header.
-/// - [`publish`](crate::Publisher::publish), which returns a
+/// - [`send`](crate::Publisher::send), which returns a
 ///   [`PublishOutcome`](crate::PublishOutcome): on failure, the broker's error and the message it
 ///   did not send, handed back with
 ///   [`PublishMessageError::with_message`](crate::PublishMessageError::with_message).
@@ -142,7 +142,7 @@ use crate::bindable::Bindable;
 /// | [`BatchSubscriber`](crate::BatchSubscriber) | receiving messages in batches (step 6) |
 /// | [`TransactionalPublisher`](crate::TransactionalPublisher) | begin, commit and abort around publishes on the publisher handle |
 /// | [`OwnedTransactions`](crate::OwnedTransactions) / [`Transaction`](crate::Transaction) | many transactions open at once per handle, each with its own buffer |
-/// | [`RequestReply`](crate::RequestReply) | native request-reply |
+/// | [`Requester`](crate::Requester) | sending a request and bringing its response back |
 /// | [`Partitioned`](crate::Partitioned) | a partition key on outgoing messages |
 /// | [`Seekable`](crate::Seekable) / [`Seeker`](crate::Seeker) | repositioning a live subscription in a replayable log |
 /// | [`Positioned`](crate::Positioned) | reporting a delivery's own position in the log |
@@ -155,7 +155,7 @@ use crate::bindable::Bindable;
 /// reads a broker's field takes it from the per-delivery context, through
 /// [`ContextField`](crate::ContextField) keys of the crate's own.
 ///
-/// Example: `RequestReply` in [`request_reply.rs`][nats-request-reply]; the transactions and
+/// Example: `MemoryRequester` in [`request.rs`][memory-request]; the transactions and
 /// seeking of `MemoryPublisher` and `MemorySubscriber` in [`capability/`][memory-capabilities].
 ///
 /// # 8. The `AsyncAPI` description
@@ -388,7 +388,7 @@ use crate::bindable::Bindable;
 /// [nats-jetstream]: https://github.com/powersemmi/ruststream-nats/blob/main/crates/ruststream-nats/src/jetstream.rs
 /// [nats-subscriber]: https://github.com/powersemmi/ruststream-nats/blob/main/crates/ruststream-nats/src/subscriber.rs
 /// [nats-fills]: https://github.com/powersemmi/ruststream-nats/blob/main/crates/ruststream-nats/src/subscriber/fills.rs
-/// [nats-request-reply]: https://github.com/powersemmi/ruststream-nats/blob/main/crates/ruststream-nats/src/request_reply.rs
+/// [memory-request]: https://github.com/powersemmi/ruststream/blob/main/crates/memory/src/capability/request.rs
 /// [nats-prelude]: https://github.com/powersemmi/ruststream-nats/blob/main/crates/ruststream-nats/src/prelude.rs
 /// [nats-in-process]: https://github.com/powersemmi/ruststream-nats/tree/main/crates/ruststream-nats/src/in_process
 /// [nats-conformance]: https://github.com/powersemmi/ruststream-nats/blob/main/crates/ruststream-nats/tests/conformance_nats.rs
@@ -460,7 +460,7 @@ pub trait Broker: Sized {
     /// serves lives on.
     /// [`conformance::harness::lifecycle`](https://docs.rs/ruststream/latest/ruststream/conformance/harness/fn.lifecycle.html)
     /// publishes and settles with a delay from a runtime that stops at once, and
-    /// [`conformance::capabilities::request_reply`](https://docs.rs/ruststream/latest/ruststream/conformance/capabilities/fn.request_reply.html)
+    /// [`conformance::capabilities::requester`](https://docs.rs/ruststream/latest/ruststream/conformance/capabilities/fn.requester.html)
     /// requests from one; both then expect the work to complete.
     ///
     /// ```

@@ -53,7 +53,7 @@ once, at startup.
 
 ```rust
 use ruststream::{
-    DefaultPublish, OutgoingMessage, PairError, PublishMessageError, PublishOutcome, PublishPolicy,
+    DefaultPublish, FromFramework, OutgoingMessage, PairError, PublishMessageError, PublishOutcome, PublishPolicy,
     Publisher,
 };
 
@@ -97,10 +97,11 @@ impl Publisher for MyPublisher {
     type Options = MyOptions;
 
     /// Resolving the call's fields over the policy's is the first thing publish does.
-    async fn publish<'msg>(
+    async fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, &'msg [u8]>,
         options: Option<&MyOptions>,
+        _by: FromFramework,
     ) -> PublishOutcome<'msg, MyError, Lend> {
         let priority = options
             .and_then(|options| options.priority)

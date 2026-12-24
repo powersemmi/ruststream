@@ -39,7 +39,7 @@ use super::typed::{refused, unmaterialized};
 ///
 /// The publisher type is not named in the signature: the handler states the broker capability it
 /// needs (`impl Publisher`, `impl TransactionalPublisher`, `impl OwnedTransactions`,
-/// `impl RequestReply`, or a broker-defined trait) and the concrete type is inferred from the
+/// `impl Requester`, or a broker-defined trait) and the concrete type is inferred from the
 /// policy attached at the include site (`b.include(f).out(marker, policy)`), so the same handler mounts
 /// on a production broker and on its in-process test transport unchanged. A handler taking
 /// several publishers names a slot marker per parameter (`Out<impl Publisher, MySlot>`, see

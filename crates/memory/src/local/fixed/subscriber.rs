@@ -30,6 +30,25 @@ use super::{ConnectedLocalMemoryBroker, LocalMemoryError};
 /// ```
 /// use futures::StreamExt;
 /// use ruststream_memory::local::prelude::*;
+/// use ruststream_runtime::PublishExt;
+///
+/// /// A reading, as its bytes, for `sensors/temp`.
+/// struct Reading([u8; 1]);
+/// # use ruststream_core::wire::{Serialized, WireBytes};
+/// # use ruststream_core::{EncodeBuf, FixedName, MessageHeaders, NoHeaders, OutgoingDestination};
+/// # use ruststream_runtime::{MessageWire, SerializedWire};
+/// # impl Serialized for Reading {
+/// #     type Error = core::convert::Infallible;
+/// #     fn wire_bytes(&self, _: &mut EncodeBuf) -> Result<WireBytes<'_>, Self::Error> {
+/// #         Ok(WireBytes::Own(&self.0))
+/// #     }
+/// # }
+/// # impl MessageWire for Reading { type Wire = SerializedWire; }
+/// # impl MessageHeaders for Reading { type Contract = NoHeaders; }
+/// # impl OutgoingDestination for Reading {
+/// #     type Form = FixedName;
+/// #     const DESTINATION: &'static str = "sensors/temp";
+/// # }
 ///
 /// static BUS: LocalMemoryBus<4> = LocalMemoryBus::new();
 ///
@@ -38,12 +57,12 @@ use super::{ConnectedLocalMemoryBroker, LocalMemoryError};
 ///     let mut readings = LocalMemorySource::new("sensors/temp")
 ///         .subscribe(connected)
 ///         .await?;
-///     let celsius = &[21u8][..];
 ///     connected
 ///         .publisher()
-///         .publish(OutgoingMessage::with_payload("sensors/temp", celsius), None)
+///         .message(&Reading([21u8]))
+///         .publish()
 ///         .await
-///         .map_err(PublishMessageError::into_error)?;
+///         .expect("the bus is open and has room");
 ///     let mut deliveries = core::pin::pin!(readings.stream());
 ///     let Some(Ok(reading)) = deliveries.next().await else {
 ///         unreachable!("the bus is open and its stream yields no error");
@@ -451,7 +470,7 @@ mod tests {
 
     use embassy_futures::block_on;
     use futures::{FutureExt, Stream, StreamExt};
-    use ruststream_core::{Broker, ConnectedBroker, OutgoingMessage, Publisher};
+    use ruststream_core::{Broker, ConnectedBroker, FromFramework, OutgoingMessage, Publisher};
     use ruststream_runtime::RETRY_COUNT_HEADER;
 
     use super::*;
@@ -475,7 +494,11 @@ mod tests {
 
     async fn publish(connected: &Connected, name: &str, payload: &[u8], headers: Headers) {
         let message = OutgoingMessage::with_payload(name, payload).with_headers(&headers);
-        connected.publisher().publish(message, None).await.unwrap();
+        connected
+            .publisher()
+            .send(message, None, FromFramework::__VALUE)
+            .await
+            .unwrap();
     }
 
     #[test]

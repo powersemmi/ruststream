@@ -99,7 +99,7 @@ async fn on_tagged(job: &Job<'_>, ctx: &mut Context<'_>) -> HandlerOutcome {
 #[outgoing(name = "tagged")]
 struct Tagged(&'static [u8]);
 
-/// A question for the board.
+/// A request for the board.
 #[derive(Outgoing, Serialized)]
 #[outgoing(name = "ask")]
 struct Ask(&'static [u8]);
@@ -213,7 +213,7 @@ fn pressed_app(bus: Tight) -> EmbeddedApp<impl Mounts<State = Counter>> {
         })
 }
 
-/// A question for the pressed handler.
+/// A request for the pressed handler.
 #[derive(Outgoing, Serialized)]
 #[outgoing(name = "pressed")]
 struct Pressed(&'static [u8]);
@@ -376,7 +376,7 @@ impl ReplyShape for Large {
     type Wire = SerializedReply;
 }
 
-/// A question for the wide board.
+/// A request for the wide board.
 #[derive(Outgoing, Serialized)]
 #[outgoing(name = "poll")]
 struct Poll(&'static [u8]);

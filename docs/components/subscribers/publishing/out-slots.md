@@ -13,7 +13,7 @@ An [`Out`](api:ruststream::runtime::Out) slot hands a handler a live publisher a
 
 A slot is for a destination chosen at run time, or for several destinations at once, another broker's included.
 `Out(out): Out<impl Publisher>` names a capability, never a broker's publisher type, so the same handler mounts on a production broker and on its in-process test transport.
-The capability is [`Publisher`](./publishers/publisher.md), or a narrower one: [`TransactionalPublisher`](./publishers/transactional-publisher.md), [`OwnedTransactions`](./publishers/owned-transactions.md) or [`RequestReply`](./publishers/request-reply.md).
+The capability is [`Publisher`](./publishers/publisher.md), or a narrower one: [`TransactionalPublisher`](./publishers/transactional-publisher.md), [`OwnedTransactions`](./publishers/owned-transactions.md) or [`Requester`](./publishers/request-reply.md).
 A single unnamed slot is [`DefaultSlot`](api:ruststream::runtime::DefaultSlot).
 A handler with several slots names a marker per parameter: a unit struct that derives [`OutSlot`](api:ruststream::OutSlot).
 Its `#[publishes(..)]` list is what may leave through the slot, and what the generated AsyncAPI document reports for it.

@@ -58,8 +58,8 @@ use super::harness::{expect_next, on_foreign_runtime, unknown_backlog};
 use super::helpers::unique_subject;
 pub use super::unsent::Unsent;
 use ruststream_core::{
-    AckError, Broker, Connected, ConnectedBroker, HeaderMap, IncomingMessage, OutgoingMessage,
-    Publisher, SendBroker, Settle, Subscriber, SubscriptionSource,
+    AckError, Broker, Connected, ConnectedBroker, FromFramework, HeaderMap, IncomingMessage,
+    OutgoingMessage, Publisher, SendBroker, Settle, Subscriber, SubscriptionSource,
 };
 use ruststream_runtime::testing::Backlog;
 
@@ -187,9 +187,10 @@ pub(crate) async fn ladder<B, MkBroker, Src, MkSrc, Pub, MkPub>(
         ),
     ] {
         let answer = within(
-            publisher.publish(
+            publisher.send(
                 OutgoingMessage::new(&subject, b"post-shutdown".as_slice()),
                 None,
+                FromFramework::__VALUE,
             ),
             &format!(
                 "lifecycle: publish after shutdown through {which} (a handle aliasing the closed \
@@ -808,14 +809,17 @@ pub async fn refused_publish_returns_message<B, MkBroker, Pub, MkPub>(
     let mut headers = HeaderMap::new();
     headers.insert("conformance", "unsent");
     let outgoing = OutgoingMessage::new(&subject, UNSENT).with_headers(headers.clone());
-    let answer = timeout(STEP_TIMEOUT, publisher.publish(outgoing, None))
-        .await
-        .unwrap_or_else(|_| {
-            panic!(
-                "{SCENARIO}: the publish hung for {STEP_TIMEOUT:?} after the shutdown; a handle \
+    let answer = timeout(
+        STEP_TIMEOUT,
+        publisher.send(outgoing, None, FromFramework::__VALUE),
+    )
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "{SCENARIO}: the publish hung for {STEP_TIMEOUT:?} after the shutdown; a handle \
                  aliasing the closed connection must error"
-            )
-        });
+        )
+    });
     let Err(failed) = answer else {
         panic!("{SCENARIO}: a publish after the shutdown succeeded; it must be refused");
     };
@@ -872,7 +876,11 @@ async fn publish_within<Pub: Publisher>(
 ) -> Result<(), PublishFailure> {
     match timeout(
         STEP_TIMEOUT,
-        publisher.publish(OutgoingMessage::new(subject, payload), None),
+        publisher.send(
+            OutgoingMessage::new(subject, payload),
+            None,
+            FromFramework::__VALUE,
+        ),
     )
     .await
     {

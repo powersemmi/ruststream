@@ -27,7 +27,7 @@ use thiserror::Error;
 use super::{
     DestinationUse, ForSlot, Names, PublishIdentity, PublishLayer, PublishPipeline, PublishStack,
     PublishTransform, PublishTransformIdentity, PublishTransformStack, Reads, SinkOutcome,
-    SinkRefusal, SlotContext,
+    SinkRefusal, SlotContext, Withheld,
 };
 #[cfg(feature = "asyncapi")]
 use crate::bindings::Bindings;
@@ -36,8 +36,8 @@ use crate::publish_failure::Refusal;
 #[cfg(feature = "testing")]
 use crate::testing::coordinator::PipelinePublish;
 use crate::{
-    ConnectedBroker, HeaderSet, MaybeSend, MaybeSendSync, OutgoingFor, PairError, PayloadForm,
-    PublishOutcome, PublishPolicy, Publisher,
+    ConnectedBroker, FromFramework, HeaderSet, MaybeSend, MaybeSendSync, OutgoingFor, PairError,
+    PayloadForm, PublishOutcome, PublishPolicy, Publisher,
 };
 use ruststream_core::Places;
 
@@ -202,12 +202,13 @@ impl<P: Publisher> Publisher for NamedDestinationSend<P> {
     type Error = P::Error;
     type Options = P::Options;
 
-    async fn publish<'msg>(
+    async fn send<'msg>(
         &self,
         msg: OutgoingFor<'msg, Self::Payload>,
         options: Option<&Self::Options>,
+        by: FromFramework,
     ) -> PublishOutcome<'msg, Self::Error, Self::Payload> {
-        self.0.publish(msg, options).await
+        self.0.send(msg, options, by).await
     }
 
     fn base_headers(&self) -> Option<&HeaderSet> {
@@ -248,6 +249,14 @@ pub trait OutPipeline<W>: MaybeSendSync + Clone {
     /// request round trip) in the entry's error type.
     fn from_publish_error<E: StdError + Send + Sync + 'static>(err: E) -> Self::Error<E>;
 
+    /// The error of a request this path took and did not pass on to its leaf, or `None` for a
+    /// path that always reaches it.
+    #[doc(hidden)]
+    #[must_use]
+    fn withheld<E: StdError + Send + Sync + 'static>() -> Option<Self::Error<E>> {
+        None
+    }
+
     /// Sends one message through the path into `leaf`, the slot's attributed publisher, with
     /// the broker's per-message settings the call site adjusted. A refused message moves into
     /// one of `places`.
@@ -286,7 +295,7 @@ impl<W> OutPipeline<W> for PublishIdentity {
         #[cfg(feature = "testing")]
         let recorded = PipelinePublish::capture(&msg, options);
         let sent = leaf
-            .publish(msg, options)
+            .send(msg, options, FromFramework::__VALUE)
             .await
             .map_err(|failed| SinkRefusal::returned::<W::Payload>(failed, places));
         #[cfg(feature = "testing")]
@@ -304,6 +313,11 @@ impl<W, Head: PublishLayer + Clone, Tail: PublishPipeline + Clone> OutPipeline<W
 
     fn from_publish_error<E: StdError + Send + Sync + 'static>(err: E) -> PipelinePublishError {
         PipelinePublishError(BoxError::from(err))
+    }
+
+    // A layer may answer for the message without calling the rest of the pipeline.
+    fn withheld<E: StdError + Send + Sync + 'static>() -> Option<PipelinePublishError> {
+        Some(PipelinePublishError(BoxError::from(Withheld)))
     }
 
     async fn send<'p, P>(
@@ -342,6 +356,10 @@ where
 
     fn from_publish_error<E: StdError + Send + Sync + 'static>(err: E) -> Self::Error<E> {
         Pipeline::from_publish_error(err)
+    }
+
+    fn withheld<E: StdError + Send + Sync + 'static>() -> Option<Self::Error<E>> {
+        Pipeline::withheld()
     }
 
     async fn send<'p, P>(

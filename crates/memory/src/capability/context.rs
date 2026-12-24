@@ -232,7 +232,7 @@ mod tests {
     use ruststream_core::Settle;
 
     use crate::capability::tests::replaying;
-    use ruststream_core::{OutgoingMessage, Positioned, Publisher, Subscriber};
+    use ruststream_core::{FromFramework, OutgoingMessage, Positioned, Publisher, Subscriber};
 
     #[tokio::test]
     async fn position_is_stable_across_a_requeue() {
@@ -240,7 +240,11 @@ mod tests {
         let mut sub = broker.subscribe("seek.requeue");
         let publisher = broker.publisher();
         publisher
-            .publish(OutgoingMessage::new("seek.requeue", b"a"), None)
+            .send(
+                OutgoingMessage::new("seek.requeue", b"a"),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .unwrap();
 

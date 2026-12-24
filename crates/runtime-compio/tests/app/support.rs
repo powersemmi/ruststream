@@ -15,8 +15,8 @@ use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures::future::{Either, select};
 use futures::{Stream, StreamExt};
 use ruststream_core::{
-    AckError, Broker, BrokerMoves, ConnectedBroker, DescribeServer, HeaderMap, IncomingMessage,
-    ServerSpec, Settle, Subscriber, SubscriptionSource,
+    AckError, Broker, BrokerMoves, ConnectedBroker, DescribeServer, FromFramework, HeaderMap,
+    IncomingMessage, ServerSpec, Settle, Subscriber, SubscriptionSource,
 };
 use ruststream_core::{BytesMut, OutgoingMessage, Publisher};
 use ruststream_memory::local::{
@@ -52,7 +52,11 @@ impl Log {
         let publisher = self.bus.lock().expect("the bus").clone();
         let publisher = publisher.expect("a subscription was opened on the bus");
         publisher
-            .publish(OutgoingMessage::produced("probe", BytesMut::new()), None)
+            .send(
+                OutgoingMessage::produced("probe", BytesMut::new()),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .is_err()
     }

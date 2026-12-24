@@ -12,6 +12,7 @@ use thiserror::Error;
 #[cfg(feature = "asyncapi")]
 use crate::bindings::Bindings;
 use crate::codec::CodecError;
+use crate::from_framework::FromFramework;
 use crate::outgoing::{Outgoing, OutgoingName};
 use crate::refusal::{Places, SinkOutcome, SinkRefusal};
 use crate::wire::{Serialized, WireFailure};
@@ -21,7 +22,7 @@ use crate::{EncodeBuf, PayloadBuf};
 /// How a transport consumes the payload of a publish: [`Lend`] where it reads the bytes,
 /// [`Take`] where its client keeps them.
 ///
-/// Every [`Publisher`] names one as [`Publisher::Payload`], and the message its `publish`
+/// Every [`Publisher`] names one as [`Publisher::Payload`], and the message its `send`
 /// receives follows the declaration: a lending publisher is handed `&[u8]`, a taking one a
 /// [`BytesMut`](crate::BytesMut) it owns. There is no third form and no arm that never arrives, so a transport
 /// matches on nothing and the runtime branches on nothing: it produces the payload the way the
@@ -38,7 +39,7 @@ use crate::{EncodeBuf, PayloadBuf};
 /// ```
 /// use std::io;
 ///
-/// use ruststream::{Lend, OutgoingMessage, Publisher, PublishOutcome, PublishMessageError};
+/// use ruststream::{FromFramework, Lend, OutgoingMessage, Publisher, PublishOutcome, PublishMessageError};
 /// # #[derive(Clone)]
 /// # struct Socket;
 /// # impl Socket {
@@ -58,10 +59,11 @@ use crate::{EncodeBuf, PayloadBuf};
 ///     type Error = io::Error;
 ///     type Options = ();
 ///
-///     async fn publish<'msg>(
+///     async fn send<'msg>(
 ///         &self,
 ///         msg: OutgoingMessage<'msg, &'msg [u8]>,
 ///         _options: Option<&()>,
+///         _by: FromFramework,
 ///     ) -> PublishOutcome<'msg, io::Error, Lend> {
 ///         let sent = self.socket.send_frame(msg.name(), msg.payload()).await;
 ///         // The frame was copied, so the refused message goes back as it came.
@@ -274,7 +276,7 @@ pub trait PayloadEncode {
 /// ```
 /// use std::io;
 ///
-/// use ruststream::{Lend, OutgoingMessage, Publisher, PublishOutcome, PublishMessageError};
+/// use ruststream::{FromFramework, Lend, OutgoingMessage, Publisher, PublishOutcome, PublishMessageError};
 /// # #[derive(Clone)]
 /// # struct Connection;
 /// # impl Connection {
@@ -295,10 +297,11 @@ pub trait PayloadEncode {
 ///     type Error = io::Error;
 ///     type Options = ();
 ///
-///     async fn publish<'msg>(
+///     async fn send<'msg>(
 ///         &self,
 ///         msg: OutgoingMessage<'msg, &'msg [u8]>,
 ///         _options: Option<&()>,
+///         _by: FromFramework,
 ///     ) -> PublishOutcome<'msg, io::Error, Lend> {
 ///         let written = self.connection.write(msg.name(), msg.payload()).await;
 ///         // The client only read the bytes, so the refused message goes back as it came.
@@ -332,7 +335,7 @@ pub struct Capped<const BYTES: usize>;
 /// ```
 /// use std::io;
 ///
-/// use ruststream::{Bytes, BytesMut, OutgoingMessage, Publisher, Take, PublishOutcome, PublishMessageError};
+/// use ruststream::{Bytes, BytesMut, FromFramework, OutgoingMessage, Publisher, Take, PublishOutcome, PublishMessageError};
 /// # #[derive(Clone)]
 /// # struct Producer;
 /// # impl Producer {
@@ -353,10 +356,11 @@ pub struct Capped<const BYTES: usize>;
 ///     type Error = io::Error;
 ///     type Options = ();
 ///
-///     async fn publish<'msg>(
+///     async fn send<'msg>(
 ///         &self,
 ///         msg: OutgoingMessage<'msg, BytesMut>,
 ///         _options: Option<&()>,
+///         _by: FromFramework,
 ///     ) -> PublishOutcome<'msg, io::Error, Take> {
 ///         let topic = msg.name();
 ///         self.producer
@@ -380,7 +384,7 @@ pub struct Take;
 /// # Examples
 ///
 /// ```
-/// use ruststream::{Headers, OutgoingFor, Publisher, PublishOutcome};
+/// use ruststream::{FromFramework, Headers, OutgoingFor, Publisher, PublishOutcome};
 ///
 /// // A handle that forwards every publish to the publisher it wraps, whichever form that one
 /// // declared.
@@ -392,12 +396,13 @@ pub struct Take;
 ///     type Error = P::Error;
 ///     type Options = P::Options;
 ///
-///     async fn publish<'msg>(
+///     async fn send<'msg>(
 ///         &self,
 ///         msg: OutgoingFor<'msg, Self::Payload>,
 ///         options: Option<&Self::Options>,
+///         by: FromFramework,
 ///     ) -> PublishOutcome<'msg, Self::Error, Self::Payload> {
-///         self.0.publish(msg, options).await
+///         self.0.send(msg, options, by).await
 ///     }
 ///
 ///     fn base_headers(&self) -> Option<&Headers> {
@@ -407,11 +412,11 @@ pub struct Take;
 /// ```
 pub type OutgoingFor<'a, Form> = OutgoingMessage<'a, <Form as PayloadForm>::Form<'a>>;
 
-/// What a [`Publisher::publish`] returns: nothing on success, and on failure the broker's error
+/// What a [`Publisher::send`] returns: nothing on success, and on failure the broker's error
 /// with the message it did not send.
 ///
 /// `Form` is the publisher's [`Payload`](Publisher::Payload) declaration. A broker author writes
-/// it as the return type of `publish`, naming the lifetime of the message it was handed.
+/// it as the return type of `send`, naming the lifetime of the message it was handed.
 pub type PublishOutcome<'msg, Error, Form> =
     Result<(), PublishMessageError<Error, OutgoingFor<'msg, Form>>>;
 
@@ -434,12 +439,12 @@ pub type PublishOutcome<'msg, Error, Form> =
 ///
 /// # Examples
 ///
-/// A broker author's `publish` that hands the message back when its client refuses it:
+/// A broker author's `send` that hands the message back when its client refuses it:
 ///
 /// ```
 /// use std::io;
 ///
-/// use ruststream::{BytesMut, OutgoingMessage, PublishMessageError, PublishOutcome, Publisher, Take};
+/// use ruststream::{BytesMut, FromFramework, OutgoingMessage, PublishMessageError, PublishOutcome, Publisher, Take};
 /// # #[derive(Clone)]
 /// # struct Producer;
 /// # impl Producer {
@@ -459,10 +464,11 @@ pub type PublishOutcome<'msg, Error, Form> =
 ///     type Error = io::Error;
 ///     type Options = ();
 ///
-///     async fn publish<'msg>(
+///     async fn send<'msg>(
 ///         &self,
 ///         msg: OutgoingMessage<'msg, BytesMut>,
 ///         _options: Option<&()>,
+///         _by: FromFramework,
 ///     ) -> PublishOutcome<'msg, io::Error, Take> {
 ///         let (name, payload, headers) = msg.into_parts();
 ///         match self.producer.try_send(name, payload).await {
@@ -616,17 +622,38 @@ mod sealed {
 /// # Examples
 ///
 /// ```
-/// use ruststream::{OutgoingMessage, PublishMessageError, Publisher};
+/// # #[cfg(feature = "json")]
+/// # mod demo {
+/// use ruststream::memory::prelude::*;
+/// use serde::{Deserialize, Serialize};
 ///
-/// async fn emit<P: Publisher>(publisher: &P) -> Result<(), P::Error> {
-///     // Bytes the caller holds, in whichever form this publisher declared.
-///     let msg = OutgoingMessage::new("orders.created", b"{}".as_slice());
-///     // The refusal carries the unsent message; this caller only needs the error.
-///     publisher
-///         .publish(msg, None)
-///         .await
-///         .map_err(PublishMessageError::into_error)
+/// #[derive(Deserialize)]
+/// struct Order {
+///     id: u64,
 /// }
+///
+/// #[derive(Serialize, Outgoing)]
+/// #[outgoing(name = "orders.accepted")]
+/// struct Accepted {
+///     id: u64,
+/// }
+///
+/// /// The handler asks for a publisher; the mount site says which one.
+/// #[subscriber("orders")]
+/// async fn accept(order: &Order, Out(out): Out<impl Publisher>) -> HandlerOutcome {
+///     match out.message(&Accepted { id: order.id }).publish().await {
+///         Ok(()) => HandlerOutcome::ack(),
+///         Err(_) => HandlerOutcome::retry(),
+///     }
+/// }
+///
+/// fn app() -> RustStream {
+///     RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+///         b.include(accept).out(DefaultSlot, Publish)
+///     })
+/// }
+/// # }
+/// # fn main() {}
 /// ```
 ///
 /// [`Arc`]: std::sync::Arc
@@ -639,19 +666,19 @@ pub trait Publisher: MaybeSendSync + Clone {
     /// How this transport consumes the payload: [`Lend`] where it reads the bytes and keeps
     /// nothing, [`Take`] where its client keeps them.
     ///
-    /// The declaration decides what [`publish`] receives - `&[u8]` under `Lend`, a
+    /// The declaration decides what [`send`] receives - `&[u8]` under `Lend`, a
     /// [`BytesMut`](crate::BytesMut) of its own under `Take` - and what the framework does with its own buffers
     /// above it: a lending publisher inside a dispatch loop is lent the one encode buffer that
     /// loop reuses, so a reply through it allocates nothing per message, while a taking one is
     /// handed a fresh buffer it may keep. Declare `Lend` unless the client keeps the bytes past
     /// the call.
     ///
-    /// [`publish`]: Self::publish
+    /// [`send`]: Self::send
     type Payload: PayloadForm;
 
-    /// The error type returned by [`publish`].
+    /// The error type returned by [`send`].
     ///
-    /// [`publish`]: Self::publish
+    /// [`send`]: Self::send
     type Error: StdError + Send + Sync + 'static;
 
     /// The broker's per-message settings: a `QoS`, a priority, an ordering key, whatever this
@@ -671,7 +698,7 @@ pub trait Publisher: MaybeSendSync + Clone {
     /// publish the runtime makes and hands them back to the test as this type
     /// (`with_options(..)` on `tb.out::<Marker>()` or on a broker's `published(..)`, under the
     /// `testing` feature). Deriving `Debug` and `PartialEq` as well lets a service's test
-    /// assert on the value `publish` received rather than on the protocol field it became.
+    /// assert on the value `send` received rather than on the protocol field it became.
     ///
     /// A setting takes one shape: a field here, a default on the policy, and a step on the
     /// publish builder, shipped from the broker's prelude. The step writes through
@@ -679,7 +706,7 @@ pub trait Publisher: MaybeSendSync + Clone {
     /// so nothing wraps the publisher and the publish still goes through the mount site's
     /// entry, with its codec and transforms. A send in a trait of the broker's own would pass
     /// outside the slot view a test asserts on, and a setting carried as a header would be
-    /// bytes `publish` parses back. A value the transport cannot honour fails the publish; it
+    /// bytes `send` parses back. A value the transport cannot honour fails the publish; it
     /// never falls back to the default silently.
     ///
     /// # Examples
@@ -691,7 +718,7 @@ pub trait Publisher: MaybeSendSync + Clone {
     /// use ruststream::memory::{ConnectedMemoryBroker, MemoryError, MemoryPublish, MemoryPublisher};
     /// use ruststream::runtime::{PublishBuilder, PublishExt, PublishSink};
     /// use ruststream::{
-    ///     PublishOutcome,
+    ///     FromFramework, PublishOutcome,
     ///     BytesMut, OutgoingMessage, Outgoing, PairError, PublishPolicy, Publisher, Serialized,
     ///     Take,
     /// };
@@ -729,10 +756,11 @@ pub trait Publisher: MaybeSendSync + Clone {
     ///     type Error = MemoryError;
     ///     type Options = PriorityOptions;
     ///
-    ///     async fn publish<'msg>(
+    ///     async fn send<'msg>(
     ///         &self,
     ///         msg: OutgoingMessage<'msg, BytesMut>,
     ///         options: Option<&Self::Options>,
+    ///         by: FromFramework,
     ///     ) -> PublishOutcome<'msg, Self::Error, Take> {
     ///         let priority = options
     ///             .and_then(|options| options.priority)
@@ -740,7 +768,7 @@ pub trait Publisher: MaybeSendSync + Clone {
     ///         // A real client takes `priority` as the protocol field it is; the in-memory bus
     ///         // has none, so this one passes the message on unchanged.
     ///         let _ = priority;
-    ///         self.inner.publish(msg, None).await
+    ///         self.inner.send(msg, None, by).await
     ///     }
     /// }
     ///
@@ -776,15 +804,46 @@ pub trait Publisher: MaybeSendSync + Clone {
     /// ```
     type Options: Clone + Send + Sync + 'static;
 
-    /// Publishes a message to the broker, with the per-message settings the call site adjusted.
+    /// Publishes a message to the broker, past the message builder.
     ///
-    /// This is the contract a broker implements, and the direct call a broker crate used on its
-    /// own - without this one - is written against. Inside a service built on `ruststream` it
-    /// is the layer underneath: what a handler sends goes through the publish builder
+    /// A service publishes with [`message(..).publish()`](https://docs.rs/ruststream/latest/ruststream/runtime/trait.PublishExt.html#method.message):
+    /// the builder resolves the destination, the codec and the headers, and the publish goes
+    /// through the transforms of the mount site and is seen by the test harness. A broker
+    /// implements [`send`](Self::send). A publisher that implements this method instead of `send`
+    /// works the same: each of the two calls the other by default.
+    ///
+    /// # Cancel safety
+    ///
+    /// As [`send`](Self::send).
+    ///
+    /// # Errors
+    ///
+    /// As [`send`](Self::send).
+    #[deprecated(
+        since = "0.8.1",
+        note = "publish through the message builder: `publisher.message(&value).publish()`; a \
+                broker implements `send`"
+    )]
+    fn publish<'msg>(
+        &self,
+        msg: OutgoingFor<'msg, Self::Payload>,
+        options: Option<&Self::Options>,
+    ) -> impl Future<Output = PublishOutcome<'msg, Self::Error, Self::Payload>> + MaybeSend {
+        // An async block, so that a publisher with neither method is refused by the build at this
+        // line, instead of a call that never ends.
+        async move {
+            self.send(msg, options, FromFramework::__VALUE).await // implement `send`: this publisher has neither `send` nor `publish`
+        }
+    }
+
+    /// Sends a message to the broker, with the per-message settings the call site adjusted: the
+    /// method a broker implements.
+    ///
+    /// A service never calls it. What a handler sends goes through the message builder
     /// ([`message`](https://docs.rs/ruststream/latest/ruststream/runtime/trait.PublishExt.html#method.message)),
-    /// which resolves the destination, the codec and the headers and assembles the
-    /// [`OutgoingMessage`] itself. Reach for this one where the message is already built: a
-    /// publish transform, a middleware, a post-settle hook.
+    /// which resolves the destination, the codec and the headers, assembles the
+    /// [`OutgoingMessage`] and calls this method with the [`FromFramework`] only the framework
+    /// makes. A layer over another publisher passes on the one it was given.
     ///
     /// `options` is `None` on every path with no call site to adjust them - a reply, a deferred
     /// redelivery - and the policy's own settings apply.
@@ -801,6 +860,33 @@ pub trait Publisher: MaybeSendSync + Clone {
     /// the client speaks with no copy of the body; only a publish lending bytes the framework
     /// does not own is copied into that buffer.
     ///
+    /// Every broker implements this method. It has a default only for the crates written before
+    /// it, which implement [`publish`](Self::publish): the two call each other, so a publisher
+    /// with neither does not build where it is used. The error is a recursion at the default of
+    /// `publish`, on a line that says which method to write.
+    ///
+    /// ```compile_fail
+    /// use ruststream::runtime::PublishExt;
+    /// use ruststream::{Lend, Outgoing, Publisher, Serialized};
+    ///
+    /// #[derive(Clone)]
+    /// struct Neither;
+    ///
+    /// impl Publisher for Neither {
+    ///     type Payload = Lend;
+    ///     type Error = std::io::Error;
+    ///     type Options = ();
+    /// }
+    ///
+    /// #[derive(Outgoing, Serialized)]
+    /// struct Order(Vec<u8>);
+    ///
+    /// # fn main() {
+    /// let order = Order(b"{}".to_vec());
+    /// drop(Neither.message(&order).to("orders").publish());
+    /// # }
+    /// ```
+    ///
     /// # Cancel safety
     ///
     /// Cancel safety is implementation-defined: most brokers will leave a message in an
@@ -815,12 +901,16 @@ pub trait Publisher: MaybeSendSync + Clone {
     /// hands it back when its client returns the buffer. A caller keeps it to try another
     /// destination, as the error of an `Out` publish does for a handler.
     ///
-    /// A broker author's `publish` that hands the message back:
+    /// # Examples
+    ///
+    /// A broker's `send` that hands the refused message back:
     ///
     /// ```
     /// use std::io;
     ///
-    /// use ruststream::{Lend, OutgoingMessage, PublishMessageError, PublishOutcome, Publisher};
+    /// use ruststream::{
+    ///     FromFramework, Lend, OutgoingMessage, PublishMessageError, PublishOutcome, Publisher,
+    /// };
     /// # #[derive(Clone)]
     /// # struct Socket;
     /// # impl Socket {
@@ -839,10 +929,11 @@ pub trait Publisher: MaybeSendSync + Clone {
     ///     type Error = io::Error;
     ///     type Options = ();
     ///
-    ///     async fn publish<'msg>(
+    ///     async fn send<'msg>(
     ///         &self,
     ///         msg: OutgoingMessage<'msg, &'msg [u8]>,
     ///         _options: Option<&()>,
+    ///         _by: FromFramework,
     ///     ) -> PublishOutcome<'msg, io::Error, Lend> {
     ///         let written = self.socket.write(msg.name(), msg.payload()).await;
     ///         // The socket only read the bytes, so the refused message goes back whole.
@@ -850,19 +941,26 @@ pub trait Publisher: MaybeSendSync + Clone {
     ///     }
     /// }
     /// ```
-    fn publish<'msg>(
+    fn send<'msg>(
         &self,
         msg: OutgoingFor<'msg, Self::Payload>,
         options: Option<&Self::Options>,
-    ) -> impl Future<Output = PublishOutcome<'msg, Self::Error, Self::Payload>> + MaybeSend;
-    /// [`publish`](Self::publish) with the refused message returned owned: moved into a box with
+        by: FromFramework,
+    ) -> impl Future<Output = PublishOutcome<'msg, Self::Error, Self::Payload>> + MaybeSend {
+        let _ = by;
+        // The crates that implement `publish` are the subject of this default.
+        #[allow(deprecated)]
+        self.publish(msg, options)
+    }
+
+    /// [`send`](Self::send) with the refused message returned owned: moved into a box with
     /// `alloc`, and without it into one of `places`, which the side that publishes keeps.
     ///
     /// Machinery of the runtime's own publish path: a broker never calls or overrides it.
     ///
     /// # Errors
     ///
-    /// Returns the failure of [`publish`](Self::publish) with the message it did not send.
+    /// Returns the failure of [`send`](Self::send) with the message it did not send.
     fn publish_kept<'p>(
         &self,
         msg: OutgoingFor<'_, Self::Payload>,
@@ -873,7 +971,7 @@ pub trait Publisher: MaybeSendSync + Clone {
         // outside and captured, it would sit in the block's upvars and be copied into the await
         // slot on the first poll, a copy of the whole broker future per publish.
         async move {
-            self.publish(msg, options)
+            self.send(msg, options, FromFramework::__VALUE)
                 .await
                 .map_err(|failed| SinkRefusal::returned::<Self::Payload>(failed, places))
         }
@@ -909,7 +1007,7 @@ pub trait Publisher: MaybeSendSync + Clone {
     /// use ruststream::memory::MemoryBroker;
     /// use ruststream::PublishOutcome;
     /// use ruststream::runtime::PublishExt;
-    /// use ruststream::{Headers, Outgoing, OutgoingFor, Publisher, Serialized};
+    /// use ruststream::{FromFramework, Headers, Outgoing, OutgoingFor, Publisher, Serialized};
     ///
     /// // A handle that tags every message it sends, without touching the message itself.
     /// #[derive(Clone)]
@@ -920,12 +1018,13 @@ pub trait Publisher: MaybeSendSync + Clone {
     ///     type Error = P::Error;
     ///     type Options = P::Options;
     ///
-    ///     async fn publish<'msg>(
+    ///     async fn send<'msg>(
     ///         &self,
     ///         msg: OutgoingFor<'msg, Self::Payload>,
     ///         options: Option<&Self::Options>,
+    ///         by: FromFramework,
     ///     ) -> PublishOutcome<'msg, Self::Error, Self::Payload> {
-    ///         self.0.publish(msg, options).await
+    ///         self.0.send(msg, options, by).await
     ///     }
     ///
     ///     fn base_headers(&self) -> Option<&Headers> {
@@ -1179,7 +1278,7 @@ pub trait PublishPolicy<C: ConnectedBroker> {
     /// Where a client finds the address of a reply this policy publishes, as a runtime
     /// expression.
     ///
-    /// A broker that answers a request through a reply-to header names that header here:
+    /// A broker that carries a response through a reply-to header names that header here:
     /// `"$message.header#/reply-to"` is the specification's form, and the part after the `#` is
     /// a JSON Pointer into the request's headers. The document then reports the reply channel
     /// with `address: null` and puts the expression in the operation's
@@ -1319,10 +1418,11 @@ mod tests {
         type Error = io::Error;
         type Options = ();
 
-        async fn publish<'msg>(
+        async fn send<'msg>(
             &self,
             msg: OutgoingMessage<'msg, &'msg [u8]>,
             _options: Option<&()>,
+            _by: FromFramework,
         ) -> PublishOutcome<'msg, io::Error, Lend> {
             let buffer = [0_u8; 8192];
             ready(()).await;
@@ -1334,7 +1434,11 @@ mod tests {
     #[test]
     fn the_kept_publish_holds_the_broker_future_once() {
         let payload = b"order";
-        let publish = size_of_val(&Large.publish(OutgoingMessage::new("orders", payload), None));
+        let publish = size_of_val(&Large.send(
+            OutgoingMessage::new("orders", payload),
+            None,
+            FromFramework::__VALUE,
+        ));
         let kept = size_of_val(&Large.publish_kept(
             OutgoingMessage::new("orders", payload),
             None,

@@ -203,6 +203,75 @@ impl Handle<Message<ShipmentMeta, Shipment>> for Ship {
 }
 // --8<-- [end:headers]
 
+// --8<-- [start:request]
+/// Requests the price of an item.
+#[derive(Debug, Serialize, JsonSchema)]
+struct QuoteRequest {
+    id: u64,
+}
+
+/// What an item costs.
+#[derive(Debug, Deserialize, JsonSchema)]
+struct Quote {
+    price: u64,
+}
+
+impl OutgoingDestination for QuoteRequest {
+    type Form = FixedName;
+
+    const DESTINATION: &'static str = "quotes.request";
+}
+
+impl MessageHeaders for QuoteRequest {
+    type Contract = NoHeaders;
+}
+
+impl MessageResponse for QuoteRequest {
+    type Response = Quote;
+}
+
+struct Pricing;
+
+impl OutSlot for Pricing {
+    const NAME: &'static str = "Pricing";
+    type Destination = Reads;
+
+    fn outgoing() -> Vec<OutgoingMessageMetadata> {
+        let quote = IncomingMessageMetadata::new(type_name::<Quote>())
+            .with_payload_schema(<Quote as Documentable>::schema_json());
+        vec![
+            OutgoingMessageMetadata::new(QuoteRequest::DESTINATION, type_name::<QuoteRequest>())
+                .with_payload_schema(<QuoteRequest as Documentable>::schema_json())
+                .with_response(vec![quote]),
+        ]
+    }
+}
+
+impl PublishedThrough<Pricing> for QuoteRequest {}
+
+struct Check;
+
+impl<P> Handle<Order, (), Outs<(P,)>> for Check
+where
+    P: OutEntry<Pricing, Wire: Requester>,
+{
+    async fn handle(
+        &self,
+        order: &Order,
+        outs: &Outs<(P,)>,
+        _ctx: &mut Context<'_>,
+    ) -> Result<(), HandlerOutcome> {
+        let request = QuoteRequest { id: order.id };
+        let sending = outs.get(Pricing).message(&request).request();
+        let Ok(quote) = sending.response().await else {
+            return Err(HandlerOutcome::retry());
+        };
+        tracing::info!(order.id, quote.price, "checked");
+        Ok(())
+    }
+}
+// --8<-- [end:request]
+
 // --8<-- [start:retry]
 /// A payment to charge.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -236,6 +305,8 @@ fn app() -> impl App {
         .include(subscriber("orders", Accept).build())
         .out(Tenants, Publish)
         .include(subscriber("shipments", Ship).build())
+        .include(subscriber("price-checks", Check).build())
+        .out(Pricing, Request)
         // The cap and the dead-letter destination reach the document with the registration.
         .include(subscriber("payments", Charge).build())
         .max_attempts(nonzero!(3u32))
@@ -258,6 +329,23 @@ mod tests {
 
     fn document() -> Result<Value, Box<dyn Error>> {
         Ok(serde_json::from_str(&build_spec(&app()).to_json()?)?)
+    }
+
+    #[test]
+    fn the_response_rides_the_operation_that_sends_the_request() -> Result<(), Box<dyn Error>> {
+        let spec = document()?;
+        let operation = &spec["operations"]["send_price_checks_quotes_request"];
+
+        assert_eq!(
+            operation["reply"],
+            json!({
+                "channel": { "$ref": "#/channels/quotes.request.response" },
+                "messages": [{ "$ref": "#/channels/quotes.request.response/messages/Quote" }],
+            })
+        );
+        let quote = &spec["components"]["messages"]["Quote"];
+        assert_eq!(quote["description"], "What an item costs.");
+        Ok(())
     }
 
     #[test]

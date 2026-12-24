@@ -11,7 +11,7 @@
 //!   [`Lend`] and [`Take`].
 //! - Messages: [`IncomingMessage`], [`OutgoingMessage`], [`RawMessage`], [`HeaderMap`].
 //! - Capabilities a broker may add: [`BatchSubscriber`], [`Seekable`], [`TransactionalPublisher`],
-//!   [`RequestReply`], [`Partitioned`], [`Carries`].
+//!   [`Requester`], [`Partitioned`], [`Carries`].
 //! - What a service documents about itself: [`ServerSpec`], [`AppId`], [`Contact`], [`License`].
 //!
 //! # Features
@@ -65,6 +65,8 @@ mod error;
 mod field;
 mod fixed_buf;
 mod form;
+mod from_framework;
+mod handover;
 mod headers;
 mod message;
 pub mod outgoing;
@@ -92,9 +94,12 @@ pub use capability::{
 };
 pub use capability::{
     BATCH_CAPACITY, BatchSlot, BatchStream, BatchSubscriber, BatchVec, Carries, CarriesBatch,
-    OwnedTransactions, Partitioned, Positioned, RequestReply, Seekable, Seeker, Subscribe,
-    Transaction, TransactionalPublisher,
+    Mounted, NoResponse, OwnedTransactions, Partitioned, PendingResponse, Positioned, Requester,
+    Seekable, Seeker, Subscribe, Transaction, TransactionalPublisher,
 };
+// The deprecated trait stays reachable for the crates written before `Requester`.
+#[allow(deprecated)]
+pub use capability::RequestReply;
 #[cfg(feature = "alloc")]
 pub use describe::{AppId, AppIdError, Contact, ExternalDocs, License, Tag};
 #[cfg(not(feature = "alloc"))]
@@ -104,6 +109,9 @@ pub use field::{BuildBatchContext, BuildContext, ContextField, Field, FieldMut};
 #[cfg(not(feature = "alloc"))]
 pub use fixed_buf::PAYLOAD_CAPACITY;
 pub use fixed_buf::{BufferFull, EncodeBuf, FixedBuf, FixedBufOf, FixedBufView, PayloadBuf};
+pub use from_framework::FromFramework;
+#[doc(hidden)]
+pub use handover::Handover;
 #[cfg(feature = "alloc")]
 pub use headers::HeaderMap;
 pub use headers::Headers;

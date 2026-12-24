@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use tokio::time::sleep;
 
 use super::error::{DownPublish, Job, Queue, RETRY_DELAY};
-use ruststream_core::{PublishMessageError, PublishOutcome};
+use ruststream_core::{FromFramework, PublishMessageError, PublishOutcome};
 
 /// Publishes one job to `to`.
 async fn publish_job<State: Send + Sync + 'static>(tb: &TestApp<State>, id: u32, to: &'static str) {
@@ -43,10 +43,11 @@ impl Publisher for Refuses1 {
     type Error = io::Error;
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, &'msg [u8]>,
         _options: Option<&()>,
+        _by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, io::Error, Lend>> {
         let refused = msg.payload().windows(7).any(|w| w == br#""id":1}"#);
         ready(if refused {
@@ -69,10 +70,11 @@ impl Publisher for Refuses12 {
     type Error = io::Error;
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, &'msg [u8]>,
         _options: Option<&()>,
+        _by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, io::Error, Lend>> {
         let refused = [br#""id":1}"#, br#""id":2}"#]
             .iter()
@@ -125,10 +127,11 @@ impl Publisher for RefusesJob {
     type Error = io::Error;
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, &'msg [u8]>,
         _options: Option<&()>,
+        _by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, io::Error, Lend>> {
         let wanted = format!(r#""id":{}}}"#, self.0);
         let refused = msg
@@ -577,10 +580,11 @@ impl Publisher for Refuses2 {
     type Error = io::Error;
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, &'msg [u8]>,
         _options: Option<&()>,
+        _by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, io::Error, Lend>> {
         let refused = msg.payload().windows(7).any(|w| w == br#""id":2}"#);
         ready(if refused {

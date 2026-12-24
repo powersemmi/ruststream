@@ -13,23 +13,23 @@ use ruststream::runtime::{Outgoing, PublishContext};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
-struct Question {
+struct CallbackRequest {
     id: u64,
 }
 
 /// Declares no destination, so the reply position offers the naming right.
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
-struct Answer {
+struct CallbackResponse {
     id: u64,
 }
 
 // --8<-- [start:transform]
-/// Answers on the inbox the question named in its `reply-to` header. The header's bytes become
-/// the destination as they are: one UTF-8 check, no copy.
+/// Sends the response to the channel the request names in its `callback` header. The header's bytes
+/// become the destination as they are: one UTF-8 check, no copy.
 #[derive(Clone)]
-struct ToInbox;
+struct ToCallback;
 
-impl<C, Options> PublishTransform<ForReply<C>, Options> for ToInbox {
+impl<C, Options> PublishTransform<ForReply<C>, Options> for ToCallback {
     type Destination = Names;
 
     fn apply(
@@ -38,8 +38,8 @@ impl<C, Options> PublishTransform<ForReply<C>, Options> for ToInbox {
         _options: &mut Option<Options>,
         cx: &PublishContext<'_, C>,
     ) {
-        if let Some(inbox) = cx.headers().get_shared("reply-to")
-            && let Ok(name) = Str::try_from(inbox)
+        if let Some(callback) = cx.headers().get_shared("callback")
+            && let Ok(name) = Str::try_from(callback)
         {
             out.set_name(name);
         }
@@ -48,15 +48,15 @@ impl<C, Options> PublishTransform<ForReply<C>, Options> for ToInbox {
 // --8<-- [end:transform]
 
 // --8<-- [start:app]
-/// `"answers"` is the fallback, and what the generated document reports.
-#[subscriber("questions", reply("answers"))]
-async fn answer(question: &Question) -> Answer {
-    Answer { id: question.id }
+/// `"responses"` is the fallback, and what the generated document reports.
+#[subscriber("requests", reply("responses"))]
+async fn respond(request: &CallbackRequest) -> CallbackResponse {
+    CallbackResponse { id: request.id }
 }
 
 fn app() -> impl App {
-    RustStream::new(AppInfo::new("answers", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-        b.include(answer).out_reply(Publish).transform(ToInbox)
+    RustStream::new(AppInfo::new("responses", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+        b.include(respond).out_reply(Publish).transform(ToCallback)
     })
 }
 // --8<-- [end:app]
@@ -71,44 +71,46 @@ mod tests {
     use ruststream::memory::prelude::*;
     use ruststream::testing::TestApp;
 
-    use super::{Answer, Question, app};
+    use super::{CallbackRequest, CallbackResponse, app};
 
     #[tokio::test]
-    async fn the_answer_goes_to_the_inbox_the_question_named() -> Result<(), Box<dyn Error>> {
+    async fn the_response_goes_to_the_callback_the_request_named() -> Result<(), Box<dyn Error>> {
         let tb = TestApp::start(app()).await?;
         let broker = tb.broker::<MemoryBroker>();
         let mut headers = HeaderMap::new();
-        headers.insert("reply-to", "inbox.7");
+        headers.insert("callback", "callbacks.7");
         broker
-            .message(&Question { id: 7 })
-            .to("questions")
+            .message(&CallbackRequest { id: 7 })
+            .to("requests")
             .with_headers(headers)
             .publish()
             .await?;
 
         broker
-            .published::<Answer>("inbox.7")
+            .published::<CallbackResponse>("callbacks.7")
             .assert_called_once()
-            .with(&Answer { id: 7 });
-        broker.published::<Answer>("answers").assert_not_called();
+            .with(&CallbackResponse { id: 7 });
+        broker
+            .published::<CallbackResponse>("responses")
+            .assert_not_called();
         Ok(())
     }
 
     #[tokio::test]
-    async fn a_question_that_names_no_inbox_is_answered_on_the_fallback()
+    async fn a_request_that_names_no_callback_gets_its_response_on_the_fallback()
     -> Result<(), Box<dyn Error>> {
         let tb = TestApp::start(app()).await?;
         let broker = tb.broker::<MemoryBroker>();
         broker
-            .message(&Question { id: 8 })
-            .to("questions")
+            .message(&CallbackRequest { id: 8 })
+            .to("requests")
             .publish()
             .await?;
 
         broker
-            .published::<Answer>("answers")
+            .published::<CallbackResponse>("responses")
             .assert_called_once()
-            .with(&Answer { id: 8 });
+            .with(&CallbackResponse { id: 8 });
         Ok(())
     }
 }

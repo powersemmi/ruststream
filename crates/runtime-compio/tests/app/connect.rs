@@ -4,7 +4,9 @@
 use std::future::ready;
 use std::sync::{Arc, Mutex};
 
-use ruststream_core::{Broker, BytesMut, DescribeServer, OutgoingMessage, Publisher, ServerSpec};
+use ruststream_core::{
+    Broker, BytesMut, DescribeServer, FromFramework, OutgoingMessage, Publisher, ServerSpec,
+};
 use ruststream_memory::local::{
     ConnectedLocalMemoryBroker, LocalMemoryBroker, LocalMemoryError, LocalMemoryPublish,
     LocalMemoryPublisher,
@@ -71,7 +73,11 @@ fn a_broker_that_cannot_connect_leaves_the_connected_ones_shut_down() {
         let publisher = slot.lock().expect("the slot").clone();
         let publisher = publisher.expect("the first broker connected");
         let refused = publisher
-            .publish(OutgoingMessage::produced("probe", BytesMut::new()), None)
+            .send(
+                OutgoingMessage::produced("probe", BytesMut::new()),
+                None,
+                FromFramework::__VALUE,
+            )
             .await;
         assert!(refused.is_err(), "the first broker was shut down");
     });
@@ -87,7 +93,11 @@ fn a_running_service_pairs_a_bound_publisher_for_a_task_beside_it() {
         let running = app.start().await.expect("the service starts");
         let publisher = running.publisher(to_bus).await.expect("the token pairs");
         publisher
-            .publish(OutgoingMessage::produced("probe", BytesMut::new()), None)
+            .send(
+                OutgoingMessage::produced("probe", BytesMut::new()),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .expect("the bus is up");
         assert!(format!("{running:?}").contains("RunningApp"));
@@ -115,7 +125,11 @@ fn a_broker_that_fails_to_shut_down_is_the_error_of_the_shutdown_and_the_others_
         let publisher = slot.lock().expect("the slot").clone();
         let refused = publisher
             .expect("the first broker connected")
-            .publish(OutgoingMessage::produced("probe", BytesMut::new()), None)
+            .send(
+                OutgoingMessage::produced("probe", BytesMut::new()),
+                None,
+                FromFramework::__VALUE,
+            )
             .await;
         assert!(
             refused.is_err(),

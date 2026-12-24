@@ -29,12 +29,12 @@ mod subscriber;
 #[cfg(feature = "std")]
 pub use broker::{
     ClosedMemoryBroker, ConnectedMemoryBroker, MemoryBroker, MemoryError, MemoryPublish,
-    MemoryPublisher, MemoryRequest,
+    MemoryPublisher, MemoryRequest, MemoryTimedRequest,
 };
 #[cfg(feature = "std")]
 pub use capability::{
-    MemoryBatchContext, MemoryContext, MemoryPosition, MemoryRequester, MemorySeeker,
-    MemoryTransaction, PARTITION_KEY_HEADER, Position, RequestError, SeekHandle,
+    MemoryBatchContext, MemoryContext, MemoryPendingResponse, MemoryPosition, MemoryRequester,
+    MemorySeeker, MemoryTransaction, PARTITION_KEY_HEADER, Position, RequestError, SeekHandle,
 };
 #[cfg(feature = "std")]
 use log::LogState;
@@ -636,7 +636,8 @@ mod tests {
     use futures::{FutureExt, StreamExt};
     use ruststream_core::Settle;
     use ruststream_core::{
-        Broker, ConnectedBroker, Publisher, Subscribe, Subscriber, SubscriptionSource,
+        Broker, ConnectedBroker, FromFramework, Publisher, Subscribe, Subscriber,
+        SubscriptionSource,
     };
 
     use super::*;
@@ -649,7 +650,11 @@ mod tests {
         let publisher = broker.publisher();
         for i in 0..100u8 {
             publisher
-                .publish(OutgoingMessage::new("orders", &[i]), None)
+                .send(
+                    OutgoingMessage::new("orders", &[i]),
+                    None,
+                    FromFramework::__VALUE,
+                )
                 .await
                 .unwrap();
         }
@@ -666,7 +671,11 @@ mod tests {
         let publisher = broker.publisher();
         for i in 0..5u8 {
             publisher
-                .publish(OutgoingMessage::new("orders", &[i]), None)
+                .send(
+                    OutgoingMessage::new("orders", &[i]),
+                    None,
+                    FromFramework::__VALUE,
+                )
                 .await
                 .unwrap();
         }
@@ -694,7 +703,11 @@ mod tests {
         let broker = MemoryBroker::retaining(Retention::Bytes(ruststream_core::nonzero!(4)));
         let publisher = broker.publisher();
         publisher
-            .publish(OutgoingMessage::new("frames", &[0u8; 64]), None)
+            .send(
+                OutgoingMessage::new("frames", &[0u8; 64]),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .unwrap();
 
@@ -725,7 +738,11 @@ mod tests {
         let publisher = broker.publisher();
         for i in 0..3u8 {
             publisher
-                .publish(OutgoingMessage::new("frames", &[i, i]), None)
+                .send(
+                    OutgoingMessage::new("frames", &[i, i]),
+                    None,
+                    FromFramework::__VALUE,
+                )
                 .await
                 .unwrap();
         }
@@ -744,13 +761,21 @@ mod tests {
         let publisher = broker.publisher();
         for i in 0..3u8 {
             publisher
-                .publish(OutgoingMessage::new("small", &[i]), None)
+                .send(
+                    OutgoingMessage::new("small", &[i]),
+                    None,
+                    FromFramework::__VALUE,
+                )
                 .await
                 .unwrap();
         }
         for i in 0..2u8 {
             publisher
-                .publish(OutgoingMessage::new("wide", &[i; 3]), None)
+                .send(
+                    OutgoingMessage::new("wide", &[i; 3]),
+                    None,
+                    FromFramework::__VALUE,
+                )
                 .await
                 .unwrap();
         }
@@ -767,7 +792,11 @@ mod tests {
         let mut subscriber = broker.subscribe("orders");
         broker
             .publisher()
-            .publish(OutgoingMessage::new("orders", b"body"), None)
+            .send(
+                OutgoingMessage::new("orders", b"body"),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .unwrap();
 
@@ -818,7 +847,11 @@ mod tests {
 
         connected
             .publisher()
-            .publish(OutgoingMessage::new("orders.eu.created", b"body"), None)
+            .send(
+                OutgoingMessage::new("orders.eu.created", b"body"),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .unwrap();
         let mut stream = std::pin::pin!(general.stream());
@@ -847,7 +880,11 @@ mod tests {
         let publisher = connected.publisher();
         for name in ["orders.eu", "orders.eu.created", "invoices.eu"] {
             publisher
-                .publish(OutgoingMessage::new(name, b"body"), None)
+                .send(
+                    OutgoingMessage::new(name, b"body"),
+                    None,
+                    FromFramework::__VALUE,
+                )
                 .await
                 .unwrap();
         }

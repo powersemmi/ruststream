@@ -19,8 +19,8 @@ mod scenarios {
         EmbeddedApp, Failures, HandlerOutcome, MountSteps, Mounts, Out, SubscriberSettings,
     };
     use ruststream::{
-        Broker, Deserialized, OutSlot, Outgoing, OutgoingMessage, Publisher, Serialized, nonzero,
-        subscriber,
+        Broker, Deserialized, FromFramework, OutSlot, Outgoing, OutgoingMessage, Publisher,
+        Serialized, nonzero, subscriber,
     };
     use ruststream_core::__alloc::bytes::BytesMut;
     use serde::{Deserialize, Serialize};
@@ -215,9 +215,10 @@ mod scenarios {
         };
         connected
             .publisher()
-            .publish(
+            .send(
                 OutgoingMessage::produced(subject, BytesMut::from(body)),
                 None,
+                FromFramework::__VALUE,
             )
             .await
             .expect("the broker takes the message");

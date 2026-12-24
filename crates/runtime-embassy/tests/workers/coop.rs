@@ -16,7 +16,7 @@ use embassy_executor::{Executor, Spawner};
 use embassy_futures::yield_now;
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};
 use ruststream::runtime::{EmbeddedApp, HandlerOutcome, MountSteps, Mounts, SubscriberSettings};
-use ruststream::{Broker, Deserialized, OutgoingMessage, Publisher, subscriber};
+use ruststream::{Broker, Deserialized, FromFramework, OutgoingMessage, Publisher, subscriber};
 use ruststream_core::__alloc::bytes::BytesMut;
 use static_cell::StaticCell;
 
@@ -105,9 +105,10 @@ async fn publish(bus: &Bus, to: &'static str) {
     let connected = bus.clone().connect().await.expect("the bus connects");
     connected
         .publisher()
-        .publish(
+        .send(
             OutgoingMessage::produced(to, BytesMut::from(&b"x"[..])),
             None,
+            FromFramework::__VALUE,
         )
         .await
         .expect("the bus takes the message");

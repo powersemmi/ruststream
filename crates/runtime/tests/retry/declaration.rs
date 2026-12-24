@@ -33,9 +33,9 @@ use ruststream::runtime::{
 };
 use ruststream::testing::TestApp;
 use ruststream::{
-    AckError, AddressedCopies, BrokerMoves, FromRef, HeaderMap, IncomingMessage, NamedCopies,
-    OutgoingMessage, Publisher, RedeliveryAddress, RedeliveryAddressed, RetryDeclaration,
-    Subscribe, Subscriber, SubscriptionSource, nonzero, subscriber,
+    AckError, AddressedCopies, BrokerMoves, FromFramework, FromRef, HeaderMap, IncomingMessage,
+    NamedCopies, OutgoingMessage, Publisher, RedeliveryAddress, RedeliveryAddressed,
+    RetryDeclaration, Subscribe, Subscriber, SubscriptionSource, nonzero, subscriber,
 };
 use serde::Serialize;
 
@@ -722,7 +722,7 @@ impl Settle for WaitQueueMessage {
         headers.insert(RETRY_COUNT_HEADER, (retry_count(&headers) + 1).to_string());
         let copy = OutgoingMessage::new(self.name, self.inner.payload()).with_headers(headers);
         self.publisher
-            .publish(copy, None)
+            .send(copy, None, FromFramework::__VALUE)
             .await
             .expect("the wait queue lost the copy");
         self.inner.nack(false).await

@@ -39,7 +39,9 @@ use gungraun::{
 };
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};
 use ruststream::runtime::{Control, EmbeddedApp, HandlerOutcome, Mounts};
-use ruststream::{Broker, BytesMut, Deserialized, OutgoingMessage, Publisher, subscriber};
+use ruststream::{
+    Broker, BytesMut, Deserialized, FromFramework, OutgoingMessage, Publisher, subscriber,
+};
 
 /// The bus: each subscription holds four messages.
 type Bus = LocalMemoryBroker<4>;
@@ -179,7 +181,11 @@ fn start_and_drain(stand: Stand) {
             }
             for (done, payload) in payloads.into_iter().enumerate() {
                 publisher
-                    .publish(OutgoingMessage::produced("busy", payload), None)
+                    .send(
+                        OutgoingMessage::produced("busy", payload),
+                        None,
+                        FromFramework::__VALUE,
+                    )
                     .await
                     .expect("the bus takes the delivery");
                 while HANDLED.with(Cell::get) <= done {

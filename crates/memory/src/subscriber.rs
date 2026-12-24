@@ -505,7 +505,7 @@ impl<Log: LogMode> Settle for MemoryMessage<Log> {
 #[cfg(test)]
 mod tests {
     use futures::{FutureExt, StreamExt};
-    use ruststream_core::{OutgoingMessage, Publisher};
+    use ruststream_core::{FromFramework, OutgoingMessage, Publisher};
     use tokio::runtime::Builder;
     use tokio::{task, time};
 
@@ -520,7 +520,11 @@ mod tests {
         let publisher = broker.publisher();
         let mut sub = broker.subscribe("dbg");
         publisher
-            .publish(OutgoingMessage::new("dbg", b"payload"), None)
+            .send(
+                OutgoingMessage::new("dbg", b"payload"),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .unwrap();
 
@@ -541,7 +545,11 @@ mod tests {
         let publisher = broker.publisher();
 
         publisher
-            .publish(OutgoingMessage::new("delayed", b"later"), None)
+            .send(
+                OutgoingMessage::new("delayed", b"later"),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .unwrap();
 
@@ -582,7 +590,11 @@ mod tests {
         settling.block_on(async {
             broker
                 .publisher()
-                .publish(OutgoingMessage::new("delayed", b"later"), None)
+                .send(
+                    OutgoingMessage::new("delayed", b"later"),
+                    None,
+                    FromFramework::__VALUE,
+                )
                 .await
                 .unwrap();
             let mut stream = std::pin::pin!(sub.stream());
@@ -605,7 +617,11 @@ mod tests {
         let mut sub = broker.subscribe("delayed");
         let publisher = broker.publisher();
         publisher
-            .publish(OutgoingMessage::new("delayed", b"later"), None)
+            .send(
+                OutgoingMessage::new("delayed", b"later"),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .unwrap();
         {
@@ -632,7 +648,11 @@ mod tests {
         let publisher = broker.publisher();
 
         publisher
-            .publish(OutgoingMessage::new("test", b"one"), None)
+            .send(
+                OutgoingMessage::new("test", b"one"),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .unwrap();
         {
@@ -645,7 +665,11 @@ mod tests {
         // Helpers like `conformance::helpers::next_message` re-enter `stream` per call; the
         // subscriber must keep yielding after the first stream is dropped.
         publisher
-            .publish(OutgoingMessage::new("test", b"two"), None)
+            .send(
+                OutgoingMessage::new("test", b"two"),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .unwrap();
         let mut stream = std::pin::pin!(sub.stream());

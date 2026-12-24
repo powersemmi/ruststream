@@ -1,6 +1,6 @@
-//! What the AsyncAPI document reports beyond a subscriber's channel: the reply of a request, the
-//! parameters of a name template, a header contract, and the retry declaration of a
-//! registration. The tests check what the document says.
+//! What the AsyncAPI document reports beyond a subscriber's channel: the reply of a handler, the
+//! response to a request, the parameters of a name template, a header contract, and the retry
+//! declaration of a registration. The tests check what the document says.
 //!
 //! ```text
 //! cargo test --example asyncapi_reports --features macros,memory,asyncapi
@@ -85,6 +85,35 @@ async fn ship(shipment: &Shipment, Headers(meta): Headers<ShipmentMeta>) -> Hand
 }
 // --8<-- [end:headers]
 
+// --8<-- [start:request]
+/// Requests the price of an item.
+#[derive(Debug, Serialize, Outgoing, JsonSchema)]
+#[outgoing(name = "quotes.request", response = Quote)]
+struct QuoteRequest {
+    id: u64,
+}
+
+/// What an item costs.
+#[derive(Debug, Deserialize, MessageInfo, JsonSchema)]
+struct Quote {
+    price: u64,
+}
+
+#[derive(OutSlot)]
+#[publishes(QuoteRequest)]
+struct Pricing;
+
+#[subscriber("price-checks")]
+async fn check(order: &Order, Out(pricing): Out<impl Requester, Pricing>) -> HandlerOutcome {
+    let request = QuoteRequest { id: order.id };
+    let Ok(quote) = pricing.message(&request).request().response().await else {
+        return HandlerOutcome::retry();
+    };
+    tracing::info!(order.id, quote.price, "checked");
+    HandlerOutcome::ack()
+}
+// --8<-- [end:request]
+
 // --8<-- [start:retry]
 /// A payment to charge.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -104,6 +133,8 @@ fn app() -> impl App {
             .include(accept)
             .out(Tenants, Publish)
             .include(ship)
+            .include(check)
+            .out(Pricing, Request)
             // The cap and the dead-letter destination reach the document with the registration.
             .include(charge)
             .max_attempts(nonzero!(3u32))
@@ -126,6 +157,23 @@ mod tests {
 
     fn document() -> Result<Value, Box<dyn Error>> {
         Ok(serde_json::from_str(&build_spec(&app()).to_json()?)?)
+    }
+
+    #[test]
+    fn the_response_rides_the_operation_that_sends_the_request() -> Result<(), Box<dyn Error>> {
+        let spec = document()?;
+        let operation = &spec["operations"]["send_price_checks_quotes_request"];
+
+        assert_eq!(
+            operation["reply"],
+            json!({
+                "channel": { "$ref": "#/channels/quotes.request.response" },
+                "messages": [{ "$ref": "#/channels/quotes.request.response/messages/Quote" }],
+            })
+        );
+        let quote = &spec["components"]["messages"]["Quote"];
+        assert_eq!(quote["description"], "What an item costs.");
+        Ok(())
     }
 
     #[test]

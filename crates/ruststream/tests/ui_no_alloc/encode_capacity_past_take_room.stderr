@@ -1,7 +1,7 @@
 error[E0277]: `ruststream_runtime_embassy::workers::Encode<512>` asks for more room than the reply publisher can carry (`ruststream_core::publisher::Capped<256>`)
-  --> tests/ui_no_alloc/encode_capacity_past_take_room.rs:53:79
+  --> tests/ui_no_alloc/encode_capacity_past_take_room.rs:54:79
    |
-53 |     EmbeddedApp::new().with_broker(bus, |b| b.include(answer).out_reply(Keep).encode_capacity::<512>())
+54 |     EmbeddedApp::new().with_broker(bus, |b| b.include(answer).out_reply(Keep).encode_capacity::<512>())
    |                                                                               ^^^^^^^^^^^^^^^ this `encode_capacity` is past the reply publisher's payload room
    |
    = help: the trait `ruststream_runtime_embassy::workers::Within<ruststream_core::publisher::Capped<256>>` is not implemented for `ruststream_runtime_embassy::workers::Encode<512>`
@@ -17,9 +17,9 @@ error[E0277]: `ruststream_runtime_embassy::workers::Encode<512>` asks for more r
              ruststream_runtime_embassy::workers::Encode<107>
            and $N others
 note: the method call chain might not have had the expected associated types
-  --> tests/ui_no_alloc/encode_capacity_past_take_room.rs:53:63
+  --> tests/ui_no_alloc/encode_capacity_past_take_room.rs:54:63
    |
-53 |     EmbeddedApp::new().with_broker(bus, |b| b.include(answer).out_reply(Keep).encode_capacity::<512>())
+54 |     EmbeddedApp::new().with_broker(bus, |b| b.include(answer).out_reply(Keep).encode_capacity::<512>())
    |                                             - --------------- ^^^^^^^^^^^^^^^ `MountSteps::ReplyRoom` changed to `Capped<256>` here
    |                                             | |
    |                                             | `MountSteps::ReplyRoom` is `Unbounded` here

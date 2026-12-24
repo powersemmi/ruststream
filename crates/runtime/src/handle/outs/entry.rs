@@ -12,22 +12,26 @@ use core::fmt;
 use core::marker::PhantomData;
 use core::ops::Deref;
 use core::time::Duration;
-use ruststream_core::{MaybeSend, MaybeSendSync, MaybeSync, PlaceRoom, Places};
+use ruststream_core::{Handover, MaybeSend, MaybeSendSync, MaybeSync, PlaceRoom, Places};
 
 use crate::codec::ActiveCodec as Codec;
 use crate::inject::FromStartup;
 use crate::publish::{
-    Admits, HeadersUnset, KeepsPlaces, KeptPlaces, MessageBody, OutPipeline, PublishBuilder,
-    PublishIdentity, SinkOutcome, TransactionScope, TypedTransaction, message_of,
+    Admits, HeadersUnset, KeepsPlaces, KeptPlaces, MessageBody, MountResponseCodec, OutPipeline,
+    PublishBuilder, PublishIdentity, ReadsResponses, RequestLeaf, SinkOutcome, SinkRefusal,
+    SlotPending, SlotResponseCodec, TransactionScope, TypedTransaction, message_of,
 };
 use crate::slot::{ContainsMessage, OutSlot, PublishedThrough, SlotPublisher};
 #[cfg(feature = "testing")]
 use crate::testing::coordinator::{Anchor, Origin, paired, publishing_to};
 use crate::{
-    Connected, HeaderSet, OutgoingDestination, OutgoingFor, OwnedTransactions, PairError,
-    PublishMessageError, PublishOutcome, PublishPolicy, Publisher, RequestReply,
+    Connected, FromFramework, HeaderSet, OutgoingDestination, OutgoingFor, OwnedTransactions,
+    PairError, PublishMessageError, PublishOutcome, PublishPolicy, Publisher, Requester,
     TransactionalPublisher,
 };
+// The slot forwards the deprecated trait too.
+#[allow(deprecated)]
+use crate::RequestReply;
 
 /// One arena entry: the wired live value of the marker `M`, plus the publish path the include
 /// site gave it - its encode codec and the pipeline every message leaving the slot travels.
@@ -35,7 +39,7 @@ use crate::{
 /// The wired value is the bound policy's [`Live`](crate::PublishPolicy::Live) form, and the
 /// entry is a transparent window onto it: `Deref` reaches every method the live value offers -
 /// the broker capability vocabulary ([`TransactionalPublisher`](crate::TransactionalPublisher),
-/// [`OwnedTransactions`](crate::OwnedTransactions), [`RequestReply`](crate::RequestReply)) and
+/// [`OwnedTransactions`](crate::OwnedTransactions), [`Requester`](crate::Requester)) and
 /// any broker-defined capability trait alike, so a body pins the entry to the broker's concrete
 /// live type (or bounds [`OutEntry::Wire`] with the broker's trait) and calls it directly. Under
 /// each of the core capability bounds the entry also offers that capability's typed form -
@@ -172,7 +176,7 @@ impl<M: OutSlot, W: Publisher, E: SlotEncoding + MaybeSendSync, Pipe: OutPipelin
     /// # #[cfg(feature = "json")]
     /// # mod demo {
     /// use ruststream::runtime::{HandlerOutcome, Out};
-    /// use ruststream::{Outgoing, OutSlot, Publisher, subscriber};
+    /// use ruststream::{FromFramework, Outgoing, OutSlot, Publisher, subscriber};
     /// use serde::{Deserialize, Serialize};
     /// # #[derive(serde::Deserialize)]
     /// # struct Event { id: u64 }
@@ -391,10 +395,11 @@ impl<M: OutSlot, W: Publisher, E: Clone + MaybeSendSync, Pipe: OutPipeline<W>, B
     // The borrowed outcome cannot outlive the call, and the message a transform rewrote into a
     // buffer of the call is not the caller's to read back, so no place is taken for it. The
     // typed publish of the slot goes through [`KeptPlaces`], which reports the whole message.
-    async fn publish<'msg>(
+    async fn send<'msg>(
         &self,
         msg: OutgoingFor<'msg, Self::Payload>,
         options: Option<&Self::Options>,
+        _by: FromFramework,
     ) -> PublishOutcome<'msg, Self::Error, Self::Payload> {
         self.publish_kept(msg, options, Places::none())
             .await
@@ -426,6 +431,26 @@ impl<M: OutSlot, W: Publisher, E: Clone + MaybeSendSync, Pipe: OutPipeline<W>, B
 {
     fn places(&self) -> Places<'_> {
         self.places.places()
+    }
+}
+
+impl<M, W, E, Pipe, Body> ReadsResponses for Slot<M, W, E, Pipe, Body>
+where
+    Pipe: SlotResponseCodec<E, ResponseCodec: SlotEncoding>,
+{
+    type ResponseCodec = Pipe::ResponseCodec;
+
+    fn response_codec(&self) -> &Self::ResponseCodec {
+        self.pipeline.response_codec(&self.codec)
+    }
+
+    type ResponseOver<RequestCodec: Codec + 'static> = Pipe::ResponseOver<RequestCodec>;
+
+    fn response_over<RequestCodec: Codec + 'static>(
+        &self,
+        codec: RequestCodec,
+    ) -> Self::ResponseOver<RequestCodec> {
+        self.pipeline.response_over(codec)
     }
 }
 
@@ -461,6 +486,40 @@ impl<M: OutSlot, W: OwnedTransactions, E: Clone + MaybeSendSync, Pipe: OutPipeli
     }
 }
 
+// A request is a publish that brings something back, so it travels the slot's publish path like
+// one, down to a leaf that sends a request. One implementation for every codec a handler may name:
+// the path says whether it is the one its mount site reads the responses with.
+impl<M: OutSlot, W: Requester, E: Clone + MaybeSendSync, Pipe, Body, Named> Requester<Named>
+    for Slot<M, W, E, Pipe, Body>
+where
+    Pipe: OutPipeline<W> + MountResponseCodec<E, Named>,
+{
+    type Pending = SlotPending<W::Pending, Self::Error>;
+
+    async fn send_request(
+        &self,
+        msg: OutgoingFor<'_, Self::Payload>,
+        options: Option<&Self::Options>,
+        timeout: Option<Duration>,
+        _by: FromFramework,
+    ) -> Result<Self::Pending, Self::Error> {
+        let sent = Handover::new();
+        let leaf = RequestLeaf::new(&self.wired, timeout, &sent);
+        // The outcome carries no message, so no place is taken for one.
+        let sending = self.pipeline.send(&leaf, msg, options, Places::none());
+        #[cfg(feature = "testing")]
+        let sending = self.anchor.scoped(publishing_to(self.origin, sending));
+        sending.await.map_err(SinkRefusal::into_error)?;
+        let Some(sent) = sent.into_value() else {
+            return Err(Pipe::withheld::<W::Error>()
+                .expect("a publish path with no layer reaches the publisher"));
+        };
+        Ok(SlotPending::new(sent, Pipe::from_publish_error))
+    }
+}
+
+// The deprecated round trip, for the services written before the builder's `.request()`.
+#[allow(deprecated)]
 impl<M: OutSlot, W: RequestReply, E: Clone + MaybeSendSync, Pipe: OutPipeline<W>, Body> RequestReply
     for Slot<M, W, E, Pipe, Body>
 {
@@ -612,9 +671,8 @@ where
 /// publishes has to know it to name a type at all.
 ///
 /// [`Outs::get`](super::Outs::get) hands back the entry itself, so
-/// [`message`](Slot::message) / [`begin`](Slot::begin) / [`transaction`](Slot::transaction) /
-/// [`request`](RequestReply::request) and the live value's own surface behind the entry's
-/// `Deref` read exactly as they do on a spelled-out arena.
+/// [`message`](Slot::message) / [`begin`](Slot::begin) / [`transaction`](Slot::transaction) and
+/// the live value's own surface behind the entry's `Deref` read exactly as they do on a spelled-out arena.
 // `Send + Sync` on the trait and on the wired value, rather than on every body's `where`: the
 // arena is built once at startup and shared by reference across the subscription's worker tasks,
 // so an entry that is not shareable never reaches a body in the first place.
@@ -627,10 +685,19 @@ pub trait OutEntry<M, Body = ()>: MaybeSendSync {
     /// `.codec(..)` named for this slot.
     type Enc: Codec;
 
+    /// The codec that reads the responses to the entry's requests: the one `.response_codec(..)`
+    /// names for this slot, and [`Enc`](Self::Enc) where it names none.
+    ///
+    /// A body leaves it open, or names it (`ResponseCodec = Registry`) where the response is a set
+    /// whose variants the codec tells apart; a mount site that reads the responses with another
+    /// codec then does not compile.
+    type ResponseCodec: Codec;
+
     /// The publish path every message leaving the entry travels: the app's publish pipeline with
     /// the slot's `.transform(..)` steps composed on top. It is stated over the wired value,
     /// because a transform there writes that publisher's own per-message options.
-    type Pipe: OutPipeline<Self::Wire>;
+    type Pipe: OutPipeline<Self::Wire>
+        + SlotResponseCodec<Self::Enc, ResponseCodec = Self::ResponseCodec>;
 
     /// The entry behind the bound. Machinery: [`Outs::get`](super::Outs::get) resolves the concrete slot through
     /// it, and only a [`Slot`] can produce one.
@@ -642,10 +709,11 @@ impl<M, W, E, Pipe, Body> OutEntry<M, Body> for Slot<M, W, E, Pipe, Body>
 where
     W: MaybeSendSync,
     E: Codec,
-    Pipe: OutPipeline<W>,
+    Pipe: OutPipeline<W> + SlotResponseCodec<E, ResponseCodec: Codec>,
 {
     type Wire = W;
     type Enc = E;
+    type ResponseCodec = Pipe::ResponseCodec;
     type Pipe = Pipe;
 
     fn entry(&self) -> &Self {

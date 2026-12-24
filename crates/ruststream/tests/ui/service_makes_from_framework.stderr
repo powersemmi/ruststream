@@ -1,0 +1,12 @@
+error[E0423]: cannot initialize a tuple struct which contains private fields
+ --> tests/ui/service_makes_from_framework.rs:7:43
+  |
+7 |     let _ = publisher.send(message, None, FromFramework(())).await;
+  |                                           ^^^^^^^^^^^^^
+  |
+  = note: a struct named `FromFramework` exists in another namespace
+note: constructor is not visible here due to private fields
+ --> $WORKSPACE/crates/core/src/from_framework.rs
+  |
+  | pub struct FromFramework(());
+  |                          ^^ private field

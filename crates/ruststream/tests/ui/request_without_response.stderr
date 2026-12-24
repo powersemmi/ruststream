@@ -1,0 +1,21 @@
+error[E0277]: `QuoteRequest` declares no response, so it is not a request
+  --> tests/ui/request_without_response.rs:25:83
+   |
+25 |     let quote: Result<Quote, _> = pricing.message(&QuoteRequest { id: order.id }).request().response().await;
+   |                                                                                   ^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `MessageResponse` is not implemented for `QuoteRequest`
+  --> tests/ui/request_without_response.rs:19:1
+   |
+19 | struct QuoteRequest {
+   | ^^^^^^^^^^^^^^^^^^^
+   = note: name the type of the response on the message: `#[outgoing(response = Quote)]`; a message nothing responds to leaves with `.publish()`
+note: required by a bound in `PublishBuilder::<Sink, MessageBody<'_, T, Wait>, Enc, Hdrs, Dest>::request`
+  --> $WORKSPACE/crates/runtime/src/publish/builder.rs
+   |
+   | impl<Sink, T, Wait, Enc, Hdrs, Dest> PublishBuilder<Sink, MessageBody<'_, T, Wait>, Enc, Hdrs, Dest>
+...
+   |     pub fn request(self) -> Request<impl Future<Output = RequestOutcome<Sink, T, Enc>>>
+   |     where
+   |         T: MessageResponse + MessageWire,
+   |            ^^^^^^^^^^^^^^^ required by this bound in `PublishBuilder::<Sink, MessageBody<'_, T, Wait>, Enc, Hdrs, Dest>::request`

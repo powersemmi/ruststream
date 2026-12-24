@@ -17,12 +17,10 @@ use compio::runtime::Runtime;
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemoryPublisher, LocalMemorySource};
 use ruststream::runtime::compio::time::sleep;
 use ruststream::runtime::compio::{AppInfo, RustStream};
-use ruststream::runtime::{HandlerOutcome, State};
+use ruststream::runtime::{HandlerOutcome, PublishExt, State};
 use ruststream::testing::TestError;
 use ruststream::testing::compio::TestApp;
-use ruststream::{
-    BytesMut, Deserialized, FromRef, Outgoing, OutgoingMessage, Publisher, Serialized, subscriber,
-};
+use ruststream::{Deserialized, FromRef, Outgoing, Serialized, subscriber};
 
 type Bus = LocalMemoryBroker<4>;
 
@@ -189,9 +187,8 @@ fn a_failed_startup_stops_the_handler_it_set_running_and_closes_the_broker()
                 })
             })
             .after_startup(async move |fed: Arc<Fed>| {
-                let job = OutgoingMessage::produced("spin", BytesMut::from(&b"1"[..]));
                 if let Some(bus) = &fed.bus {
-                    let _ = bus.publish(job, None).await;
+                    let _ = bus.message(&Spin(b"1".to_vec())).publish().await;
                 }
                 // The handler is given its turns, so it is running when the startup fails.
                 for _ in 0..10 {
@@ -233,9 +230,8 @@ fn a_failed_startup_stops_the_handler_it_set_running_and_closes_the_broker()
             .expect("the test is the only user")
             .take()
             .expect("the state was built");
-        let job = OutgoingMessage::produced("spin", BytesMut::from(&b"2"[..]));
         assert!(
-            bus.publish(job, None).await.is_err(),
+            bus.message(&Spin(b"2".to_vec())).publish().await.is_err(),
             "the broker was left open after the start failed",
         );
         Ok(())

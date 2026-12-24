@@ -883,7 +883,7 @@ mod tests {
     use crate::IncomingMessage;
     use crate::host::Detach;
     use crate::testkit::{Tracked, copying};
-    use crate::{Lend, Publisher, Subscriber};
+    use crate::{FromFramework, Lend, Publisher, Subscriber};
     use ruststream::memory::MemoryBroker;
 
     /// The per-delivery context of a registration that reads none: what a test delivery's transforms
@@ -901,10 +901,11 @@ mod tests {
         type Error = io::Error;
         type Options = ();
 
-        fn publish<'msg>(
+        fn send<'msg>(
             &self,
             msg: OutgoingMessage<'msg, &'msg [u8]>,
             _options: Option<&Self::Options>,
+            _by: FromFramework,
         ) -> impl Future<Output = PublishOutcome<'msg, Self::Error, Lend>> {
             let _ = self.0.send(msg.into_payload().as_ptr() as usize);
             ready(Ok(()))
@@ -1333,7 +1334,11 @@ mod tests {
         let mut sub = broker.subscribe("orders");
         let publisher = broker.publisher();
         publisher
-            .publish(OutgoingMessage::new("orders", b"native"), None)
+            .send(
+                OutgoingMessage::new("orders", b"native"),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .unwrap();
 

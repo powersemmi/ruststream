@@ -29,8 +29,8 @@ mod scenarios {
     };
     use ruststream::runtime::{Control, EmbeddedApp, HandlerOutcome, IntoSource, Mounts, RunError};
     use ruststream::{
-        Broker, BrokerMoves, ConnectedBroker, Deserialized, OutgoingMessage, Publisher,
-        SubscriptionSource, subscriber,
+        Broker, BrokerMoves, ConnectedBroker, Deserialized, FromFramework, OutgoingMessage,
+        Publisher, SubscriptionSource, subscriber,
     };
     use ruststream_core::__alloc::bytes::BytesMut;
     use static_cell::StaticCell;
@@ -420,9 +420,10 @@ mod scenarios {
         let connected = broker.clone().connect().await.expect("the broker connects");
         connected
             .publisher()
-            .publish(
+            .send(
                 OutgoingMessage::produced(subject, BytesMut::from(&b"x"[..])),
                 None,
+                FromFramework::__VALUE,
             )
             .await
             .expect("the broker takes the message");

@@ -14,8 +14,8 @@ use crate::harness::on_foreign_runtime;
 use crate::helpers::unique_subject;
 use crate::lifecycle::shutdown_within;
 use ruststream_core::{
-    BatchSubscriber, Connected, IncomingMessage, OutgoingMessage, Positioned, Publisher, Seekable,
-    Seeker, SendBroker, Settle, SubscriptionSource,
+    BatchSubscriber, Connected, FromFramework, IncomingMessage, OutgoingMessage, Positioned,
+    Publisher, Seekable, Seeker, SendBroker, Settle, SubscriptionSource,
 };
 
 /// Verifies the [`BatchSubscriber`] contract.
@@ -91,9 +91,10 @@ pub async fn batches<B, MkBroker, Src, MkSrc, Pub, MkPub>(
 
     for i in 0..COUNT {
         within(
-            publisher.publish(
+            publisher.send(
                 OutgoingMessage::new(&subject, i.to_be_bytes().as_slice()),
                 None,
+                FromFramework::__VALUE,
             ),
             "batches: a publish",
         )

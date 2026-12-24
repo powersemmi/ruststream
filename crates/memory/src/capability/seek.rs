@@ -446,8 +446,8 @@ mod tests {
     #[cfg(feature = "testing")]
     use ruststream_core::Subscribe;
     use ruststream_core::{
-        BatchSubscriber, Broker, ConnectedBroker, IncomingMessage, OutgoingMessage, Positioned,
-        Publisher, StartAt, Subscriber, SubscriptionSource, nonzero,
+        BatchSubscriber, Broker, ConnectedBroker, FromFramework, IncomingMessage, OutgoingMessage,
+        Positioned, Publisher, StartAt, Subscriber, SubscriptionSource, nonzero,
     };
     #[cfg(feature = "testing")]
     use ruststream_runtime::testing::TestableBroker;
@@ -468,7 +468,11 @@ mod tests {
         let publisher = broker.publisher();
         for payload in [b"a", b"b", b"c"] {
             publisher
-                .publish(OutgoingMessage::new("seek.back", payload), None)
+                .send(
+                    OutgoingMessage::new("seek.back", payload),
+                    None,
+                    FromFramework::__VALUE,
+                )
                 .await
                 .unwrap();
         }
@@ -504,7 +508,11 @@ mod tests {
         let publisher = broker.publisher();
         for payload in [b"a", b"b", b"c", b"d"] {
             publisher
-                .publish(OutgoingMessage::new("seek.evicted", payload), None)
+                .send(
+                    OutgoingMessage::new("seek.evicted", payload),
+                    None,
+                    FromFramework::__VALUE,
+                )
                 .await
                 .unwrap();
         }
@@ -534,7 +542,11 @@ mod tests {
         let publisher = broker.publisher();
         for payload in [b"a", b"b", b"c"] {
             publisher
-                .publish(OutgoingMessage::new("seek.stale", payload), None)
+                .send(
+                    OutgoingMessage::new("seek.stale", payload),
+                    None,
+                    FromFramework::__VALUE,
+                )
                 .await
                 .unwrap();
         }
@@ -554,7 +566,11 @@ mod tests {
         assert!(futures::poll!(stream.next()).is_pending());
 
         publisher
-            .publish(OutgoingMessage::new("seek.stale", b"d"), None)
+            .send(
+                OutgoingMessage::new("seek.stale", b"d"),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .unwrap();
         let live = stream.next().await.unwrap().unwrap();
@@ -570,7 +586,11 @@ mod tests {
         let publisher = broker.publisher();
         for payload in [b"a", b"b"] {
             publisher
-                .publish(OutgoingMessage::new("seek.end", payload), None)
+                .send(
+                    OutgoingMessage::new("seek.end", payload),
+                    None,
+                    FromFramework::__VALUE,
+                )
                 .await
                 .unwrap();
         }
@@ -582,7 +602,11 @@ mod tests {
         assert!(futures::poll!(stream.next()).is_pending());
 
         publisher
-            .publish(OutgoingMessage::new("seek.end", b"c"), None)
+            .send(
+                OutgoingMessage::new("seek.end", b"c"),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .unwrap();
         let live = stream.next().await.unwrap().unwrap();
@@ -597,7 +621,11 @@ mod tests {
         let publisher = connected.publisher();
         for payload in [b"a", b"b"] {
             publisher
-                .publish(OutgoingMessage::new("start.replay", payload), None)
+                .send(
+                    OutgoingMessage::new("start.replay", payload),
+                    None,
+                    FromFramework::__VALUE,
+                )
                 .await
                 .unwrap();
         }
@@ -623,7 +651,11 @@ mod tests {
         let connected = broker.connect().await.unwrap();
         let publisher = connected.publisher();
         publisher
-            .publish(OutgoingMessage::new("start.end", b"old"), None)
+            .send(
+                OutgoingMessage::new("start.end", b"old"),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .unwrap();
 
@@ -635,7 +667,11 @@ mod tests {
         assert!(futures::poll!(stream.next()).is_pending());
 
         publisher
-            .publish(OutgoingMessage::new("start.end", b"new"), None)
+            .send(
+                OutgoingMessage::new("start.end", b"new"),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .unwrap();
         let live = stream.next().await.unwrap().unwrap();
@@ -665,7 +701,11 @@ mod tests {
         let publisher = broker.publisher();
         for payload in [b"a", b"b", b"c"] {
             publisher
-                .publish(OutgoingMessage::new("seek.batch", payload), None)
+                .send(
+                    OutgoingMessage::new("seek.batch", payload),
+                    None,
+                    FromFramework::__VALUE,
+                )
                 .await
                 .unwrap();
         }
@@ -699,7 +739,11 @@ mod tests {
         let seeker = sub.seeker();
         let publisher = broker.publisher();
         publisher
-            .publish(OutgoingMessage::new("seek.wake", b"a"), None)
+            .send(
+                OutgoingMessage::new("seek.wake", b"a"),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .unwrap();
         {
@@ -743,7 +787,11 @@ mod tests {
         let publisher = broker.publisher();
         for payload in [b"a", b"b", b"c"] {
             publisher
-                .publish(OutgoingMessage::new("seek.batch.stale", payload), None)
+                .send(
+                    OutgoingMessage::new("seek.batch.stale", payload),
+                    None,
+                    FromFramework::__VALUE,
+                )
                 .await
                 .unwrap();
         }
@@ -766,7 +814,11 @@ mod tests {
 
         // A stale copy behind a live delivery: the batch-fill loop filters it out.
         publisher
-            .publish(OutgoingMessage::new("seek.batch.stale", b"d"), None)
+            .send(
+                OutgoingMessage::new("seek.batch.stale", b"d"),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .unwrap();
         held_a.nack(true).await.unwrap();
@@ -793,7 +845,11 @@ mod tests {
         let publisher = connected.publisher();
         for payload in [b"a", b"b"] {
             publisher
-                .publish(OutgoingMessage::new("seek.balance", payload), None)
+                .send(
+                    OutgoingMessage::new("seek.balance", payload),
+                    None,
+                    FromFramework::__VALUE,
+                )
                 .await
                 .unwrap();
         }
@@ -827,7 +883,11 @@ mod tests {
         let publisher = broker.publisher();
         for payload in [b"a", b"b"] {
             publisher
-                .publish(OutgoingMessage::new("seek.scope", payload), None)
+                .send(
+                    OutgoingMessage::new("seek.scope", payload),
+                    None,
+                    FromFramework::__VALUE,
+                )
                 .await
                 .unwrap();
         }

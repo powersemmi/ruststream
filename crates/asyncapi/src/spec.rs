@@ -71,7 +71,7 @@ impl Spec {
     ///     id: u64,
     /// }
     ///
-    /// /// Answers every request on `requests` with a confirmation on `responses`.
+    /// /// Responds to every request on `requests` with a confirmation on `responses`.
     /// #[subscriber("requests", reply("responses"))]
     /// async fn confirm(order: &Order) -> Confirmed {
     ///     Confirmed { id: order.id }
@@ -294,7 +294,10 @@ pub struct Operation {
     pub bindings: Bindings,
 }
 
-/// What answers a `receive` operation: the `reply` of an `AsyncAPI` operation.
+/// What comes back on an operation: the `reply` of an `AsyncAPI` operation.
+///
+/// On a `receive` operation it is the reply the handler returns; on a `send` operation it is the
+/// response to the request the handler sends.
 #[derive(Debug, Clone, Serialize)]
 #[non_exhaustive]
 pub struct OperationReply {
@@ -344,7 +347,7 @@ impl ReplyAddress {
     /// ```
     /// use ruststream::asyncapi::{ReplyAddress, Spec};
     ///
-    /// /// The gateway in front of the service answers on the inbox a request names, which the
+    /// /// The gateway in front of the service responds on the inbox a request names, which the
     /// /// broker underneath cannot say, so the published document is completed here.
     /// fn add_gateway_reply(spec: &mut Spec) {
     ///     if let Some(reply) = spec

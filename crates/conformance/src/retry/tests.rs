@@ -24,7 +24,7 @@ use ruststream_core::{
     Publisher, RedeliveryAddress, RedeliveryAddressed, Settle, Subscribe, Subscriber,
     SubscriptionSource, Take,
 };
-use ruststream_core::{PublishMessageError, PublishOutcome};
+use ruststream_core::{FromFramework, PublishMessageError, PublishOutcome};
 use ruststream_runtime::RETRY_COUNT_HEADER;
 
 mod broker_moves;
@@ -590,7 +590,11 @@ impl Settle for ProbeMessage {
         let control = async move |times: usize| {
             for _ in 0..times {
                 self.publisher
-                    .publish(OutgoingMessage::new(&self.name, CONTROL), None)
+                    .send(
+                        OutgoingMessage::new(&self.name, CONTROL),
+                        None,
+                        FromFramework::__VALUE,
+                    )
                     .await
                     .map_err(|failed| AckError::Broker(Box::new(failed.into_error())))?;
             }
@@ -648,10 +652,11 @@ impl Publisher for Refuses {
     type Error = MemoryError;
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &self,
         _msg: OutgoingMessage<'msg, BytesMut>,
         _options: Option<&()>,
+        _by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, MemoryError, Take>> + Send {
         ready(Err(MemoryError::ShutDown.into()))
     }
@@ -666,21 +671,23 @@ impl Publisher for Duplicates {
     type Error = MemoryError;
     type Options = ();
 
-    async fn publish<'msg>(
+    async fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, BytesMut>,
         options: Option<&()>,
+        by: FromFramework,
     ) -> PublishOutcome<'msg, MemoryError, Take> {
         let (name, payload, headers) = msg.into_parts();
         let twin = OutgoingMessage::produced(name, payload.clone()).with_headers(headers.clone());
         self.0
-            .publish(twin, options)
+            .send(twin, options, by)
             .await
             .map_err(PublishMessageError::without_message)?;
         self.0
-            .publish(
+            .send(
                 OutgoingMessage::produced(name, payload).with_headers(headers),
                 options,
+                FromFramework::__VALUE,
             )
             .await
             .map_err(PublishMessageError::without_message)
@@ -696,10 +703,11 @@ impl Publisher for StripsHeaders {
     type Error = MemoryError;
     type Options = ();
 
-    async fn publish<'msg>(
+    async fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, BytesMut>,
         options: Option<&()>,
+        _by: FromFramework,
     ) -> PublishOutcome<'msg, MemoryError, Take> {
         let (name, payload, mut headers) = msg.into_parts();
         match self.1 {
@@ -709,9 +717,10 @@ impl Publisher for StripsHeaders {
             None => headers = HeaderMap::new(),
         }
         self.0
-            .publish(
+            .send(
                 OutgoingMessage::produced(name, payload).with_headers(headers),
                 options,
+                FromFramework::__VALUE,
             )
             .await
     }
@@ -727,10 +736,11 @@ impl Publisher for SpawnsOnCaller {
     type Error = MemoryError;
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, BytesMut>,
         _options: Option<&()>,
+        by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, MemoryError, Take>> + Send {
         let (name, payload, headers) = msg.into_parts();
         let name = name.to_owned();
@@ -739,7 +749,7 @@ impl Publisher for SpawnsOnCaller {
             // The task has not run by the time the caller's runtime stops.
             time::sleep(Duration::from_millis(50)).await;
             let copy = OutgoingMessage::produced(&name, payload).with_headers(headers);
-            let _ = publisher.publish(copy, None).await;
+            let _ = publisher.send(copy, None, by).await;
         });
         ready(Ok(()))
     }
@@ -755,14 +765,15 @@ impl Publisher for AttachesOnFirstUse {
     type Error = MemoryError;
     type Options = ();
 
-    async fn publish<'msg>(
+    async fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, BytesMut>,
         options: Option<&()>,
+        by: FromFramework,
     ) -> PublishOutcome<'msg, MemoryError, Take> {
         let Some(attached) = self.1.get() else {
             let _ = self.1.set(Handle::current());
-            return self.0.publish(msg, options).await;
+            return self.0.send(msg, options, by).await;
         };
         let (name, payload, headers) = msg.into_parts();
         let name = name.to_owned();
@@ -770,7 +781,7 @@ impl Publisher for AttachesOnFirstUse {
         // Handed to the attached runtime, which runs it only while it is alive.
         drop(attached.spawn(async move {
             let later = OutgoingMessage::produced(&name, payload).with_headers(headers);
-            let _ = publisher.publish(later, None).await;
+            let _ = publisher.send(later, None, by).await;
         }));
         Ok(())
     }

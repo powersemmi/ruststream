@@ -22,7 +22,7 @@ use crate::RetryDeclaration;
 use crate::router::{AttachDeclaration, RouterCommit};
 use crate::slot::{
     AdmitsAt, BatchTransformLast, BindAt, CodecLast, MapPolicyLast, NoReply, Reply, ReplyLast,
-    SlotPos, TransactionalLast, TransformLast, TransformPosition,
+    RequesterAt, ResponseCodecLast, SlotPos, TransactionalLast, TransformLast, TransformPosition,
 };
 
 use super::{Retried, RetryOpen};
@@ -295,6 +295,26 @@ macro_rules! forward_steps {
             fn codec_last(self, codec: Cd) -> Self::Out {
                 self.map(|under| under.codec_last(codec))
             }
+        }
+
+        impl<Rd, Under, Cap, Dead, $($extra)*> ResponseCodecLast<Rd, $index>
+            for Declaring<Under, Cap, Dead>
+        where
+            Under: ResponseCodecLast<Rd, $index>,
+        {
+            type Step = Under::Step;
+            type Position = Under::Position;
+            type Out = Declaring<Under::Out, Cap, Dead>;
+
+            fn response_codec_last(self, codec: Rd) -> Self::Out {
+                self.map(|under| under.response_codec_last(codec))
+            }
+        }
+
+        impl<Under, Cap, Dead, B, $($extra)*> RequesterAt<$index, B> for Declaring<Under, Cap, Dead>
+        where
+            Under: RequesterAt<$index, B>,
+        {
         }
 
         impl<N, Under, Cap, Dead, $($extra)*> TransformLast<N, $index>

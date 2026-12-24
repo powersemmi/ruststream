@@ -336,7 +336,7 @@ mod tests {
         BatchTransformIdentity, PublishContext, PublishIdentity, PublishTransformIdentity,
         Transactional, TypedPublisher,
     };
-    use crate::{HeaderSet, PayloadForm, Publisher, TransactionalPublisher};
+    use crate::{FromFramework, HeaderSet, PayloadForm, Publisher, TransactionalPublisher};
 
     /// What the refusing broker reports.
     #[derive(Debug)]
@@ -363,10 +363,11 @@ mod tests {
         type Error = Refused;
         type Options = ();
 
-        fn publish<'msg>(
+        fn send<'msg>(
             &self,
             msg: OutgoingFor<'msg, Lend>,
             _options: Option<&()>,
+            _by: FromFramework,
         ) -> impl Future<Output = PublishOutcome<'msg, Refused, Lend>> + MaybeSend {
             ready(Err(PublishMessageError::with_message(Refused, msg)))
         }

@@ -17,9 +17,9 @@ use ruststream::PublishOutcome;
 #[cfg(ruststream_alloc)]
 use ruststream::memory::local::LocalMemoryBroker;
 use ruststream::{
-    AckError, Broker, BrokerMoves, BytesMut, ConnectedBroker, DefaultPublish, HeaderMap,
-    IncomingMessage, OutgoingFor, OutgoingMessage, PairError, PublishPolicy, Publisher, Settle,
-    Subscribe, Subscriber, Take,
+    AckError, Broker, BrokerMoves, BytesMut, ConnectedBroker, DefaultPublish, FromFramework,
+    HeaderMap, IncomingMessage, OutgoingFor, OutgoingMessage, PairError, PublishPolicy, Publisher,
+    Settle, Subscribe, Subscriber, Take,
 };
 use tokio::task::{self, LocalSet};
 
@@ -45,7 +45,7 @@ where
         .await?;
     for order in orders {
         let msg = OutgoingMessage::produced("orders", BytesMut::from(*order));
-        publisher.publish(msg, None).await?;
+        publisher.send(msg, None, FromFramework::__VALUE).await?;
     }
 
     let mut received = Vec::new();
@@ -230,10 +230,11 @@ impl Publisher for RcPublisher {
     type Error = Infallible;
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &self,
         msg: OutgoingFor<'msg, Take>,
         _options: Option<&()>,
+        _by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, Infallible, Take>> {
         let (name, payload, _headers) = msg.into_parts();
         if let Some(queue) = self.state.queues.borrow_mut().get_mut(name) {

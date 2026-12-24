@@ -14,9 +14,9 @@ use ruststream::memory::local::{
 };
 use ruststream::testing::{Coordinator, InProcess, TestableBroker};
 use ruststream::{
-    AckError, AddressedCopies, Broker, ConnectedBroker, DefaultPublish, Headers, IncomingMessage,
-    OutgoingFor, OutgoingMessage, PairError, PublishOutcome, PublishPolicy, Publisher, RawMessage,
-    ReadyHint, Settle, Subscribe, Subscriber, SubscriptionSource,
+    AckError, AddressedCopies, Broker, ConnectedBroker, DefaultPublish, FromFramework, Headers,
+    IncomingMessage, OutgoingFor, OutgoingMessage, PairError, PublishOutcome, PublishPolicy,
+    Publisher, RawMessage, ReadyHint, Settle, Subscribe, Subscriber, SubscriptionSource,
 };
 
 // The framework holds one variant per build: a device build whose framework turned `alloc` on
@@ -171,12 +171,13 @@ impl Publisher for RcPublisher {
     type Error = LocalMemoryError;
     type Options = ();
 
-    async fn publish<'msg>(
+    async fn send<'msg>(
         &self,
         msg: OutgoingFor<'msg, Payload>,
         options: Option<&()>,
+        by: FromFramework,
     ) -> PublishOutcome<'msg, LocalMemoryError, Payload> {
-        self.connection.publisher().publish(msg, options).await
+        self.connection.publisher().send(msg, options, by).await
     }
 }
 
