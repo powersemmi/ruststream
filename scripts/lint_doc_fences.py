@@ -50,7 +50,8 @@ REGION = re.compile(r'(?:^|\s)reference="[^"#]+#([^"]+)"')
 MARKER = re.compile(r"^\s*// --8<-- \[(start|end):([^\]]+)\]\s*$")
 TEST_ATTR = re.compile(r"^\s*#\[(?:tokio::)?test\b")
 # Waiting and polling a stream by hand are test machinery; a service shows neither.
-TEST_MACHINERY = re.compile(r"\b(?:timeout|sleep)\s*\(|\.next\(\)\s*\.await")
+# `.timeout(..)` is a step of a question or of a policy; a bare `timeout(..)` bounds a wait.
+TEST_MACHINERY = re.compile(r"(?<!\.)\b(?:timeout|sleep)\s*\(|\.next\(\)\s*\.await")
 # A service writes its output through `tracing`, which the `logging` feature prints; printing
 # to the terminal by hand is what a reader would copy.
 PRINT = re.compile(r"\be?print(?:ln)?!\s*\(")

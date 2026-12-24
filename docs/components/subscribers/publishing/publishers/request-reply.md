@@ -1,28 +1,56 @@
 ---
 sidebar_position: 4
-title: RequestReply
-description: "RequestReply sends a request from a handler and awaits the correlated answer, on a broker that correlates replies natively."
+title: Requester
+description: "Requester lets a handler ask a question and get the answer another service returns, on a broker that brings answers back to the one who asked."
 ---
 
 import Tabs from '@theme/Tabs';
 import TabItem from '@theme/TabItem';
 
-# RequestReply
+# Requester
 
-[`RequestReply`](api:ruststream::RequestReply) sends a request from a handler and awaits the correlated answer, on a broker that correlates replies natively.
+[`Requester`](api:ruststream::Requester) lets a handler ask a question and get the answer another service returns, on a broker that brings answers back to the one who asked.
 
-NATS-style brokers correlate replies, and the memory broker does too; Kafka and classic queues do not offer this capability.
-A handler bounds its slot `Out<impl RequestReply, Marker>`, and the mount site binds the broker's request policy, which its prelude names `Request`.
-[`request(message, timeout)`](api:ruststream::RequestReply::request) publishes the message and resolves on the first answer, or fails once the time runs out.
-The request is an [`OutgoingMessage`](api:ruststream::OutgoingMessage) of bytes the handler encoded, and the answer is the broker's incoming message, which the handler decodes.
-The request goes to the broker directly, past the slot's transforms and the app's publish layers.
-The broker names an inbox for the answer: the memory broker puts it in the `reply-to` header.
-The responder is an ordinary [reply](../replies.md) handler whose reply goes to that inbox, through a [naming transform](../transforms/naming-transform.md).
-The slot also publishes with the [builder](../publish-builder.md), what its `#[publishes(..)]` list admits.
+NATS-style brokers bring answers back, and the memory broker does too; Kafka and classic queues do not offer this capability.
+A question is a message type that names its answer: `#[outgoing(name = "quotes.ask", response = Quote)]`.
+A handler bounds its slot `Out<impl Requester, Marker>`, and the mount site binds the broker's request policy, which its prelude names `Request`.
+
+The [builder](../publish-builder.md) then ends in `.request()`.
+`request().response().await` sends the question and returns the answer.
+`request().await` sends the question and returns the [sent question](api:ruststream::runtime::SentRequest), whose `response()` waits for the answer.
+An answer that comes in between waits in the sent question, and dropping the sent question gives the answer up.
+The question leaves as a publish does, through the slot's codec, [transforms](../transforms/publish-transform.md) and [publish layers](../../middleware/publish-layer.md), and the same codec decodes the answer.
+The framework settles the answer.
+
+The policy says how long a question waits, and [`.timeout(..)`](api:ruststream::runtime::PublishBuilder::timeout) before `.request()` changes it for one question.
+The time counts from the sending.
+[`RequestError`](api:ruststream::runtime::RequestError) says which step failed: `NotSent`, `TimedOut`, `Failed` when the broker failed while the question waited, or `Decode`.
+
+The answer is read by the rules of a handler's [input](../../index.md): a `serde` type, a type that reads its own bytes, or a [message set](../../message-sets.md) where there are several answers.
+A set declared with `by_codec` asks the codec, so the handler names one: `.with_codec(codec)`.
+The service that answers is an ordinary [reply](../replies.md) handler with the [`ToRequester`](../transforms/to-requester.md) transform.
+The [testing page](../../../application/testing/questions.md) shows how a test sees both sides, and the generated document lists the answer as the [reply](../../../asyncapi/reports/questions.md) of the question.
 
 ## Example
 
-The handler asks the quote service for a price, then publishes the priced order through the same slot.
+The question names the type of its answer.
+
+<Tabs groupId="api">
+<TabItem value="macros" label="Macros">
+
+```rust reference="crates/ruststream/examples/requester.rs#question"
+```
+
+</TabItem>
+<TabItem value="manual" label="Manual">
+
+```rust reference="crates/ruststream/examples/manual/requester.rs#question"
+```
+
+</TabItem>
+</Tabs>
+
+The handler asks for a price, then publishes the priced order through the same slot.
 
 <Tabs groupId="api">
 <TabItem value="macros" label="Macros">
@@ -39,7 +67,8 @@ The handler asks the quote service for a price, then publishes the priced order 
 </TabItem>
 </Tabs>
 
-The responder answers on the inbox the request named.
+The mount site binds the request policy.
+The service that answers may be another one; here it is a handler of the same app.
 
 <Tabs groupId="api">
 <TabItem value="macros" label="Macros">
@@ -51,6 +80,40 @@ The responder answers on the inbox the request named.
 <TabItem value="manual" label="Manual">
 
 ```rust reference="crates/ruststream/examples/manual/requester.rs#app"
+```
+
+</TabItem>
+</Tabs>
+
+A handler goes on with its work while the answer is on its way.
+
+<Tabs groupId="api">
+<TabItem value="macros" label="Macros">
+
+```rust reference="crates/ruststream/examples/requester.rs#between"
+```
+
+</TabItem>
+<TabItem value="manual" label="Manual">
+
+```rust reference="crates/ruststream/examples/manual/requester.rs#between"
+```
+
+</TabItem>
+</Tabs>
+
+A question with several answers names a message set.
+
+<Tabs groupId="api">
+<TabItem value="macros" label="Macros">
+
+```rust reference="crates/ruststream/examples/requester.rs#enum"
+```
+
+</TabItem>
+<TabItem value="manual" label="Manual">
+
+```rust reference="crates/ruststream/examples/manual/requester.rs#enum"
 ```
 
 </TabItem>

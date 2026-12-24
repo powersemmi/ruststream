@@ -144,11 +144,43 @@ slot's.
 The capability in the bound can be refined - `Out<impl OwnedTransactions, Ledger>` compiles only
 against a policy whose live publisher supports owned transactions, checked at the include site.
 The bound names a broker capability trait (`Publisher`, `TransactionalPublisher`,
-`OwnedTransactions`, `RequestReply`, or one a broker crate defines), never a broker type; on the
+`OwnedTransactions`, `Requester`, or one a broker crate defines), never a broker type; on the
 manual path the same bound sits on the entry's wired value,
 `where L: OutEntry<Ledger, Wire: OwnedTransactions>`. Under it the entry offers that capability's
 typed form - `message(..)`, `begin()`, `transaction()` - over the include site's codec and the
 marker's list.
+
+### Asking a question
+
+A message type that names its answer is a question, and a slot bounded `Requester` asks it. Encode
+and decode nothing by hand, and never assemble an `OutgoingMessage` in a service.
+
+```rust
+#[derive(Serialize, Outgoing)]
+#[outgoing(name = "quotes.ask", response = Quote)]
+struct Ask { id: u64 }
+
+#[subscriber("orders")]
+async fn price(order: &Order, Out(pricing): Out<impl Requester, Pricing>) -> HandlerOutcome {
+    // the answer at once; `.request().await` alone gives the sent question back, whose
+    // `.response()` waits, so the handler may work in between
+    match pricing.message(&Ask { id: order.id }).request().response().await {
+        Ok(quote) => ..,
+        Err(RequestError::NotSent(_) | RequestError::TimedOut) => HandlerOutcome::retry(),
+        Err(_) => HandlerOutcome::drop(),
+    }
+}
+
+b.include(price).out(Pricing, Request)
+```
+
+- `response` takes a `serde` type, an owning `Deserialized` type, or a `#[derive(InMessages)]` enum
+  for several answers; a `by_codec` set needs `.with_codec(codec)` at the call.
+- `.timeout(..)` goes before `.request()`; the policy holds the default.
+- The answering handler is a plain `reply("fallback")` handler mounted with
+  `.out_reply(Publish).transform(ToRequester)`. Its reply type declares no `name`.
+- Under `TestApp` a subscriber on the question's name answers it. A question nobody answers times
+  out at once on a paused clock.
 
 ### Narrowing one path to a set of types
 

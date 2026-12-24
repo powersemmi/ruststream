@@ -20,6 +20,7 @@ The headers on the wire are the publisher's base headers with the call site's ov
 [`.with_codec(codec)`](api:ruststream::runtime::PublishBuilder::with_codec) names a codec for this one publish, over the slot's and the app's.
 A [`Serialized`](api:ruststream::Serialized) value carries its own bytes and has no codec position.
 A broker adds steps of its own for its [per-message settings](./publish-options.md).
+A message type that declares its answer also ends in `.request()`, which sends it as a question and brings the answer back, on a [`Requester`](./publishers/request-reply.md) slot.
 
 `publish()` encodes the value and sends it, and returns [`PublishError`](api:ruststream::runtime::PublishError) on failure.
 `Encode`, `Serialize` and `Headers` mean the value or its headers did not encode, and a retry of the same value fails the same way.

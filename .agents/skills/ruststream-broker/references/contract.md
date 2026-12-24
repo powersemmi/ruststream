@@ -90,7 +90,12 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
 - A live publisher is `Clone` (a handle on the same connection; shared state behind an `Arc`), so
   a handler moves its `Out` entry into an `.error` continuation. A publisher that holds a client
   directly clones the handle or wraps it in an `Arc`.
-- `Publisher::publish` returns `PublishOutcome<'msg, Self::Error, Self::Payload>`: a refused
+- Implement `Publisher::send` and `Transaction::send`. Their last argument is a `FromFramework`,
+  which only the framework makes: ignore it, and in a layer over another publisher pass on the one
+  you were given. `publish` on both traits is deprecated; it and `send` call each other by default,
+  and a publisher with neither does not build. A service publishes with
+  `.message(&value).publish()` and never calls these.
+- `Publisher::send` returns `PublishOutcome<'msg, Self::Error, Self::Payload>`: a refused
   publish hands the unsent message back, with `PublishMessageError::with_message(error, msg)`, or
   converts the bare error with `.into()` or `?` where the client consumed the buffer. The returned
   message names the destination, payload and headers that were published; a `Take` client that
@@ -101,7 +106,7 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
   reply is acknowledged.
 - Per-message settings (a QoS, a priority, an ordering key, an expiration) are `Publisher::Options`,
   a type you own with every field optional (`()` when you have none). The policy holds the defaults,
-  `publish(msg, options)` resolves the call's fields over them, and `options` is `None` on every
+  `send(msg, options, by)` resolves the call's fields over them, and `options` is `None` on every
   path with no call site - a reply, a deferred retry. `Transaction` names an `Options` of its own,
   because a transaction may honour a different set than the publisher it was opened from. A value
   you cannot honour is a publish error, never a silent fallback;
@@ -122,7 +127,7 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
   server built from several addresses. All of it is gated on the core's `asyncapi` feature, which
   your crate forwards.
 - Implement capability traits (`BatchSubscriber`, `TransactionalPublisher`, `OwnedTransactions`,
-  `RequestReply`, `Partitioned`, `Seekable`/`Seeker`, `Positioned`, `DescribeServer`) only for what
+  `Requester`, `Partitioned`, `Seekable`/`Seeker`, `Positioned`, `DescribeServer`) only for what
   the broker natively supports - never emulate. `BatchSubscriber` is the exception worth stretching
   for: a transport that delivers one message at a time still offers it, assembled on the client
   with the core's `BufferedSubscriber`, whose `batches` honours the size the mount named. The
@@ -137,6 +142,15 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
   Declining it is still right where batching breaks a guarantee the transport carries (a ZeroMQ
   `ROUTER` answers each peer at its own address, and a batch's replies share one context); say so
   in your crate's docs.
+- `Requester::send_request` resolves once the question is sent and gives back a `PendingResponse` of
+  your own type: it owns what receives the answer (an inbox subscription, a channel fed by your
+  reply consumer), keeps an answer that comes before `wait`, counts its time from the sending and
+  reports it through `time_left`, ends in `NoResponse::TimedOut` or `NoResponse::Failed`, and
+  gives the answer up when it is dropped. The timeout is a setting of the policy with the call's
+  over it. Put the address of the answer in the `reply-to` header and, where you match answers by
+  it, the identity in `correlation-id`: the core's `ToRequester` reads both. Run
+  `capabilities::requester`, and `questions::in_process` / `questions::live`, which drive two
+  handlers of one app through `TestApp`. `RequestReply` is deprecated.
 - A delivery that already holds a decoded value (a row a database driver read) implements
   `Carries<T>`, answering `None` where the value is gone so the runtime settles it by the decode
   policy; a batch that keeps its values in one buffer implements `CarriesBatch<T>`, value `i`
@@ -160,7 +174,7 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
   `LapinRequest as Request`), with the consumer-side capability traits you implement added next to
   them as a manifest. A handler body imports only the core prelude and bounds a slot with the
   broker capability trait (`Out<impl Publisher>`, `Out<impl TransactionalPublisher>`,
-  `Out<impl OwnedTransactions>`, `Out<impl RequestReply>`); a routes file imports yours. The one
+  `Out<impl OwnedTransactions>`, `Out<impl Requester>`); a routes file imports yours. The one
   exception is a body adjusting a per-message setting: it imports your prelude for the step and
   names your options type in the bound, and its signature then says which broker it is tied to.
   The core exports no trait under the policy names, so the aliases collide with nothing - but your
