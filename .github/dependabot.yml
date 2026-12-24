@@ -2,6 +2,9 @@
 # bumps grouped into one PR to keep the queue small); vulnerability reports come from Dependabot
 # security alerts, which are a repository setting (Settings -> Advanced Security), not part of
 # this file.
+#
+# A version is proposed a week after its release, so a broken or a hijacked one is usually yanked
+# before it gets here. Security updates come at once: the cooldown does not apply to them.
 version: 2
 updates:
   - package-ecosystem: cargo
@@ -11,6 +14,8 @@ updates:
       day: friday
       time: "18:00"
       timezone: Europe/Chisinau
+    cooldown:
+      default-days: 7
     groups:
       cargo-minor-patch:
         update-types:
@@ -25,6 +30,8 @@ updates:
       day: friday
       time: "18:00"
       timezone: Europe/Chisinau
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns:
