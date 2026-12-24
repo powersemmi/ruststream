@@ -37,7 +37,7 @@ use ruststream::{
     OutgoingFor, OutgoingMessage, PairError, PublishPolicy, Publisher, RedeliveryAddress,
     RedeliveryAddressed, Subscribe, Subscriber, SubscriptionSource, nonzero, subscriber,
 };
-use ruststream::{PublishMessageError, PublishOutcome};
+use ruststream::{FromFramework, PublishMessageError, PublishOutcome};
 
 const RETRY_DELAY: Duration = Duration::from_secs(5);
 
@@ -364,12 +364,13 @@ impl<P: Publisher> Publisher for Stamped<P> {
     type Error = P::Error;
     type Options = P::Options;
 
-    async fn publish<'msg>(
+    async fn send<'msg>(
         &self,
         msg: OutgoingFor<'msg, Self::Payload>,
         options: Option<&Self::Options>,
+        by: FromFramework,
     ) -> PublishOutcome<'msg, Self::Error, Self::Payload> {
-        self.inner.publish(msg, options).await
+        self.inner.send(msg, options, by).await
     }
 
     fn base_headers(&self) -> Option<&HeaderMap> {
@@ -426,10 +427,11 @@ impl<P: Publisher> Publisher for PriorityPublisher<P> {
     type Error = P::Error;
     type Options = PriorityOptions;
 
-    async fn publish<'msg>(
+    async fn send<'msg>(
         &self,
         msg: OutgoingFor<'msg, Self::Payload>,
         options: Option<&Self::Options>,
+        by: FromFramework,
     ) -> PublishOutcome<'msg, Self::Error, Self::Payload> {
         let priority = options
             .and_then(|options| options.priority)
@@ -437,7 +439,7 @@ impl<P: Publisher> Publisher for PriorityPublisher<P> {
         let mut headers = msg.headers().clone();
         headers.insert("priority", priority.to_string());
         let stamped = OutgoingMessage::new(msg.name(), msg.payload()).with_headers(headers);
-        let error = match self.inner.publish(stamped, None).await {
+        let error = match self.inner.send(stamped, None, by).await {
             Ok(()) => return Ok(()),
             Err(failed) => failed.into_error(),
         };

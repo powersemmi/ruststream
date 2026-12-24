@@ -21,7 +21,9 @@ use ruststream::memory::local::{
 use ruststream::runtime::{
     EmbeddedApp, Failures, HandlerOutcome, MountSteps, Mounts, Outcomes, SubscriberSettings,
 };
-use ruststream::{Broker, Deserialized, Outgoing, OutgoingMessage, Publisher, nonzero, subscriber};
+use ruststream::{
+    Broker, Deserialized, FromFramework, Outgoing, OutgoingMessage, Publisher, nonzero, subscriber,
+};
 use serde::{Deserialize, Serialize};
 
 /// The board's bus: each subscription holds four messages.
@@ -197,7 +199,11 @@ async fn drive(spawner: Spawner) {
     ] {
         connected
             .publisher()
-            .publish(OutgoingMessage::new(subject, b"x"), None)
+            .send(
+                OutgoingMessage::new(subject, b"x"),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .expect("the broker takes the message");
     }

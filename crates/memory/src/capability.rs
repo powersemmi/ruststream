@@ -28,7 +28,8 @@ mod seek;
 mod transaction;
 
 pub use context::{MemoryBatchContext, MemoryContext, Position, SeekHandle};
-pub use request::{MemoryRequester, RequestError};
+pub(crate) use request::DEFAULT_TIMEOUT;
+pub use request::{MemoryPendingResponse, MemoryRequester, RequestError};
 pub(crate) use seek::SeekControl;
 pub use seek::{MemoryPosition, MemorySeeker};
 pub use transaction::MemoryTransaction;
@@ -125,7 +126,7 @@ mod tests {
     use std::future::poll_fn;
 
     use futures::StreamExt;
-    use ruststream_core::{BatchSlot, Settle};
+    use ruststream_core::{BatchSlot, FromFramework, Settle};
 
     use super::*;
     use crate::{MemoryBroker, Retaining, Retention};
@@ -153,7 +154,11 @@ mod tests {
         let publisher = broker.publisher();
         for i in 0..5u8 {
             publisher
-                .publish(OutgoingMessage::new("batch", &[i]), None)
+                .send(
+                    OutgoingMessage::new("batch", &[i]),
+                    None,
+                    FromFramework::__VALUE,
+                )
                 .await
                 .unwrap();
         }
@@ -177,7 +182,11 @@ mod tests {
         let publisher = broker.publisher();
         for _ in 0..9 {
             publisher
-                .publish(OutgoingMessage::new("batch.sized", b"a"), None)
+                .send(
+                    OutgoingMessage::new("batch.sized", b"a"),
+                    None,
+                    FromFramework::__VALUE,
+                )
                 .await
                 .unwrap();
         }
@@ -219,14 +228,19 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert(PARTITION_KEY_HEADER, b"user-42".as_slice());
         publisher
-            .publish(
+            .send(
                 OutgoingMessage::new("keyed", b"a").with_headers(headers),
                 None,
+                FromFramework::__VALUE,
             )
             .await
             .unwrap();
         publisher
-            .publish(OutgoingMessage::new("keyed", b"b"), None)
+            .send(
+                OutgoingMessage::new("keyed", b"b"),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .unwrap();
 

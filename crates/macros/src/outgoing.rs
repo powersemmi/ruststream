@@ -9,10 +9,12 @@ use syn::{Attribute, DeriveInput, Expr, Ident, LitStr, Meta, Token, Type};
 
 use crate::parse::{derive_generics, doc_description};
 
-/// The parsed `#[outgoing(..)]` attribute: the declared destination and the header contract.
+/// The parsed `#[outgoing(..)]` attribute: the declared destination, the header contract and the
+/// type of the answer.
 struct OutgoingArgs {
     name: Option<LitStr>,
     headers: Option<Type>,
+    response: Option<Type>,
 }
 
 /// The declared name, split into what the generated code needs from it.
@@ -58,7 +60,7 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 .placeholders
                 .iter()
                 .map(|placeholder| LitStr::new(&placeholder.to_string(), placeholder.span()));
-            let items = template_builder(name, vis, template, &generics);
+            let items = template_builder(name, vis, template, &generics, args.response.is_some());
             (
                 quote!(::ruststream::NameTemplate),
                 quote!(&[#(#names),*]),
@@ -69,7 +71,13 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
     // The document describes the declared messages only where the framework has a heap.
     let outgoing_method = if cfg!(feature = "alloc") {
-        let entries = declared_entries(template.is_some(), name, &ty_generics, &parameters);
+        let entries = declared_entries(
+            template.is_some(),
+            name,
+            &ty_generics,
+            &parameters,
+            args.response.as_ref(),
+        );
         quote! {
             fn outgoing()
                 -> ::ruststream::__private::Vec<::ruststream::runtime::OutgoingMessageMetadata>
@@ -80,6 +88,16 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
     } else {
         quote!()
     };
+
+    let response_impl = args.response.as_ref().map(|response| {
+        quote! {
+            impl #impl_generics ::ruststream::runtime::MessageResponse for #name #ty_generics
+            #where_clause
+            {
+                type Response = #response;
+            }
+        }
+    });
 
     // The OutMessages impl adds its own marker type parameter; pushing it onto a clone of the
     // generics (after any lifetimes) keeps the emitted parameter order legal.
@@ -107,6 +125,8 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
             type Contract = #contract;
         }
 
+        #response_impl
+
         // The type as a one-element declared message set: `Out<.., Marker, TheType>`.
         impl #impl_generics
             ::ruststream::runtime::ContainsMessage<#name #ty_generics, ::ruststream::runtime::SlotPos<0>>
@@ -133,7 +153,9 @@ fn declared_entries(
     name: &Ident,
     ty_generics: &syn::TypeGenerics<'_>,
     parameters: &TokenStream2,
+    response: Option<&Type>,
 ) -> TokenStream2 {
+    let answer = response.map(answer_models);
     if !declares {
         return quote!(::ruststream::__private::Vec::new());
     }
@@ -168,16 +190,44 @@ fn declared_entries(
                 #[allow(unused_imports)]
                 use ::ruststream::__private::NoSerializedProbe as _;
                 ::ruststream::__private::Probe::<#name #ty_generics>::new().serialized_wire()
-            }),
+            })
+            #answer,
         ]
     }
 }
 
-/// Parses `#[outgoing(name = "..", headers = Type)]`, in any order, at most one of each.
+/// What the document lists as the answer to a question: every model of a message set, or the one
+/// type.
+fn answer_models(response: &Type) -> TokenStream2 {
+    quote! {
+        .with_response({
+            #[allow(unused_imports)]
+            use ::ruststream::__private::{
+                NoHeadersSchemaProbe as _, NoMessageProbe as _, NoSchemaProbe as _, NoSetProbe as _,
+            };
+            let answer = ::ruststream::__private::Probe::<#response>::new();
+            answer.set_models().unwrap_or_else(|| {
+                ::ruststream::__private::vec![
+                    ::ruststream::runtime::IncomingMessageMetadata::new(
+                        ::core::any::type_name::<#response>(),
+                    )
+                    .with_message_name(answer.message_name())
+                    .with_message_description(answer.message_description())
+                    .with_payload_schema(answer.schema_json())
+                    .with_headers_schema(answer.headers_schema_json())
+                    .with_deserialized(::ruststream::__private::reads_own_bytes::<#response>()),
+                ]
+            })
+        })
+    }
+}
+
+/// Parses `#[outgoing(name = "..", headers = Type, response = Type)]`, in any order, at most one of each.
 fn parse_args(attrs: &[Attribute]) -> syn::Result<OutgoingArgs> {
     let mut args = OutgoingArgs {
         name: None,
         headers: None,
+        response: None,
     };
     for attr in attrs.iter().filter(|attr| attr.path().is_ident("outgoing")) {
         let metas = attr.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)?;
@@ -205,10 +255,19 @@ fn parse_args(attrs: &[Attribute]) -> syn::Result<OutgoingArgs> {
                         "duplicate `headers`: a message declares one header contract",
                     ));
                 }
+            } else if pair.path.is_ident("response") {
+                let response: Type = syn::parse2(pair.value.to_token_stream())?;
+                if args.response.replace(response).is_some() {
+                    return Err(syn::Error::new_spanned(
+                        &meta,
+                        "duplicate `response`: a question declares one answer; for several, an \
+                         enum deriving `InMessages`",
+                    ));
+                }
             } else {
                 return Err(syn::Error::new_spanned(
                     &pair.path,
-                    "unknown #[outgoing(..)] parameter: expected `name` or `headers`",
+                    "unknown #[outgoing(..)] parameter: expected `name`, `headers` or `response`",
                 ));
             }
         }
@@ -295,6 +354,7 @@ fn template_builder(
     vis: &syn::Visibility,
     template: &Template,
     generics: &syn::Generics,
+    asks: bool,
 ) -> TokenStream2 {
     let module = format_ident!("__ruststream_{}_address", to_snake_case(&name.to_string()));
     let markers: Vec<Ident> = template
@@ -352,6 +412,7 @@ fn template_builder(
     let mut template_generics = generics.clone();
     template_generics.params.push(syn::parse_quote!(__RsCont));
     let (template_impl_generics, _, template_where_clause) = template_generics.split_for_impl();
+    let request = asks.then(|| request_terminal(&template.format_string(), &fields, &states));
     let module_doc = format!(
         "The address builder of [`{name}`](super::{name}): one setter per placeholder of its \
          declared name."
@@ -409,6 +470,8 @@ fn template_builder(
                     let address = ::ruststream::__private::format!(#format_string #(, #format_args)*);
                     ::ruststream::runtime::PublishAt::publish_at(self.cont, &address).await
                 }
+
+                #request
             }
         }
 
@@ -422,6 +485,49 @@ fn template_builder(
                 #module::To::start(cont)
             }
         }
+    }
+}
+
+/// The second terminal of an address builder, which asks instead of publishing.
+///
+/// Generated for a question alone, so a name with a `{request}` placeholder keeps its setter.
+fn request_terminal(format_string: &str, fields: &[Ident], states: &[Ident]) -> TokenStream2 {
+    let bound = states
+        .iter()
+        .map(|state| quote!(#state: ::ruststream::runtime::BoundSegment));
+    let args = fields.iter().map(|field| quote!(self.#field));
+    quote! {
+    /// Renders the declared name with the bound segments and sends the question to it.
+    ///
+    /// Awaited, it gives the sent question back; `response()` on it sends the
+    /// question and waits for the answer.
+    ///
+    /// # Errors
+    ///
+    /// The future reports [`RequestError`](::ruststream::runtime::RequestError) when
+    /// the question was not sent.
+    pub fn request(
+        self,
+    ) -> ::ruststream::runtime::Request<
+        impl ::core::future::Future<
+            Output = ::core::result::Result<
+                <Cont as ::ruststream::runtime::RequestAt>::Sent,
+                ::ruststream::runtime::RequestError<
+                    <Cont as ::ruststream::runtime::RequestAt>::Error,
+                >,
+            >,
+        >,
+    >
+    where
+        Cont: ::ruststream::runtime::RequestAt,
+        #(#bound,)*
+    {
+        ::ruststream::runtime::Request::new(async move {
+            let address =
+                ::ruststream::__private::format!(#format_string #(, #args)*);
+            ::ruststream::runtime::RequestAt::request_at(self.cont, &address).await
+        })
+    }
     }
 }
 
@@ -551,6 +657,25 @@ mod tests {
                 struct OrderPlaced;
             )),
             "duplicate `headers`: a message declares one header contract"
+        );
+        assert_eq!(
+            refusal(&parse_quote!(
+                #[outgoing(response = Quote, response = NotSold)]
+                struct Ask;
+            )),
+            "duplicate `response`: a question declares one answer; for several, an enum deriving \
+             `InMessages`"
+        );
+    }
+
+    #[test]
+    fn an_unknown_parameter_names_the_known_ones() {
+        assert_eq!(
+            refusal(&parse_quote!(
+                #[outgoing(reply = Quote)]
+                struct Ask;
+            )),
+            "unknown #[outgoing(..)] parameter: expected `name`, `headers` or `response`"
         );
     }
 

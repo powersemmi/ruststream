@@ -132,8 +132,8 @@ mod tests {
     use embassy_futures::block_on;
     use futures::{FutureExt, StreamExt};
     use ruststream_core::{
-        ConnectedBroker, Headers, IncomingMessage, OutgoingMessage, PublishMessageError, Publisher,
-        Settle, Subscribe, Subscriber,
+        ConnectedBroker, FromFramework, Headers, IncomingMessage, OutgoingMessage,
+        PublishMessageError, Publisher, Settle, Subscribe, Subscriber,
     };
     use ruststream_runtime::testing::{Backlog, Coordinator, InProcess, TestableBroker};
 
@@ -191,17 +191,19 @@ mod tests {
             let _held = connected.subscribe("temp").await.unwrap();
             let publisher = connected.publisher();
             publisher
-                .publish(reading("temp", b"first"), None)
+                .send(reading("temp", b"first"), None, FromFramework::__VALUE)
                 .await
                 .unwrap();
             connected.inject(OutgoingMessage::new("temp", b"second".as_slice()));
-            let refused = publisher.publish(reading("temp", b"third"), None).await;
+            let refused = publisher
+                .send(reading("temp", b"third"), None, FromFramework::__VALUE)
+                .await;
             assert_eq!(
                 refused.map_err(PublishMessageError::into_error),
                 Err(LocalMemoryError::Full { capacity: 2 })
             );
             publisher
-                .publish(reading("humidity", b"40"), None)
+                .send(reading("humidity", b"40"), None, FromFramework::__VALUE)
                 .await
                 .unwrap();
 
@@ -279,7 +281,7 @@ mod tests {
             let coordinator = counted(&connected);
             connected
                 .publisher()
-                .publish(reading("temp", b"21"), None)
+                .send(reading("temp", b"21"), None, FromFramework::__VALUE)
                 .await
                 .unwrap();
             assert!(
@@ -312,7 +314,7 @@ mod tests {
             let coordinator = counted(&connected);
             connected
                 .publisher()
-                .publish(reading("temp", b"21"), None)
+                .send(reading("temp", b"21"), None, FromFramework::__VALUE)
                 .await
                 .unwrap();
 
@@ -339,7 +341,7 @@ mod tests {
             let coordinator = counted(&connected);
             connected
                 .publisher()
-                .publish(reading("temp", b"21"), None)
+                .send(reading("temp", b"21"), None, FromFramework::__VALUE)
                 .await
                 .unwrap();
             assert!(quiescent(&coordinator));
@@ -358,7 +360,7 @@ mod tests {
             let coordinator = counted(&connected);
             connected
                 .publisher()
-                .publish(reading("temp", b"21"), None)
+                .send(reading("temp", b"21"), None, FromFramework::__VALUE)
                 .await
                 .unwrap();
             assert!(!quiescent(&coordinator));
@@ -382,7 +384,7 @@ mod tests {
             let coordinator = counted(&connected);
             connected
                 .publisher()
-                .publish(reading("temp", b"21"), None)
+                .send(reading("temp", b"21"), None, FromFramework::__VALUE)
                 .await
                 .unwrap();
             let delivery = waiting(&mut pin!(readings.stream())).unwrap();
@@ -408,11 +410,11 @@ mod tests {
             connected.install_coordinator(coordinator.clone());
             let publisher = connected.publisher();
             publisher
-                .publish(reading("temp", b"1"), None)
+                .send(reading("temp", b"1"), None, FromFramework::__VALUE)
                 .await
                 .unwrap();
             publisher
-                .publish(reading("temp", b"2"), None)
+                .send(reading("temp", b"2"), None, FromFramework::__VALUE)
                 .await
                 .unwrap();
 

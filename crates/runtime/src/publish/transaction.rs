@@ -14,8 +14,8 @@ use super::{HeadersUnset, MessageBody, PublishBuilder, PublishCodec, SinkRefusal
 use crate::codec::{CodecError, Encoding};
 use crate::publish_failure::FailedMessage;
 use crate::{
-    OutgoingDestination, OutgoingMessage, OwnedTransactions, PayloadForm, Publisher, Transaction,
-    TransactionalPublisher,
+    FromFramework, OutgoingDestination, OutgoingMessage, OwnedTransactions, PayloadForm, Publisher,
+    Transaction, TransactionalPublisher,
 };
 
 /// What a surface's transactions admit into their typed publish entry: implemented by the
@@ -149,7 +149,11 @@ where
         // The place a refused message moves into: the scope keeps none of its own.
         let own = PlaceRoom::<1>::new();
         self.publisher
-            .publish(OutgoingMessage::with_payload(name, payload), None)
+            .send(
+                OutgoingMessage::with_payload(name, payload),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .map_err(|failed| SinkRefusal::returned::<P::Payload>(failed, own.places()))
             .map_err(|refusal| refused(refusal, &mut buf))
@@ -323,7 +327,11 @@ where
         // The place a refused message moves into: the transaction keeps none of its own.
         let own = PlaceRoom::<1>::new();
         self.txn
-            .publish(OutgoingMessage::with_payload(name, payload), None)
+            .send(
+                OutgoingMessage::with_payload(name, payload),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .map_err(|failed| SinkRefusal::returned::<Txn::Payload>(failed, own.places()))
             .map_err(|refusal| refused(refusal, &mut buf))

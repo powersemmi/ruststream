@@ -102,6 +102,13 @@ pub struct OutgoingMessageMetadata {
     /// The header value that names this message, when it is a model of a message set that reads
     /// its variant from a header: the copy of a delivery carries the same rule as the delivery.
     pub discriminator: Option<HeaderDiscriminator>,
+    /// The messages that answer this one, when it is a question
+    /// (`#[outgoing(response = ..)]`): one entry, or one per variant of an
+    /// [`InMessages`](crate::InMessages) enum. Empty for a message nothing answers.
+    pub response: Vec<IncomingMessageMetadata>,
+    /// The runtime expression naming where the answer to this question goes: the publish
+    /// policy's [`reply_address_location`](crate::PublishPolicy::reply_address_location).
+    pub response_address_location: Option<&'static str>,
     /// What the publish policy bound on this position adds to the generated document at each
     /// level. Empty unless the broker's policy fills it in.
     #[cfg(feature = "asyncapi")]
@@ -125,6 +132,8 @@ impl OutgoingMessageMetadata {
             content_type: None,
             reply_address_location: None,
             discriminator: None,
+            response: Vec::new(),
+            response_address_location: None,
             #[cfg(feature = "asyncapi")]
             bindings: PublishBindings::default(),
         }
@@ -135,6 +144,36 @@ impl OutgoingMessageMetadata {
     #[must_use]
     pub const fn with_discriminator(mut self, discriminator: HeaderDiscriminator) -> Self {
         self.discriminator = Some(discriminator);
+        self
+    }
+
+    /// Builder-style setter for the messages that answer this one (see
+    /// [`response`](Self::response)).
+    ///
+    /// # Examples
+    ///
+    /// What a slot marker written by hand reports for a question:
+    ///
+    /// ```
+    /// use ruststream::prelude::*;
+    ///
+    /// struct Pricing;
+    ///
+    /// impl OutSlot for Pricing {
+    ///     const NAME: &'static str = "Pricing";
+    ///     type Destination = Reads;
+    ///
+    ///     fn outgoing() -> Vec<OutgoingMessageMetadata> {
+    ///         vec![
+    ///             OutgoingMessageMetadata::new("quotes.ask", "Ask")
+    ///                 .with_response(vec![IncomingMessageMetadata::new("Quote")]),
+    ///         ]
+    ///     }
+    /// }
+    /// ```
+    #[must_use]
+    pub fn with_response(mut self, response: Vec<IncomingMessageMetadata>) -> Self {
+        self.response = response;
         self
     }
 
@@ -361,6 +400,9 @@ pub(crate) struct PublishDescription {
     /// The policy's reply address expression, carried only where a transform on the position
     /// names the destination per delivery.
     pub(crate) reply_address_location: Option<&'static str>,
+    /// The same expression, for a question of the position: a question names no destination of its
+    /// own for the answer, so it is carried whatever the transforms do.
+    pub(crate) response_address_location: Option<&'static str>,
     /// What the policy adds to the document at each level.
     #[cfg(feature = "asyncapi")]
     pub(crate) bindings: PublishBindings,
@@ -392,6 +434,7 @@ impl PublishDescription {
         let description = Self {
             content_type,
             reply_address_location: None,
+            response_address_location: None,
         };
         #[cfg(feature = "asyncapi")]
         let description = Self {
@@ -399,6 +442,7 @@ impl PublishDescription {
             reply_address_location: names_destination
                 .then(|| policy.reply_address_location())
                 .flatten(),
+            response_address_location: policy.reply_address_location(),
             bindings: PublishBindings::new(
                 policy.channel_bindings(channel),
                 policy.operation_bindings(channel),
@@ -415,6 +459,15 @@ impl PublishDescription {
     fn apply(&self, entry: &mut OutgoingMessageMetadata) {
         entry.content_type = (!entry.serialized).then_some(self.content_type).flatten();
         entry.reply_address_location = self.reply_address_location;
+        if !entry.response.is_empty() {
+            entry.response_address_location = self.response_address_location;
+        }
+        // The codec that encodes the question decodes its answer.
+        for answer in &mut entry.response {
+            answer.content_type = (!answer.deserialized)
+                .then_some(self.content_type)
+                .flatten();
+        }
         #[cfg(feature = "asyncapi")]
         {
             entry.bindings = self.bindings.clone();

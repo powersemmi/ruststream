@@ -15,7 +15,9 @@ use std::io;
 
 use ruststream::memory::prelude::*;
 use ruststream::memory::{ConnectedMemoryBroker, LogMode};
-use ruststream::{Lend, OutgoingMessage, PairError, PublishMessageError, PublishOutcome};
+use ruststream::{
+    FromFramework, Lend, OutgoingMessage, PairError, PublishMessageError, PublishOutcome,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
@@ -62,10 +64,11 @@ impl Publisher for Down {
     type Error = io::Error;
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, &'msg [u8]>,
         _options: Option<&()>,
+        _by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, io::Error, Lend>> {
         // The broker is down: the message did not go out, so it comes back with the error.
         ready(Err(PublishMessageError::with_message(

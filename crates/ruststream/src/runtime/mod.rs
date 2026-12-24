@@ -107,6 +107,10 @@ pub use ruststream_runtime::{
 };
 #[doc(hidden)]
 pub use ruststream_runtime::{CapsBatches, DefinitionInputCodec, MountsWith};
+#[doc(hidden)]
+pub use ruststream_runtime::{
+    CarriedCodec, Patience, ResponseLane, SlotPending, WaitsForNothing, Within,
+};
 pub use ruststream_runtime::{Clock, ShutdownWait};
 pub use ruststream_runtime::{ContinuationFuture, Handler, HandlerOutcome};
 pub use ruststream_runtime::{Ctx, CtxKey, FromContext, FromRef, Headers, State};
@@ -134,6 +138,10 @@ pub use ruststream_runtime::{
 };
 #[doc(hidden)]
 pub use ruststream_runtime::{KeepsPlaces, KeptPlaces, SharedPlaces};
+pub use ruststream_runtime::{
+    MessageResponse, Request, RequestAt, RequestError, RequestSink, ResponseModel, SentRequest,
+    ToRequester,
+};
 #[doc(hidden)]
 pub use ruststream_runtime::{
     NamedByFrame, VariantLane, every_variant_failed, frame_names_no_variant, header_missing,

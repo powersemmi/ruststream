@@ -270,7 +270,7 @@ pub(crate) mod unreadable {
 pub(crate) mod delivery {
     use futures::StreamExt;
 
-    use crate::{OutgoingMessage, Publisher, Subscriber};
+    use crate::{FromFramework, OutgoingMessage, Publisher, Subscriber};
     use ruststream::memory::{MemoryBroker, MemoryMessage};
 
     /// Publishes `payload` to `name` and pulls the delivery back off the bus. It drives the
@@ -283,7 +283,11 @@ pub(crate) mod delivery {
         let mut subscriber = broker.subscribe(name);
         broker
             .publisher()
-            .publish(OutgoingMessage::new(name, payload), None)
+            .send(
+                OutgoingMessage::new(name, payload),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .expect("publish failed");
         let mut stream = core::pin::pin!(subscriber.stream());
@@ -303,7 +307,7 @@ pub(crate) mod batch {
     use core::future::poll_fn;
     use core::num::NonZeroUsize;
 
-    use crate::{BatchStream, BatchSubscriber, OutgoingMessage, Publisher};
+    use crate::{BatchStream, BatchSubscriber, FromFramework, OutgoingMessage, Publisher};
     use ruststream::memory::{LogMode, MemoryBroker, MemoryMessage, MemorySubscriber};
 
     /// Publishes each number as its JSON encoding, so a `Decoded<u32>` handler sees them.
@@ -318,7 +322,7 @@ pub(crate) mod batch {
     }
 
     /// Puts payloads on the bus as they are. These tests drive the transport itself, so they
-    /// publish through the broker SPI (`Publisher::publish`) rather than the typed builder a
+    /// publish through the broker SPI (`Publisher::send`) rather than the typed builder a
     /// service uses.
     pub(crate) async fn publish_payloads<Log: LogMode>(
         broker: &MemoryBroker<Log>,
@@ -328,7 +332,11 @@ pub(crate) mod batch {
         let publisher = broker.publisher();
         for payload in payloads {
             publisher
-                .publish(OutgoingMessage::new(name, payload), None)
+                .send(
+                    OutgoingMessage::new(name, payload),
+                    None,
+                    FromFramework::__VALUE,
+                )
                 .await
                 .unwrap();
         }

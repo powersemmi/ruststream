@@ -24,8 +24,8 @@ use ruststream::runtime::{
     Clock, EmbassyClock, EmbeddedApp, HandlerOutcome, MountSteps, Mounts, Out,
 };
 use ruststream::{
-    Broker, Deserialized, OutSlot, Outgoing, OutgoingMessage, Publisher, Serialized, Settle,
-    Subscriber, SubscriptionSource, subscriber,
+    Broker, Deserialized, FromFramework, OutSlot, Outgoing, OutgoingMessage, Publisher, Serialized,
+    Settle, Subscriber, SubscriptionSource, subscriber,
 };
 use ruststream_core::__alloc::bytes::BytesMut;
 use serde::Serialize;
@@ -194,9 +194,10 @@ async fn publish(bus: &Bus, subject: &'static str, payload: &[u8]) {
     let connected = bus.clone().connect().await.expect("the bus connects");
     connected
         .publisher()
-        .publish(
+        .send(
             OutgoingMessage::produced(subject, BytesMut::from(payload)),
             None,
+            FromFramework::__VALUE,
         )
         .await
         .expect("the bus takes the message");

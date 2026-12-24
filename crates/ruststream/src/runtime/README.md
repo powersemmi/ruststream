@@ -103,7 +103,7 @@ below shows its attribute form and its manual form ([`subscriber`], [`Handle`]) 
 - [Slots](https://powersemmi.github.io/ruststream/latest/components/subscribers/publishing/out-slots/):
   [`Out`] parameters, [`OutSlot`](crate::OutSlot) markers and [`DefaultSlot`].
 - [Builder](https://powersemmi.github.io/ruststream/latest/components/subscribers/publishing/publish-builder/):
-  `message(&value)`, the positions its type leaves open, then `publish()`.
+  `message(&value)`, the positions its type leaves open, then `publish()`, or `request()` for a question.
 - [Options](https://powersemmi.github.io/ruststream/latest/components/subscribers/publishing/publish-options/):
   a broker's per-message settings, [`Publisher::Options`](crate::Publisher::Options).
 - [Bindable](https://powersemmi.github.io/ruststream/latest/components/subscribers/publishing/cross-broker/):
@@ -120,8 +120,9 @@ below shows its attribute form and its manual form ([`subscriber`], [`Handle`]) 
   [`TransactionalPublisher`](crate::TransactionalPublisher) and its [`TransactionScope`].
 - [OwnedTransactions](https://powersemmi.github.io/ruststream/latest/components/subscribers/publishing/publishers/owned-transactions/):
   [`OwnedTransactions`](crate::OwnedTransactions) and [`TypedTransaction`].
-- [RequestReply](https://powersemmi.github.io/ruststream/latest/components/subscribers/publishing/publishers/request-reply/):
-  [`RequestReply`](crate::RequestReply), a request awaited from a handler.
+- [Requester](https://powersemmi.github.io/ruststream/latest/components/subscribers/publishing/publishers/request-reply/):
+  [`Requester`](crate::Requester), a question asked with [`PublishBuilder::request`] and its
+  answer, [`SentRequest::response`].
 
 ## Transforms
 
@@ -132,6 +133,8 @@ below shows its attribute form and its manual form ([`subscriber`], [`Handle`]) 
   ([`SlotContext`]), declaring [`Reads`].
 - [Naming](https://powersemmi.github.io/ruststream/latest/components/subscribers/publishing/transforms/naming-transform/):
   a transform that declares [`Names`] and calls [`Outgoing::set_name`].
+- [ToRequester](https://powersemmi.github.io/ruststream/latest/components/subscribers/publishing/transforms/to-requester/):
+  [`ToRequester`], which sends a reply to the address the question names.
 - [BatchPublishTransform](https://powersemmi.github.io/ruststream/latest/components/subscribers/publishing/transforms/batch-transform/):
   `.batch_transform(..)` on a batch reply, and [`for_batch`].
 

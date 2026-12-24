@@ -19,8 +19,8 @@ use ruststream::memory::prelude::*;
 use ruststream::memory::{ConnectedMemoryBroker, MemoryPublisher};
 use ruststream::runtime::{Outgoing, PublishBuilder, PublishSink, SlotContext, for_batch};
 use ruststream::testing::TestApp;
+use ruststream::{FromFramework, PublishMessageError, PublishOutcome};
 use ruststream::{OutgoingMessage, PairError, Take};
-use ruststream::{PublishMessageError, PublishOutcome};
 
 /// The broker's per-message settings. Every field optional: what a call leaves unset keeps what
 /// the policy fixed. `Debug` and `PartialEq` are not part of the contract, they are what a test
@@ -77,10 +77,11 @@ impl Publisher for PriorityPublisher {
     type Error = MemoryError;
     type Options = PriorityOptions;
 
-    async fn publish<'msg>(
+    async fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, BytesMut>,
         options: Option<&Self::Options>,
+        by: FromFramework,
     ) -> PublishOutcome<'msg, Self::Error, Take> {
         let priority = options
             .and_then(|options| options.priority)
@@ -96,7 +97,7 @@ impl Publisher for PriorityPublisher {
         headers.insert("ttl", ttl.to_string());
         let stamped = OutgoingMessage::new(msg.name(), msg.payload()).with_headers(headers);
         self.inner
-            .publish(stamped, None)
+            .send(stamped, None, by)
             .await
             .map_err(PublishMessageError::without_message)
     }

@@ -134,7 +134,7 @@ impl RawMessage {
 /// ```
 /// use std::io;
 ///
-/// use ruststream::{Bytes, BytesMut, Headers, OutgoingMessage, Publisher, Take, PublishOutcome, PublishMessageError};
+/// use ruststream::{Bytes, BytesMut, FromFramework, Headers, OutgoingMessage, Publisher, Take, PublishOutcome, PublishMessageError};
 /// # #[derive(Clone)]
 /// # struct Client;
 /// # impl Client {
@@ -160,10 +160,11 @@ impl RawMessage {
 ///     type Error = io::Error;
 ///     type Options = ();
 ///
-///     async fn publish<'msg>(
+///     async fn send<'msg>(
 ///         &self,
 ///         msg: OutgoingMessage<'msg, BytesMut>,
 ///         _options: Option<&()>,
+///         _by: FromFramework,
 ///     ) -> PublishOutcome<'msg, io::Error, Take> {
 ///         let (topic, payload, headers) = msg.into_parts();
 ///         self.client
@@ -241,7 +242,7 @@ impl<'a, Payload> OutgoingMessage<'a, Payload> {
     /// # Examples
     ///
     /// ```
-    /// use ruststream::{BytesMut, OutgoingMessage, Publisher, Take, PublishOutcome, PublishMessageError};
+    /// use ruststream::{BytesMut, FromFramework, OutgoingMessage, Publisher, Take, PublishOutcome, PublishMessageError};
     ///
     /// /// A publisher that files every message under the tenant's namespace. The buffer the
     /// /// publish handed over moves across as it is, never downgraded to a borrow.
@@ -256,17 +257,18 @@ impl<'a, Payload> OutgoingMessage<'a, Payload> {
     ///     type Error = P::Error;
     ///     type Options = P::Options;
     ///
-    ///     async fn publish<'msg>(
+    ///     async fn send<'msg>(
     ///         &self,
     ///         msg: OutgoingMessage<'msg, BytesMut>,
     ///         options: Option<&Self::Options>,
+    ///         by: FromFramework,
     ///     ) -> PublishOutcome<'msg, Self::Error, Take> {
     ///         let name = format!("{}.{}", self.tenant, msg.name());
     ///         let (_, payload, headers) = msg.into_parts();
     ///         let renamed = OutgoingMessage::with_payload(&name, payload).with_headers(headers);
     ///         // The renamed message is this wrapper's own, so a refusal carries none back.
     ///         self.inner
-    ///             .publish(renamed, options)
+    ///             .send(renamed, options, by)
     ///             .await
     ///             .map_err(PublishMessageError::without_message)
     ///     }
@@ -335,55 +337,43 @@ impl<'a, Payload> OutgoingMessage<'a, Payload> {
     /// # Examples
     ///
     /// ```
-    /// # #[cfg(feature = "json")]
-    /// # mod demo {
-    /// use std::time::Duration;
+    /// use ruststream::{
+    ///     FromFramework, OutgoingMessage, PublishMessageError, PublishOutcome, Publisher, Take,
+    /// };
+    /// use ruststream::BytesMut;
+    /// use serde::Serialize;
     ///
-    /// use ruststream::OutgoingMessage;
-    /// use ruststream::memory::prelude::*;
-    /// use serde::{Deserialize, Serialize};
-    ///
-    /// #[derive(Deserialize)]
-    /// struct Order {
-    ///     id: u64,
-    ///     tenant: String,
-    /// }
-    ///
-    /// /// The header contract the pricing service reads off every ask.
+    /// /// The header contract every message of this layer carries.
     /// #[derive(Serialize)]
-    /// struct AskMeta<'a> {
-    ///     tenant: &'a str,
+    /// struct Origin<'a> {
+    ///     service: &'a str,
+    ///     shard: u32,
     /// }
     ///
-    /// #[derive(OutSlot)]
-    /// struct Pricing;
+    /// /// A layer that says where a message comes from, and drops the headers of the caller.
+    /// #[derive(Clone)]
+    /// struct Stamped<P>(P);
     ///
-    /// #[subscriber("orders")]
-    /// async fn price(
-    ///     order: &Order,
-    ///     Out(pricing): Out<impl RequestReply, Pricing>,
-    /// ) -> HandlerOutcome {
-    ///     let id = order.id.to_string();
-    ///     let Ok(ask) =
-    ///         OutgoingMessage::new("quotes.ask", id.as_bytes()).with_typed_headers(&AskMeta {
-    ///             tenant: &order.tenant,
-    ///         })
-    ///     else {
-    ///         return HandlerOutcome::drop();
-    ///     };
-    ///     match pricing.request(ask, Duration::from_secs(2)).await {
-    ///         Ok(_quote) => HandlerOutcome::ack(),
-    ///         Err(_) => HandlerOutcome::retry(),
+    /// impl<P: Publisher<Payload = Take>> Publisher for Stamped<P> {
+    ///     type Payload = Take;
+    ///     type Error = P::Error;
+    ///     type Options = P::Options;
+    ///
+    ///     async fn send<'msg>(
+    ///         &self,
+    ///         msg: OutgoingMessage<'msg, BytesMut>,
+    ///         options: Option<&Self::Options>,
+    ///         by: FromFramework,
+    ///     ) -> PublishOutcome<'msg, Self::Error, Take> {
+    ///         let origin = Origin { service: "orders", shard: 3 };
+    ///         let (name, payload, _) = msg.into_parts();
+    ///         let stamped = OutgoingMessage::produced(name, payload)
+    ///             .with_typed_headers(&origin)
+    ///             .expect("a flat struct is a header contract");
+    ///         let sent = self.0.send(stamped, options, by).await;
+    ///         sent.map_err(PublishMessageError::without_message)
     ///     }
     /// }
-    ///
-    /// fn app() -> RustStream {
-    ///     RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-    ///         b.include(price).out(Pricing, Request)
-    ///     })
-    /// }
-    /// # }
-    /// # fn main() {}
     /// ```
     #[cfg(feature = "alloc")]
     pub fn with_typed_headers<T: serde::Serialize + ?Sized>(
@@ -415,7 +405,7 @@ impl<'a, Payload> OutgoingMessage<'a, Payload> {
     /// ```
     /// use std::io;
     ///
-    /// use ruststream::{Bytes, BytesMut, OutgoingMessage, Publisher, Take, PublishOutcome, PublishMessageError};
+    /// use ruststream::{Bytes, BytesMut, FromFramework, OutgoingMessage, Publisher, Take, PublishOutcome, PublishMessageError};
     /// # #[derive(Clone)]
     /// # struct Client;
     /// # impl Client {
@@ -435,10 +425,11 @@ impl<'a, Payload> OutgoingMessage<'a, Payload> {
     ///     type Error = io::Error;
     ///     type Options = ();
     ///
-    ///     async fn publish<'msg>(
+    ///     async fn send<'msg>(
     ///         &self,
     ///         msg: OutgoingMessage<'msg, BytesMut>,
     ///         _options: Option<&()>,
+    ///         _by: FromFramework,
     ///     ) -> PublishOutcome<'msg, io::Error, Take> {
     ///         let topic = msg.name();
     ///         self.client
@@ -488,7 +479,7 @@ impl<'a, Payload> OutgoingMessage<'a, Payload> {
     /// ```
     /// use std::io;
     ///
-    /// use ruststream::{Bytes, BytesMut, Headers, OutgoingMessage, Publisher, Take, PublishOutcome, PublishMessageError};
+    /// use ruststream::{Bytes, BytesMut, FromFramework, Headers, OutgoingMessage, Publisher, Take, PublishOutcome, PublishMessageError};
     /// # #[derive(Clone)]
     /// # struct Client;
     /// # impl Client {
@@ -512,10 +503,11 @@ impl<'a, Payload> OutgoingMessage<'a, Payload> {
     ///     type Error = io::Error;
     ///     type Options = ();
     ///
-    ///     async fn publish<'msg>(
+    ///     async fn send<'msg>(
     ///         &self,
     ///         msg: OutgoingMessage<'msg, BytesMut>,
     ///         _options: Option<&()>,
+    ///         _by: FromFramework,
     ///     ) -> PublishOutcome<'msg, io::Error, Take> {
     ///         // The destination, the buffer and the map the transforms filled, in one move.
     ///         let (topic, payload, headers) = msg.into_parts();
@@ -585,35 +577,37 @@ impl<'a> OutgoingMessage<'a, BytesMut> {
     /// # Examples
     ///
     /// ```
-    /// # #[cfg(feature = "json")]
-    /// # mod demo {
-    /// use std::error::Error;
+    /// use ruststream::{
+    ///     BytesMut, FromFramework, OutgoingMessage, PublishMessageError, PublishOutcome, Publisher,
+    ///     Take,
+    /// };
     ///
-    /// use ruststream::codec::{Codec, JsonCodec};
-    /// use ruststream::{BytesMut, OutgoingMessage, Publisher, Take};
-    /// use serde::Serialize;
+    /// /// A layer that puts the length in front of every payload: it writes a buffer of its own,
+    /// /// and that buffer is the one the transport keeps.
+    /// #[derive(Clone)]
+    /// struct Framed<P>(P);
     ///
-    /// #[derive(Serialize)]
-    /// struct Order {
-    ///     id: u64,
+    /// impl<P: Publisher<Payload = Take>> Publisher for Framed<P> {
+    ///     type Payload = Take;
+    ///     type Error = P::Error;
+    ///     type Options = P::Options;
+    ///
+    ///     async fn send<'msg>(
+    ///         &self,
+    ///         msg: OutgoingMessage<'msg, BytesMut>,
+    ///         options: Option<&Self::Options>,
+    ///         by: FromFramework,
+    ///     ) -> PublishOutcome<'msg, Self::Error, Take> {
+    ///         let (name, payload, headers) = msg.into_parts();
+    ///         let mut buf = BytesMut::with_capacity(4 + payload.len());
+    ///         buf.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    ///         buf.extend_from_slice(&payload);
+    ///         self.0
+    ///             .send(OutgoingMessage::produced(name, buf).with_headers(headers), options, by)
+    ///             .await
+    ///             .map_err(PublishMessageError::without_message)
+    ///     }
     /// }
-    ///
-    /// /// A broker crate's outbox relay: it encodes each row itself, and the buffer it wrote is
-    /// /// the buffer the transport keeps.
-    /// pub async fn relay<P>(publisher: &P, order: &Order) -> Result<(), Box<dyn Error>>
-    /// where
-    ///     P: Publisher<Payload = Take>,
-    ///     P::Error: Error + 'static,
-    /// {
-    ///     let mut buf = BytesMut::new();
-    ///     JsonCodec.encode_into(order, &mut buf)?;
-    ///     publisher
-    ///         .publish(OutgoingMessage::produced("orders", buf), None)
-    ///         .await?;
-    ///     Ok(())
-    /// }
-    /// # }
-    /// # fn main() {}
     /// ```
     #[inline]
     #[must_use]

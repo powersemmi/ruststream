@@ -5,7 +5,7 @@ use ruststream::codec::PostcardCodec;
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};
 use ruststream::runtime::{EmbeddedApp, MountSteps, Mounts, Outcomes, SubscriberSettings};
 use ruststream::{
-    ConnectedBroker, Outgoing, OutgoingMessage, PairError, PayloadBuf, PublishOutcome,
+    ConnectedBroker, FromFramework, Outgoing, OutgoingMessage, PairError, PayloadBuf, PublishOutcome,
     PublishPolicy, Publisher, Take, subscriber,
 };
 use serde::{Deserialize, Serialize};
@@ -30,10 +30,11 @@ impl Publisher for Keeping {
     type Error = Infallible;
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &self,
         _msg: OutgoingMessage<'msg, PayloadBuf>,
         _options: Option<&()>,
+        _by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, Infallible, Take>> {
         ready(Ok(()))
     }

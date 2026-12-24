@@ -24,9 +24,9 @@ use embassy_sync::channel::{Channel, Receiver};
 use futures_core::Stream;
 use ruststream_core::{
     AckError, BatchSlot, BatchStream, BatchSubscriber, BatchVec, Broker, BrokerMoves,
-    ConnectedBroker, DefaultPublish, Headers, IfSend, IncomingMessage, Lend, OutgoingMessage,
-    PairError, PublishMessageError, PublishOutcome, PublishPolicy, Publisher, Settle, Subscriber,
-    SubscriptionSource,
+    ConnectedBroker, DefaultPublish, FromFramework, Headers, IfSend, IncomingMessage, Lend,
+    OutgoingMessage, PairError, PublishMessageError, PublishOutcome, PublishPolicy, Publisher,
+    Settle, Subscriber, SubscriptionSource,
 };
 use ruststream_runtime::IntoSource;
 
@@ -493,10 +493,11 @@ impl Publisher for FramePublisher {
     type Error = FramePublishError;
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, &'msg [u8]>,
         _options: Option<&()>,
+        _by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, FramePublishError, Lend>> {
         let sent = Frame::new(msg.payload())
             .ok_or(FramePublishError::TooLong)
@@ -516,7 +517,7 @@ mod tests {
     use alloc::string::ToString;
 
     use embassy_futures::block_on;
-    use ruststream_core::{Broker, OutgoingMessage, PublishPolicy, Publisher};
+    use ruststream_core::{Broker, FromFramework, OutgoingMessage, PublishPolicy, Publisher};
 
     // The channels lock through embassy-sync, which the executor's critical section serves.
     use embassy_executor as _;
@@ -552,7 +553,11 @@ mod tests {
             let too_long = [0_u8; PAYLOAD + 1];
 
             let refused = replies
-                .publish(OutgoingMessage::new("replies", too_long.as_slice()), None)
+                .send(
+                    OutgoingMessage::new("replies", too_long.as_slice()),
+                    None,
+                    FromFramework::__VALUE,
+                )
                 .await;
             let refused = refused.expect_err("a payload over the frame is refused");
             assert_eq!(refused.error(), &FramePublishError::TooLong);
@@ -567,12 +572,20 @@ mod tests {
             );
             for _ in 0..DEPTH {
                 replies
-                    .publish(OutgoingMessage::new("replies", b"ok".as_slice()), None)
+                    .send(
+                        OutgoingMessage::new("replies", b"ok".as_slice()),
+                        None,
+                        FromFramework::__VALUE,
+                    )
                     .await
                     .expect("the channel has room");
             }
             let full = replies
-                .publish(OutgoingMessage::new("replies", b"ok".as_slice()), None)
+                .send(
+                    OutgoingMessage::new("replies", b"ok".as_slice()),
+                    None,
+                    FromFramework::__VALUE,
+                )
                 .await;
             let full = full.expect_err("a full channel refuses");
             assert_eq!(full.error(), &FramePublishError::Full);

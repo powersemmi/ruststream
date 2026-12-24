@@ -22,7 +22,7 @@ error: every #[outgoing(..)] parameter is `key = value`: `name = "orders.done"`,
 27 | #[outgoing(headers)]
    |            ^^^^^^^
 
-error: unknown #[outgoing(..)] parameter: expected `name` or `headers`
+error: unknown #[outgoing(..)] parameter: expected `name`, `headers` or `response`
   --> tests/ui/outgoing_bad_name.rs:34:12
    |
 34 | #[outgoing(topic = "orders")]

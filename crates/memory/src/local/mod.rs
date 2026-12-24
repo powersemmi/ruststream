@@ -27,7 +27,14 @@
 //! # #[cfg(ruststream_alloc)]
 //! # {
 //! use futures::StreamExt;
+//! use ruststream::{Outgoing, Serialized};
 //! use ruststream_memory::local::prelude::*;
+//! use ruststream_runtime::PublishExt;
+//!
+//! /// A reading, as its bytes.
+//! #[derive(Outgoing, Serialized)]
+//! #[outgoing(name = "sensors/temp")]
+//! struct Reading(Vec<u8>);
 //!
 //! /// Two tasks of one firmware: the sensor publishes, the logger reads.
 //! async fn firmware() -> Result<Vec<u8>, LocalMemoryError> {
@@ -37,8 +44,8 @@
 //!         .await?;
 //!     let sensor = connected.publisher();
 //!     for celsius in [21u8, 22] {
-//!         let reading = OutgoingMessage::produced("sensors/temp", BytesMut::from(&[celsius][..]));
-//!         sensor.publish(reading, None).await.map_err(PublishMessageError::into_error)?;
+//!         let reading = Reading(vec![celsius]);
+//!         sensor.message(&reading).publish().await.expect("the bus is open and has room");
 //!     }
 //!
 //!     let mut logged = Vec::new();
@@ -65,8 +72,27 @@
 //! # {
 //! use futures::StreamExt;
 //! use ruststream_memory::local::prelude::*;
+//! use ruststream_runtime::PublishExt;
 //!
 //! static BUS: LocalMemoryBus<8> = LocalMemoryBus::new();
+//!
+//! /// A reading, as its bytes, for `sensors/temp`.
+//! struct Reading([u8; 1]);
+//! # use ruststream_core::wire::{Serialized, WireBytes};
+//! # use ruststream_core::{EncodeBuf, FixedName, MessageHeaders, NoHeaders, OutgoingDestination};
+//! # use ruststream_runtime::{MessageWire, SerializedWire};
+//! # impl Serialized for Reading {
+//! #     type Error = core::convert::Infallible;
+//! #     fn wire_bytes(&self, _: &mut EncodeBuf) -> Result<WireBytes<'_>, Self::Error> {
+//! #         Ok(WireBytes::Own(&self.0))
+//! #     }
+//! # }
+//! # impl MessageWire for Reading { type Wire = SerializedWire; }
+//! # impl MessageHeaders for Reading { type Contract = NoHeaders; }
+//! # impl OutgoingDestination for Reading {
+//! #     type Form = FixedName;
+//! #     const DESTINATION: &'static str = "sensors/temp";
+//! # }
 //!
 //! /// Two tasks of one firmware: the sensor publishes, the logger reads.
 //! async fn firmware() -> Result<[u8; 2], LocalMemoryError> {
@@ -76,9 +102,8 @@
 //!         .await?;
 //!     let sensor = connected.publisher();
 //!     for celsius in [21u8, 22] {
-//!         let celsius = [celsius];
-//!         let reading = OutgoingMessage::with_payload("sensors/temp", &celsius[..]);
-//!         sensor.publish(reading, None).await.map_err(PublishMessageError::into_error)?;
+//!         let reading = Reading([celsius]);
+//!         sensor.message(&reading).publish().await.expect("the bus is open and has room");
 //!     }
 //!
 //!     let mut logged = [0; 2];

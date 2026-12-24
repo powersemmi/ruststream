@@ -42,12 +42,12 @@ impl MessageHeaders for Answer {
 }
 
 // --8<-- [start:transform]
-/// Answers on the inbox the question named in its `reply-to` header. The header's bytes become
+/// Answers on the channel the question names in its `callback` header. The header's bytes become
 /// the destination as they are: one UTF-8 check, no copy.
 #[derive(Clone)]
-struct ToInbox;
+struct ToCallback;
 
-impl<C, Options> PublishTransform<ForReply<C>, Options> for ToInbox {
+impl<C, Options> PublishTransform<ForReply<C>, Options> for ToCallback {
     type Destination = Names;
 
     fn apply(
@@ -56,8 +56,8 @@ impl<C, Options> PublishTransform<ForReply<C>, Options> for ToInbox {
         _options: &mut Option<Options>,
         cx: &PublishContext<'_, C>,
     ) {
-        if let Some(inbox) = cx.headers().get_shared("reply-to")
-            && let Ok(name) = Str::try_from(inbox)
+        if let Some(callback) = cx.headers().get_shared("callback")
+            && let Ok(name) = Str::try_from(callback)
         {
             out.set_name(name);
         }
@@ -89,7 +89,7 @@ fn app() -> impl App {
                 .build(),
         )
         .out_reply(Publish)
-        .transform(ToInbox)
+        .transform(ToCallback)
     })
 }
 // --8<-- [end:app]
@@ -107,11 +107,11 @@ mod tests {
     use super::{Answer, Question, app};
 
     #[tokio::test]
-    async fn the_answer_goes_to_the_inbox_the_question_named() -> Result<(), Box<dyn Error>> {
+    async fn the_answer_goes_to_the_callback_the_question_named() -> Result<(), Box<dyn Error>> {
         let tb = TestApp::start(app()).await?;
         let broker = tb.broker::<MemoryBroker>();
         let mut headers = HeaderMap::new();
-        headers.insert("reply-to", "inbox.7");
+        headers.insert("callback", "callbacks.7");
         broker
             .message(&Question { id: 7 })
             .to("questions")
@@ -120,7 +120,7 @@ mod tests {
             .await?;
 
         broker
-            .published::<Answer>("inbox.7")
+            .published::<Answer>("callbacks.7")
             .assert_called_once()
             .with(&Answer { id: 7 });
         broker.published::<Answer>("answers").assert_not_called();
@@ -128,7 +128,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_question_that_names_no_inbox_is_answered_on_the_fallback()
+    async fn a_question_that_names_no_callback_is_answered_on_the_fallback()
     -> Result<(), Box<dyn Error>> {
         let tb = TestApp::start(app()).await?;
         let broker = tb.broker::<MemoryBroker>();

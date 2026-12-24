@@ -15,7 +15,7 @@ use embassy_futures::join::join;
 use embassy_futures::yield_now;
 use ruststream::memory::local::{LocalMemoryBus, LocalMemoryPublish, LocalMemorySource};
 use ruststream::runtime::{Control, EmbeddedApp, HandlerOutcome, Mounts};
-use ruststream::{Broker, OutgoingMessage, Publisher, subscriber};
+use ruststream::{Broker, FromFramework, OutgoingMessage, Publisher, subscriber};
 
 use scenario::{Bus, Publish, Reading, Relay, answer, relay, relay_traced};
 
@@ -90,7 +90,11 @@ fn check(bus: Bus, publish: Publish) {
             }
             for done in 0..CHECKED {
                 publisher
-                    .publish(OutgoingMessage::with_payload("busy", &b"x"[..]), None)
+                    .send(
+                        OutgoingMessage::with_payload("busy", &b"x"[..]),
+                        None,
+                        FromFramework::__VALUE,
+                    )
                     .await
                     .expect("the bus takes the delivery");
                 // A message that never arrives leaves the count short, and the run ends.

@@ -8,7 +8,7 @@ use crate::lifecycle::BoxError;
 use crate::publish_failure::Returned;
 #[cfg(feature = "testing")]
 use crate::testing::coordinator::PipelinePublish;
-use crate::{PayloadForm, Publisher};
+use crate::{FromFramework, PayloadForm, Publisher};
 
 /// A static, app-wide publish pipeline: an around-style chain of [`PublishLayer`] ending in
 /// the broker send.
@@ -80,7 +80,7 @@ impl PublishPipeline for PublishIdentity {
         let recorded = PipelinePublish::capture(&msg, options);
         // A refusal puts the message back into `out`, so the caller reads what was sent.
         let result = send
-            .publish(msg, options)
+            .send(msg, options, FromFramework::__VALUE)
             .await
             .map_err(Returned::of::<P::Payload>)
             .map_err(|returned| returned.restore::<P::Payload>(out));

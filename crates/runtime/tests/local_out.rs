@@ -14,8 +14,8 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::future::join;
 use ruststream_core::{
-    Broker, BytesMut, CallerName, IncomingMessage, MessageHeaders, NoHeaders, OutgoingDestination,
-    OutgoingMessage, PublishPolicy, Publisher, Subscriber, SubscriptionSource,
+    Broker, BytesMut, CallerName, FromFramework, IncomingMessage, MessageHeaders, NoHeaders,
+    OutgoingDestination, OutgoingMessage, PublishPolicy, Publisher, Subscriber, SubscriptionSource,
 };
 use ruststream_memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemorySource};
 use ruststream_runtime::{
@@ -191,7 +191,7 @@ async fn a_body_publishes_through_its_slot_to_a_local_broker() {
     let ((), audited) = join(opened.run(&stop, &Arc::new(()), &host), async {
         let order = OutgoingMessage::with_payload("orders", BytesMut::from(&b"seven"[..]));
         publisher
-            .publish(order, None)
+            .send(order, None, FromFramework::__VALUE)
             .await
             .expect("the bus takes it");
         // A guard, not a wait: the audit is published within the same few polls, and the
@@ -242,7 +242,7 @@ async fn a_slot_transform_stamps_what_the_body_publishes_through_a_local_chain()
     let ((), audited) = join(opened.run(&stop, &Arc::new(()), &host), async {
         let order = OutgoingMessage::with_payload("orders", BytesMut::from(&b"seven"[..]));
         publisher
-            .publish(order, None)
+            .send(order, None, FromFramework::__VALUE)
             .await
             .expect("the bus takes it");
         // A guard, not a wait: the audit is published within the same few polls, and the

@@ -7,6 +7,7 @@ use std::{
     marker::PhantomData,
     mem,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use futures::future::lazy;
@@ -16,8 +17,8 @@ use ruststream_core::IncomingMessage;
 use ruststream_core::RawMessage;
 use ruststream_core::{
     AddressedCopies, Broker, BytesMut, ConnectedBroker, DefaultPublish, DescribeServer,
-    OutgoingMessage, PairError, PublishOutcome, PublishPolicy, Publisher, ServerSpec, Subscribe,
-    Take,
+    FromFramework, OutgoingMessage, PairError, PublishOutcome, PublishPolicy, Publisher,
+    ServerSpec, Subscribe, Take,
 };
 #[cfg(feature = "testing")]
 use ruststream_runtime::testing::Backlog;
@@ -31,6 +32,7 @@ use thiserror::Error;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 
+use crate::capability::DEFAULT_TIMEOUT;
 #[cfg(feature = "testing")]
 use crate::log::NameLog;
 use crate::pattern::has_wildcard;
@@ -268,12 +270,11 @@ impl<Log: LogMode> MemoryBroker<Log> {
 
     /// Returns a request / reply-capable publisher bound to this broker.
     ///
-    /// Unlike [`MemoryBroker::publisher`], which reports [`MemoryError`], a requester awaits a
-    /// correlated reply that may never arrive, so its operations report [`RequestError`]: the
-    /// shut-down case plus a reply timeout.
+    /// Its questions wait ten seconds for their answers, unless the call says otherwise. Its
+    /// operations report [`RequestError`].
     #[must_use]
     pub fn requester(&self) -> MemoryRequester {
-        MemoryRequester::new(Arc::clone(&self.state))
+        MemoryRequester::new(Arc::clone(&self.state), DEFAULT_TIMEOUT)
     }
 }
 
@@ -366,7 +367,7 @@ impl<Log: LogMode> ConnectedMemoryBroker<Log> {
     /// than [`MemoryError`].
     #[must_use]
     pub fn requester(&self) -> MemoryRequester {
-        MemoryRequester::new(Arc::clone(&self.state))
+        MemoryRequester::new(Arc::clone(&self.state), DEFAULT_TIMEOUT)
     }
 }
 
@@ -463,15 +464,15 @@ impl<Log: LogMode> DefaultPublish for ConnectedMemoryBroker<Log> {
     type Policy = MemoryPublish;
 }
 
-/// The request / reply policy of the in-memory broker; pairs into a [`MemoryRequester`].
+/// The policy of the in-memory broker for asking questions; pairs into a [`MemoryRequester`].
+///
+/// A question waits ten seconds for its answer. [`timeout`](Self::timeout) changes that for the
+/// mount site, and `.timeout(..)` on the message builder for one question.
 ///
 /// # Examples
 ///
 /// ```
 /// # mod demo {
-/// use std::time::Duration;
-///
-/// use ruststream::OutgoingMessage;
 /// use ruststream::memory::prelude::*;
 /// use serde::{Deserialize, Serialize};
 ///
@@ -480,35 +481,29 @@ impl<Log: LogMode> DefaultPublish for ConnectedMemoryBroker<Log> {
 ///     id: u64,
 /// }
 ///
-/// #[derive(Serialize)]
-/// struct Ask {
-///     id: u64,
-/// }
-///
 /// #[derive(Deserialize)]
 /// struct Quote {
 ///     price: u64,
 /// }
 ///
+/// #[derive(Serialize, Outgoing)]
+/// #[outgoing(name = "quotes.ask", response = Quote)]
+/// struct Ask {
+///     id: u64,
+/// }
+///
 /// #[derive(OutSlot)]
+/// #[publishes(Ask)]
 /// struct Pricing;
 ///
 /// #[subscriber("orders")]
-/// async fn price(order: &Order, Out(pricing): Out<impl RequestReply, Pricing>) -> HandlerOutcome {
-///     let Ok(ask) = serde_json::to_vec(&Ask { id: order.id }) else {
-///         return HandlerOutcome::drop();
-///     };
-///     // The reply comes back on an inbox the request names in its `reply-to` header.
-///     let request = OutgoingMessage::new("quotes.ask", ask.as_slice());
-///     let Ok(reply) = pricing.request(request, Duration::from_secs(2)).await else {
-///         return HandlerOutcome::retry();
-///     };
-///     match serde_json::from_slice::<Quote>(reply.payload()) {
+/// async fn price(order: &Order, Out(pricing): Out<impl Requester, Pricing>) -> HandlerOutcome {
+///     match pricing.message(&Ask { id: order.id }).request().response().await {
 ///         Ok(quote) => {
 ///             tracing::info!(order.id, quote.price, "priced");
 ///             HandlerOutcome::ack()
 ///         }
-///         Err(_) => HandlerOutcome::drop(),
+///         Err(_) => HandlerOutcome::retry(),
 ///     }
 /// }
 ///
@@ -524,6 +519,57 @@ impl<Log: LogMode> DefaultPublish for ConnectedMemoryBroker<Log> {
 #[must_use]
 pub struct MemoryRequest;
 
+impl MemoryRequest {
+    /// The same policy, whose questions wait `timeout` for their answers.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # mod demo {
+    /// use std::time::Duration;
+    ///
+    /// use ruststream::memory::prelude::*;
+    /// # use serde::{Deserialize, Serialize};
+    /// # #[derive(Deserialize)]
+    /// # struct Order { id: u64 }
+    /// # #[derive(Deserialize)]
+    /// # struct Quote { price: u64 }
+    /// # #[derive(Serialize, Outgoing)]
+    /// # #[outgoing(name = "quotes.ask", response = Quote)]
+    /// # struct Ask { id: u64 }
+    /// # #[derive(OutSlot)]
+    /// # #[publishes(Ask)]
+    /// # struct Pricing;
+    /// # #[subscriber("orders")]
+    /// # async fn price(order: &Order, Out(pricing): Out<impl Requester, Pricing>) -> HandlerOutcome {
+    /// #     match pricing.message(&Ask { id: order.id }).request().response().await {
+    /// #         Ok(quote) if quote.price > 0 => HandlerOutcome::ack(),
+    /// #         _ => HandlerOutcome::retry(),
+    /// #     }
+    /// # }
+    ///
+    /// fn app() -> RustStream {
+    ///     RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+    ///         b.include(price)
+    ///             .out(Pricing, Request.timeout(Duration::from_secs(2)))
+    ///     })
+    /// }
+    /// # }
+    /// # fn main() {}
+    /// ```
+    pub const fn timeout(self, timeout: Duration) -> MemoryTimedRequest {
+        MemoryTimedRequest { timeout }
+    }
+}
+
+/// [`MemoryRequest`] with a time of its own for the answers, made by
+/// [`MemoryRequest::timeout`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+pub struct MemoryTimedRequest {
+    timeout: Duration,
+}
+
 impl<Log: LogMode> PublishPolicy<ConnectedMemoryBroker<Log>> for MemoryRequest {
     type Live = MemoryRequester;
 
@@ -532,6 +578,20 @@ impl<Log: LogMode> PublishPolicy<ConnectedMemoryBroker<Log>> for MemoryRequest {
         connected: &ConnectedMemoryBroker<Log>,
     ) -> impl Future<Output = Result<Self::Live, PairError>> {
         ready(Ok(connected.requester()))
+    }
+}
+
+impl<Log: LogMode> PublishPolicy<ConnectedMemoryBroker<Log>> for MemoryTimedRequest {
+    type Live = MemoryRequester;
+
+    fn pair(
+        self,
+        connected: &ConnectedMemoryBroker<Log>,
+    ) -> impl Future<Output = Result<Self::Live, PairError>> {
+        ready(Ok(MemoryRequester::new(
+            Arc::clone(&connected.state),
+            self.timeout,
+        )))
     }
 }
 
@@ -779,10 +839,11 @@ impl Publisher for MemoryPublisher {
     // settle per message.
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, BytesMut>,
         _options: Option<&Self::Options>,
+        _by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, Self::Error, Take>> {
         {
             let mut txn = self.txn.lock().expect("memory broker mutex poisoned");
@@ -822,7 +883,11 @@ mod tests {
         let mut subscriber = reconnected.subscribe("orders").await.unwrap();
         reconnected
             .publisher()
-            .publish(OutgoingMessage::new("orders", b"after"), None)
+            .send(
+                OutgoingMessage::new("orders", b"after"),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .unwrap();
 
@@ -878,7 +943,11 @@ mod tests {
         let broker = MemoryBroker::new();
         broker
             .publisher()
-            .publish(OutgoingMessage::new("unread", b"body"), None)
+            .send(
+                OutgoingMessage::new("unread", b"body"),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .unwrap();
 
@@ -895,7 +964,11 @@ mod tests {
         let mut subscriber = broker.subscribe("orders.*");
         broker
             .publisher()
-            .publish(OutgoingMessage::new("orders.*", b"body"), None)
+            .send(
+                OutgoingMessage::new("orders.*", b"body"),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .unwrap();
         let mut stream = std::pin::pin!(subscriber.stream());

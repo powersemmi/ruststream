@@ -692,6 +692,15 @@ path = "examples/manual/testing_driving.rs"
 required-features = ["testing", "memory", "json"]
 
 [[example]]
+name = "testing_questions"
+required-features = ["testing", "macros", "memory", "json"]
+
+[[example]]
+name = "manual_testing_questions"
+path = "examples/manual/testing_questions.rs"
+required-features = ["testing", "memory", "json"]
+
+[[example]]
 name = "testing_service_state"
 required-features = ["testing", "macros", "memory", "json"]
 
@@ -902,6 +911,12 @@ required-features = ["embassy", "memory", "macros", "testing", "postcard"]
 [[test]]
 name = "embedded_no_alloc_name"
 path = "tests/embedded_no_alloc_name.rs"
+required-features = ["embassy", "memory", "macros", "testing", "postcard"]
+
+# A handler that answers a question and one that asks, on the build without `alloc`.
+[[test]]
+name = "embedded_no_alloc_questions"
+path = "tests/embedded_no_alloc_questions.rs"
 required-features = ["embassy", "memory", "macros", "testing", "postcard"]
 
 # What a broker crate of the device variant names through the facade alone.

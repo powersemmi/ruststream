@@ -654,6 +654,7 @@ impl NeutralArena {
                         "Publisher",
                         "TransactionalPublisher",
                         "OwnedTransactions",
+                        "Requester",
                         "RequestReply",
                     ],
                 )
@@ -675,6 +676,18 @@ impl NeutralArena {
                     <#entry as ::ruststream::runtime::SlotPublish<#marker, #body>>::Enc:
                         ::ruststream::runtime::MaybeSendSync
                 });
+                // A sent question keeps a codec to read its answer with, and may go on to a task
+                // of the body's own.
+                if out
+                    .bounds
+                    .iter()
+                    .any(|bound| capability_named(bound, &["Requester"]))
+                {
+                    bounds.push(quote! {
+                        <#entry as ::ruststream::runtime::SlotPublish<#marker, #body>>::Enc:
+                            'static
+                    });
+                }
             }
             // Every other capability also sits on the entry itself, which forwards it through
             // the slot (a broker grafts its own capability traits onto the entry types), so the

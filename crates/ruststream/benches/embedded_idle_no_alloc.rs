@@ -51,7 +51,9 @@ without_alloc! {
     use ruststream::memory::local::LocalMemoryBus;
     use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};
     use ruststream::runtime::{Control, EmbeddedApp, HandlerOutcome, Mounts};
-    use ruststream::{Broker, Deserialized, OutgoingMessage, Publisher, subscriber};
+    use ruststream::{
+        Broker, Deserialized, FromFramework, OutgoingMessage, Publisher, subscriber,
+    };
 
     /// The bus: each subscription holds four messages, and there is room for sixteen subscriptions.
     type Bus = LocalMemoryBroker<4, 64, 16>;
@@ -189,7 +191,11 @@ without_alloc! {
                 }
                 for done in 0..deliveries {
                     publisher
-                        .publish(OutgoingMessage::with_payload("busy", &b"x"[..]), None)
+                        .send(
+                            OutgoingMessage::with_payload("busy", &b"x"[..]),
+                            None,
+                            FromFramework::__VALUE,
+                        )
                         .await
                         .expect("the bus takes the delivery");
                     while HANDLED.with(Cell::get) <= done {

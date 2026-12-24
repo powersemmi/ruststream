@@ -25,7 +25,7 @@ mod scenarios {
     use embassy_executor::{Executor, Spawner};
     use embassy_futures::yield_now;
     use ruststream_core::__alloc::bytes::BytesMut;
-    use ruststream_core::{Broker, ConnectedBroker, OutgoingMessage, Publisher};
+    use ruststream_core::{Broker, ConnectedBroker, FromFramework, OutgoingMessage, Publisher};
     use ruststream_memory::local::{LocalMemoryBroker, LocalMemorySource};
     use ruststream_runtime::{
         Context, Deserialized, FailurePolicies, FailurePolicy, Handle, HandlerOutcome, Input,
@@ -298,7 +298,11 @@ mod scenarios {
         let frame_allocations = delivery_path.change().allocations;
         let payload = BytesMut::from(&b"reading"[..]);
         publisher
-            .publish(OutgoingMessage::produced("bus/readings", payload), None)
+            .send(
+                OutgoingMessage::produced("bus/readings", payload),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .expect("the bus takes the reading");
         settle().await;

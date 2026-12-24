@@ -93,7 +93,7 @@ use ruststream::PublishOutcome;
 use ruststream::memory::prelude::*;
 use ruststream::memory::{ConnectedMemoryBroker, MemoryPublisher, PARTITION_KEY_HEADER};
 use ruststream::runtime::{BrokerScope, Identity, MountChain, MountRoutes, PublishIdentity};
-use ruststream::{Lend, OutgoingMessage, PairError};
+use ruststream::{FromFramework, Lend, OutgoingMessage, PairError};
 use serde::Deserialize;
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::Notify;
@@ -133,10 +133,11 @@ impl Publisher for Sink {
     type Error = Infallible;
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, &'msg [u8]>,
         _options: Option<&()>,
+        _by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, Infallible, Lend>> {
         let (name, payload, headers) = msg.into_parts();
         black_box((name.len(), payload, headers.len()));
@@ -411,9 +412,10 @@ pub fn fill_with_headers(
     runtime.block_on(async move {
         for _ in 0..count {
             publisher
-                .publish(
+                .send(
                     OutgoingMessage::new(name, &body).with_headers(header_map(headers)),
                     None,
+                    FromFramework::__VALUE,
                 )
                 .await
                 .expect("in-process publish");
@@ -430,7 +432,11 @@ pub fn fill(publisher: &MemoryPublisher, runtime: &Runtime, name: &str, count: u
     runtime.block_on(async move {
         for _ in 0..count {
             publisher
-                .publish(OutgoingMessage::new(name, &body), None)
+                .send(
+                    OutgoingMessage::new(name, &body),
+                    None,
+                    FromFramework::__VALUE,
+                )
                 .await
                 .expect("in-process publish");
         }
@@ -616,7 +622,7 @@ impl Started {
                     message.with_headers(header_map(self.headers))
                 };
                 self.publisher
-                    .publish(message, None)
+                    .send(message, None, FromFramework::__VALUE)
                     .await
                     .expect("in-process publish");
             }

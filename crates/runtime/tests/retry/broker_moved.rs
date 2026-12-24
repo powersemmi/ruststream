@@ -29,8 +29,9 @@ use ruststream::memory::{
 use ruststream::runtime::{AppInfo, HandlerOutcome, RustStream, State};
 use ruststream::testing::TestApp;
 use ruststream::{
-    AckError, BrokerMoves, FromRef, HeaderMap, IncomingMessage, OutgoingMessage, Publisher,
-    RetryDeclaration, Settle, Subscribe, Subscriber, SubscriptionSource, nonzero, subscriber,
+    AckError, BrokerMoves, FromFramework, FromRef, HeaderMap, IncomingMessage, OutgoingMessage,
+    Publisher, RetryDeclaration, Settle, Subscribe, Subscriber, SubscriptionSource, nonzero,
+    subscriber,
 };
 
 const RETRY_DELAY: Duration = Duration::from_secs(5);
@@ -148,7 +149,11 @@ impl Settle for MovedMessage {
                 .is_some_and(|count| count >= *cap)
         {
             self.publisher
-                .publish(OutgoingMessage::new(dead, self.inner.payload()), None)
+                .send(
+                    OutgoingMessage::new(dead, self.inner.payload()),
+                    None,
+                    FromFramework::__VALUE,
+                )
                 .await
                 .map_err(|err| AckError::Broker(Box::new(err.into_error())))?;
             return self.inner.ack().await;

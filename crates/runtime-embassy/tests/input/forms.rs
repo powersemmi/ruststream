@@ -20,8 +20,8 @@ use ruststream::codec::{Codec, CodecError, FrameNames, JsonCodec};
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};
 use ruststream::runtime::{EmbeddedApp, HandlerOutcome, Message, Mounts};
 use ruststream::{
-    Broker, HeaderMap, InMessages, IncomingMessage, MessageInfo, Outgoing, OutgoingMessage,
-    Publisher, Subscriber, SubscriptionSource, subscriber,
+    Broker, FromFramework, HeaderMap, InMessages, IncomingMessage, MessageInfo, Outgoing,
+    OutgoingMessage, Publisher, Subscriber, SubscriptionSource, subscriber,
 };
 use ruststream_core::__alloc::bytes::BytesMut;
 use serde::de::DeserializeOwned;
@@ -232,10 +232,11 @@ async fn publish(bus: &Bus, subject: &'static str, json: &str) {
     headers.insert("tenant", "acme");
     connected
         .publisher()
-        .publish(
+        .send(
             OutgoingMessage::produced(subject, BytesMut::from(json.as_bytes()))
                 .with_headers(headers),
             None,
+            FromFramework::__VALUE,
         )
         .await
         .expect("the bus takes the message");

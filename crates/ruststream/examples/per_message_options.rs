@@ -13,7 +13,7 @@ use ruststream::PublishOutcome;
 use ruststream::memory::prelude::*;
 use ruststream::memory::{ConnectedMemoryBroker, MemoryPublisher};
 use ruststream::runtime::{Outgoing, PublishBuilder, PublishSink};
-use ruststream::{OutgoingMessage, PairError, Take};
+use ruststream::{FromFramework, OutgoingMessage, PairError, Take};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
@@ -74,10 +74,11 @@ impl Publisher for PriorityPublisher {
     type Error = MemoryError;
     type Options = PriorityOptions;
 
-    async fn publish<'msg>(
+    async fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, BytesMut>,
         options: Option<&Self::Options>,
+        by: FromFramework,
     ) -> PublishOutcome<'msg, Self::Error, Take> {
         let priority = options
             .and_then(|options| options.priority)
@@ -85,7 +86,7 @@ impl Publisher for PriorityPublisher {
         let (name, payload, mut headers) = msg.into_parts();
         headers.insert("priority", priority.to_string());
         let stamped = OutgoingMessage::with_payload(name, payload).with_headers(headers);
-        self.inner.publish(stamped, None).await
+        self.inner.send(stamped, None, by).await
     }
 }
 

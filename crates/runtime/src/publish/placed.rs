@@ -125,6 +125,13 @@ impl<P, const N: usize> fmt::Debug for WithPlaces<P, N> {
 #[derive(Debug)]
 pub struct SharedPlaces<'a, P, const N: usize>(&'a WithPlaces<P, N>);
 
+impl<P, const N: usize> SharedPlaces<'_, P, N> {
+    /// The publisher that keeps the places.
+    pub(super) const fn publisher(&self) -> &P {
+        &self.0.publisher
+    }
+}
+
 impl<P: Publisher, const N: usize> PublishSink for SharedPlaces<'_, P, N> {
     type Payload = P::Payload;
     type Error = P::Error;

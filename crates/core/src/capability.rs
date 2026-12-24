@@ -7,11 +7,13 @@
 use core::any::type_name;
 use core::{error::Error as StdError, num::NonZeroUsize, time::Duration};
 
+use thiserror::Error;
+
 use crate::subscription::copy_path::Sealed as CopyPathDeclares;
 use crate::{
-    ConnectedBroker, CopyPath, DeclareRetryError, Headers, IncomingMessage, MaybeSend,
-    MaybeSendSync, OutgoingFor, PayloadForm, PublishOutcome, Publisher, RetryDeclaration, Settle,
-    Subscriber,
+    ConnectedBroker, CopyPath, DeclareRetryError, FromFramework, Headers, IncomingMessage,
+    MaybeSend, MaybeSendSync, OutgoingFor, PayloadForm, PublishOutcome, Publisher,
+    RetryDeclaration, Settle, Subscriber,
 };
 
 /// A subscriber that delivers messages in batches.
@@ -268,7 +270,7 @@ pub trait TransactionalPublisher: Publisher {
 /// A client-buffered transaction that owns its buffer, opened by
 /// [`OwnedTransactions::transaction`].
 ///
-/// [`publish`] appends to the buffer; nothing is visible to subscribers until [`commit`]
+/// Each publish appends to the buffer; nothing is visible to subscribers until [`commit`]
 /// flushes the whole buffer atomically, and [`abort`] discards it. Both settle the
 /// transaction by consuming `self`, so a double commit, a commit after an abort, or a
 /// publish after settling are compile errors, not runtime checks. Dropping an unsettled
@@ -281,18 +283,53 @@ pub trait TransactionalPublisher: Publisher {
 /// # Examples
 ///
 /// ```
-/// use ruststream::{OutgoingMessage, PublishMessageError, Transaction};
+/// # #[cfg(feature = "json")]
+/// # mod demo {
+/// use ruststream::memory::prelude::*;
+/// use serde::{Deserialize, Serialize};
 ///
-/// async fn settle_pair<T: Transaction>(mut txn: T) -> Result<(), T::Error> {
-///     let orders = OutgoingMessage::new("orders", b"{}".as_slice());
-///     txn.publish(orders, None).await.map_err(PublishMessageError::into_error)?;
-///     let audit = OutgoingMessage::new("audit", b"{}".as_slice());
-///     txn.publish(audit, None).await.map_err(PublishMessageError::into_error)?;
-///     txn.commit().await
+/// #[derive(Deserialize)]
+/// struct Order {
+///     id: u64,
 /// }
+///
+/// #[derive(Serialize, Outgoing)]
+/// #[outgoing(name = "orders.settled")]
+/// struct Settled {
+///     id: u64,
+/// }
+///
+/// #[derive(Serialize, Outgoing)]
+/// #[outgoing(name = "audit")]
+/// struct Audited {
+///     id: u64,
+/// }
+///
+/// #[derive(OutSlot)]
+/// #[publishes(Settled, Audited)]
+/// struct Ledger;
+///
+/// /// Both messages become visible at the commit, or neither does.
+/// #[subscriber("orders")]
+/// async fn settle(
+///     order: &Order,
+///     Out(ledger): Out<impl OwnedTransactions, Ledger>,
+/// ) -> HandlerOutcome {
+///     let Ok(mut txn) = ledger.transaction().await else {
+///         return HandlerOutcome::retry();
+///     };
+///     if txn.message(&Settled { id: order.id }).publish().await.is_err()
+///         || txn.message(&Audited { id: order.id }).publish().await.is_err()
+///         || txn.commit().await.is_err()
+///     {
+///         return HandlerOutcome::retry();
+///     }
+///     HandlerOutcome::ack()
+/// }
+/// # }
+/// # fn main() {}
 /// ```
 ///
-/// [`publish`]: Self::publish
 /// [`commit`]: Self::commit
 /// [`abort`]: Self::abort
 #[must_use = "a transaction does nothing until settled with commit() or abort()"]
@@ -321,10 +358,41 @@ pub trait Transaction: MaybeSend {
     /// [`Publisher::Options`]: crate::Publisher::Options
     type Options: Clone + Send + Sync + 'static;
 
-    /// Publishes `msg` into the transaction: buffered, not visible before
-    /// [`commit`](Self::commit).
+    /// Publishes `msg` into the transaction, past the message builder.
     ///
-    /// A failed publish does not settle the transaction; the caller decides between retrying
+    /// A service publishes with `transaction.message(&value).publish()`. A broker implements
+    /// [`send`](Self::send); each of the two calls the other by default, so a transaction written
+    /// with this method works the same.
+    ///
+    /// # Errors
+    ///
+    /// As [`send`](Self::send).
+    #[deprecated(
+        since = "0.8.2",
+        note = "publish through the message builder: `transaction.message(&value).publish()`; a \
+                broker implements `send`"
+    )]
+    fn publish<'msg>(
+        &mut self,
+        msg: OutgoingFor<'msg, Self::Payload>,
+        options: Option<&Self::Options>,
+    ) -> impl Future<Output = PublishOutcome<'msg, Self::Error, Self::Payload>> + MaybeSend {
+        // An async block, so that a transaction with neither method is refused by the build at
+        // this line, instead of a call that never ends.
+        async move {
+            self.send(msg, options, FromFramework::__VALUE).await // implement `send`: this transaction has neither `send` nor `publish`
+        }
+    }
+
+    /// Sends `msg` into the transaction, buffered and not visible before
+    /// [`commit`](Self::commit): the method a broker implements.
+    ///
+    /// The transaction-side twin of [`Publisher::send`], reached the same way: a service
+    /// publishes through the message builder of the transaction, and the builder calls this
+    /// method with the [`FromFramework`] only the framework makes. A layer over another
+    /// transaction passes on the one it was given.
+    ///
+    /// A failed send does not settle the transaction; the caller decides between retrying
     /// and [`abort`](Self::abort). `options` is what the call site adjusted, and `None` where
     /// nothing did.
     ///
@@ -333,11 +401,17 @@ pub trait Transaction: MaybeSend {
     /// Returns a [`PublishMessageError`](crate::PublishMessageError) over [`Self::Error`] when the message cannot be
     /// buffered, with the message it did not take. For a pure client buffer this is
     /// infallible in practice; implementations that stage broker-side state may reject here.
-    fn publish<'msg>(
+    fn send<'msg>(
         &mut self,
         msg: OutgoingFor<'msg, Self::Payload>,
         options: Option<&Self::Options>,
-    ) -> impl Future<Output = PublishOutcome<'msg, Self::Error, Self::Payload>> + MaybeSend;
+        by: FromFramework,
+    ) -> impl Future<Output = PublishOutcome<'msg, Self::Error, Self::Payload>> + MaybeSend {
+        let _ = by;
+        // The crates that implement `publish` are the subject of this default.
+        #[allow(deprecated)]
+        self.publish(msg, options)
+    }
 
     /// Commits the transaction: the whole buffer becomes visible atomically, in publish order.
     ///
@@ -367,7 +441,7 @@ pub trait Transaction: MaybeSend {
     /// # Examples
     ///
     /// ```
-    /// use ruststream::{Headers, OutgoingFor, Transaction, PublishOutcome};
+    /// use ruststream::{FromFramework, Headers, OutgoingFor, PublishOutcome, Transaction};
     ///
     /// struct Tagged<T>(T, Headers);
     ///
@@ -376,12 +450,13 @@ pub trait Transaction: MaybeSend {
     ///     type Error = T::Error;
     ///     type Options = T::Options;
     ///
-    ///     async fn publish<'msg>(
+    ///     async fn send<'msg>(
     ///         &mut self,
     ///         msg: OutgoingFor<'msg, Self::Payload>,
     ///         options: Option<&Self::Options>,
+    ///         by: FromFramework,
     ///     ) -> PublishOutcome<'msg, Self::Error, Self::Payload> {
-    ///         self.0.publish(msg, options).await
+    ///         self.0.send(msg, options, by).await
     ///     }
     ///
     ///     async fn commit(self) -> Result<(), Self::Error> {
@@ -430,21 +505,37 @@ pub trait Transaction: MaybeSend {
 /// # Examples
 ///
 /// ```
-/// use ruststream::{OutgoingMessage, OwnedTransactions, PublishMessageError, Transaction};
+/// # #[cfg(feature = "json")]
+/// # mod demo {
+/// use ruststream::OwnedTransactions;
+/// use ruststream::prelude::*;
+/// use serde::Serialize;
+///
+/// #[derive(Serialize, Outgoing)]
+/// #[outgoing(name = "orders")]
+/// struct Order {
+///     id: u64,
+/// }
+///
+/// #[derive(Serialize, Outgoing)]
+/// #[outgoing(name = "audit")]
+/// struct Entry {
+///     order: u64,
+/// }
 ///
 /// async fn dual_write<P: OwnedTransactions>(
 ///     publisher: &P,
 /// ) -> Result<(), Box<dyn std::error::Error>> {
-///     let mut orders = publisher.transaction().await?;
-///     let mut audit = publisher.transaction().await?; // concurrent with `orders`
-///     let order = OutgoingMessage::new("orders", b"{}".as_slice());
-///     orders.publish(order, None).await.map_err(PublishMessageError::into_error)?;
-///     let entry = OutgoingMessage::new("audit", b"{}".as_slice());
-///     audit.publish(entry, None).await.map_err(PublishMessageError::into_error)?;
+///     let mut orders = publisher.owned_transaction().await?;
+///     let mut audit = publisher.owned_transaction().await?; // concurrent with `orders`
+///     orders.message(&Order { id: 7 }).publish().await?;
+///     audit.message(&Entry { order: 7 }).publish().await?;
 ///     orders.commit().await?;
 ///     audit.commit().await?;
 ///     Ok(())
 /// }
+/// # }
+/// # fn main() {}
 /// ```
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not open caller-owned transactions",
@@ -459,7 +550,7 @@ pub trait OwnedTransactions: Publisher {
     /// Opens a new transaction owned by the returned value.
     ///
     /// Every call opens its own independent transaction: settling one never affects another,
-    /// and the handle keeps publishing directly ([`Publisher::publish`]) while any number of
+    /// and the handle keeps publishing directly while any number of
     /// them are open.
     ///
     /// # Errors
@@ -471,11 +562,219 @@ pub trait OwnedTransactions: Publisher {
     ) -> impl Future<Output = Result<Self::Transaction, Self::Error>> + MaybeSend;
 }
 
-/// A publisher that supports synchronous request / reply messaging.
+/// A publisher that asks a question and hands back what waits for its answer.
 ///
-/// Naturally implemented by `NATS` core and `NATS` `JetStream`'s `req` pattern. Brokers
-/// without native reply correlation (`Kafka`, `RabbitMQ` classic queues) do not implement
-/// this; users that need request / reply on those transports must emulate it themselves.
+/// Implemented by a broker that correlates an answer with its question: a `NATS` inbox, an
+/// exclusive reply queue, a dealer socket. A service asks through the message builder
+/// (`pricing.message(&ask).request()`), on a slot bounded `Out<impl Requester, Marker>`.
+///
+/// [`send_request`](Self::send_request) resolves once the question is sent, and the value it
+/// gives back holds everything the answer needs: whatever receives it, and when to stop waiting.
+/// An answer that comes before anybody waits is kept there. Dropping the value gives the answer
+/// up, and the broker releases what it held for it.
+///
+/// # Examples
+///
+/// A broker whose client opens an inbox per question:
+///
+/// ```
+/// # mod client {
+/// #     use std::io;
+/// #     use ruststream::{AckError, Headers, IncomingMessage, Settle};
+/// #     #[derive(Clone)]
+/// #     pub struct Client;
+/// #     pub struct Inbox;
+/// #     pub struct Delivery(Headers);
+/// #     impl Client {
+/// #         pub async fn open_inbox(&self) -> io::Result<Inbox> { Ok(Inbox) }
+/// #         pub async fn write(&self, _: &str, _: &[u8], _: Option<&Inbox>) -> io::Result<()> { Ok(()) }
+/// #     }
+/// #     impl Inbox {
+/// #         pub async fn next(&mut self) -> io::Result<Delivery> { Ok(Delivery(Headers::new())) }
+/// #     }
+/// #     impl IncomingMessage for Delivery {
+/// #         fn payload(&self) -> &[u8] { b"" }
+/// #         fn headers(&self) -> &Headers { &self.0 }
+/// #     }
+/// #     impl Settle for Delivery {
+/// #         async fn ack(self) -> Result<(), AckError> { Ok(()) }
+/// #         async fn nack(self, _requeue: bool) -> Result<(), AckError> { Ok(()) }
+/// #     }
+/// # }
+/// # use client::{Client, Delivery, Inbox};
+/// use std::io;
+/// use std::time::Duration;
+///
+/// use ruststream::{
+///     FromFramework, Lend, NoResponse, OutgoingMessage, PendingResponse, PublishMessageError,
+///     PublishOutcome, Publisher, Requester,
+/// };
+/// use tokio::time::{Instant, timeout_at};
+///
+/// #[derive(Clone)]
+/// struct InboxPublisher {
+///     client: Client,
+///     /// What the policy says about how long to wait.
+///     timeout: Duration,
+/// }
+///
+/// impl Publisher for InboxPublisher {
+///     type Payload = Lend;
+///     type Error = io::Error;
+///     type Options = ();
+///
+///     async fn send<'msg>(
+///         &self,
+///         msg: OutgoingMessage<'msg, &'msg [u8]>,
+///         _options: Option<&()>,
+///         _by: FromFramework,
+///     ) -> PublishOutcome<'msg, io::Error, Lend> {
+///         let written = self.client.write(msg.name(), msg.payload(), None).await;
+///         written.map_err(|error| PublishMessageError::with_message(error, msg))
+///     }
+/// }
+///
+/// /// The inbox the answer comes to; dropping it closes the inbox.
+/// struct PendingInbox {
+///     inbox: Inbox,
+///     until: Instant,
+/// }
+///
+/// impl PendingResponse for PendingInbox {
+///     type Response = Delivery;
+///     type Error = io::Error;
+///
+///     async fn wait(mut self) -> Result<Delivery, NoResponse<io::Error>> {
+///         match timeout_at(self.until, self.inbox.next()).await {
+///             Ok(answer) => answer.map_err(NoResponse::Failed),
+///             Err(_) => Err(NoResponse::TimedOut),
+///         }
+///     }
+///
+///     fn time_left(&self) -> Duration {
+///         self.until.saturating_duration_since(Instant::now())
+///     }
+/// }
+///
+/// impl Requester for InboxPublisher {
+///     type Pending = PendingInbox;
+///
+///     async fn send_request(
+///         &self,
+///         msg: OutgoingMessage<'_, &[u8]>,
+///         _options: Option<&()>,
+///         timeout: Option<Duration>,
+///         _by: FromFramework,
+///     ) -> Result<PendingInbox, io::Error> {
+///         let inbox = self.client.open_inbox().await?;
+///         self.client.write(msg.name(), msg.payload(), Some(&inbox)).await?;
+///         // The time counts from the sending, however late the service starts to wait.
+///         let until = Instant::now() + timeout.unwrap_or(self.timeout);
+///         Ok(PendingInbox { inbox, until })
+///     }
+/// }
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot ask: it is not a `Requester`",
+    note = "`.request()` needs a publisher that correlates an answer with its question: bound the \
+            slot `Out<impl Requester, _>`, and attach a policy whose live publisher is one"
+)]
+pub trait Requester: Publisher {
+    /// What waits for the answer to one question.
+    ///
+    /// It borrows nothing from the publisher, so a service may hand a sent question to a task of
+    /// its own.
+    type Pending: PendingResponse<Error = Self::Error> + 'static;
+
+    /// Sends `msg` as a question, and gives back what waits for its answer.
+    ///
+    /// The message is the question as the builder and the transforms left it, and `options` is
+    /// what the call site adjusted, as in [`Publisher::send`]. `timeout` is what the call site
+    /// said about how long to wait, and `None` leaves it to the policy; either way the time counts
+    /// from the sending.
+    ///
+    /// # Cancel safety
+    ///
+    /// As [`Publisher::send`]: dropping the future may leave the question sent, and its answer is
+    /// then nobody's.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Publisher::Error`] when the broker did not take the question.
+    fn send_request(
+        &self,
+        msg: OutgoingFor<'_, Self::Payload>,
+        options: Option<&Self::Options>,
+        timeout: Option<Duration>,
+        by: FromFramework,
+    ) -> impl Future<Output = Result<Self::Pending, Self::Error>> + MaybeSend;
+}
+
+/// What waits for the answer to a question that is sent, as [`Requester::send_request`] gives it
+/// back.
+///
+/// It owns whatever receives the answer, so an answer that comes before [`wait`](Self::wait) is
+/// called is kept. Dropping it gives the answer up.
+///
+/// # Examples
+///
+/// See [`Requester`].
+pub trait PendingResponse: MaybeSend {
+    /// The answer, as the broker delivers it. The framework decodes it and settles it.
+    type Response: Settle;
+
+    /// The broker's error.
+    type Error: StdError + Send + Sync + 'static;
+
+    /// Waits for the answer until the time the question was given runs out.
+    ///
+    /// An answer that is already here is returned even when that time has passed.
+    ///
+    /// # Cancel safety
+    ///
+    /// Dropping the future gives the answer up, as dropping the value does.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NoResponse::TimedOut`] when no answer came in time, and [`NoResponse::Failed`]
+    /// when the broker failed before it came.
+    fn wait(
+        self,
+    ) -> impl Future<Output = Result<Self::Response, NoResponse<Self::Error>>> + MaybeSend;
+
+    /// How much longer the question waits, and zero once its time has run out.
+    ///
+    /// The test harness reads it when the question is sent: a question without an answer keeps a
+    /// test's reaction open for this long and no longer, so a test that never reads the answer
+    /// still ends.
+    fn time_left(&self) -> Duration;
+}
+
+/// Why a question that was sent has no answer: what [`PendingResponse::wait`] reports.
+///
+/// # Examples
+///
+/// See [`Requester`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[non_exhaustive]
+pub enum NoResponse<E> {
+    /// No answer came in time.
+    #[error("no response came in time")]
+    TimedOut,
+    /// The broker failed while the question waited for its answer.
+    #[error("the broker failed before a response came: {0}")]
+    Failed(#[source] E),
+}
+
+/// A publisher that sends a question and waits for its answer in one call.
+///
+/// [`Requester`] takes its place: it separates the sending from the waiting, and a service
+/// reaches it through the message builder.
+#[deprecated(
+    since = "0.8.2",
+    note = "a service asks with `publisher.message(&question).request()`, on a slot bounded \
+            `Out<impl Requester, _>`; a broker implements `Requester`"
+)]
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not support request / reply messaging",
     note = "for an `Out<impl RequestReply, _>` slot, attach a policy whose live publisher \

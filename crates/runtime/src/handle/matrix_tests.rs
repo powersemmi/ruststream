@@ -38,8 +38,8 @@ use crate::subscriber_def::SubscriberDef;
 use crate::testkit::Shutdown;
 use crate::testkit::batch::{publish_payloads, pull_batch};
 use crate::{
-    Broker, BuildBatchContext, CallerName, HeaderSet, Name, OutSlot, OutgoingDestination,
-    OutgoingMessage, PairError, PublishPolicy, Publisher, Seeker, Unnamed,
+    Broker, BuildBatchContext, CallerName, FromFramework, HeaderSet, Name, OutSlot,
+    OutgoingDestination, OutgoingMessage, PairError, PublishPolicy, Publisher, Seeker, Unnamed,
 };
 use crate::{
     Deserialized, Handle, Input, Message, Outs, Reads, Reply, Router, Slot, SoloDeserialized,
@@ -882,10 +882,11 @@ async fn a_slot_entry_is_a_publisher_in_its_own_right() {
 
     assert!(format!("{entry:?}").contains("Slot"));
     assert!(Publisher::base_headers(&entry).is_none());
-    Publisher::publish(
+    Publisher::send(
         &entry,
         OutgoingMessage::new("slots.direct", b"bytes".as_slice()),
         None,
+        FromFramework::__VALUE,
     )
     .await
     .expect("the in-memory publisher accepts the message");

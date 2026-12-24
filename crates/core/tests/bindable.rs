@@ -5,8 +5,12 @@ use futures::StreamExt;
 
 use ruststream::Settle;
 use ruststream::memory::{MemoryBroker, MemoryPublish};
-use ruststream::runtime::{AppInfo, RustStream};
-use ruststream::{Broker, IncomingMessage, OutgoingMessage, Publisher, Subscriber};
+use ruststream::runtime::{AppInfo, PublishExt, RustStream};
+use ruststream::{Broker, IncomingMessage, Outgoing, Serialized, Subscriber};
+
+/// Bytes that are already the payload.
+#[derive(Outgoing, Serialized)]
+struct Raw(Vec<u8>);
 
 /// Cloning a token duplicates the binding, not the broker: both clones pair against the one
 /// instance the wrapper registered.
@@ -32,7 +36,9 @@ async fn a_cloned_token_pairs_against_the_same_broker() {
     for (token, payload) in [(token, b"one"), (spare, b"two")] {
         let publisher = token.live().await.expect("pairing after startup failed");
         publisher
-            .publish(OutgoingMessage::new("bound.out", payload), None)
+            .message(&Raw(payload.to_vec()))
+            .to("bound.out")
+            .publish()
             .await
             .expect("publish through the paired token failed");
     }

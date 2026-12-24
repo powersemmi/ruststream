@@ -37,7 +37,7 @@ use gungraun::{
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};
 use ruststream::runtime::HandlerOutcome;
 use ruststream::runtime::compio::{AppInfo, RunningApp, RustStream};
-use ruststream::{Broker, OutgoingMessage, Publisher, subscriber};
+use ruststream::{Broker, FromFramework, OutgoingMessage, Publisher, subscriber};
 use serde::Deserialize;
 use tokio::sync::Notify;
 
@@ -172,7 +172,11 @@ fn start_and_drain(pending: Pending) {
         let publisher = connected.publisher();
         for _ in 0..messages {
             publisher
-                .publish(OutgoingMessage::new(INPUT, BODY), None)
+                .send(
+                    OutgoingMessage::new(INPUT, BODY),
+                    None,
+                    FromFramework::__VALUE,
+                )
                 .await
                 .expect("the bus holds the backlog");
         }

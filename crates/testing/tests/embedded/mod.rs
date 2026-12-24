@@ -24,6 +24,7 @@ mod error_reply;
 mod input;
 mod manual;
 mod out_continuation;
+mod questions;
 mod quiescence;
 mod readiness;
 mod retry;

@@ -10,8 +10,8 @@ use ruststream_core::__alloc::bytes::Bytes;
 use ruststream_core::RawMessage;
 use ruststream_core::{
     AddressedCopies, Broker, BytesMut, ConnectedBroker, DefaultPublish, DescribeServer,
-    OutgoingMessage, PairError, PublishOutcome, PublishPolicy, Publisher, ServerSpec, Subscribe,
-    Take,
+    FromFramework, OutgoingMessage, PairError, PublishOutcome, PublishPolicy, Publisher,
+    ServerSpec, Subscribe, Take,
 };
 #[cfg(feature = "testing")]
 use ruststream_core::{IfSend, SendBroker};
@@ -45,7 +45,14 @@ use super::bus::Bus;
 ///
 /// ```
 /// use futures::StreamExt;
+/// use ruststream::{Outgoing, Serialized};
 /// use ruststream_memory::local::prelude::*;
+/// use ruststream_runtime::PublishExt;
+///
+/// /// A reading, as its bytes.
+/// #[derive(Outgoing, Serialized)]
+/// #[outgoing(name = "sensors/temp")]
+/// struct Reading(Vec<u8>);
 ///
 /// /// A sensor task and the part of the firmware that logs its readings, joined by one bus.
 /// async fn firmware(broker: LocalMemoryBroker<8>) -> Result<Vec<u8>, LocalMemoryError> {
@@ -55,9 +62,10 @@ use super::bus::Bus;
 ///         .await?;
 ///     let sensor = LocalMemoryPublish.pair(&connected).await.expect("the bus pairs");
 ///     sensor
-///         .publish(OutgoingMessage::produced("sensors/temp", BytesMut::from(&[21u8][..])), None)
+///         .message(&Reading(vec![21u8]))
+///         .publish()
 ///         .await
-///         .map_err(PublishMessageError::into_error)?;
+///         .expect("the bus is open and has room");
 ///
 ///     let mut deliveries = core::pin::pin!(readings.stream());
 ///     let Some(Ok(reading)) = deliveries.next().await else {
@@ -173,16 +181,24 @@ impl<const CAP: usize> DescribeServer for LocalMemoryBroker<CAP> {
 ///
 /// ```
 /// use futures::StreamExt;
+/// use ruststream::{Outgoing, Serialized};
 /// use ruststream_memory::local::prelude::*;
+/// use ruststream_runtime::PublishExt;
+///
+/// /// A command, as its bytes.
+/// #[derive(Outgoing, Serialized)]
+/// #[outgoing(name = "actuator/cmd")]
+/// struct Command(Vec<u8>);
 ///
 /// /// Commands reach the actuator task by name alone.
 /// async fn actuator(connected: &ConnectedLocalMemoryBroker<4>) -> Result<(), LocalMemoryError> {
 ///     let mut commands = connected.subscribe("actuator/cmd").await?;
 ///     connected
 ///         .publisher()
-///         .publish(OutgoingMessage::produced("actuator/cmd", BytesMut::from("open")), None)
+///         .message(&Command(b"open".to_vec()))
+///         .publish()
 ///         .await
-///         .map_err(PublishMessageError::into_error)?;
+///         .expect("the bus is open and has room");
 ///     let mut deliveries = core::pin::pin!(commands.stream());
 ///     let Some(Ok(command)) = deliveries.next().await else {
 ///         unreachable!("the bus is open and its stream yields no error");
@@ -212,22 +228,29 @@ impl<const CAP: usize> ConnectedLocalMemoryBroker<CAP> {
     /// # Examples
     ///
     /// ```
+    /// use ruststream::{Outgoing, Serialized};
     /// use ruststream_memory::local::prelude::*;
+    /// use ruststream_runtime::{PublishError, PublishExt};
+    ///
+    /// /// A reading, as its bytes.
+    /// #[derive(Outgoing, Serialized)]
+    /// #[outgoing(name = "sensors/temp")]
+    /// struct Reading(Vec<u8>);
     ///
     /// /// The sensor task publishes each reading it takes.
     /// async fn report(
     ///     connected: &ConnectedLocalMemoryBroker<4>,
     ///     celsius: u8,
-    /// ) -> Result<(), LocalMemoryError> {
-    ///     let reading = OutgoingMessage::produced("sensors/temp", BytesMut::from(&[celsius][..]));
-    ///     connected.publisher().publish(reading, None).await.map_err(PublishMessageError::into_error)
+    /// ) -> Result<(), PublishError<LocalMemoryError>> {
+    ///     let reading = Reading(vec![celsius]);
+    ///     connected.publisher().message(&reading).publish().await
     /// }
     ///
     /// let published = embassy_futures::block_on(async {
-    ///     let connected = LocalMemoryBroker::<4>::new().connect().await?;
+    ///     let connected = LocalMemoryBroker::<4>::new().connect().await.expect("connects");
     ///     report(&connected, 21).await
     /// });
-    /// assert_eq!(published, Ok(()));
+    /// assert!(published.is_ok());
     /// ```
     #[must_use]
     pub fn publisher(&self) -> LocalMemoryPublisher<CAP> {
@@ -337,19 +360,26 @@ impl ClosedLocalMemoryBroker {
 /// # Examples
 ///
 /// ```
+/// use ruststream::{Outgoing, Serialized};
 /// use ruststream_memory::local::prelude::*;
+/// use ruststream_runtime::{PublishError, PublishExt};
+///
+/// /// A reading, as its bytes.
+/// #[derive(Outgoing, Serialized)]
+/// #[outgoing(name = "sensors/temp")]
+/// struct Reading(Vec<u8>);
 ///
 /// /// The policy is declared before the bus connects and paired once it has.
-/// async fn sensor(policy: LocalMemoryPublish) -> Result<(), LocalMemoryError> {
-///     let connected = LocalMemoryBroker::<4>::new().connect().await?;
+/// async fn sensor(policy: LocalMemoryPublish) -> Result<(), PublishError<LocalMemoryError>> {
+///     let connected = LocalMemoryBroker::<4>::new().connect().await.expect("connects");
 ///     let publisher = policy.pair(&connected).await.expect("the bus pairs");
 ///     publisher
-///         .publish(OutgoingMessage::produced("sensors/temp", BytesMut::from("21")), None)
+///         .message(&Reading(b"21".to_vec()))
+///         .publish()
 ///         .await
-///         .map_err(PublishMessageError::into_error)
 /// }
 ///
-/// assert_eq!(embassy_futures::block_on(sensor(LocalMemoryPublish)), Ok(()));
+/// assert!(embassy_futures::block_on(sensor(LocalMemoryPublish)).is_ok());
 /// ```
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[must_use]
@@ -380,14 +410,21 @@ impl<const CAP: usize> DefaultPublish for ConnectedLocalMemoryBroker<CAP> {
 /// # Examples
 ///
 /// ```
+/// use ruststream::{Outgoing, Serialized};
 /// use ruststream_memory::local::prelude::*;
+/// use ruststream_runtime::{PublishError, PublishExt};
+///
+/// /// A reading, as its bytes.
+/// #[derive(Outgoing, Serialized)]
+/// #[outgoing(name = "sensors/temp")]
+/// struct Reading(Vec<u8>);
 ///
 /// /// A full subscription refuses the publish, and the sensor keeps the reading for later.
 /// async fn report(publisher: &LocalMemoryPublisher<1>, celsius: u8) -> bool {
-///     let reading = OutgoingMessage::produced("sensors/temp", BytesMut::from(&[celsius][..]));
-///     match publisher.publish(reading, None).await.map_err(PublishMessageError::into_error) {
+///     let reading = Reading(vec![celsius]);
+///     match publisher.message(&reading).publish().await {
 ///         Ok(()) => true,
-///         Err(LocalMemoryError::Full { .. }) => false,
+///         Err(PublishError::Publish { source: LocalMemoryError::Full { .. }, .. }) => false,
 ///         Err(other) => panic!("the bus is open: {other}"),
 ///     }
 /// }
@@ -428,10 +465,11 @@ impl<const CAP: usize> Publisher for LocalMemoryPublisher<CAP> {
     // The bus has no protocol field a message can differ in.
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, BytesMut>,
         _options: Option<&Self::Options>,
+        _by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, Self::Error, Take>> {
         let (name, payload, headers) = msg.into_parts();
         ready(
@@ -447,20 +485,31 @@ impl<const CAP: usize> Publisher for LocalMemoryPublisher<CAP> {
 /// # Examples
 ///
 /// ```
+/// use ruststream::{Outgoing, Serialized};
 /// use ruststream_memory::local::prelude::*;
+/// use ruststream_runtime::{PublishError, PublishExt};
+///
+/// /// A reading, as its bytes.
+/// #[derive(Outgoing, Serialized)]
+/// #[outgoing(name = "sensors/temp")]
+/// struct Reading(Vec<u8>);
 ///
 /// /// A publish after the bus shut down is refused, never lost silently.
-/// async fn late_publish() -> Result<(), LocalMemoryError> {
-///     let connected = LocalMemoryBroker::<4>::new().connect().await?;
+/// async fn late_publish() -> Result<(), PublishError<LocalMemoryError>> {
+///     let connected = LocalMemoryBroker::<4>::new().connect().await.expect("connects");
 ///     let publisher = connected.publisher();
-///     connected.shutdown().await?;
+///     connected.shutdown().await.expect("closes");
 ///     publisher
-///         .publish(OutgoingMessage::produced("sensors/temp", BytesMut::from("21")), None)
+///         .message(&Reading(b"21".to_vec()))
+///         .publish()
 ///         .await
-///         .map_err(PublishMessageError::into_error)
 /// }
 ///
-/// assert_eq!(embassy_futures::block_on(late_publish()), Err(LocalMemoryError::ShutDown));
+/// let refused = embassy_futures::block_on(late_publish());
+/// assert!(matches!(
+///     refused,
+///     Err(PublishError::Publish { source: LocalMemoryError::ShutDown, .. })
+/// ));
 /// ```
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -578,7 +627,7 @@ mod tests {
             let mut other = connected.subscribe("humidity").await.unwrap();
             connected
                 .publisher()
-                .publish(reading("temp", b"21"), None)
+                .send(reading("temp", b"21"), None, FromFramework::__VALUE)
                 .await
                 .unwrap();
 
@@ -599,13 +648,15 @@ mod tests {
             let _full = connected.subscribe("temp").await.unwrap();
             let publisher = connected.publisher();
             publisher
-                .publish(reading("temp", b"21"), None)
+                .send(reading("temp", b"21"), None, FromFramework::__VALUE)
                 .await
                 .unwrap();
             let held = waiting(&mut pin!(roomy.stream())).unwrap();
             held.ack().await.unwrap();
 
-            let refused = publisher.publish(reading("temp", b"22"), None).await;
+            let refused = publisher
+                .send(reading("temp", b"22"), None, FromFramework::__VALUE)
+                .await;
             assert_eq!(
                 refused.map_err(PublishMessageError::into_error),
                 Err(LocalMemoryError::Full {
@@ -627,7 +678,7 @@ mod tests {
             let mut subscriber = connected.subscribe("temp").await.unwrap();
             let publisher = connected.publisher();
             publisher
-                .publish(reading("temp", b"21"), None)
+                .send(reading("temp", b"21"), None, FromFramework::__VALUE)
                 .await
                 .unwrap();
             let mut stream = pin!(subscriber.stream());
@@ -635,7 +686,7 @@ mod tests {
 
             assert!(matches!(
                 publisher
-                    .publish(reading("temp", b"22"), None)
+                    .send(reading("temp", b"22"), None, FromFramework::__VALUE)
                     .await
                     .map_err(PublishMessageError::into_error),
                 Err(LocalMemoryError::Full { .. })
@@ -645,7 +696,7 @@ mod tests {
             assert_eq!(again.payload(), b"21");
             again.ack().await.unwrap();
             publisher
-                .publish(reading("temp", b"22"), None)
+                .send(reading("temp", b"22"), None, FromFramework::__VALUE)
                 .await
                 .unwrap();
         });
@@ -658,13 +709,13 @@ mod tests {
             let gone = connected.subscribe("temp").await.unwrap();
             let publisher = connected.publisher();
             publisher
-                .publish(reading("temp", b"21"), None)
+                .send(reading("temp", b"21"), None, FromFramework::__VALUE)
                 .await
                 .unwrap();
             drop(gone);
             for celsius in [b"22", b"23"] {
                 publisher
-                    .publish(reading("temp", celsius), None)
+                    .send(reading("temp", celsius), None, FromFramework::__VALUE)
                     .await
                     .unwrap();
             }
@@ -679,16 +730,16 @@ mod tests {
             let _full = connected.subscribe("temp").await.unwrap();
             let publisher = connected.publisher();
             publisher
-                .publish(reading("temp", b"21"), None)
+                .send(reading("temp", b"21"), None, FromFramework::__VALUE)
                 .await
                 .unwrap();
             publisher
-                .publish(reading("humidity", b"40"), None)
+                .send(reading("humidity", b"40"), None, FromFramework::__VALUE)
                 .await
                 .unwrap();
             assert!(
                 publisher
-                    .publish(reading("temp", b"22"), None)
+                    .send(reading("temp", b"22"), None, FromFramework::__VALUE)
                     .await
                     .is_err()
             );
@@ -729,7 +780,7 @@ mod tests {
 
             assert_eq!(
                 publisher
-                    .publish(reading("temp", b"21"), None)
+                    .send(reading("temp", b"21"), None, FromFramework::__VALUE)
                     .await
                     .map_err(PublishMessageError::into_error),
                 Err(LocalMemoryError::ShutDown)
@@ -742,7 +793,7 @@ mod tests {
             let reconnected = broker.connect().await.unwrap();
             let mut subscriber = reconnected.subscribe("temp").await.unwrap();
             publisher
-                .publish(reading("temp", b"22"), None)
+                .send(reading("temp", b"22"), None, FromFramework::__VALUE)
                 .await
                 .unwrap();
             let delivery = waiting(&mut pin!(subscriber.stream())).unwrap();
@@ -758,7 +809,7 @@ mod tests {
             let mut subscriber = connected.subscribe("temp").await.unwrap();
             connected
                 .publisher()
-                .publish(reading("temp", b"21"), None)
+                .send(reading("temp", b"21"), None, FromFramework::__VALUE)
                 .await
                 .unwrap();
             let closed = connected.shutdown().await.unwrap();
@@ -781,7 +832,7 @@ mod tests {
             let publisher = connected.publisher();
             publisher
                 .clone()
-                .publish(reading("temp", b"21"), None)
+                .send(reading("temp", b"21"), None, FromFramework::__VALUE)
                 .await
                 .unwrap();
 
@@ -815,7 +866,7 @@ mod tests {
             );
             connected
                 .publisher()
-                .publish(reading("temp", b"21"), None)
+                .send(reading("temp", b"21"), None, FromFramework::__VALUE)
                 .await
                 .unwrap();
             let delivery = waiting(&mut pin!(subscriber.stream())).unwrap();

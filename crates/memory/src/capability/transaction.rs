@@ -8,7 +8,7 @@ use ruststream_core::diag::warn;
 
 use crate::{MemoryError, MemoryOutbound, MemoryPublisher, MemoryState};
 use ruststream_core::{
-    BytesMut, OutgoingMessage, OwnedTransactions, PublishOutcome, Take, Transaction,
+    BytesMut, FromFramework, OutgoingMessage, OwnedTransactions, PublishOutcome, Take, Transaction,
     TransactionalPublisher,
 };
 
@@ -162,10 +162,11 @@ impl Transaction for MemoryTransaction {
     type Error = MemoryError;
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &mut self,
         msg: OutgoingMessage<'msg, BytesMut>,
         _options: Option<&Self::Options>,
+        _by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, MemoryError, Take>> {
         // Buffering is local to this value and never touches the bus; a commit against a
         // shut-down bus is what reports the error.
@@ -228,13 +229,21 @@ mod tests {
 
         transactional.begin_transaction().await.unwrap();
         transactional
-            .publish(OutgoingMessage::new("txn.clone", b"buffered"), None)
+            .send(
+                OutgoingMessage::new("txn.clone", b"buffered"),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .unwrap();
 
         let independent = transactional.clone();
         independent
-            .publish(OutgoingMessage::new("txn.clone", b"direct"), None)
+            .send(
+                OutgoingMessage::new("txn.clone", b"direct"),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .unwrap();
 
@@ -274,7 +283,11 @@ mod tests {
 
         publisher.begin_transaction().await.unwrap();
         publisher
-            .publish(OutgoingMessage::new("txn.down", b"buffered"), None)
+            .send(
+                OutgoingMessage::new("txn.down", b"buffered"),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .unwrap();
         let connected = broker.connect().await.unwrap();
@@ -292,7 +305,11 @@ mod tests {
 
         let mut transaction = publisher.transaction().await.unwrap();
         transaction
-            .publish(OutgoingMessage::new("orders", b"buffered".as_slice()), None)
+            .send(
+                OutgoingMessage::new("orders", b"buffered".as_slice()),
+                None,
+                FromFramework::__VALUE,
+            )
             .await
             .unwrap();
         assert!(format!("{transaction:?}").contains("buffered: 1"));

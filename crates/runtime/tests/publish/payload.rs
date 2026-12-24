@@ -18,7 +18,8 @@ use ruststream::codec::{Codec, JsonCodec};
 use ruststream::memory::MemoryBroker;
 use ruststream::runtime::{Outgoing as OutgoingView, PublishExt, PublishIdentity, PublishPipeline};
 use ruststream::{
-    BytesMut, HeaderMap, Lend, Outgoing, OutgoingMessage, Publisher, Serialized, Take,
+    BytesMut, FromFramework, HeaderMap, Lend, Outgoing, OutgoingMessage, Publisher, Serialized,
+    Take,
 };
 use serde::Serialize;
 use tokio::runtime::{Builder, Runtime};
@@ -125,10 +126,11 @@ impl Publisher for Probe {
     type Error = Infallible;
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, BytesMut>,
         _options: Option<&()>,
+        _by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, Infallible, Take>> {
         let read_at = msg.payload().as_ptr() as usize;
         let len = msg.payload().len();
@@ -180,10 +182,11 @@ impl Publisher for Reading {
     type Error = Infallible;
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, &'msg [u8]>,
         _options: Option<&()>,
+        _by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, Infallible, Lend>> {
         let read_at = msg.payload().as_ptr() as usize;
         let len = msg.payload().len();
@@ -226,10 +229,11 @@ impl Publisher for Keeper {
     type Error = Infallible;
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, BytesMut>,
         _options: Option<&()>,
+        _by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, Infallible, Take>> {
         // What a transport whose client takes owned parts does: one move for all three.
         let (name, payload, headers) = msg.into_parts();
@@ -269,10 +273,11 @@ impl Publisher for Taker {
     type Error = Infallible;
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, &'msg [u8]>,
         _options: Option<&()>,
+        _by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, Infallible, Lend>> {
         let (_, _, headers) = msg.into_parts();
         let seen = SeenHeaders {
@@ -472,7 +477,7 @@ fn a_header_costs_the_in_memory_broker_only_what_writing_it_costs() {
             }
             let msg = OutgoingMessage::new("orders.created", b"{}").with_headers(headers);
             publisher
-                .publish(msg, None)
+                .send(msg, None, FromFramework::__VALUE)
                 .await
                 .expect("the bus is up for the length of this test");
         };

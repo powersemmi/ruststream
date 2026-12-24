@@ -11,10 +11,15 @@ use futures::StreamExt;
 
 use ruststream::Settle;
 use ruststream::memory::{LogMode, MemoryBroker, MemoryPosition, MemorySubscriber, Retention};
+use ruststream::runtime::PublishExt;
 use ruststream::{
-    BatchSubscriber, Broker, Buffered, BufferedSubscriber, IncomingMessage, Name, OutgoingMessage,
-    Publisher, Seekable, Seeker, Subscriber, SubscriptionSource, nonzero,
+    BatchSubscriber, Broker, Buffered, BufferedSubscriber, IncomingMessage, Name, Outgoing,
+    Seekable, Seeker, Serialized, Subscriber, SubscriptionSource, nonzero,
 };
+
+/// Bytes that are already the payload.
+#[derive(Outgoing, Serialized)]
+struct Raw(Vec<u8>);
 
 /// The batch size the checks below open their stream at, spelled once.
 fn batch(size: usize) -> NonZeroUsize {
@@ -47,7 +52,9 @@ async fn the_batch_size_closes_a_full_batch() {
     let publisher = broker.publisher();
     for i in 0..4u8 {
         publisher
-            .publish(OutgoingMessage::new("buffered", &[i]), None)
+            .message(&Raw([i].to_vec()))
+            .to("buffered")
+            .publish()
             .await
             .unwrap();
     }
@@ -71,7 +78,9 @@ async fn deadline_flushes_a_partial_batch() {
     let mut sub = buffered(&broker, Duration::from_millis(10)).await;
     let publisher = broker.publisher();
     publisher
-        .publish(OutgoingMessage::new("buffered", b"only"), None)
+        .message(&Raw(b"only".to_vec()))
+        .to("buffered")
+        .publish()
         .await
         .unwrap();
 
@@ -92,7 +101,9 @@ async fn the_seeker_reaches_through_the_buffer() {
     let publisher = broker.publisher();
     for i in 0..2u8 {
         publisher
-            .publish(OutgoingMessage::new("buffered", &[i]), None)
+            .message(&Raw([i].to_vec()))
+            .to("buffered")
+            .publish()
             .await
             .unwrap();
     }
@@ -118,7 +129,9 @@ async fn plain_stream_passes_through() {
     let mut sub = buffered(&broker, Duration::from_millis(10)).await;
     let publisher = broker.publisher();
     publisher
-        .publish(OutgoingMessage::new("buffered", b"single"), None)
+        .message(&Raw(b"single".to_vec()))
+        .to("buffered")
+        .publish()
         .await
         .unwrap();
 

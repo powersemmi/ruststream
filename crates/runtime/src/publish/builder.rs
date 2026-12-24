@@ -14,6 +14,7 @@ use alloc::string::String;
 use core::error::Error as StdError;
 use core::fmt;
 use core::marker::PhantomData;
+use core::time::Duration;
 use ruststream_core::MaybeSync;
 
 use ruststream_core::{EncodeBuf, PayloadBuf};
@@ -32,6 +33,10 @@ use ruststream_core::codec::CodecFailure;
 #[cfg(not(ruststream_alloc))]
 use ruststream_core::wire::WireFailure;
 
+use super::request::{
+    Asked, CarriedCodec, MessageResponse, Patience, Request, RequestError, RequestSink,
+    ResponseModel, SentRequest, WaitsForNothing, Within,
+};
 use super::scratch::Scratch;
 use super::sink::{CallCodec, PublishCodec, PublishSink, SinkRefusal};
 use crate::publish_failure::FailedMessage;
@@ -77,8 +82,23 @@ impl<Sink: PublishSink, Body, Enc, Hdrs, Dest> fmt::Debug
 }
 
 /// The payload of a typed publish: the value to encode with the resolved codec.
+///
+/// `Wait` is what [`timeout`](PublishBuilder::timeout) said about the answer, on a message that
+/// has one.
 #[derive(Debug, Clone, Copy)]
-pub struct MessageBody<'a, T>(&'a T);
+pub struct MessageBody<'a, T, Wait = ()> {
+    value: &'a T,
+    // How long a question waits for its answer; nothing, and no bytes, on a publish.
+    wait: Wait,
+}
+
+impl<'a, T, Wait> MessageBody<'a, T, Wait> {
+    /// The value alone. By a call that spends the body, so a publish keeps nothing of `Wait` in its
+    /// future, where a type that may need a drop would hold the whole body across the send.
+    fn into_value(self) -> &'a T {
+        self.value
+    }
+}
 
 /// The payload of a byte publish: the bytes to send as they are.
 #[derive(Debug, Clone, Copy)]
@@ -516,7 +536,7 @@ where
 {
     PublishBuilder::new(
         sink,
-        MessageBody(value),
+        MessageBody { value, wait: () },
         codec,
         HeadersUnset,
         <T::Form as Default>::default(),
@@ -548,8 +568,8 @@ where
     )
 }
 
-impl<'a, Sink: PublishSink, T, Enc, Hdrs, Dest>
-    PublishBuilder<Sink, MessageBody<'a, T>, Enc, Hdrs, Dest>
+impl<'a, Sink: PublishSink, T, Wait, Enc, Hdrs, Dest>
+    PublishBuilder<Sink, MessageBody<'a, T, Wait>, Enc, Hdrs, Dest>
 {
     /// Names the codec for this publish, the most specific level of the codec ladder: it wins
     /// over the surface's codec, which in turn won over the application's and the crate default.
@@ -562,7 +582,7 @@ impl<'a, Sink: PublishSink, T, Enc, Hdrs, Dest>
     pub fn with_codec<C: Codec>(
         self,
         codec: C,
-    ) -> PublishBuilder<Sink, MessageBody<'a, T>, CallCodec<C>, Hdrs, Dest>
+    ) -> PublishBuilder<Sink, MessageBody<'a, T, Wait>, CallCodec<C>, Hdrs, Dest>
     where
         T: MessageWire<Wire = EncodedWire>,
     {
@@ -715,7 +735,8 @@ impl<Sink: PublishSink, Body, Enc, Hdrs> PublishBuilder<Sink, Body, Enc, Hdrs, C
     }
 }
 
-impl<Sink, T, Enc, Hdrs> PublishBuilder<Sink, MessageBody<'_, T>, Enc, Hdrs, NameTemplate>
+impl<Sink, T, Wait, Enc, Hdrs>
+    PublishBuilder<Sink, MessageBody<'_, T, Wait>, Enc, Hdrs, NameTemplate>
 where
     Sink: PublishSink,
     T: TemplateAddress<Self>,
@@ -795,6 +816,27 @@ pub trait PublishAt {
     /// Returns [`PublishError`] when the payload cannot be encoded, the typed headers cannot be
     /// serialized, or the sink rejects the message.
     fn publish_at(self, name: &str) -> impl Future<Output = Result<(), PublishError<Self::Error>>>;
+}
+
+/// A question whose destination is rendered by a generated address builder: what [`PublishAt`]
+/// is to a publish.
+pub trait RequestAt {
+    /// The sink's error, as reported through [`RequestError`].
+    type Error;
+
+    /// The question once it is sent: the [`SentRequest`] its answer is read from.
+    type Sent;
+
+    /// Sends the question to the rendered address.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RequestError::NotSent`] when the question does not encode, its headers do not
+    /// serialize, or the broker does not take it.
+    fn request_at(
+        self,
+        name: &str,
+    ) -> impl Future<Output = Result<Self::Sent, RequestError<Self::Error>>>;
 }
 
 /// A refused send, before the bytes it kept are taken out of the place they were lent from.
@@ -908,7 +950,7 @@ where
 // and the serialized wire needs nothing. The encoded wire carries the bound through
 // `WirePayload`, so a value that must be encoded still demands a resolved codec - and a value
 // carrying its own bytes publishes in a build with no codec at all.
-impl<Sink, T, Enc, Hdrs, Dest> PublishBuilder<Sink, MessageBody<'_, T>, Enc, Hdrs, Dest>
+impl<Sink, T, Wait, Enc, Hdrs, Dest> PublishBuilder<Sink, MessageBody<'_, T, Wait>, Enc, Hdrs, Dest>
 where
     Sink: PublishSink,
     T: OutgoingDestination + MessageHeaders + MaybeSync,
@@ -936,6 +978,7 @@ where
         T::Wire: WirePayload<T, Enc>,
         Hdrs: SatisfiesContract<T::Contract>,
         Dest: ResolvedName,
+        Wait: WaitsForNothing,
     {
         let Self {
             sink,
@@ -948,20 +991,246 @@ where
         // The fixed form's name is borrowed straight from the declaration; the supplied form
         // ignores it and lends its own.
         let name = dest.resolve(T::DESTINATION);
-        wire_and_send(sink, codec, body.0, headers, name, options.as_ref()).await
+        wire_and_send(
+            sink,
+            codec,
+            body.into_value(),
+            headers,
+            name,
+            options.as_ref(),
+        )
+        .await
     }
+
+    /// Sends the value as a question, on a type that declares its answer
+    /// (`#[outgoing(response = Quote)]`) and through a publisher that can ask
+    /// ([`Requester`](crate::Requester)).
+    ///
+    /// Awaited, it sends the question and gives the [`SentRequest`] back, whose
+    /// [`response`](SentRequest::response) waits for the answer.
+    /// [`response`](Request::response) called on the question itself does both.
+    ///
+    /// The question leaves as a publish does: encoded with the resolved codec, with its headers,
+    /// through the transforms and the publish layers. The answer is decoded with the same codec.
+    /// How long to wait is a setting of the publish policy, and [`timeout`](Self::timeout)
+    /// changes it for this question.
+    ///
+    /// # Errors
+    ///
+    /// The future reports [`RequestError::NotSent`] when the question does not encode or the
+    /// broker does not take it.
+    ///
+    /// # Cancel safety
+    ///
+    /// As cancel-safe as the sink's own send: dropping the future mid-flight may leave the
+    /// question sent, with nobody to take its answer.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[cfg(feature = "json")]
+    /// # mod demo {
+    /// use ruststream::memory::prelude::*;
+    /// use serde::{Deserialize, Serialize};
+    ///
+    /// #[derive(Deserialize)]
+    /// struct Order {
+    ///     id: u64,
+    /// }
+    ///
+    /// #[derive(Deserialize)]
+    /// struct Quote {
+    ///     price: u64,
+    /// }
+    ///
+    /// #[derive(Serialize, Outgoing)]
+    /// #[outgoing(name = "quotes.ask", response = Quote)]
+    /// struct Ask {
+    ///     id: u64,
+    /// }
+    ///
+    /// #[derive(Serialize, Outgoing)]
+    /// #[outgoing(name = "orders.waiting")]
+    /// struct Waiting {
+    ///     id: u64,
+    /// }
+    ///
+    /// #[derive(OutSlot)]
+    /// #[publishes(Ask, Waiting)]
+    /// struct Pricing;
+    ///
+    /// #[subscriber("orders")]
+    /// async fn price(order: &Order, Out(pricing): Out<impl Requester, Pricing>) -> HandlerOutcome {
+    ///     // The question is sent here.
+    ///     let Ok(asked) = pricing.message(&Ask { id: order.id }).request().await else {
+    ///         return HandlerOutcome::retry();
+    ///     };
+    ///     // The handler goes on while the answer is on its way.
+    ///     if pricing.message(&Waiting { id: order.id }).publish().await.is_err() {
+    ///         return HandlerOutcome::retry();
+    ///     }
+    ///     match asked.response().await {
+    ///         Ok(quote) => {
+    ///             tracing::info!(order.id, quote.price, "priced");
+    ///             HandlerOutcome::ack()
+    ///         }
+    ///         Err(_) => HandlerOutcome::retry(),
+    ///     }
+    /// }
+    ///
+    /// fn app() -> RustStream {
+    ///     RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+    ///         b.include(price).out(Pricing, Request)
+    ///     })
+    /// }
+    /// # }
+    /// # fn main() {}
+    /// ```
+    pub fn request(self) -> Request<impl Future<Output = Asked<Sink, T, Enc>>>
+    where
+        T: MessageResponse + MessageWire,
+        Sink: RequestSink,
+        Enc: CarriedCodec,
+        T::Response: ResponseModel<Enc::Carried>,
+        T::Wire: WirePayload<T, Enc>,
+        Hdrs: SatisfiesContract<T::Contract>,
+        Dest: ResolvedName,
+        Wait: Patience,
+    {
+        Request::new(async move {
+            let Self {
+                sink,
+                body,
+                codec,
+                headers,
+                dest,
+                options,
+            } = self;
+            let name = dest.resolve(T::DESTINATION);
+            wire_and_ask(sink, codec, body, headers, name, options.as_ref()).await
+        })
+    }
+}
+
+impl<'a, Sink: PublishSink, T, Enc, Hdrs, Dest>
+    PublishBuilder<Sink, MessageBody<'a, T>, Enc, Hdrs, Dest>
+{
+    /// Says how long this question waits for its answer, over what the publish policy says.
+    ///
+    /// The time counts from the sending. The step exists for a question alone: a chain that has it
+    /// ends in [`request`](Self::request), and one that ends in `publish` does not compile.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[cfg(feature = "json")]
+    /// # mod demo {
+    /// use std::time::Duration;
+    ///
+    /// use ruststream::memory::prelude::*;
+    /// use serde::{Deserialize, Serialize};
+    ///
+    /// #[derive(Deserialize)]
+    /// struct Quote {
+    ///     price: u64,
+    /// }
+    ///
+    /// #[derive(Serialize, Outgoing)]
+    /// #[outgoing(name = "quotes.ask", response = Quote)]
+    /// struct Ask {
+    ///     id: u64,
+    /// }
+    ///
+    /// /// The price, unless it takes longer than the page that shows it can wait.
+    /// async fn quick_price<P: Requester>(pricing: &P, id: u64) -> Option<u64> {
+    ///     let quote = pricing
+    ///         .message(&Ask { id })
+    ///         .timeout(Duration::from_millis(200))
+    ///         .request()
+    ///         .response()
+    ///         .await;
+    ///     quote.ok().map(|quote| quote.price)
+    /// }
+    /// # }
+    /// # fn main() {}
+    /// ```
+    pub fn timeout(
+        self,
+        timeout: Duration,
+    ) -> PublishBuilder<Sink, MessageBody<'a, T, Within>, Enc, Hdrs, Dest>
+    where
+        T: MessageResponse,
+    {
+        PublishBuilder::new(
+            self.sink,
+            MessageBody {
+                value: self.body.value,
+                wait: Within(timeout),
+            },
+            self.codec,
+            self.headers,
+            self.dest,
+            self.options,
+        )
+    }
+}
+
+/// Produces the question's wire payload and asks: what [`wire_and_send`] is to a publish, shared
+/// by the resolved and the rendered terminals. The codec position goes on with the sent question,
+/// to read the answer with.
+async fn wire_and_ask<Sink, T, Wait, Enc, Hdrs>(
+    sink: Sink,
+    codec: Enc,
+    body: MessageBody<'_, T, Wait>,
+    headers: Hdrs,
+    name: &str,
+    options: Option<&Sink::Options>,
+) -> Asked<Sink, T, Enc>
+where
+    Sink: RequestSink,
+    T: MessageWire + MessageResponse + MaybeSync,
+    T::Wire: WirePayload<T, Enc>,
+    Enc: CarriedCodec,
+    Hdrs: PublishHeaders,
+    Wait: Patience,
+{
+    let mut buf = Scratch::of::<Sink::Payload>();
+    let payload =
+        <T::Wire as WirePayload<T, Enc>>::payload::<Sink::Payload>(body.value, &codec, &mut buf)
+            .map_err(|err| RequestError::NotSent(err.into()))?;
+    let mut map = sink.base_headers().cloned().unwrap_or_default();
+    headers
+        .write(&mut map)
+        .map_err(|err| RequestError::NotSent(PublishError::Headers(err)))?;
+    #[cfg(ruststream_alloc)]
+    let msg = OutgoingMessage::assembled(name, payload, map);
+    #[cfg(not(ruststream_alloc))]
+    let msg = OutgoingMessage::assembled(
+        name,
+        <Sink::Payload as PayloadForm>::shortened(payload),
+        &map,
+    );
+    let asked = sink.send_request(msg, options, body.wait.timeout()).await;
+    let pending = asked.map_err(|source| {
+        RequestError::NotSent(PublishError::Publish {
+            source,
+            message: None,
+        })
+    })?;
+    Ok(SentRequest::new(pending, codec.carried()))
 }
 
 // The future is `Send` exactly where the sink, the codec and the headers are: the
 // multi-thread runner checks that at the mount of the body that calls it.
 #[allow(clippy::future_not_send)]
-impl<Sink, T, Enc, Hdrs> PublishAt
-    for PublishBuilder<Sink, MessageBody<'_, T>, Enc, Hdrs, NameTemplate>
+impl<Sink, T, Wait, Enc, Hdrs> PublishAt
+    for PublishBuilder<Sink, MessageBody<'_, T, Wait>, Enc, Hdrs, NameTemplate>
 where
     Sink: PublishSink,
     T: OutgoingDestination + MessageHeaders + MessageWire + MaybeSync,
     T::Wire: WirePayload<T, Enc>,
     Hdrs: PublishHeaders + SatisfiesContract<T::Contract>,
+    Wait: WaitsForNothing,
 {
     type Error = Sink::Error;
 
@@ -974,7 +1243,44 @@ where
             options,
             ..
         } = self;
-        wire_and_send(sink, codec, body.0, headers, name, options.as_ref()).await
+        wire_and_send(
+            sink,
+            codec,
+            body.into_value(),
+            headers,
+            name,
+            options.as_ref(),
+        )
+        .await
+    }
+}
+
+// As above: `Send` exactly where its parts are.
+#[allow(clippy::future_not_send)]
+impl<Sink, T, Wait, Enc, Hdrs> RequestAt
+    for PublishBuilder<Sink, MessageBody<'_, T, Wait>, Enc, Hdrs, NameTemplate>
+where
+    Sink: RequestSink,
+    T: OutgoingDestination + MessageHeaders + MessageResponse + MessageWire + MaybeSync,
+    Enc: CarriedCodec,
+    T::Response: ResponseModel<Enc::Carried>,
+    T::Wire: WirePayload<T, Enc>,
+    Hdrs: PublishHeaders + SatisfiesContract<T::Contract>,
+    Wait: Patience,
+{
+    type Error = Sink::Error;
+    type Sent = SentRequest<Sink::Pending, T::Response, Enc::Carried>;
+
+    async fn request_at(self, name: &str) -> Result<Self::Sent, RequestError<Sink::Error>> {
+        let Self {
+            sink,
+            body,
+            codec,
+            headers,
+            options,
+            ..
+        } = self;
+        wire_and_ask(sink, codec, body, headers, name, options.as_ref()).await
     }
 }
 

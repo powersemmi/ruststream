@@ -23,15 +23,15 @@ help: the following other types implement trait `PublishCodec`
    | impl<C: Codec> PublishCodec for CallCodec<C> {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `CallCodec<C>`
    = note: required for `EncodedWire` to implement `ruststream::runtime::WirePayload<OrderDone, UnnamedCodec>`
-note: required by a bound in `PublishBuilder::<Sink, MessageBody<'_, T>, Enc, Hdrs, Dest>::publish`
+note: required by a bound in `PublishBuilder::<Sink, MessageBody<'_, T, Wait>, Enc, Hdrs, Dest>::publish`
   --> $WORKSPACE/crates/runtime/src/publish/builder.rs
    |
-   | impl<Sink, T, Enc, Hdrs, Dest> PublishBuilder<Sink, MessageBody<'_, T>, Enc, Hdrs, Dest>
+   | impl<Sink, T, Wait, Enc, Hdrs, Dest> PublishBuilder<Sink, MessageBody<'_, T, Wait>, Enc, Hdrs, Dest>
 ...
    |     pub async fn publish(self) -> Result<(), PublishError<Sink::Error>>
 ...
    |         T::Wire: WirePayload<T, Enc>,
-   |                  ^^^^^^^^^^^^^^^^^^^ required by this bound in `PublishBuilder::<Sink, MessageBody<'_, T>, Enc, Hdrs, Dest>::publish`
+   |                  ^^^^^^^^^^^^^^^^^^^ required by this bound in `PublishBuilder::<Sink, MessageBody<'_, T, Wait>, Enc, Hdrs, Dest>::publish`
 
 error[E0277]: no codec is available for this publish
   --> tests/ui_codec_free/publish_without_a_codec.rs:16:9
@@ -50,15 +50,15 @@ help: the following other types implement trait `PublishCodec`
    | impl<C: Codec> PublishCodec for CallCodec<C> {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `CallCodec<C>`
    = note: required for `EncodedWire` to implement `ruststream::runtime::WirePayload<OrderDone, UnnamedCodec>`
-note: required by a bound in `PublishBuilder::<Sink, MessageBody<'_, T>, Enc, Hdrs, Dest>::publish`
+note: required by a bound in `PublishBuilder::<Sink, MessageBody<'_, T, Wait>, Enc, Hdrs, Dest>::publish`
   --> $WORKSPACE/crates/runtime/src/publish/builder.rs
    |
-   | impl<Sink, T, Enc, Hdrs, Dest> PublishBuilder<Sink, MessageBody<'_, T>, Enc, Hdrs, Dest>
+   | impl<Sink, T, Wait, Enc, Hdrs, Dest> PublishBuilder<Sink, MessageBody<'_, T, Wait>, Enc, Hdrs, Dest>
 ...
    |     pub async fn publish(self) -> Result<(), PublishError<Sink::Error>>
 ...
    |         T::Wire: WirePayload<T, Enc>,
-   |                  ^^^^^^^^^^^^^^^^^^^ required by this bound in `PublishBuilder::<Sink, MessageBody<'_, T>, Enc, Hdrs, Dest>::publish`
+   |                  ^^^^^^^^^^^^^^^^^^^ required by this bound in `PublishBuilder::<Sink, MessageBody<'_, T, Wait>, Enc, Hdrs, Dest>::publish`
 
 error[E0277]: no codec is available for this publish
   --> tests/ui_codec_free/publish_without_a_codec.rs:16:59
@@ -77,12 +77,12 @@ help: the following other types implement trait `PublishCodec`
    | impl<C: Codec> PublishCodec for CallCodec<C> {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `CallCodec<C>`
    = note: required for `EncodedWire` to implement `ruststream::runtime::WirePayload<OrderDone, UnnamedCodec>`
-note: required by a bound in `PublishBuilder::<Sink, MessageBody<'_, T>, Enc, Hdrs, Dest>::publish`
+note: required by a bound in `PublishBuilder::<Sink, MessageBody<'_, T, Wait>, Enc, Hdrs, Dest>::publish`
   --> $WORKSPACE/crates/runtime/src/publish/builder.rs
    |
-   | impl<Sink, T, Enc, Hdrs, Dest> PublishBuilder<Sink, MessageBody<'_, T>, Enc, Hdrs, Dest>
+   | impl<Sink, T, Wait, Enc, Hdrs, Dest> PublishBuilder<Sink, MessageBody<'_, T, Wait>, Enc, Hdrs, Dest>
 ...
    |     pub async fn publish(self) -> Result<(), PublishError<Sink::Error>>
 ...
    |         T::Wire: WirePayload<T, Enc>,
-   |                  ^^^^^^^^^^^^^^^^^^^ required by this bound in `PublishBuilder::<Sink, MessageBody<'_, T>, Enc, Hdrs, Dest>::publish`
+   |                  ^^^^^^^^^^^^^^^^^^^ required by this bound in `PublishBuilder::<Sink, MessageBody<'_, T, Wait>, Enc, Hdrs, Dest>::publish`

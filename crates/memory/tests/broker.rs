@@ -4,7 +4,9 @@
 
 use allocation_counter::measure;
 use futures::{FutureExt, StreamExt};
-use ruststream_core::{BytesMut, IncomingMessage, OutgoingMessage, Publisher, Settle, Subscriber};
+use ruststream_core::{
+    BytesMut, FromFramework, IncomingMessage, OutgoingMessage, Publisher, Settle, Subscriber,
+};
 use ruststream_memory::MemoryBroker;
 
 fn buffer_with_room(bytes: &[u8]) -> BytesMut {
@@ -25,9 +27,10 @@ fn a_publish_costs_the_one_shared_delivery_block() {
     // service pays per message.
     for _ in 0..10 {
         publisher
-            .publish(
+            .send(
                 OutgoingMessage::with_payload("orders", buffer_with_room(b"warm")),
                 None,
+                FromFramework::__VALUE,
             )
             .now_or_never()
             .unwrap()
@@ -39,7 +42,7 @@ fn a_publish_costs_the_one_shared_delivery_block() {
     let message = OutgoingMessage::with_payload("orders", buffer_with_room(b"payload"));
     let info = measure(|| {
         publisher
-            .publish(message, None)
+            .send(message, None, FromFramework::__VALUE)
             .now_or_never()
             .unwrap()
             .unwrap();

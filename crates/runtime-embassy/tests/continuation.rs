@@ -15,7 +15,7 @@ use embassy_executor::{Executor, Spawner};
 use embassy_futures::yield_now;
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};
 use ruststream::runtime::{EmbeddedApp, HandlerOutcome, Mounts};
-use ruststream::{Broker, Deserialized, OutgoingMessage, Publisher, subscriber};
+use ruststream::{Broker, Deserialized, FromFramework, OutgoingMessage, Publisher, subscriber};
 use ruststream_core::__alloc::bytes::BytesMut;
 use static_cell::StaticCell;
 use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
@@ -80,9 +80,10 @@ async fn allocations_of(bus: &Bus, topic: &'static str, job: u8) -> usize {
     let connected = bus.clone().connect().await.expect("the bus connects");
     connected
         .publisher()
-        .publish(
+        .send(
             OutgoingMessage::produced(topic, BytesMut::from(&[job][..])),
             None,
+            FromFramework::__VALUE,
         )
         .await
         .expect("the bus takes the message");

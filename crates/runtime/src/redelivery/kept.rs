@@ -9,7 +9,7 @@ use core::any::type_name;
 use core::future::ready;
 use core::marker::PhantomData;
 use core::mem;
-use ruststream_core::{MaybeSend, MaybeSendSync, MaybeSync, Places};
+use ruststream_core::{FromFramework, MaybeSend, MaybeSendSync, MaybeSync, Places};
 use ruststream_core::{NameText, RedeliveryAddress};
 
 use ruststream_core::PayloadBuf;
@@ -109,7 +109,7 @@ impl<Live: Publisher, Stack: MaybeSync> CopyPublisher for AddressedCopy<Live, St
         #[cfg(not(ruststream_alloc))]
         let msg = OutgoingMessage::assembled(destination, form, &headers);
         self.live
-            .publish(msg, options)
+            .send(msg, options, FromFramework::__VALUE)
             .await
             .map_err(|failed| Refusal::returned::<Live::Payload>(failed, places))
     }
@@ -600,7 +600,10 @@ mod tests {
     use crate::publish::{
         ForReply, PublishContext, PublishTransform, PublishTransformIdentity, PublishTransformStack,
     };
-    use crate::{AckError, HeaderSet, IncomingMessage, Lend, Outgoing, OutgoingMessage, Publisher};
+    use crate::{
+        AckError, FromFramework, HeaderSet, IncomingMessage, Lend, Outgoing, OutgoingMessage,
+        Publisher,
+    };
     use crate::{Reads, Str};
 
     /// The broker's per-message setting the transform writes.
@@ -622,10 +625,11 @@ mod tests {
         type Error = io::Error;
         type Options = Priority;
 
-        fn publish<'msg>(
+        fn send<'msg>(
             &self,
             msg: OutgoingMessage<'msg, &'msg [u8]>,
             options: Option<&Priority>,
+            _by: FromFramework,
         ) -> impl Future<Output = PublishOutcome<'msg, io::Error, Lend>> {
             let (name, payload, headers) = msg.into_parts();
             self.sent.lock().expect("one test thread").push((

@@ -133,9 +133,13 @@ async fn a_slot_publisher_delegates_the_transaction_protocol() {
     let slot = SlotPublisher::<_, Events>::new(broker.publisher());
 
     slot.begin_transaction().await.expect("begin failed");
-    slot.publish(OutgoingMessage::new("slots.ledger", b"staged"), None)
-        .await
-        .expect("publish failed");
+    slot.send(
+        OutgoingMessage::new("slots.ledger", b"staged"),
+        None,
+        FromFramework::__VALUE,
+    )
+    .await
+    .expect("publish failed");
     slot.abort().await.expect("abort failed");
 
     let mut stream = core::pin::pin!(subscriber.stream());

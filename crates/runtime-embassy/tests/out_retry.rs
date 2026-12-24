@@ -19,7 +19,7 @@ use ruststream::memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemo
 use ruststream::runtime::{
     ContextKind, EmbeddedApp, HandlerOutcome, MountSteps, Mounts, Outgoing, PublishTransform, Reads,
 };
-use ruststream::{Broker, Deserialized, OutgoingMessage, Publisher, subscriber};
+use ruststream::{Broker, Deserialized, FromFramework, OutgoingMessage, Publisher, subscriber};
 use ruststream_core::__alloc::bytes::BytesMut;
 use static_cell::StaticCell;
 
@@ -119,9 +119,10 @@ async fn publish(bus: &Bus, job: u8) {
     let connected = bus.clone().connect().await.expect("the bus connects");
     connected
         .publisher()
-        .publish(
+        .send(
             OutgoingMessage::produced("bus/jobs", BytesMut::from(&[job][..])),
             None,
+            FromFramework::__VALUE,
         )
         .await
         .expect("the bus takes the message");

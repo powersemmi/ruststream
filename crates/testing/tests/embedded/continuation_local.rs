@@ -9,10 +9,8 @@ use std::error::Error;
 use std::rc::Rc;
 
 use embassy_futures::block_on;
-use ruststream::memory::local::prelude::{
-    Broker, BytesMut, LocalMemoryBroker, LocalMemorySource, OutgoingMessage,
-};
-use ruststream::runtime::{EmbeddedApp, HandlerOutcome, Mounts};
+use ruststream::memory::local::prelude::{Broker, LocalMemoryBroker, LocalMemorySource};
+use ruststream::runtime::{EmbeddedApp, HandlerOutcome, Mounts, PublishExt};
 use ruststream::testing::embedded::TestApp;
 use ruststream::{Deserialized, Outgoing, Serialized, subscriber};
 
@@ -27,6 +25,11 @@ struct Job<'a>(&'a [u8]);
 #[derive(Outgoing, Serialized)]
 struct Sent(&'static [u8]);
 
+/// The answer to a job.
+#[derive(Outgoing, Serialized)]
+#[outgoing(name = "receipts")]
+struct Receipt(Vec<u8>);
+
 /// Acks the job and leaves a continuation that answers on the bus once the ack is through.
 #[subscriber(LocalMemorySource::new("jobs"))]
 async fn on_job(job: &Job<'_>, ctx: &mut Context<'_, (), Bus>) -> HandlerOutcome {
@@ -35,8 +38,8 @@ async fn on_job(job: &Job<'_>, ctx: &mut Context<'_, (), Bus>) -> HandlerOutcome
         let Ok(link) = bus.connect().await else {
             return;
         };
-        let receipt = OutgoingMessage::produced("receipts", BytesMut::from(held.as_slice()));
-        let _ = link.publisher().publish(receipt, None).await;
+        let receipt = Receipt(held.to_vec());
+        let _ = link.publisher().message(&receipt).publish().await;
     })
 }
 
@@ -48,8 +51,8 @@ async fn on_hooked_job(job: &Job<'_>, ctx: &mut Context<'_, (), Bus>) -> Handler
         let Ok(link) = bus.connect().await else {
             return;
         };
-        let receipt = OutgoingMessage::produced("receipts", BytesMut::from(held.as_slice()));
-        let _ = link.publisher().publish(receipt, None).await;
+        let receipt = Receipt(held.to_vec());
+        let _ = link.publisher().message(&receipt).publish().await;
     });
     HandlerOutcome::ack()
 }

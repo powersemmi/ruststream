@@ -17,7 +17,7 @@ use ruststream::{OutgoingMessage, PairError, Take};
 use serde::Serialize;
 
 use common::{Order, Wire};
-use ruststream::{PublishMessageError, PublishOutcome};
+use ruststream::{FromFramework, PublishMessageError, PublishOutcome};
 
 /// The reply publisher's refusal.
 #[derive(Debug)]
@@ -44,16 +44,17 @@ impl Publisher for FailsOnce {
     type Error = Rejected;
     type Options = ();
 
-    async fn publish<'msg>(
+    async fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, BytesMut>,
         options: Option<&Self::Options>,
+        by: FromFramework,
     ) -> PublishOutcome<'msg, Self::Error, Take> {
         if self.armed.swap(false, Ordering::SeqCst) {
             return Err(Rejected.into());
         }
         self.inner
-            .publish(msg, options)
+            .send(msg, options, by)
             .await
             .map_err(|_| PublishMessageError::new(Rejected))
     }

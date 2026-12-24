@@ -9,7 +9,7 @@ use common::{Event, Wire};
 use ruststream::memory::prelude::*;
 use ruststream::memory::{ConnectedMemoryBroker, MemoryPublisher};
 use ruststream::testing::TestApp;
-use ruststream::{OutgoingMessage, PairError};
+use ruststream::{FromFramework, OutgoingMessage, PairError};
 
 /// The payload view the slot-publishing body takes: the delivery's bytes, borrowed.
 #[derive(Deserialized)]
@@ -290,9 +290,10 @@ async fn settle_raw(
     };
     let payload = serde_json::to_vec(event).expect("serializable");
     if txn
-        .publish(
+        .send(
             OutgoingMessage::new("slots.raw-owned.settled", &payload),
             None,
+            FromFramework::__VALUE,
         )
         .await
         .is_err()

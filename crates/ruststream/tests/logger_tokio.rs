@@ -22,7 +22,7 @@ use ruststream::diagnostics::{LogLogger, TracingLogger};
 use ruststream::memory::prelude::*;
 use ruststream::memory::{ConnectedMemoryBroker, MemoryPublisher};
 use ruststream::testing::TestApp;
-use ruststream::{OutgoingMessage, PairError, Take};
+use ruststream::{FromFramework, OutgoingMessage, PairError, Take};
 use tracing::Level;
 use tracing::subscriber::set_default;
 
@@ -60,10 +60,11 @@ impl Publisher for Refuser {
     type Error = MemoryError;
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, BytesMut>,
         options: Option<&Self::Options>,
+        _by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, MemoryError, Take>> {
         let _ = (&self.inner, options, msg);
         ready(Err(MemoryError::ShutDown.into()))

@@ -622,19 +622,22 @@ impl RedeliveryAddress {
     /// # Examples
     ///
     /// ```
-    /// use ruststream::{OutgoingMessage, PublishMessageError, Publisher, RedeliveryAddress};
+    /// use std::io;
+    ///
+    /// use ruststream::RedeliveryAddress;
+    /// # struct Client;
+    /// # impl Client {
+    /// #     async fn write(&self, _topic: &str, _payload: &[u8]) -> io::Result<()> { Ok(()) }
+    /// # }
     ///
     /// /// A broker crate's own redelivery: the copy goes where the descriptor said it reaches the
     /// /// subscription again.
-    /// async fn send_copy<P: Publisher>(
-    ///     publisher: &P,
+    /// async fn send_copy(
+    ///     client: &Client,
     ///     address: &RedeliveryAddress,
     ///     payload: &[u8],
-    /// ) -> Result<(), P::Error> {
-    ///     publisher
-    ///         .publish(OutgoingMessage::new(address.as_str(), payload), None)
-    ///         .await
-    ///         .map_err(PublishMessageError::into_error)
+    /// ) -> io::Result<()> {
+    ///     client.write(address.as_str(), payload).await
     /// }
     /// ```
     #[must_use]

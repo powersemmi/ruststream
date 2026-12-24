@@ -14,8 +14,8 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::future::join;
 use ruststream_core::{
-    Broker, BytesMut, IncomingMessage, OutgoingMessage, PublishPolicy, Publisher, Subscriber,
-    SubscriptionSource,
+    Broker, BytesMut, FromFramework, IncomingMessage, OutgoingMessage, PublishPolicy, Publisher,
+    Subscriber, SubscriptionSource,
 };
 use ruststream_memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemorySource};
 use ruststream_runtime::{
@@ -160,7 +160,7 @@ async fn an_encoded_reply_leaves_through_the_codec_to_a_local_broker() {
     let ((), answer) = join(opened.run(&stop, &Arc::new(()), &host), async {
         let request = OutgoingMessage::with_payload("requests", BytesMut::from(&b"ping"[..]));
         publisher
-            .publish(request, None)
+            .send(request, None, FromFramework::__VALUE)
             .await
             .expect("the bus takes it");
         // A guard, not a wait: the answer is published within the same few polls, and the

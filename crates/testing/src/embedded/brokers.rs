@@ -49,10 +49,9 @@ impl<'a> TestBrokers<'a> {
     ///
     /// ```
     /// use ruststream::memory::local::prelude::{
-    ///     BytesMut, LocalMemoryBroker, LocalMemoryPublisher, LocalMemorySource, Publisher,
-    ///     OutgoingMessage,
+    ///     LocalMemoryBroker, LocalMemoryPublisher, LocalMemorySource,
     /// };
-    /// use ruststream::runtime::{Context, EmbeddedApp, HandlerOutcome, Mounts};
+    /// use ruststream::runtime::{Context, EmbeddedApp, HandlerOutcome, Mounts, PublishExt};
     /// use ruststream::testing::embedded::TestApp;
     /// use ruststream::{Deserialized, Outgoing, Serialized, subscriber};
     ///
@@ -67,13 +66,18 @@ impl<'a> TestBrokers<'a> {
     /// #[derive(Deserialized)]
     /// struct Reading<'a>(&'a [u8]);
     ///
+    /// /// A line of the report.
+    /// #[derive(Outgoing, Serialized)]
+    /// #[outgoing(name = "reports")]
+    /// struct Line(Vec<u8>);
+    ///
     /// #[subscriber(LocalMemorySource::new("sensors/temp"))]
     /// async fn on_reading(reading: &Reading<'_>, ctx: &mut Context<'_, (), Board>) -> HandlerOutcome {
     ///     let Some(report) = &ctx.state().report else {
     ///         return HandlerOutcome::ack();
     ///     };
-    ///     let line = OutgoingMessage::produced("reports", BytesMut::from(reading.0));
-    ///     match report.publish(line, None).await {
+    ///     let line = Line(reading.0.to_vec());
+    ///     match report.message(&line).publish().await {
     ///         Ok(()) => HandlerOutcome::ack(),
     ///         Err(_) => HandlerOutcome::retry(),
     ///     }

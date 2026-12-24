@@ -8,7 +8,7 @@
 
 use core::error::Error as StdError;
 use core::marker::PhantomData;
-use ruststream_core::{MaybeSend, MaybeSendSync, Places};
+use ruststream_core::{FromFramework, MaybeSend, MaybeSendSync, Places};
 
 use crate::batch::BatchDef;
 use crate::handle::{AsBodyFn, AsDeclared, BodyTag};
@@ -272,7 +272,7 @@ impl<P: Publisher> SendThrough<P> for LocalPipeline<PublishIdentity> {
     ) -> Result<(), BoxError> {
         // The broker is the last reader of this message, as in `PublishIdentity`.
         let msg = <P::Payload as PayloadForm>::leaving(&mut *out);
-        let outcome = send.publish(msg, options).await;
+        let outcome = send.send(msg, options, FromFramework::__VALUE).await;
         // A refusal puts the message back into `out`, so the caller reads what was sent.
         outcome
             .map_err(Returned::of::<P::Payload>)

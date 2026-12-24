@@ -60,7 +60,7 @@
 //! | [`Publisher`] | [`message`](Slot::message) | the publish builder |
 //! | [`TransactionalPublisher`] | [`begin`](Slot::begin) | a [`TransactionScope`] |
 //! | [`OwnedTransactions`] | [`transaction`](Slot::transaction) | a [`TypedTransaction`] |
-//! | [`RequestReply`] | [`request`](RequestReply::request) | the correlated reply |
+//! | [`Requester`] | [`message`](Slot::message), ended with [`request`](crate::PublishBuilder::request) | the sent question, then its answer |
 //!
 //! Each capability is also delegated raw on the entry, through the attributed leaf, so a body
 //! driving `begin_transaction` / `commit` / `abort` by hand keeps the slot's test-capture

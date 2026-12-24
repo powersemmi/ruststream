@@ -16,8 +16,8 @@ use futures::future::join;
 use ruststream::codec::{Codec, JsonCodec};
 use ruststream::runtime::PublishExt;
 use ruststream::{
-    Lend, Outgoing, OutgoingFor, OutgoingMessage, PublishMessageError, PublishOutcome, Publisher,
-    Transaction, TransactionalPublisher,
+    FromFramework, Lend, Outgoing, OutgoingFor, OutgoingMessage, PublishMessageError,
+    PublishOutcome, Publisher, Transaction, TransactionalPublisher,
 };
 use ruststream_core::OwnedTransactions;
 use serde::Serialize;
@@ -76,10 +76,11 @@ impl Publisher for Recorder {
     type Error = io::Error;
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, &'msg [u8]>,
         _options: Option<&()>,
+        _by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, io::Error, Lend>> {
         let log = Arc::clone(&self.log);
         let refuse = self.refuse.swap(false, Ordering::SeqCst);
@@ -115,10 +116,11 @@ impl Publisher for Quiet {
     type Error = Infallible;
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &self,
         msg: OutgoingMessage<'msg, &'msg [u8]>,
         _options: Option<&()>,
+        _by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, Infallible, Lend>> {
         self.0.fetch_add(msg.payload().len(), Ordering::Relaxed);
         ready(Ok(()))
@@ -147,12 +149,13 @@ impl Transaction for QuietTxn {
     type Error = Infallible;
     type Options = ();
 
-    fn publish<'msg>(
+    fn send<'msg>(
         &mut self,
         msg: OutgoingFor<'msg, Lend>,
         options: Option<&()>,
+        by: FromFramework,
     ) -> impl Future<Output = PublishOutcome<'msg, Infallible, Lend>> {
-        self.0.publish(msg, options)
+        self.0.send(msg, options, by)
     }
 
     fn commit(self) -> impl Future<Output = Result<(), Infallible>> {

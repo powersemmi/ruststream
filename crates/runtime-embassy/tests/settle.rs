@@ -20,8 +20,8 @@ use ruststream::IncomingMessage;
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};
 use ruststream::runtime::{EmbeddedApp, HandlerOutcome, MountSteps, Mounts, RETRY_COUNT_HEADER};
 use ruststream::{
-    Broker, Deserialized, Outgoing, OutgoingMessage, Publisher, Serialized, Subscriber,
-    SubscriptionSource, subscriber,
+    Broker, Deserialized, FromFramework, Outgoing, OutgoingMessage, Publisher, Serialized,
+    Subscriber, SubscriptionSource, subscriber,
 };
 use ruststream_core::__alloc::bytes::BytesMut;
 use static_cell::StaticCell;
@@ -143,9 +143,10 @@ async fn publish(bus: &Bus, subject: &'static str, payload: &[u8]) {
     let connected = bus.clone().connect().await.expect("the bus connects");
     connected
         .publisher()
-        .publish(
+        .send(
             OutgoingMessage::produced(subject, BytesMut::from(payload)),
             None,
+            FromFramework::__VALUE,
         )
         .await
         .expect("the bus takes the message");

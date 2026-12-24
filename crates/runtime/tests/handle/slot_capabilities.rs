@@ -1,6 +1,6 @@
 //! The broker capabilities driven through an arena entry, pinned on the manual path: a body
 //! bounds the entry's wired value with the capability it needs (`TransactionalPublisher`,
-//! `RequestReply`) and drives that capability's typed form through the entry against the
+//! `Requester`) and drives that capability's typed form through the entry against the
 //! in-memory broker, which carries both natively. No broker type appears in any body. The owned
 //! transaction kind through a slot is pinned in `out_slots.rs`.
 
@@ -228,11 +228,58 @@ impl OutSlot for Quotes {
 
 impl PublishedThrough<Quotes> for Quoted {}
 
+impl OutgoingDestination for Ask {
+    type Form = FixedName;
+    const DESTINATION: &'static str = "quotes.ask";
+}
+
+impl MessageHeaders for Ask {
+    type Contract = NoHeaders;
+}
+
+impl MessageResponse for Ask {
+    type Response = Answer;
+}
+
+impl PublishedThrough<Quotes> for Ask {}
+
 /// The requester: asks for a quote through the entry and publishes the answered price through
 /// the same entry - the plain builder comes with the `Publisher` supertrait of the bound.
 struct AskQuote;
 
 impl<Q> Handle<Order, (), Outs<(Q,)>> for AskQuote
+where
+    Q: OutEntry<Quotes, Wire: Requester>,
+{
+    async fn handle(
+        &self,
+        order: &Order,
+        outs: &Outs<(Q,)>,
+        _ctx: &mut Context<'_>,
+    ) -> Result<(), HandlerOutcome> {
+        let slot = outs.get(Quotes);
+        let answer = slot
+            .message(&Ask { id: order.id })
+            .request()
+            .response()
+            .await
+            .map_err(|_| HandlerOutcome::retry())?;
+        let quoted = Quoted {
+            id: order.id + answer.price,
+        };
+        slot.message(&quoted)
+            .publish()
+            .await
+            .map_err(|_| HandlerOutcome::retry())
+    }
+}
+
+/// The requester written on the deprecated trait, whose round trip the entry forwards.
+struct AskQuoteInOneCall;
+
+// The deprecated trait is what this body is about.
+#[allow(deprecated)]
+impl<Q> Handle<Order, (), Outs<(Q,)>> for AskQuoteInOneCall
 where
     Q: OutEntry<Quotes, Wire: RequestReply>,
 {
@@ -271,35 +318,49 @@ where
     }
 }
 
-/// The request correlates with the responder's answer, and both the request and the follow-up
-/// publish are attributed to the requesting slot.
+/// Runs one order through `asker`'s app: the answer correlates with the question, and both the
+/// question and the follow-up publish are attributed to the asking slot.
+macro_rules! asks_through_the_entry {
+    ($asker:expr) => {{
+        let app = RustStream::new(AppInfo::new("quotes", "0.1.0")).with_broker(
+            MemoryBroker::new(),
+            |b| {
+                b.include(subscriber("quotes.ask", Respond).build())
+                    .out(Answers, Publish)
+                    .include(subscriber("quotes.orders", $asker).build())
+                    .out(Quotes, Request)
+            },
+        );
+        let tb = TestApp::start(app).await.expect("harness start");
+        let broker = tb.broker::<MemoryBroker>();
+
+        tb.message(&Order { id: 4 })
+            .to("quotes.orders")
+            .publish()
+            .await
+            .expect("publish");
+        broker
+            .subscriber("quotes.orders")
+            .assert_called_once()
+            .settled(HandlerOutcome::ack());
+
+        broker
+            .published::<Quoted>("quotes.settled")
+            .assert_called_once()
+            .with(&Quoted { id: 44 });
+        tb.out::<Answers>().assert_called_once();
+        // The request itself and the quoted price both left through the requesting entry.
+        assert_eq!(tb.out::<Quotes>().messages().len(), 2);
+    }};
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_entry_that_asks_correlates_its_answer() {
+    asks_through_the_entry!(AskQuote);
+}
+
+/// The deprecated round trip keeps working through a slot for the services that use it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_request_reply_entry_correlates_its_reply() {
-    let app =
-        RustStream::new(AppInfo::new("quotes", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-            b.include(subscriber("quotes.ask", Respond).build())
-                .out(Answers, Publish)
-                .include(subscriber("quotes.orders", AskQuote).build())
-                .out(Quotes, Request)
-        });
-    let tb = TestApp::start(app).await.expect("harness start");
-    let broker = tb.broker::<MemoryBroker>();
-
-    tb.message(&Order { id: 4 })
-        .to("quotes.orders")
-        .publish()
-        .await
-        .expect("publish");
-    broker
-        .subscriber("quotes.orders")
-        .assert_called_once()
-        .settled(HandlerOutcome::ack());
-
-    broker
-        .published::<Quoted>("quotes.settled")
-        .assert_called_once()
-        .with(&Quoted { id: 44 });
-    tb.out::<Answers>().assert_called_once();
-    // The request itself and the quoted price both left through the requesting entry.
-    assert_eq!(tb.out::<Quotes>().messages().len(), 2);
+    asks_through_the_entry!(AskQuoteInOneCall);
 }

@@ -1,0 +1,15 @@
+error[E0061]: this method takes 3 arguments but 2 arguments were supplied
+ --> tests/ui/service_calls_send.rs:9:23
+  |
+9 |     let _ = publisher.send(message, None).await;
+  |                       ^^^^--------------- argument #3 of type `FromFramework` is missing
+  |
+note: method defined here
+ --> $WORKSPACE/crates/core/src/publisher.rs
+  |
+  |     fn send<'msg>(
+  |        ^^^^
+help: provide the argument
+  |
+9 |     let _ = publisher.send(message, None, /* FromFramework */).await;
+  |                                         +++++++++++++++++++++

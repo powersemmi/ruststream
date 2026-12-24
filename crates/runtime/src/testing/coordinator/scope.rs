@@ -27,7 +27,7 @@ use crate::testing::on_thread::OnThread;
 use crate::testing::{Bookkept, HarnessFuture, harness_future, harness_section};
 use crate::{OutgoingMessage, RawMessage};
 
-use super::{Coordinator, LiveSubscription};
+use super::{Coordinator, LiveSubscription, QuestionHold};
 
 tokio::task_local! {
     /// The harness driving the current dispatch task, so a slot publisher and the batch settle
@@ -108,6 +108,16 @@ where
             })
         })
         .unwrap_or(DuePublish::NONE)
+}
+
+/// Counts a question the app is about to send as work in progress, against the harness driving the
+/// current task, if any.
+pub(crate) fn asking() -> Option<QuestionHold> {
+    harness_section(|| {
+        HARNESS
+            .try_with(|scope| QuestionHold::new(&scope.coordinator))
+            .ok()
+    })
 }
 
 /// One message the app is handing a broker from a harness-driven task, with the broker's

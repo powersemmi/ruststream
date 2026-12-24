@@ -1,5 +1,5 @@
-//! `RequestReply`: a handler sends a request and awaits the correlated answer, on a broker that
-//! correlates replies natively. The scenario is a test.
+//! `Requester`: a handler asks a question and gets the answer another handler returns, on a broker
+//! that brings answers back to the one who asked. The scenarios are tests.
 //!
 //! ```text
 //! cargo test --example requester --features testing,macros,memory,json
@@ -10,9 +10,8 @@
 
 use std::time::Duration;
 
-use ruststream::OutgoingMessage;
 use ruststream::memory::prelude::*;
-use ruststream::runtime::{Outgoing, PublishContext};
+use ruststream::runtime::RequestError;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
@@ -21,13 +20,9 @@ struct Order {
 }
 
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
-struct Ask {
+#[outgoing(name = "orders.waiting")]
+struct Waiting {
     id: u64,
-}
-
-#[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
-struct Quote {
-    price: u64,
 }
 
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
@@ -37,22 +32,38 @@ struct Priced {
     price: u64,
 }
 
-// --8<-- [start:requester]
+// --8<-- [start:question]
+/// The question names the type of its answer.
+#[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
+#[outgoing(name = "quotes.ask", response = Quote)]
+struct Ask {
+    id: u64,
+}
+
+#[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
+struct Quote {
+    price: u64,
+}
+// --8<-- [end:question]
+
 #[derive(OutSlot)]
-#[publishes(Priced)]
+#[publishes(Ask, Waiting, Priced, AskStock)]
 struct Pricing;
 
+// --8<-- [start:requester]
 #[subscriber("orders")]
-async fn price(order: &Order, Out(pricing): Out<impl RequestReply, Pricing>) -> HandlerOutcome {
-    let Ok(ask) = serde_json::to_vec(&Ask { id: order.id }) else {
-        return HandlerOutcome::drop();
-    };
-    let request = OutgoingMessage::new("quotes.ask", ask.as_slice());
-    let Ok(answer) = pricing.request(request, Duration::from_secs(2)).await else {
-        return HandlerOutcome::retry();
-    };
-    let Ok(quote) = serde_json::from_slice::<Quote>(answer.payload()) else {
-        return HandlerOutcome::drop();
+async fn price(order: &Order, Out(pricing): Out<impl Requester, Pricing>) -> HandlerOutcome {
+    let quote = match pricing
+        .message(&Ask { id: order.id })
+        .request()
+        .response()
+        .await
+    {
+        Ok(quote) => quote,
+        // Nobody answered: the quote service may be back by the next attempt.
+        Err(RequestError::NotSent(_) | RequestError::TimedOut) => return HandlerOutcome::retry(),
+        // The answer is not a quote, and the next one would not be either.
+        Err(_) => return HandlerOutcome::drop(),
     };
     let priced = Priced {
         id: order.id,
@@ -65,44 +76,129 @@ async fn price(order: &Order, Out(pricing): Out<impl RequestReply, Pricing>) -> 
 }
 // --8<-- [end:requester]
 
-/// Answers on the inbox the request named in its `reply-to` header.
-#[derive(Clone)]
-struct ToInbox;
-
-impl<C, Options> PublishTransform<ForReply<C>, Options> for ToInbox {
-    type Destination = Names;
-
-    fn apply(
-        &self,
-        out: &mut Outgoing<'_>,
-        _options: &mut Option<Options>,
-        cx: &PublishContext<'_, C>,
-    ) {
-        if let Some(inbox) = cx.headers().get_shared("reply-to")
-            && let Ok(name) = Str::try_from(inbox)
-        {
-            out.set_name(name);
-        }
+// --8<-- [start:between]
+#[subscriber("orders.slow")]
+async fn price_later(order: &Order, Out(pricing): Out<impl Requester, Pricing>) -> HandlerOutcome {
+    // The question is sent here, and waits two seconds for its answer.
+    let ask = Ask { id: order.id };
+    let question = pricing.message(&ask).timeout(Duration::from_secs(2));
+    let Ok(asked) = question.request().await else {
+        return HandlerOutcome::retry();
+    };
+    // The handler goes on while the answer is on its way.
+    if pricing
+        .message(&Waiting { id: order.id })
+        .publish()
+        .await
+        .is_err()
+    {
+        return HandlerOutcome::retry();
     }
+    // An answer that came in the meantime waits in the sent question.
+    let Ok(quote) = asked.response().await else {
+        return HandlerOutcome::retry();
+    };
+    let priced = Priced {
+        id: order.id,
+        price: quote.price,
+    };
+    if pricing.message(&priced).publish().await.is_err() {
+        return HandlerOutcome::retry();
+    }
+    HandlerOutcome::ack()
+}
+// --8<-- [end:between]
+
+// --8<-- [start:enum]
+#[derive(Debug, PartialEq, Deserialize, Serialize, MessageInfo)]
+struct InStock {
+    left: u32,
 }
 
-#[subscriber("quotes.ask", reply("quotes.answers"))]
+#[derive(Debug, PartialEq, Deserialize, Serialize, MessageInfo)]
+struct SoldOut {
+    back_in_days: u32,
+}
+
+/// One of two answers: the first variant that decodes.
+#[derive(Debug, InMessages)]
+enum Stock {
+    InStock(InStock),
+    SoldOut(SoldOut),
+}
+
+#[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
+#[outgoing(name = "stock.ask", response = Stock)]
+struct AskStock {
+    id: u64,
+}
+
+#[subscriber("orders.stock")]
+async fn reserve(order: &Order, Out(pricing): Out<impl Requester, Pricing>) -> HandlerOutcome {
+    let ask = AskStock { id: order.id };
+    match pricing.message(&ask).request().response().await {
+        Ok(Stock::InStock(stock)) => {
+            tracing::info!(order.id, stock.left, "reserved");
+            HandlerOutcome::ack()
+        }
+        Ok(Stock::SoldOut(sold_out)) => {
+            tracing::info!(order.id, sold_out.back_in_days, "sold out");
+            HandlerOutcome::drop()
+        }
+        Err(_) => HandlerOutcome::retry(),
+    }
+}
+// --8<-- [end:enum]
+
+/// What the stock service answers with once nothing is left.
+#[derive(Serialize, Outgoing)]
+struct NothingLeft {
+    back_in_days: u32,
+}
+
+#[subscriber("stock.ask", reply("stock.unrouted"))]
+async fn check_stock(ask: &AskStock) -> NothingLeft {
+    tracing::info!(ask.id, "nothing left");
+    NothingLeft { back_in_days: 3 }
+}
+
+// --8<-- [start:responder]
+/// Returns the answer and nothing else.
+#[subscriber("quotes.ask", reply("quotes.unrouted"))]
 async fn quote_price(ask: &Ask) -> Quote {
     Quote { price: ask.id * 10 }
 }
+// --8<-- [end:responder]
 
 // --8<-- [start:app]
 fn app() -> impl App {
     RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-        // The broker's request policy: its live publisher correlates replies.
+        // The broker's request policy: its live publisher asks.
         b.include(price)
             .out(Pricing, Request)
+            // The reply goes to the address the question names.
             .include(quote_price)
             .out_reply(Publish)
-            .transform(ToInbox)
+            .transform(ToRequester)
     })
 }
 // --8<-- [end:app]
+
+/// The app with every handler of this file.
+fn full_app() -> impl App {
+    RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+        b.include(price_later)
+            .out(Pricing, Request)
+            .include(reserve)
+            .out(Pricing, Request)
+            .include(quote_price)
+            .out_reply(Publish)
+            .transform(ToRequester)
+            .include(check_stock)
+            .out_reply(Publish)
+            .transform(ToRequester)
+    })
+}
 
 // The scenarios are the tests below; the command in the header runs them.
 fn main() {}
@@ -114,7 +210,7 @@ mod tests {
     use ruststream::memory::prelude::*;
     use ruststream::testing::TestApp;
 
-    use super::{Order, Priced, app};
+    use super::{Order, Priced, Waiting, app, full_app};
 
     #[tokio::test]
     async fn an_order_is_priced_by_the_quote_service() -> Result<(), Box<dyn Error>> {
@@ -134,6 +230,44 @@ mod tests {
             .subscriber("quotes.ask")
             .assert_called_once()
             .settled(HandlerOutcome::ack());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_handler_works_on_while_the_question_is_out() -> Result<(), Box<dyn Error>> {
+        let tb = TestApp::start(full_app()).await?;
+        let broker = tb.broker::<MemoryBroker>();
+        broker
+            .message(&Order { id: 4 })
+            .to("orders.slow")
+            .publish()
+            .await?;
+
+        broker
+            .published::<Waiting>("orders.waiting")
+            .assert_called_once()
+            .with(&Waiting { id: 4 });
+        broker
+            .published::<Priced>("orders.priced")
+            .assert_called_once()
+            .with(&Priced { id: 4, price: 40 });
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_order_nothing_is_left_for_is_dropped() -> Result<(), Box<dyn Error>> {
+        let tb = TestApp::start(full_app()).await?;
+        let broker = tb.broker::<MemoryBroker>();
+        broker
+            .message(&Order { id: 4 })
+            .to("orders.stock")
+            .publish()
+            .await?;
+
+        broker
+            .subscriber("orders.stock")
+            .assert_called_once()
+            .settled(HandlerOutcome::drop());
         Ok(())
     }
 }
