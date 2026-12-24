@@ -28,6 +28,7 @@ use super::sink::{CallCodec, KeepsPlaces, KeptPlaces, PublishCodec, PublishSink,
 use crate::codec::{ActiveCodec as Codec, CodecError, decode_error};
 use crate::handle::{Deserialized, Input, SlotEncoding, Solo, SoloDeserialized, SoloSet};
 use crate::in_messages::InMessages;
+use crate::slot::{OutSlot, SlotPublisher};
 #[cfg(feature = "testing")]
 use crate::testing::coordinator::{RequestHold, hold_request};
 use crate::{
@@ -754,15 +755,15 @@ pub(crate) struct Sent<Pending> {
 ///
 /// A path (transforms, publish layers) ends in a publish and returns no value, so the request
 /// ends in this publisher, and what waits for the response is left in `sent`.
-pub(crate) struct RequestLeaf<'a, P: Requester> {
-    publisher: &'a P,
+pub(crate) struct RequestLeaf<'a, P: Requester, M> {
+    publisher: &'a SlotPublisher<P, M>,
     timeout: Option<Duration>,
     sent: &'a Handover<Sent<P::Pending>>,
 }
 
-impl<'a, P: Requester> RequestLeaf<'a, P> {
+impl<'a, P: Requester, M> RequestLeaf<'a, P, M> {
     pub(crate) const fn new(
-        publisher: &'a P,
+        publisher: &'a SlotPublisher<P, M>,
         timeout: Option<Duration>,
         sent: &'a Handover<Sent<P::Pending>>,
     ) -> Self {
@@ -774,13 +775,13 @@ impl<'a, P: Requester> RequestLeaf<'a, P> {
     }
 }
 
-impl<P: Requester> Clone for RequestLeaf<'_, P> {
+impl<P: Requester, M> Clone for RequestLeaf<'_, P, M> {
     fn clone(&self) -> Self {
         Self::new(self.publisher, self.timeout, self.sent)
     }
 }
 
-impl<P: Requester> Publisher for RequestLeaf<'_, P> {
+impl<P: Requester, M: OutSlot> Publisher for RequestLeaf<'_, P, M> {
     type Payload = P::Payload;
     type Error = P::Error;
     type Options = P::Options;

@@ -522,11 +522,11 @@ where
 /// wrapped with the slot identity.
 ///
 /// The wrapper is a zero-cost newtype (static dispatch, no boxing): every capability of the
-/// underlying publisher ([`Publisher`], [`TransactionalPublisher`], [`OwnedTransactions`],
-/// [`Requester`]) is delegated, so an `Out<impl OwnedTransactions, M>` bound holds exactly
-/// when the attached policy's live form supports it. Under the `testing` feature, publishes made
-/// through the wrapper inside a `TestApp`-driven handler are also recorded against the slot,
-/// which is what backs the harness's per-slot assertions.
+/// underlying publisher ([`Publisher`], [`TransactionalPublisher`], [`OwnedTransactions`]) is
+/// delegated, and [`Requester`] by the entry around it, so an `Out<impl OwnedTransactions, M>`
+/// bound holds exactly when the attached policy's live form supports it. Under the `testing`
+/// feature, publishes made through the wrapper inside a `TestApp`-driven handler are also recorded
+/// against the slot, which is what backs the harness's per-slot assertions.
 ///
 /// You never name this type: the handler sees it as `impl Publisher` (or a capability
 /// refinement), and the include machinery constructs it.
@@ -640,16 +640,18 @@ impl<P: OwnedTransactions, M: OutSlot> OwnedTransactions for SlotPublisher<P, M>
     }
 }
 
-impl<P: Requester, M: OutSlot> Requester for SlotPublisher<P, M> {
-    type Pending = P::Pending;
-
-    async fn send_request(
+impl<P: Requester, M: OutSlot> SlotPublisher<P, M> {
+    /// Sends a request, recorded against the slot.
+    // Not an implementation of `Requester`: a transaction scope of the slot publishes into this
+    // value, and a request sent there would wait for a response the open transaction holds back,
+    // and read it past the codec the mount site named for the responses.
+    pub(crate) async fn send_request(
         &self,
-        msg: OutgoingFor<'_, Self::Payload>,
-        options: Option<&Self::Options>,
+        msg: OutgoingFor<'_, P::Payload>,
+        options: Option<&P::Options>,
         timeout: Option<Duration>,
         by: FromFramework,
-    ) -> Result<Self::Pending, Self::Error> {
+    ) -> Result<P::Pending, P::Error> {
         // A request leaves through the slot as a publish does, and is recorded as one.
         #[cfg(feature = "testing")]
         let hooks = record_slot_publish(M::NAME, &msg, options);
