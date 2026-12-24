@@ -68,11 +68,12 @@ use crate::slot::{
 /// copies here and reports no address refuses to start, naming the subscription and its
 /// descriptor, instead of publishing copies into nothing once a handler asks for a delay.
 ///
-/// On a subscription that addresses its own copies the destination is its address. On
-/// [`NamedCopies`](crate::NamedCopies) the mount site names it with
-/// [`.to(name)`](super::RouterWith::to), or one transform names it per delivery. The declared dead
-/// letter always goes to its declared name, whatever the transforms write. The generated
-/// `AsyncAPI` document reports the name given with `.to(name)` and the dead-letter destination.
+/// On a subscription that addresses its own copies the destination is its address, unless the mount
+/// site names another with [`.to(name)`](super::RouterWith::to). On
+/// [`NamedCopies`](crate::NamedCopies) the mount site names it with `.to(name)`, or one transform
+/// names it per delivery. The declared dead letter always goes to its declared name, whatever the
+/// transforms write. The generated `AsyncAPI` document reports the name given with `.to(name)` and
+/// the dead-letter destination.
 ///
 /// Brokers with native delayed redelivery do not need the position: the runtime uses their
 /// [`nack_after`](crate::Settle::nack_after) instead, and no copy is published there.
@@ -110,9 +111,9 @@ use crate::slot::{
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Retry;
 
-// The copy is published to the subscription's own redelivery address, which the mount site does
-// not choose, so no transform on this slot may name a destination. The slot declares nothing it
-// publishes: the document reports channels, and this one is the subscription's own.
+// The marker alone offers no transform the right to name the destination: that depends on the
+// descriptor's copy path and on `.to(name)`, and `RetryOffer` reads both. The slot declares
+// nothing it publishes: where its copies go is the registration's to report.
 impl OutSlot for Retry {
     const NAME: &'static str = "Retry";
     type Destination = Reads;
