@@ -10,14 +10,12 @@
 // A plain build compiles the services; the tests that use them exist only in the test build.
 #![cfg_attr(not(test), allow(dead_code, unused_imports))]
 
+use std::error::Error;
 use std::future::ready;
 use std::io;
 
 use ruststream::memory::prelude::*;
-use ruststream::memory::{ConnectedMemoryBroker, LogMode};
-use ruststream::{
-    FromFramework, Lend, OutgoingMessage, PairError, PublishMessageError, PublishOutcome,
-};
+use ruststream::runtime::{Outgoing, PublishLayer, PublishNext, PublishPipeline};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
@@ -55,40 +53,19 @@ impl MessageHeaders for Alert {
     type Contract = NoHeaders;
 }
 
-/// A publisher whose broker is down.
+/// A broker that is down, as the app sees it: the layer refuses every publish of the handlers.
 #[derive(Clone)]
-struct Down;
+struct BrokerDown;
 
-impl Publisher for Down {
-    type Payload = Lend;
-    type Error = io::Error;
-    type Options = ();
-
-    fn send<'msg>(
-        &self,
-        msg: OutgoingMessage<'msg, &'msg [u8]>,
-        _options: Option<&()>,
-        _by: FromFramework,
-    ) -> impl Future<Output = PublishOutcome<'msg, io::Error, Lend>> {
-        // The broker is down: the message did not go out, so it comes back with the error.
-        ready(Err(PublishMessageError::with_message(
-            io::Error::new(io::ErrorKind::ConnectionRefused, "broker down"),
-            msg,
-        )))
-    }
-}
-
-/// The policy that pairs into [`Down`].
-struct DownPublish;
-
-impl<Log: LogMode> PublishPolicy<ConnectedMemoryBroker<Log>> for DownPublish {
-    type Live = Down;
-
-    fn pair(
-        self,
-        _connected: &ConnectedMemoryBroker<Log>,
-    ) -> impl Future<Output = Result<Down, PairError>> {
-        ready(Ok(Down))
+impl PublishLayer for BrokerDown {
+    fn on_publish<'a, N: PublishPipeline, P: Publisher>(
+        &'a self,
+        _out: &'a mut Outgoing<'_>,
+        _next: PublishNext<'a, N, P>,
+    ) -> impl Future<Output = Result<(), Box<dyn Error + Send + Sync>>> {
+        // `next` is never called, so the message does not go out.
+        let refused = io::Error::new(io::ErrorKind::ConnectionRefused, "broker down");
+        ready(Err(refused.into()))
     }
 }
 
@@ -103,7 +80,7 @@ mod error_continuation {
     use ruststream::memory::prelude::*;
     use ruststream::testing::TestApp;
 
-    use super::{Alert, DownPublish, Payment};
+    use super::{Alert, BrokerDown, Payment};
 
     /// The alerts the handler raised, kept where the test reads them.
     type Alerts = Arc<Mutex<Vec<Alert>>>;
@@ -126,18 +103,19 @@ mod error_continuation {
             ready(Err(HandlerOutcome::retry_after(RECHECK).error(
                 async move |failures: Failures| {
                     for failed in failures {
-                        // The cause is the publisher's own error: a refused connection may pass later,
-                        // anything else will not.
-                        let transient = failed
-                            .error()
+                        let error = failed.error();
+                        // With a publish layer in the app, the cause is the source of the error.
+                        let cause = error.source().unwrap_or(error);
+                        // A refused connection may pass later, anything else will not.
+                        let transient = cause
                             .downcast_ref::<io::Error>()
                             .is_some_and(|err| err.kind() == io::ErrorKind::ConnectionRefused);
-                        let (err, lost) = failed.into_parts();
                         // The dead-letter copy never left: record where it was going and why.
-                        tracing::error!(id, %err, destination = lost.destination(), "dead letter lost");
+                        let destination = failed.message().destination();
+                        tracing::error!(id, %cause, destination, "dead letter lost");
                         alerts.lock().expect("alerts").push(Alert {
-                            destination: lost.destination().to_owned(),
-                            cause: err.to_string(),
+                            destination: destination.to_owned(),
+                            cause: cause.to_string(),
                             transient,
                         });
                     }
@@ -151,12 +129,13 @@ mod error_continuation {
         let alerts = Arc::clone(alerts);
         RustStream::new(AppInfo::new("payments", "0.1.0"))
             .on_startup(async move |()| Ok::<_, Infallible>(alerts))
+            .publish_layer(BrokerDown)
             .with_broker(MemoryBroker::new(), |b| {
                 // The first attempt is the cap, so this retry becomes a dead letter.
                 b.include(subscriber("payments", Reconcile).build())
                     .max_attempts(nonzero!(1u32))
                     .dead_letter("payments.dead")
-                    .out_retry(DownPublish)
+                    .out_retry(Publish)
             })
     }
 
@@ -193,7 +172,7 @@ mod reply_error {
     use ruststream::testing::TestApp;
     use serde::{Deserialize, Serialize};
 
-    use super::DownPublish;
+    use super::BrokerDown;
 
     /// What the handler recorded about the quotes it could not send.
     type Notes = Arc<Mutex<Vec<String>>>;
@@ -261,9 +240,10 @@ mod reply_error {
         let notes = Arc::clone(notes);
         RustStream::new(AppInfo::new("prices", "0.1.0"))
             .on_startup(async move |()| Ok::<_, Infallible>(notes))
+            .publish_layer(BrokerDown)
             .with_broker(MemoryBroker::new(), |b| {
                 b.include(subscriber("prices", Answer).reply().build())
-                    .out_reply(DownPublish)
+                    .out_reply(Publish)
             })
     }
 
@@ -295,7 +275,7 @@ mod batch_error {
     use ruststream::memory::prelude::*;
     use ruststream::testing::TestApp;
 
-    use super::{DownPublish, Payment};
+    use super::{BrokerDown, Payment};
 
     /// The payments whose copy was lost, kept where the test reads them.
     type Lost = Arc<Mutex<Vec<u64>>>;
@@ -334,6 +314,7 @@ mod batch_error {
         let lost = Arc::clone(lost);
         RustStream::new(AppInfo::new("payments", "0.1.0"))
             .on_startup(async move |()| Ok::<_, Infallible>(lost))
+            .publish_layer(BrokerDown)
             .with_broker(broker, |b| {
                 // The first attempt is the cap, so each retry becomes a dead letter.
                 b.include(
@@ -343,7 +324,7 @@ mod batch_error {
                 )
                 .max_attempts(nonzero!(1u32))
                 .dead_letter("payments.dead")
-                .out_retry(DownPublish)
+                .out_retry(Publish)
             })
     }
 
