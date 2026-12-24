@@ -672,12 +672,13 @@ fn harness_schedules<C>(delivery: &Delivery<C>) -> bool {
     }
 }
 
-/// Drops the original delivery and sends a copy of it to `destination`, now or after `delay`; a
-/// zero delay is now.
+/// Drops the original delivery and sends a copy of it to `target`, now or after `delay`; a zero
+/// delay is now.
 ///
-/// `destination` is `None` only where the registration's transforms name one per delivery; the
-/// copy then starts at the subscription's own name, which is what the transforms read as the
-/// delivery's channel, and one of them renames it.
+/// A copy back to the subscription goes to the route's destination. The route has none only where
+/// the registration's transforms name one per delivery; the copy then starts at the subscription's
+/// own name, which is what the transforms read as the delivery's channel, and one of them renames
+/// it. A dead letter leaves under its declared name, whatever the transforms write there.
 ///
 /// # Errors
 ///
