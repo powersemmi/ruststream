@@ -40,6 +40,8 @@ use crate::publish_failure::publish_done;
 use crate::publish_failure::{Gathers, Unpublished};
 #[cfg(ruststream_alloc)]
 use crate::publish_failure::{Refusal, publish_lost};
+#[cfg(ruststream_alloc)]
+use crate::redelivery::CopyName;
 use crate::redelivery::RetryCopies;
 #[cfg(ruststream_alloc)]
 use crate::redelivery::RetryRoute;
@@ -380,20 +382,8 @@ where
     match path {
         #[cfg(ruststream_alloc)]
         CopyPath::Published(retry) => {
-            let destination = match target {
-                Target::Subscription => retry.destination.clone(),
-                Target::DeadLetter(destination) => Some(Arc::from(destination)),
-            };
             publish_copy(
-                slot,
-                name,
-                destination,
-                delay,
-                reaction,
-                retry,
-                delivery,
-                host,
-                build_cx,
+                slot, name, target, delay, reaction, retry, delivery, host, build_cx,
             )
             .await
         }
@@ -704,7 +694,7 @@ fn harness_schedules<C>(delivery: &Delivery<C>) -> bool {
 async fn publish_copy<M, C, Host>(
     slot: &mut Slot<M>,
     name: &str,
-    destination: Option<Arc<str>>,
+    target: Target<'_>,
     delay: Option<Duration>,
     reaction: &mut Option<Reaction>,
     retry: &Arc<RetryRoute<Host::Retry>>,
@@ -719,7 +709,16 @@ where
 {
     let route = Arc::clone(retry);
     let subscription = Arc::clone(&route.subscription);
-    let target = destination.unwrap_or_else(|| Arc::clone(&subscription));
+    let (destination, naming) = match target {
+        Target::Subscription => (
+            route
+                .destination
+                .clone()
+                .unwrap_or_else(|| Arc::clone(&subscription)),
+            CopyName::Transformable,
+        ),
+        Target::DeadLetter(declared) => (Arc::from(declared), CopyName::Declared),
+    };
 
     // Settling consumes the message, so capture everything the copy needs first: its bytes, the
     // headers the handler saw, and the broker's own per-delivery context, which is what a
@@ -783,14 +782,21 @@ where
         let republish = async move {
             let cx = PublishContext::new(&subscription, &delivered, &context);
             let copy =
-                OutgoingMessage::new(target.as_ref(), payload.as_ref()).with_headers(headers);
+                OutgoingMessage::new(destination.as_ref(), payload.as_ref()).with_headers(headers);
             // A deferred copy runs where there is a heap, which boxes a refused message: it keeps
             // no places.
             let sent = route
                 .publisher
-                .publish_copy(copy, &cx, Places::none())
+                .publish_copy(copy, naming, &cx, Places::none())
                 .await;
-            let done = copy_sent(sent, reaction, &subscription, &target, route.input, payload);
+            let done = copy_sent(
+                sent,
+                reaction,
+                &subscription,
+                &destination,
+                route.input,
+                payload,
+            );
             // A delayed copy runs the continuation in its own task; an immediate one hands it back.
             if run_here {
                 if let Some(reaction) = done {

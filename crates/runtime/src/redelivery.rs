@@ -127,9 +127,20 @@ pub trait RetryCopies<Cx>: MaybeSendSync + 'static {
     fn publish_copy<'a, 'p: 'a>(
         &'a self,
         msg: OutgoingMessage<'a>,
+        naming: CopyName,
         cx: &'a PublishContext<'a, Cx>,
         places: Places<'p>,
     ) -> impl Future<Output = Result<(), Refusal<'p>>> + MaybeSend + 'a;
+}
+
+/// Who chooses the name one copy leaves under. Machinery; never named directly.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyName {
+    /// A copy back to the subscription, which a transform on the position may name.
+    Transformable,
+    /// A dead letter, whose name the registration declared.
+    Declared,
 }
 
 /// The retry publisher of a host that has none: there is none.
@@ -146,6 +157,7 @@ impl<Cx> RetryCopies<Cx> for NoRetry {
     fn publish_copy<'a, 'p: 'a>(
         &'a self,
         _msg: OutgoingMessage<'a>,
+        _naming: CopyName,
         _cx: &'a PublishContext<'a, Cx>,
         _places: Places<'p>,
     ) -> impl Future<Output = Result<(), Refusal<'p>>> + MaybeSend + 'a {
@@ -181,6 +193,7 @@ where
     async fn publish_copy<'a, 'p: 'a>(
         &'a self,
         msg: OutgoingMessage<'a>,
+        naming: CopyName,
         cx: &'a PublishContext<'a, Cx>,
         places: Places<'p>,
     ) -> Result<(), Refusal<'p>> {
@@ -205,6 +218,11 @@ where
         let mut out = <Live::Payload as PayloadForm>::rebuilt(name.into(), form, headers);
         let mut options: Option<Live::Options> = None;
         self.stack.apply(&mut out, &mut options, cx);
+        // The name of a dead letter is the registration's declaration: only the name of a copy
+        // back to the subscription is a transform's to choose.
+        if naming == CopyName::Declared {
+            out.set_name(name);
+        }
         // The copy is spent once the leaf has it, so what the transforms wrote moves on
         // rather than being copied on.
         let mut kept = <Live::Payload as PayloadForm>::Spent::default();

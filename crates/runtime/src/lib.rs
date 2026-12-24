@@ -357,7 +357,7 @@ pub use publish::message_of;
 pub use publishing::PublishingHandler;
 #[doc(hidden)]
 pub use redelivery::{
-    AddressedCopy, AppliesDeclaration, BoundRetry, CopiesAddressed, CopyPathAddress,
+    AddressedCopy, AppliesDeclaration, BoundRetry, CopiesAddressed, CopyName, CopyPathAddress,
     CopyPathPairing, CopyPublisher, DeclaredOn, KeepCopies, KeptAddress, KeptTransforms,
     LocalRetrySlot, NamedRetry, NoCopies, NoCopyPath, NoPairing, NoRetry, OpenedSubscription,
     PairCopies, PairSlot, PrepareCopy, PublishesCopiesHere, RetryCopies, RetryLeaf, RetryParts,
