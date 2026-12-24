@@ -290,10 +290,12 @@ struct Volume {
 struct Tanks;
 
 #[subscriber(LocalMemorySource::new("checks"))]
-async fn on_volume_check(_check: &Check, Out(tanks): Out<impl Requester, Tanks>) -> HandlerOutcome {
-    let request = VolumeRequest(b"4");
-    let Ok(volume) = tanks.message(&request).request().response().await else {
-        return HandlerOutcome::drop();
+async fn on_volume_check(check: &Check, Out(tanks): Out<impl Requester, Tanks>) -> HandlerOutcome {
+    let request = VolumeRequest(if check.known { b"4" } else { b"x" });
+    let volume = match tanks.message(&request).request().response().await {
+        Ok(volume) => volume,
+        Err(RequestError::Decode(_)) => return HandlerOutcome::drop(),
+        Err(_) => return HandlerOutcome::retry(),
     };
     match tanks.message(&volume).publish().await {
         Ok(()) => HandlerOutcome::ack(),
@@ -301,8 +303,8 @@ async fn on_volume_check(_check: &Check, Out(tanks): Out<impl Requester, Tanks>)
     }
 }
 
-/// The mount site reads the responses with `codec`, which makes forty litres of the link's `4`; the
-/// reading leaves in the codec of the slot.
+/// The mount site reads the responses with `codec`, which makes forty litres of the link's `4` and
+/// refuses its `x`; the reading leaves in the codec of the slot.
 pub(crate) async fn the_mount_reads_the_responses_with(
     bus: Bus,
     codec: impl ActiveCodec + 'static,
@@ -317,6 +319,18 @@ pub(crate) async fn the_mount_reads_the_responses_with(
         .message(&Check { known: true })
         .publish()
         .await?;
+    tb.broker::<Bus>()
+        .subscriber("checks")
+        .assert_called_once()
+        .settled(HandlerOutcome::ack());
+    tb.broker::<Bus>()
+        .message(&Check { known: false })
+        .publish()
+        .await?;
+    tb.broker::<Bus>()
+        .subscriber("checks")
+        .assert_called(2)
+        .settled(HandlerOutcome::drop());
     assert_eq!(
         tb.broker::<Bus>()
             .published::<Volume>("tanks.read")

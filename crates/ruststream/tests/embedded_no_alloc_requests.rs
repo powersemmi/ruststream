@@ -10,7 +10,7 @@ use std::error::Error;
 
 use assert_no_alloc::AllocDisabler;
 use futures::executor::block_on;
-use ruststream::codec::{CodecError, PostcardCodec, SliceCodec};
+use ruststream::codec::{CodecError, CodecFailure, PostcardCodec, SliceCodec};
 use ruststream::memory::local::LocalMemoryBus;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -47,8 +47,10 @@ impl SliceCodec for Tens {
     }
 
     fn decode<T: DeserializeOwned>(&self, bytes: &[u8]) -> Result<T, CodecError> {
-        let digit = bytes.first().copied().unwrap_or(b'0') - b'0';
-        PostcardCodec.decode(&[digit * 10])
+        match bytes {
+            [digit @ b'0'..=b'9'] => PostcardCodec.decode(&[(digit - b'0') * 10]),
+            _ => Err(CodecError::Decode(CodecFailure::Syntax)),
+        }
     }
 }
 

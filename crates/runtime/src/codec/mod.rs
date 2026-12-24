@@ -19,8 +19,6 @@ use alloc::boxed::Box;
 #[cfg(ruststream_alloc)]
 use alloc::string::ToString;
 use core::fmt::Display;
-#[cfg(not(ruststream_alloc))]
-use ruststream_core::codec::CodecFailure;
 #[cfg(any(feature = "json", feature = "msgpack", feature = "cbor"))]
 pub(crate) const ENCODE_CAPACITY: usize = 128;
 
@@ -180,6 +178,8 @@ use serde::de::DeserializeOwned;
 
 use ruststream_core::PayloadEncode;
 pub use ruststream_core::codec::CodecError;
+#[cfg(not(ruststream_alloc))]
+pub use ruststream_core::codec::CodecFailure;
 #[cfg(not(ruststream_alloc))]
 use ruststream_core::{EncodeBuf, PayloadBuf};
 
