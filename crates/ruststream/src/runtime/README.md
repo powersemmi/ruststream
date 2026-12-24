@@ -122,7 +122,7 @@ below shows its attribute form and its manual form ([`subscriber`], [`Handle`]) 
   [`OwnedTransactions`](crate::OwnedTransactions) and [`TypedTransaction`].
 - [Requester](https://powersemmi.github.io/ruststream/latest/components/subscribers/publishing/publishers/request-reply/):
   [`Requester`](crate::Requester), a question asked with [`PublishBuilder::request`] and its
-  answer, [`SentRequest::response`].
+  answer, [`SentRequest::response`], read with the codec [`RouterWith::response_codec`] names.
 
 ## Transforms
 

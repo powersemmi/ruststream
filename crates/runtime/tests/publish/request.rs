@@ -592,7 +592,7 @@ impl FrameNames<NotSold> for Tagged {
 /// A service whose question is answered with `$answer`, and the subscriber that answers it with
 /// the bytes the payload of the order picks.
 macro_rules! asks_for {
-    ($answer:ty, $codec:expr) => {{
+    ($answer:ty $(, $codec:expr)?) => {{
         #[derive(Debug, Serialize, Deserialize, Outgoing)]
         #[outgoing(name = "quotes.ask", response = $answer)]
         struct AskAny {
@@ -609,9 +609,8 @@ macro_rules! asks_for {
             Out(any): Out<impl Requester, Any>,
             Out(outcomes): Out<impl Publisher, Outcomes>,
         ) -> HandlerOutcome {
-            // A set that asks the codec needs to know which one it is, so the call names it.
             let ask = AskAny { id: order.id };
-            let question = any.message(&ask).with_codec($codec).request();
+            let question = any.message(&ask).request()$(.codec($codec))?;
             say(outcomes, words(question.response().await)).await
         }
 
@@ -666,7 +665,7 @@ async fn an_answer_is_read_by_the_rules_of_an_input() -> Result<(), Box<dyn Erro
     const QUOTE: &[u8] = br#"{"price":40}"#;
     const NOT_SOLD: &[u8] = br#"{"reason":"gone"}"#;
 
-    let by_header = asks_for!(MarkedAnswer, JsonCodec);
+    let by_header = asks_for!(MarkedAnswer);
     assert_eq!(
         said_by(by_header(QUOTE, "quote")).await?,
         "Quote(Quote { price: 40 })"
@@ -680,7 +679,7 @@ async fn an_answer_is_read_by_the_rules_of_an_input() -> Result<(), Box<dyn Erro
         "did not decode"
     );
 
-    let by_function = asks_for!(SortedAnswer, JsonCodec);
+    let by_function = asks_for!(SortedAnswer);
     assert_eq!(
         said_by(by_function(QUOTE, "")).await?,
         "Quote(Quote { price: 40 })"
@@ -690,7 +689,7 @@ async fn an_answer_is_read_by_the_rules_of_an_input() -> Result<(), Box<dyn Erro
         "Receipt(Receipt([35, 55]))"
     );
 
-    let left_to_right = asks_for!(TriedAnswer, JsonCodec);
+    let left_to_right = asks_for!(TriedAnswer);
     assert_eq!(
         said_by(left_to_right(QUOTE, "")).await?,
         "Quote(Quote { price: 40 })"
@@ -710,7 +709,7 @@ async fn an_answer_is_read_by_the_rules_of_an_input() -> Result<(), Box<dyn Erro
         r#"NotSold(NotSold { reason: "gone" })"#
     );
 
-    let its_own_bytes = asks_for!(Receipt, JsonCodec);
+    let its_own_bytes = asks_for!(Receipt);
     assert_eq!(
         said_by(its_own_bytes(b"\x01\x02", "")).await?,
         "Receipt([1, 2])"
@@ -718,10 +717,10 @@ async fn an_answer_is_read_by_the_rules_of_an_input() -> Result<(), Box<dyn Erro
     Ok(())
 }
 
-/// A set that asks the codec works with the codec of the slot too, where the body says which one
-/// that is.
+/// A set that asks the codec works with the one the mount site reads the answers with, where a
+/// hand-written body says which one that is: the slot's own here, as nothing names another.
 #[tokio::test]
-async fn a_body_that_names_the_codec_of_its_slot_reads_a_framed_answer()
+async fn a_body_that_names_the_codec_of_its_answers_reads_a_framed_answer()
 -> Result<(), Box<dyn Error>> {
     #[derive(Debug, Serialize, Outgoing)]
     #[outgoing(name = "quotes.ask", response = FramedAnswer)]
@@ -737,7 +736,7 @@ async fn a_body_that_names_the_codec_of_its_slot_reads_a_framed_answer()
 
     impl<Asks, Says> Handle<Order, (), Outs<(Asks, Says)>> for Price
     where
-        Asks: OutEntry<Framed, Wire: Requester, Enc = Tagged>,
+        Asks: OutEntry<Framed, Wire: Requester, ResponseCodec = Tagged>,
         Says: OutEntry<Outcomes, Wire: Publisher>,
     {
         async fn handle(
@@ -771,6 +770,390 @@ async fn a_body_that_names_the_codec_of_its_slot_reads_a_framed_answer()
             .out(DefaultSlot, Publish)
     });
     assert_eq!(said_by(app).await?, "Quote(Quote { price: 40 })");
+    Ok(())
+}
+
+// ---- a codec for the answer alone ----
+
+/// Asks over JSON, reads an answer in CBOR, and names the codec of the answer in one of the
+/// places it can be named.
+#[subscriber("orders")]
+async fn price_in_cbor(
+    order: &Order,
+    Out(pricing): Out<impl Requester, Pricing>,
+    Out(outcomes): Out<impl Publisher, Outcomes>,
+) -> HandlerOutcome {
+    let ask = Ask { id: order.id };
+    let question = pricing.message(&ask).request();
+    let answer = match order.id {
+        1 => question.codec(CborCodec).response().await,
+        2 => match question.codec(CborCodec).await {
+            Ok(asked) => asked.response().await,
+            Err(err) => Err(err),
+        },
+        3 => match question.await {
+            Ok(asked) => asked.codec(CborCodec).response().await,
+            Err(err) => Err(err),
+        },
+        // The last one named reads the answer.
+        4 => match question.codec(JsonCodec).codec(CborCodec).await {
+            Ok(asked) => asked.response().await,
+            Err(err) => Err(err),
+        },
+        5 => match question.codec(JsonCodec).await {
+            Ok(asked) => asked.codec(CborCodec).response().await,
+            Err(err) => Err(err),
+        },
+        _ => question.response().await,
+    };
+    say(outcomes, words(answer)).await
+}
+
+/// A responder that reads JSON and answers in CBOR. The codec of the answer is named after the
+/// question, and the question keeps the codec of its slot.
+#[tokio::test]
+async fn an_answer_in_another_format_has_a_codec_of_its_own() -> Result<(), Box<dyn Error>> {
+    let app = service!().with_broker(MemoryBroker::new(), |b| {
+        b.include(price_in_cbor)
+            .out(Pricing, Request)
+            .out(Outcomes, Publish)
+            .include(quote)
+            .out_reply(Publish)
+            .codec(CborCodec)
+            .transform(ToRequester)
+    });
+    let tb = TestApp::start(app).await?;
+    let broker = tb.broker::<MemoryBroker>();
+    for id in 1..=6 {
+        broker.message(&Order { id }).publish().await?;
+    }
+
+    let mut said: Vec<_> = (1..=5)
+        .map(|id| Said(format!("Quote {{ price: {} }}", id * 10)))
+        .collect();
+    // Nothing named: the codec of the question reads the answer, and it is not JSON.
+    said.push(Said("did not decode".to_owned()));
+    assert_eq!(tb.out::<Outcomes>().decoded_as::<Said>().decoded(), said);
+    // Every question went out in the codec of its slot.
+    let asked: Vec<_> = (1..=6).map(|id| Ask { id }).collect();
+    assert_eq!(tb.out::<Pricing>().decoded_as::<Ask>().decoded(), asked);
+    Ok(())
+}
+
+/// A codec named for the whole question gives way to the one named for its answer.
+#[tokio::test]
+async fn the_codec_of_the_answer_stands_beside_the_one_of_the_question()
+-> Result<(), Box<dyn Error>> {
+    #[subscriber("orders")]
+    async fn price_across(
+        order: &Order,
+        Out(pricing): Out<impl Requester, Pricing>,
+        Out(outcomes): Out<impl Publisher, Outcomes>,
+    ) -> HandlerOutcome {
+        let ask = Ask { id: order.id };
+        let question = pricing.message(&ask).with_codec(CborCodec).request();
+        say(outcomes, words(question.codec(JsonCodec).response().await)).await
+    }
+
+    // The subscribers of this scope read CBOR.
+    let app = service!().with_broker_codec(MemoryBroker::new(), CborCodec, |b| {
+        b.include(price_across)
+            .out(Pricing, Request)
+            .out(Outcomes, Publish)
+            .include(quote)
+            .out_reply(Publish)
+            .codec(JsonCodec)
+            .transform(ToRequester)
+    });
+    assert_eq!(said_in(app, CborCodec).await?, "Quote { price: 40 }");
+    Ok(())
+}
+
+/// A set that asks the codec for the variant takes the one named for the answer, in a body that
+/// does not know the codec of its slot.
+#[tokio::test]
+async fn a_set_that_asks_the_codec_takes_the_one_of_the_answer() -> Result<(), Box<dyn Error>> {
+    #[derive(Debug, Serialize, Outgoing)]
+    #[outgoing(name = "quotes.ask", response = FramedAnswer)]
+    struct AskFramed {
+        id: u64,
+    }
+
+    #[derive(OutSlot)]
+    #[publishes(AskFramed)]
+    struct Framed;
+
+    #[subscriber("orders")]
+    async fn price_framed(
+        order: &Order,
+        Out(framed): Out<impl Requester, Framed>,
+        Out(outcomes): Out<impl Publisher, Outcomes>,
+    ) -> HandlerOutcome {
+        let ask = AskFramed { id: order.id };
+        let question = framed.message(&ask).request().codec(Tagged);
+        say(outcomes, words(question.response().await)).await
+    }
+
+    let service = |answer: &'static [u8]| {
+        service!().with_broker(MemoryBroker::new(), move |b| {
+            b.include(price_framed)
+                .out(Framed, Request)
+                .out(Outcomes, Publish)
+                .include(subscriber("quotes.ask", Fixed { answer, kind: "" }).build())
+                .out(DefaultSlot, Publish)
+        })
+    };
+    assert_eq!(
+        said_by(service(br#"Q{"price":40}"#)).await?,
+        "Quote(Quote { price: 40 })"
+    );
+    assert_eq!(
+        said_by(service(br#"N{"reason":"gone"}"#)).await?,
+        r#"NotSold(NotSold { reason: "gone" })"#
+    );
+    Ok(())
+}
+
+/// The mount site reads the answers in CBOR, and one question names another codec for its own.
+#[tokio::test]
+async fn the_mount_site_names_the_codec_of_the_answers() -> Result<(), Box<dyn Error>> {
+    #[subscriber("orders")]
+    async fn price_wherever(
+        order: &Order,
+        Out(pricing): Out<impl Requester, Pricing>,
+        Out(outcomes): Out<impl Publisher, Outcomes>,
+    ) -> HandlerOutcome {
+        let ask = Ask { id: order.id };
+        let answer = match order.id {
+            1 => pricing.message(&ask).request().response().await,
+            2 => match pricing.message(&ask).request().await {
+                Ok(asked) => asked.response().await,
+                Err(err) => Err(err),
+            },
+            // The codec of this question is its own, and the mount site still reads the answer.
+            3 => {
+                let question = pricing.message(&ask).with_codec(JsonCodec).request();
+                question.response().await
+            }
+            // The call wins over the mount site.
+            _ => {
+                let question = pricing.message(&ask).request().codec(JsonCodec);
+                question.response().await
+            }
+        };
+        say(outcomes, words(answer)).await
+    }
+
+    /// Puts four orders through `app`, which reads the answers in CBOR.
+    async fn reads_cbor(app: impl App) -> Result<(), Box<dyn Error>> {
+        let tb = TestApp::start(app).await?;
+        let broker = tb.broker::<MemoryBroker>();
+        for id in 1..=4 {
+            broker.message(&Order { id }).publish().await?;
+        }
+        let said: Vec<_> = tb.out::<Outcomes>().decoded_as::<Said>().decoded();
+        let quote = |price: u64| Said(format!("Quote {{ price: {price} }}"));
+        assert_eq!(said[..3], [quote(10), quote(20), quote(30)]);
+        assert_eq!(said[3..], [Said("did not decode".to_owned())]);
+        // The questions keep the codec of the slot.
+        let asked = tb.out::<Pricing>().decoded_as::<Ask>().decoded();
+        assert_eq!(asked, [1, 2, 3, 4].map(|id| Ask { id }));
+        tb.shutdown().await?;
+        Ok(())
+    }
+
+    /// The service that answers, in CBOR.
+    fn quotes() -> impl RouterDef<MemoryBroker> {
+        Router::new()
+            .include(quote)
+            .out_reply(Publish)
+            .codec(CborCodec)
+            .transform(ToRequester)
+            .build()
+    }
+
+    // On a scope, before the codec of the slot.
+    reads_cbor(service!().with_broker(MemoryBroker::new(), |b| {
+        b.include_router(quotes())
+            .include(price_wherever)
+            .out(Pricing, Request)
+            .response_codec(CborCodec)
+            .codec(JsonCodec)
+            .out(Outcomes, Publish)
+    }))
+    .await?;
+    // On a router, after it.
+    let orders = Router::new()
+        .include(price_wherever)
+        .out(Outcomes, Publish)
+        .out(Pricing, Request)
+        .codec(JsonCodec)
+        .response_codec(CborCodec)
+        .build();
+    reads_cbor(service!().with_broker(MemoryBroker::new(), |b| {
+        b.include_router(quotes()).include_router(orders)
+    }))
+    .await?;
+    // Under a transform, a publish layer and a retry position, beside the default codec.
+    let layered = service!().publish_layer(Envelope);
+    reads_cbor(layered.with_broker(MemoryBroker::new(), |b| {
+        b.include_router(quotes())
+            .include(price_wherever)
+            .max_attempts(nonzero!(3))
+            .out_retry(Publish)
+            .out(Pricing, Request)
+            .response_codec(CborCodec)
+            .transform(Stamp)
+            .out(Outcomes, Publish)
+    }))
+    .await
+}
+
+/// A handler that names the codec of its answers in the type of the slot reads a set that asks
+/// the codec, and says nothing at the call.
+#[tokio::test]
+async fn a_handler_names_the_codec_of_its_answers_in_the_slot() -> Result<(), Box<dyn Error>> {
+    #[derive(Debug, Serialize, Deserialize, Outgoing)]
+    #[outgoing(name = "quotes.ask", response = FramedAnswer)]
+    struct AskFramed {
+        id: u64,
+    }
+
+    #[derive(OutSlot)]
+    #[publishes(AskFramed)]
+    struct Framed;
+
+    #[subscriber("orders")]
+    async fn price_framed(
+        order: &Order,
+        Out(framed): Out<impl Requester<Tagged>, Framed>,
+        Out(outcomes): Out<impl Publisher, Outcomes>,
+    ) -> HandlerOutcome {
+        let ask = AskFramed { id: order.id };
+        let answer = if order.id == 4 {
+            framed.message(&ask).request().response().await
+        } else {
+            // One question may still name its own.
+            let question = framed.message(&ask).request().codec(Untagged);
+            question.response().await
+        };
+        say(outcomes, words(answer)).await
+    }
+
+    /// JSON with no tag: every frame is a quote.
+    #[derive(Clone)]
+    struct Untagged;
+
+    impl Codec for Untagged {
+        type Frame<'a> = ();
+
+        fn frame<'a>(&'a self, _payload: &'a [u8]) -> Result<(), CodecError> {
+            Ok(())
+        }
+
+        fn encode<T: Serialize>(&self, value: &T) -> Result<BytesMut, CodecError> {
+            JsonCodec.encode(value)
+        }
+
+        fn decode<T: DeserializeOwned>(&self, bytes: &[u8]) -> Result<T, CodecError> {
+            JsonCodec.decode(bytes)
+        }
+    }
+
+    impl FrameNames<Quote> for Untagged {
+        fn names((): &()) -> bool {
+            true
+        }
+    }
+
+    impl FrameNames<NotSold> for Untagged {
+        fn names((): &()) -> bool {
+            false
+        }
+    }
+
+    let answering = |answer: &'static [u8]| {
+        service!().with_broker(MemoryBroker::new(), move |b| {
+            b.include(price_framed)
+                .out(Framed, Request)
+                .response_codec(Tagged)
+                .out(Outcomes, Publish)
+                .include(subscriber("quotes.ask", Fixed { answer, kind: "" }).build())
+                .out(DefaultSlot, Publish)
+        })
+    };
+    assert_eq!(
+        said_by(answering(br#"N{"reason":"gone"}"#)).await?,
+        r#"NotSold(NotSold { reason: "gone" })"#
+    );
+    let tb = TestApp::start(answering(br#"{"price":40}"#)).await?;
+    let broker = tb.broker::<MemoryBroker>();
+    broker.message(&Order { id: 5 }).publish().await?;
+    let said = tb.out::<Outcomes>().decoded_as::<Said>().decoded();
+    assert_eq!(said, [Said("Quote(Quote { price: 40 })".to_owned())]);
+
+    // The codec of the slot is the one of its answers where nothing names another.
+    let own = service!().with_broker(MemoryBroker::new(), |b| {
+        b.include(price_framed)
+            .out(Framed, Request)
+            .codec(Tagged)
+            .out(Outcomes, Publish)
+            .include(
+                subscriber(
+                    "quotes.ask",
+                    Fixed {
+                        answer: br#"Q{"price":40}"#,
+                        kind: "",
+                    },
+                )
+                .build(),
+            )
+            .out(DefaultSlot, Publish)
+    });
+    assert_eq!(said_by(own).await?, "Quote(Quote { price: 40 })");
+    Ok(())
+}
+
+/// The step follows a rendered address too.
+#[tokio::test]
+async fn a_question_to_a_rendered_address_takes_a_codec_for_its_answer()
+-> Result<(), Box<dyn Error>> {
+    #[derive(Debug, Serialize, Deserialize, Outgoing)]
+    #[outgoing(name = "quotes.{region}", response = Quote)]
+    struct AskRegion {
+        id: u64,
+    }
+
+    #[derive(OutSlot)]
+    #[publishes(AskRegion)]
+    struct Regional;
+
+    #[subscriber("orders")]
+    async fn price_in_region(
+        order: &Order,
+        Out(regional): Out<impl Requester, Regional>,
+        Out(outcomes): Out<impl Publisher, Outcomes>,
+    ) -> HandlerOutcome {
+        let ask = AskRegion { id: order.id };
+        let question = regional.message(&ask).to().region("eu").request();
+        say(outcomes, words(question.codec(CborCodec).response().await)).await
+    }
+
+    #[subscriber("quotes.eu", reply("quotes.unrouted"))]
+    async fn quote_eu(ask: &AskRegion) -> Quote {
+        Quote { price: ask.id * 2 }
+    }
+
+    let app = service!().with_broker(MemoryBroker::new(), |b| {
+        b.include(price_in_region)
+            .out(Regional, Request)
+            .out(Outcomes, Publish)
+            .include(quote_eu)
+            .out_reply(Publish)
+            .codec(CborCodec)
+            .transform(ToRequester)
+    });
+    assert_eq!(said_by(app).await?, "Quote { price: 8 }");
     Ok(())
 }
 

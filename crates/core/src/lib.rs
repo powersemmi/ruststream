@@ -94,8 +94,8 @@ pub use capability::{
 };
 pub use capability::{
     BATCH_CAPACITY, BatchSlot, BatchStream, BatchSubscriber, BatchVec, Carries, CarriesBatch,
-    NoResponse, OwnedTransactions, Partitioned, PendingResponse, Positioned, Requester, Seekable,
-    Seeker, Subscribe, Transaction, TransactionalPublisher,
+    Mounted, NoResponse, OwnedTransactions, Partitioned, PendingResponse, Positioned, Requester,
+    Seekable, Seeker, Subscribe, Transaction, TransactionalPublisher,
 };
 // The deprecated trait stays reachable for the crates written before `Requester`.
 #[allow(deprecated)]

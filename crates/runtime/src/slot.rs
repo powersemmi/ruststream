@@ -39,11 +39,12 @@ use crate::RequestReply;
 mod position;
 
 pub use position::{
-    AdmitsAt, AdmitsSlotAt, AnyTransform, BatchTransformLast, BindAt, CodecAt, CodecLast,
+    AdmitsAt, AdmitsSlotAt, AnyTransform, AsksAt, BatchTransformLast, BindAt, CodecAt, CodecLast,
     MapPolicyAt, MapPolicyLast, MountOffer, NamedStep, NoOutBound, OutAttachment, OutPosition,
-    PositionOptions, ReplyLast, ReplyOffer, ReplyOpen, ReplyProbe, ReplyStep, SlotCodec,
-    SlotPolicy, SlotProbe, TransactionalLast, TransformAt, TransformLast, TransformPosition,
-    TransformProbe,
+    PositionOptions, ReplyLast, ReplyOffer, ReplyOpen, ReplyProbe, ReplyStep, ResponseCodecAt,
+    ResponseCodecLast, ResponseCodecOpen, SlotCodec, SlotPolicy, SlotProbe, SlotStep,
+    TransactionalLast, TransformAt, TransformLast, TransformPosition, TransformProbe,
+    WithResponseCodec,
 };
 
 /// A slot marker: the identity of one [`Out`](super::Out) injection.

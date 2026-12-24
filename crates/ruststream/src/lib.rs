@@ -226,8 +226,8 @@ pub use ruststream_core::{
 pub use ruststream_core::{AppId, AppIdError, Contact, ExternalDocs, License, Tag};
 pub use ruststream_core::{
     BATCH_CAPACITY, BatchSlot, BatchStream, BatchSubscriber, BatchVec, Carries, CarriesBatch,
-    NoResponse, OwnedTransactions, Partitioned, PendingResponse, Positioned, Requester, Seekable,
-    Seeker, Subscribe, Transaction, TransactionalPublisher,
+    Mounted, NoResponse, OwnedTransactions, Partitioned, PendingResponse, Positioned, Requester,
+    Seekable, Seeker, Subscribe, Transaction, TransactionalPublisher,
 };
 // The deprecated trait stays reachable for the services and crates written before `Requester`.
 pub use ruststream_core::FromFramework;

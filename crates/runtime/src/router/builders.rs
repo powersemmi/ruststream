@@ -25,13 +25,14 @@ use core::marker::PhantomData;
 use core::num::NonZeroU32;
 use ruststream_core::NameText;
 
+use crate::codec::ActiveCodec as Codec;
 use crate::retry::{
     CapOpen, DeadLetterOpen, DeclareCap, DeclareDeadLetter, DestinationLast, DestinationOpen, Retry,
 };
 use crate::slot::{
-    AdmitsAt, BatchTransformLast, CodecLast, MapPolicyLast, NamedStep, NoOutBound, OutPosition,
-    Reply, ReplyLast, ReplyStep, TransactionalLast, TransformLast, TransformPosition,
-    TransformProbe,
+    AdmitsAt, AsksAt, BatchTransformLast, CodecLast, MapPolicyLast, NamedStep, NoOutBound,
+    OutPosition, Reply, ReplyLast, ReplyStep, ResponseCodecLast, ResponseCodecOpen, SlotStep,
+    TransactionalLast, TransformLast, TransformPosition, TransformProbe,
 };
 
 use super::builder::RouterBroker;
@@ -414,6 +415,86 @@ impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
         Attach: CodecLast<Cd, Last, Step: NamedStep>,
     {
         RouterWith::new(self.def, self.attach.codec_last(codec), self.router)
+    }
+
+    /// Reads the answers to the questions of the slot named last with `codec`, where the service
+    /// that answers writes in another format than it is asked in.
+    ///
+    /// The slot's own codec, the one [`codec`](Self::codec) names, goes on encoding what leaves
+    /// through it, and reads the answers too where this step is absent. One question takes another
+    /// codec at the call, with [`Request::codec`](crate::Request::codec). The generated document
+    /// reports the media type of `codec` for the answers.
+    ///
+    /// Named once per slot, before or after its `.codec(..)`, and only for a slot whose policy
+    /// asks questions.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # #[cfg(all(feature = "json", feature = "cbor"))]
+    /// # mod demo {
+    /// use ruststream::codec::{CborCodec, JsonCodec};
+    /// use ruststream::memory::prelude::*;
+    /// use serde::{Deserialize, Serialize};
+    ///
+    /// #[derive(Deserialize)]
+    /// struct Order {
+    ///     id: u64,
+    /// }
+    ///
+    /// #[derive(Deserialize)]
+    /// struct Quote {
+    ///     price: u64,
+    /// }
+    ///
+    /// #[derive(Serialize, Outgoing)]
+    /// #[outgoing(name = "quotes.ask", response = Quote)]
+    /// struct Ask {
+    ///     id: u64,
+    /// }
+    ///
+    /// #[derive(OutSlot)]
+    /// #[publishes(Ask)]
+    /// struct Pricing;
+    ///
+    /// #[subscriber("orders")]
+    /// async fn price(order: &Order, Out(pricing): Out<impl Requester, Pricing>) -> HandlerOutcome {
+    ///     match pricing.message(&Ask { id: order.id }).request().response().await {
+    ///         Ok(quote) => {
+    ///             tracing::info!(order.id, quote.price, "priced");
+    ///             HandlerOutcome::ack()
+    ///         }
+    ///         Err(_) => HandlerOutcome::retry(),
+    ///     }
+    /// }
+    ///
+    /// fn app() -> impl App {
+    ///     RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+    ///         b.include(price)
+    ///             .out(Pricing, Request)
+    ///             .codec(JsonCodec)
+    ///             .response_codec(CborCodec)
+    ///     })
+    /// }
+    /// # }
+    /// # fn main() {}
+    /// ```
+    #[allow(clippy::type_complexity)] // the chain's own state; an alias would hide the position
+    pub fn response_codec<Rd>(
+        self,
+        codec: Rd,
+    ) -> RouterWith<Mount, R, Def, <Attach as ResponseCodecLast<Rd, Last>>::Out, Last>
+    where
+        R: RouterBroker,
+        Rd: Codec,
+        Attach: ResponseCodecLast<Rd, Last, Step: SlotStep, Position: ResponseCodecOpen>
+            + AsksAt<Last, R::Broker>,
+    {
+        RouterWith::new(
+            self.def,
+            self.attach.response_codec_last(codec),
+            self.router,
+        )
     }
 
     /// Composes a static [`PublishTransform`](crate::PublishTransform) onto everything

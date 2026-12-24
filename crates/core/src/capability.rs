@@ -573,6 +573,12 @@ pub trait OwnedTransactions: Publisher {
 /// An answer that comes before anybody waits is kept there. Dropping the value gives the answer
 /// up, and the broker releases what it held for it.
 ///
+/// A broker implements the trait without its parameter. The parameter is what a handler says about
+/// the codec its answers are read with: `Out<impl Requester, _>` leaves it to the mount site
+/// ([`Mounted`]), and `Out<impl Requester<Registry>, _>` names it, so a mount site that reads the
+/// answers with another codec does not compile. An answer whose variants the codec tells apart is
+/// read that way.
+///
 /// # Examples
 ///
 /// A broker whose client opens an inbox per question:
@@ -679,7 +685,7 @@ pub trait OwnedTransactions: Publisher {
     note = "`.request()` needs a publisher that correlates an answer with its question: bound the \
             slot `Out<impl Requester, _>`, and attach a policy whose live publisher is one"
 )]
-pub trait Requester: Publisher {
+pub trait Requester<ResponseCodec = Mounted>: Publisher {
     /// What waits for the answer to one question.
     ///
     /// It borrows nothing from the publisher, so a service may hand a sent question to a task of
@@ -709,6 +715,15 @@ pub trait Requester: Publisher {
         by: FromFramework,
     ) -> impl Future<Output = Result<Self::Pending, Self::Error>> + MaybeSend;
 }
+
+/// The codec the mount site reads the answers with, whichever that is: what [`Requester`] says about
+/// it unless a handler names one.
+///
+/// # Examples
+///
+/// See [`Requester`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Mounted;
 
 /// What waits for the answer to a question that is sent, as [`Requester::send_request`] gives it
 /// back.

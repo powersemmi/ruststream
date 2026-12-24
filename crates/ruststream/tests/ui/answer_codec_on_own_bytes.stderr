@@ -1,0 +1,21 @@
+error[E0277]: `Receipt` reads its own bytes, so a codec named for the answer would do nothing
+  --> tests/ui/answer_codec_on_own_bytes.rs:39:10
+   |
+39 |         .codec(JsonCodec)
+   |          ^^^^^ unsatisfied trait bound
+   |
+help: the trait `DecodedResponse` is not implemented for `Receipt`
+  --> tests/ui/answer_codec_on_own_bytes.rs:17:1
+   |
+17 | struct Receipt(usize);
+   | ^^^^^^^^^^^^^^
+   = note: leave `.codec(..)` out: the answer is constructed from the payload itself
+note: required by a bound in `ruststream::runtime::Request::<Sending>::codec`
+  --> $WORKSPACE/crates/runtime/src/publish/request.rs
+   |
+   | impl<Sending> Request<Sending> {
+...
+   |     pub fn codec<Pending, Response, Enc, E, AnswerCodec>(
+...
+   |         Response: DecodedResponse,
+   |                   ^^^^^^^^^^^^^^^ required by this bound in `Request::<Sending>::codec`

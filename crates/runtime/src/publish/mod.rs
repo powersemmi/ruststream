@@ -37,6 +37,7 @@ mod sealed {
     impl<P, C, PL, BL> Sealed for super::Transactional<P, C, PL, BL> {}
 }
 
+mod answers;
 mod builder;
 #[cfg(ruststream_alloc)]
 mod dynamic;
@@ -54,6 +55,7 @@ mod transaction;
 mod transform;
 mod wiring;
 
+pub use answers::{AnsweredBy, AnswersAs, SlotAnswers};
 pub use builder::message_of;
 #[cfg(test)]
 #[cfg(ruststream_alloc)]
@@ -77,11 +79,12 @@ pub use pipeline::{PublishIdentity, PublishLayer, PublishNext, PublishPipeline, 
 pub use placed::{SharedPlaces, WithPlaces};
 pub use publisher::{Transactional, TypedPublisher};
 pub use reply::{BatchRefusal, ReplyPublisher};
-pub(crate) use request::{Asking, Withheld};
 pub use request::{
-    CarriedCodec, MessageResponse, Patience, Request, RequestError, RequestSink, ResponseLane,
-    ResponseModel, SentRequest, SlotPending, WaitsForNothing, Within,
+    AnsweredIn, CarriedCodec, DecodedResponse, MessageResponse, Patience, ReadsResponses, Request,
+    RequestError, RequestSink, ResponseLane, ResponseModel, SentRequest, SlotPending,
+    WaitsForNothing, Within,
 };
+pub(crate) use request::{Asking, Withheld};
 pub use sink::{
     CallCodec, KeepsPlaces, KeptPlaces, PublishCodec, PublishSink, SinkOutcome, SinkRefusal,
     UnnamedCodec,

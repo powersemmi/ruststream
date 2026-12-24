@@ -6,6 +6,7 @@ use std::error::Error;
 use std::future::ready;
 use std::time::Duration;
 
+use ruststream::codec::ActiveCodec;
 use ruststream::memory::local::{
     ConnectedLocalMemoryBroker, LocalMemoryBroker, LocalMemoryPublish, LocalMemoryPublisher,
     LocalMemorySource,
@@ -264,6 +265,61 @@ pub(crate) async fn a_handler_asks_through_its_slot(bus: Bus) -> Result<(), Box<
             .decoded(),
         [Reading { level: Some(b'4') }, Reading { level: None }],
         "the tank with a gauge answers, and the other question times out",
+    );
+    tb.shutdown().await?;
+    Ok(())
+}
+
+/// A question in the link's own format whose answer the codec of the mount site reads.
+#[derive(Outgoing, Serialized)]
+#[outgoing(name = "tanks.ask", response = Volume)]
+struct AskVolume(&'static [u8]);
+
+#[derive(Debug, PartialEq, Serialize, Deserialize, Outgoing)]
+#[outgoing(name = "tanks.read")]
+#[serde(transparent)]
+struct Volume {
+    litres: u8,
+}
+
+#[derive(OutSlot)]
+#[publishes(AskVolume, Volume)]
+struct Tanks;
+
+#[subscriber(LocalMemorySource::new("checks"))]
+async fn on_volume_check(_check: &Check, Out(tanks): Out<impl Requester, Tanks>) -> HandlerOutcome {
+    let ask = AskVolume(b"4");
+    let Ok(volume) = tanks.message(&ask).request().response().await else {
+        return HandlerOutcome::drop();
+    };
+    match tanks.message(&volume).publish().await {
+        Ok(()) => HandlerOutcome::ack(),
+        Err(_) => HandlerOutcome::retry(),
+    }
+}
+
+/// The mount site reads the answers with `codec`, which makes forty litres of the link's `4`; the
+/// reading leaves in the codec of the slot.
+pub(crate) async fn the_mount_reads_the_answers_with(
+    bus: Bus,
+    codec: impl ActiveCodec + 'static,
+) -> Result<(), Box<dyn Error>> {
+    let app = EmbeddedApp::new().with_broker(bus, |b| {
+        b.include(on_volume_check)
+            .out(Tanks, LinkRequest)
+            .response_codec(codec)
+    });
+    let tb = TestApp::start(app).await?;
+    tb.broker::<Bus>()
+        .message(&Check { known: true })
+        .publish()
+        .await?;
+    assert_eq!(
+        tb.broker::<Bus>()
+            .published::<Volume>("tanks.read")
+            .decoded(),
+        [Volume { litres: 40 }],
+        "the codec of the mount site counts tens",
     );
     tb.shutdown().await?;
     Ok(())

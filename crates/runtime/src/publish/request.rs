@@ -13,7 +13,7 @@ use core::error::Error as StdError;
 use core::fmt;
 use core::marker::PhantomData;
 use core::pin::Pin;
-use core::task::{Context, Poll};
+use core::task::{Context, Poll, ready};
 use core::time::Duration;
 
 use pin_project_lite::pin_project;
@@ -26,7 +26,7 @@ use super::PublishError;
 use super::placed::SharedPlaces;
 use super::sink::{CallCodec, KeepsPlaces, KeptPlaces, PublishCodec, PublishSink, UnnamedCodec};
 use crate::codec::{ActiveCodec as Codec, CodecError, decode_error};
-use crate::handle::{Deserialized, Input, Solo, SoloDeserialized, SoloSet};
+use crate::handle::{Deserialized, Input, SlotEncoding, Solo, SoloDeserialized, SoloSet};
 use crate::in_messages::InMessages;
 #[cfg(feature = "testing")]
 use crate::testing::coordinator::{QuestionHold, asking};
@@ -87,6 +87,14 @@ pub trait RequestSink: PublishSink {
     /// What waits for the answer.
     type Pending: PendingResponse<Error = Self::Error> + 'static;
 
+    /// What reads the answer to a question whose codec position is `Enc`.
+    #[doc(hidden)]
+    type Reader<Enc: CarriedCodec>;
+
+    /// The reader itself.
+    #[doc(hidden)]
+    fn reader<Enc: CarriedCodec>(&self, codec: Enc) -> Self::Reader<Enc>;
+
     /// Sends one question into the sink.
     ///
     /// # Errors
@@ -105,6 +113,12 @@ pub trait RequestSink: PublishSink {
 #[diagnostic::do_not_recommend]
 impl<P: Requester> RequestSink for &P {
     type Pending = P::Pending;
+    // A publisher that no mount site wired: the codec of the question reads its answer.
+    type Reader<Enc: CarriedCodec> = Enc::Carried;
+
+    fn reader<Enc: CarriedCodec>(&self, codec: Enc) -> Enc::Carried {
+        codec.carried()
+    }
 
     fn send_request(
         &self,
@@ -117,8 +131,13 @@ impl<P: Requester> RequestSink for &P {
 }
 
 #[diagnostic::do_not_recommend]
-impl<P: Requester + KeepsPlaces> RequestSink for KeptPlaces<'_, P> {
+impl<P: Requester + KeepsPlaces + ReadsResponses> RequestSink for KeptPlaces<'_, P> {
     type Pending = P::Pending;
+    type Reader<Enc: CarriedCodec> = Enc::CarriedOver<P>;
+
+    fn reader<Enc: CarriedCodec>(&self, codec: Enc) -> Enc::CarriedOver<P> {
+        codec.carried_over(self.0)
+    }
 
     fn send_request(
         &self,
@@ -134,6 +153,11 @@ impl<P: Requester + KeepsPlaces> RequestSink for KeptPlaces<'_, P> {
 #[diagnostic::do_not_recommend]
 impl<P: Requester, const N: usize> RequestSink for SharedPlaces<'_, P, N> {
     type Pending = P::Pending;
+    type Reader<Enc: CarriedCodec> = Enc::Carried;
+
+    fn reader<Enc: CarriedCodec>(&self, codec: Enc) -> Enc::Carried {
+        codec.carried()
+    }
 
     fn send_request(
         &self,
@@ -196,21 +220,42 @@ pub trait CarriedCodec {
 
     /// The value it keeps.
     fn carried(self) -> Self::Carried;
+
+    /// The position it keeps when it is asked through a slot, whose mount site may have named a
+    /// codec for the answers.
+    type CarriedOver<Slot: ReadsResponses>;
+
+    /// That value.
+    fn carried_over<Slot: ReadsResponses>(self, slot: &Slot) -> Self::CarriedOver<Slot>;
 }
 
+// The slot's own position: what reads the answers is the slot's to say.
 impl<C: Clone> CarriedCodec for &C {
     type Carried = CallCodec<C>;
 
     fn carried(self) -> CallCodec<C> {
         CallCodec(self.clone())
     }
+
+    type CarriedOver<Slot: ReadsResponses> = CallCodec<Slot::ResponseCodec>;
+
+    fn carried_over<Slot: ReadsResponses>(self, slot: &Slot) -> CallCodec<Slot::ResponseCodec> {
+        CallCodec(slot.response_codec().clone())
+    }
 }
 
-impl<C> CarriedCodec for CallCodec<C> {
+// Named at the call for the whole question: the mount site's codec of the answers stands.
+impl<C: Codec + 'static> CarriedCodec for CallCodec<C> {
     type Carried = Self;
 
     fn carried(self) -> Self {
         self
+    }
+
+    type CarriedOver<Slot: ReadsResponses> = CallCodec<Slot::ResponseOver<C>>;
+
+    fn carried_over<Slot: ReadsResponses>(self, slot: &Slot) -> CallCodec<Slot::ResponseOver<C>> {
+        CallCodec(slot.response_over(self.0))
     }
 }
 
@@ -220,6 +265,34 @@ impl CarriedCodec for UnnamedCodec {
     fn carried(self) -> Self {
         self
     }
+
+    type CarriedOver<Slot: ReadsResponses> = Self;
+
+    fn carried_over<Slot: ReadsResponses>(self, _slot: &Slot) -> Self {
+        self
+    }
+}
+
+/// A slot, as a question asked through it finds the codec of its answers.
+///
+/// You never implement it: a [`Slot`](crate::Slot) is one. A hand-written body names the codec
+/// with [`OutEntry::ResponseCodec`](crate::OutEntry::ResponseCodec).
+pub trait ReadsResponses {
+    /// What reads the answers: the codec `.response_codec(..)` names at the mount site, and the
+    /// slot's own when it names none.
+    type ResponseCodec: SlotEncoding;
+
+    /// The codec itself.
+    fn response_codec(&self) -> &Self::ResponseCodec;
+
+    /// What reads the answer to a question the call encodes with `Asked`: the codec
+    /// `.response_codec(..)` names, and `Asked` when it names none.
+    #[doc(hidden)]
+    type ResponseOver<Asked: Codec + 'static>: Codec + 'static;
+
+    /// The codec itself.
+    #[doc(hidden)]
+    fn response_over<Asked: Codec + 'static>(&self, asked: Asked) -> Self::ResponseOver<Asked>;
 }
 
 /// How one axis reads an answer into an owned `T`, with the codec position of the question.
@@ -268,7 +341,10 @@ where
 #[diagnostic::on_unimplemented(
     message = "an answer cannot be read into `{Self}`",
     note = "a response is a `serde::Deserialize` type (the codec of the question decodes it), a \
-            `#[derive(Deserialized)]` type that owns its bytes, or a `#[derive(InMessages)]` enum"
+            `#[derive(Deserialized)]` type that owns its bytes, or a `#[derive(InMessages)]` enum",
+    note = "a set declared `by_codec` is read by a codec whose frames name its variants, so the \
+            handler says which one: `Out<impl Requester<Registry>, _>` for the slot, or \
+            `.request().codec(Registry)` for one question"
 )]
 pub trait ResponseModel<Enc>: Sized {
     /// Reads one answer.
@@ -290,6 +366,27 @@ where
         <T::Axis as ResponseLane<T, Enc>>::read(codec, answer)
     }
 }
+
+/// An axis whose answers a codec reads. Machinery behind [`DecodedResponse`]; never named in user
+/// code.
+#[doc(hidden)]
+pub trait AsksCodec {}
+
+impl<T> AsksCodec for Solo<T> {}
+impl<S> AsksCodec for SoloSet<S> {}
+
+/// An answer a codec reads, which is what [`Request::codec`] and [`SentRequest::codec`] take one
+/// for: a `serde` type or an [`InMessages`] enum.
+///
+/// You never implement it.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` reads its own bytes, so a codec named for the answer would do nothing",
+    note = "leave `.codec(..)` out: the answer is constructed from the payload itself"
+)]
+pub trait DecodedResponse {}
+
+#[diagnostic::do_not_recommend]
+impl<T: Input> DecodedResponse for T where T::Axis: AsksCodec {}
 
 /// The error of a question, by the step that failed.
 ///
@@ -372,7 +469,7 @@ pub(super) type Asked<Sink, Question, Enc> = Result<
     SentRequest<
         <Sink as RequestSink>::Pending,
         <Question as MessageResponse>::Response,
-        <Enc as CarriedCodec>::Carried,
+        <Sink as RequestSink>::Reader<Enc>,
     >,
     RequestError<<Sink as PublishSink>::Error>,
 >;
@@ -438,6 +535,108 @@ impl<Sending> Request<Sending> {
     {
         self.sending.await?.response().await
     }
+
+    /// Names the codec of this one answer. The question keeps its own codec, and a codec named
+    /// twice is the last one.
+    ///
+    /// The format of the answers is as a rule the mount site's to say, with
+    /// [`response_codec`](crate::RouterWith::response_codec), and this wins over it. Where
+    /// neither is named, the codec that encoded the question reads the answer: the one of the
+    /// slot, or the one [`with_codec`](super::PublishBuilder::with_codec) named. The generated
+    /// document reports the codec of the mount site and not this one.
+    ///
+    /// An answer that reads its own bytes takes no codec, so naming one does not compile.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[cfg(all(feature = "json", feature = "cbor"))]
+    /// # mod demo {
+    /// use ruststream::codec::CborCodec;
+    /// use ruststream::memory::prelude::*;
+    /// use serde::{Deserialize, Serialize};
+    ///
+    /// #[derive(Deserialize)]
+    /// struct Order {
+    ///     id: u64,
+    /// }
+    ///
+    /// #[derive(Deserialize)]
+    /// struct Quote {
+    ///     price: u64,
+    /// }
+    ///
+    /// #[derive(Serialize, Outgoing)]
+    /// #[outgoing(name = "quotes.ask", response = Quote)]
+    /// struct Ask {
+    ///     id: u64,
+    /// }
+    ///
+    /// #[derive(OutSlot)]
+    /// #[publishes(Ask)]
+    /// struct Pricing;
+    ///
+    /// #[subscriber("orders")]
+    /// async fn price(order: &Order, Out(pricing): Out<impl Requester, Pricing>) -> HandlerOutcome {
+    ///     let ask = Ask { id: order.id };
+    ///     // The question goes out in the codec of the slot, and the answer comes in CBOR.
+    ///     let question = pricing.message(&ask).request().codec(CborCodec);
+    ///     match question.response().await {
+    ///         Ok(quote) => {
+    ///             tracing::info!(order.id, quote.price, "priced");
+    ///             HandlerOutcome::ack()
+    ///         }
+    ///         Err(_) => HandlerOutcome::retry(),
+    ///     }
+    /// }
+    /// # }
+    /// # fn main() {}
+    /// ```
+    pub fn codec<Pending, Response, Enc, E, AnswerCodec>(
+        self,
+        codec: AnswerCodec,
+    ) -> Request<AnsweredIn<Sending, AnswerCodec>>
+    where
+        Sending: Future<Output = Result<SentRequest<Pending, Response, Enc>, RequestError<E>>>,
+        Response: DecodedResponse,
+        AnswerCodec: Codec,
+    {
+        Request::new(AnsweredIn {
+            sending: self.sending,
+            codec: Some(codec),
+        })
+    }
+}
+
+pin_project! {
+    /// A question on its way out whose answer has a codec of its own. Machinery behind
+    /// [`Request::codec`]; never named in user code.
+    // A future of its own rather than an async block, which would hold the sending twice: as it
+    // was captured and as it is awaited.
+    #[doc(hidden)]
+    pub struct AnsweredIn<Sending, AnswerCodec> {
+        #[pin]
+        sending: Sending,
+        // Taken by the poll that finishes the sending.
+        codec: Option<AnswerCodec>,
+    }
+}
+
+impl<Sending, AnswerCodec, Pending, Response, Enc, E> Future for AnsweredIn<Sending, AnswerCodec>
+where
+    Sending: Future<Output = Result<SentRequest<Pending, Response, Enc>, RequestError<E>>>,
+{
+    type Output = Result<SentRequest<Pending, Response, CallCodec<AnswerCodec>>, RequestError<E>>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = self.project();
+        let sent = ready!(this.sending.poll(cx));
+        let codec = this
+            .codec
+            .take()
+            .expect("a finished question is not polled again");
+        Poll::Ready(sent.map(|sent| sent.read_with(CallCodec(codec))))
+    }
 }
 
 /// A question that is sent, waiting for its answer.
@@ -463,6 +662,26 @@ impl<Pending, Response, Enc> SentRequest<Pending, Response, Enc> {
             _response: PhantomData,
         }
     }
+
+    /// Replaces the codec position the answer is read with.
+    fn read_with<Named>(self, codec: Named) -> SentRequest<Pending, Response, Named> {
+        SentRequest::new(self.pending, codec)
+    }
+
+    /// Names the codec of the answer: [`Request::codec`], on the question that is sent.
+    ///
+    /// # Examples
+    ///
+    /// See [`Request::codec`].
+    pub fn codec<AnswerCodec: Codec>(
+        self,
+        codec: AnswerCodec,
+    ) -> SentRequest<Pending, Response, CallCodec<AnswerCodec>>
+    where
+        Response: DecodedResponse,
+    {
+        self.read_with(CallCodec(codec))
+    }
 }
 
 impl<Pending, Response, Enc> fmt::Debug for SentRequest<Pending, Response, Enc> {
@@ -471,11 +690,7 @@ impl<Pending, Response, Enc> fmt::Debug for SentRequest<Pending, Response, Enc> 
     }
 }
 
-impl<Pending, Response, Enc> SentRequest<Pending, Response, Enc>
-where
-    Pending: PendingResponse,
-    Response: ResponseModel<Enc>,
-{
+impl<Pending: PendingResponse, Response, Enc> SentRequest<Pending, Response, Enc> {
     /// Waits for the answer and reads it.
     ///
     /// The time the question waits counts from its sending, so work done in between is part of
@@ -490,7 +705,12 @@ where
     /// Returns [`RequestError::TimedOut`] when no answer came in time,
     /// [`RequestError::Failed`] when the broker failed while the question waited, and
     /// [`RequestError::Decode`] when the answer does not read as the response type.
-    pub async fn response(self) -> Result<Response, RequestError<Pending::Error>> {
+    // The bound sits on the method: on the block, an answer that does not read is reported as a
+    // missing method, without what to do about it.
+    pub async fn response(self) -> Result<Response, RequestError<Pending::Error>>
+    where
+        Response: ResponseModel<Enc>,
+    {
         let answer = self.pending.wait().await?;
         let read = Response::read(&self.codec, &answer);
         settle::<Response, _>(answer, read.is_ok()).await;

@@ -10,22 +10,21 @@ use core::marker::PhantomData;
 use super::{BindSlot, DestinationOffer, OutSlot, Reply, SlotPos, WithSource};
 #[cfg(ruststream_alloc)]
 use crate::ConnectedBroker;
-#[cfg(ruststream_alloc)]
 use crate::codec::ActiveCodec as Codec;
 use crate::handle::{DeclaresReply, ReplyShape};
 #[cfg(ruststream_alloc)]
 use crate::metadata::PublishDescription;
 use crate::publish::{
-    AddBatchReplyTransform, AddReplyTransform, CallCodec, CodecSlotOpen, FitsOffer, ForReply,
-    ForSlot, LowerOutTransforms, MapReplyPolicy, NameReplyCodec, NarrowToUse, PublishTransform,
-    PublishTransformIdentity, PublishTransformStack, PublishingDirectly, RawReplyWiring, Reads,
-    ReplyWiring, SlotStackUse, TransactionalReply, UnnamedCodec,
+    AddBatchReplyTransform, AddReplyTransform, AnsweredBy, CallCodec, CodecSlotOpen, FitsOffer,
+    ForReply, ForSlot, LowerOutTransforms, MapReplyPolicy, NameReplyCodec, NarrowToUse,
+    PublishTransform, PublishTransformIdentity, PublishTransformStack, PublishingDirectly,
+    RawReplyWiring, Reads, ReplyWiring, SlotStackUse, TransactionalReply, UnnamedCodec,
 };
 use crate::router::{
     BatchPublishInjectMount, BatchPublishMount, DefaultReply, PublishInjectMount, PublishMount,
     RawReplyInjectMount, RawReplyMount, ReplyAttachment,
 };
-use crate::{Broker, Connected, OutgoingDestination, PublishPolicy, Publisher};
+use crate::{Broker, Connected, OutgoingDestination, PublishPolicy, Publisher, Requester};
 
 /// What one `.out(marker, policy)` call attaches: the slot's publish policy and the
 /// [`PublishTransform`](crate::PublishTransform) stack the `.transform(..)` steps after it
@@ -60,6 +59,26 @@ impl<M, Policy> OutAttachment<M, Policy> {
     }
 }
 
+impl<M, Policy, Layers, ResponseCodec>
+    OutAttachment<M, Policy, Layers, WithResponseCodec<UnnamedCodec, ResponseCodec>>
+{
+    /// [`name_codec`](Self::name_codec), where the codec of the answers was named first.
+    fn name_codec_beside<C>(
+        self,
+        codec: C,
+    ) -> OutAttachment<M, Policy, Layers, WithResponseCodec<CallCodec<C>, ResponseCodec>> {
+        OutAttachment {
+            policy: self.policy,
+            layers: self.layers,
+            enc: WithResponseCodec {
+                enc: CallCodec(codec),
+                codec: self.enc.codec,
+            },
+            _marker: PhantomData,
+        }
+    }
+}
+
 impl<M, Policy, Layers, Enc> OutAttachment<M, Policy, Layers, Enc> {
     /// Composes one more transform on top of the stack: the `.transform(..)` step.
     pub(crate) fn add_transform<N>(
@@ -83,6 +102,22 @@ impl<M, Policy, Layers, Enc> OutAttachment<M, Policy, Layers, Enc> {
             policy: self.policy,
             layers: self.layers,
             enc: CallCodec(codec),
+            _marker: PhantomData,
+        }
+    }
+
+    /// Names a codec for the answers beside the slot's own: the `.response_codec(..)` step.
+    pub(crate) fn name_response_codec<C>(
+        self,
+        codec: C,
+    ) -> OutAttachment<M, Policy, Layers, WithResponseCodec<Enc, C>> {
+        OutAttachment {
+            policy: self.policy,
+            layers: self.layers,
+            enc: WithResponseCodec {
+                enc: self.enc,
+                codec,
+            },
             _marker: PhantomData,
         }
     }
@@ -125,7 +160,8 @@ impl<M, Policy, Layers, Enc> OutAttachment<M, Policy, Layers, Enc> {
                     Some(<<Enc as SlotCodec<Surface>>::Codec as Codec>::CONTENT_TYPE),
                     false,
                     entry.channel.as_ref(),
-                );
+                )
+                .answered_in(<Enc as SlotCodec<Surface>>::RESPONSE_CONTENT_TYPE);
                 (entry.channel, description)
             })
             .collect()
@@ -142,22 +178,29 @@ impl<M, Policy, Layers, Enc> OutAttachment<M, Policy, Layers, Enc> {
     /// pairs (narrowed to plain sending where this slot's transforms name the destination), the
     /// encode codec (this slot's own when it named one, the surface's otherwise), and the pipeline
     /// the entry publishes through.
+    #[allow(clippy::type_complexity)] // the slot's own parts; an alias would hide the pipeline
     pub(crate) fn wire<Surface, Pipeline, Live>(
         self,
         surface: Surface,
         pipeline: Pipeline,
-    ) -> (SlotPolicy<Layers, Policy, Live>, Enc::Codec, Layers::Out)
+    ) -> (
+        SlotPolicy<Layers, Policy, Live>,
+        Enc::Codec,
+        Enc::Path<Layers::Out>,
+    )
     where
         M: OutSlot,
         Enc: SlotCodec<Surface>,
         Layers: LowerOutTransforms<Pipeline> + SlotStackUse<Live>,
         <Layers as SlotStackUse<Live>>::Destination: NarrowToUse<Policy>,
     {
-        let codec = self.enc.resolve(surface);
         let policy = <<Layers as SlotStackUse<Live>>::Destination as NarrowToUse<Policy>>::narrow(
             self.policy,
         );
-        (policy, codec, self.layers.lower(M::NAME, pipeline))
+        let (codec, path) = self
+            .enc
+            .resolve(surface, self.layers.lower(M::NAME, pipeline));
+        (policy, codec, path)
     }
 }
 
@@ -167,6 +210,15 @@ impl<M, Policy, Layers, Enc> OutAttachment<M, Policy, Layers, Enc> {
 pub type SlotPolicy<Layers, Policy, Live> =
     <<Layers as SlotStackUse<Live>>::Destination as NarrowToUse<Policy>>::Out;
 
+/// A slot's codec position with a codec named for the answers beside it: the
+/// `.response_codec(..)` step. Machinery; the chain builds it.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct WithResponseCodec<Enc, ResponseCodec> {
+    enc: Enc,
+    codec: ResponseCodec,
+}
+
 /// Resolves one slot's encode codec: the codec the chain named for that slot, or the registration
 /// surface's own when it named none. The slot counterpart of a reply wiring's
 /// [`NameReplyCodec`] position.
@@ -175,23 +227,56 @@ pub trait SlotCodec<Surface> {
     /// The resolved codec the slot entry encodes with.
     type Codec;
 
-    /// Resolves it against the surface's codec.
-    fn resolve(self, surface: Surface) -> Self::Codec;
+    /// The slot's publish path over `Pipeline`, which also carries the codec of the answers where
+    /// the chain named one.
+    type Path<Pipeline>;
+
+    /// The media type of the answers, where the chain named a codec for them.
+    const RESPONSE_CONTENT_TYPE: Option<&'static str> = None;
+
+    /// Resolves both against the surface's codec and the path the transforms composed.
+    fn resolve<Pipeline>(
+        self,
+        surface: Surface,
+        pipeline: Pipeline,
+    ) -> (Self::Codec, Self::Path<Pipeline>);
 }
 
 impl<Surface> SlotCodec<Surface> for UnnamedCodec {
     type Codec = Surface;
+    type Path<Pipeline> = Pipeline;
 
-    fn resolve(self, surface: Surface) -> Surface {
-        surface
+    fn resolve<Pipeline>(self, surface: Surface, pipeline: Pipeline) -> (Surface, Pipeline) {
+        (surface, pipeline)
     }
 }
 
 impl<Surface, C> SlotCodec<Surface> for CallCodec<C> {
     type Codec = C;
+    type Path<Pipeline> = Pipeline;
 
-    fn resolve(self, _surface: Surface) -> C {
-        self.0
+    fn resolve<Pipeline>(self, _surface: Surface, pipeline: Pipeline) -> (C, Pipeline) {
+        (self.0, pipeline)
+    }
+}
+
+impl<Surface, Enc, ResponseCodec> SlotCodec<Surface> for WithResponseCodec<Enc, ResponseCodec>
+where
+    Enc: SlotCodec<Surface>,
+    ResponseCodec: Codec,
+{
+    type Codec = Enc::Codec;
+    type Path<Pipeline> = AnsweredBy<Enc::Path<Pipeline>, ResponseCodec>;
+
+    const RESPONSE_CONTENT_TYPE: Option<&'static str> = Some(ResponseCodec::CONTENT_TYPE);
+
+    fn resolve<Pipeline>(
+        self,
+        surface: Surface,
+        pipeline: Pipeline,
+    ) -> (Self::Codec, Self::Path<Pipeline>) {
+        let (codec, path) = self.enc.resolve(surface, pipeline);
+        (codec, AnsweredBy::new(path, self.codec))
     }
 }
 
@@ -374,6 +459,49 @@ pub trait CodecAt<Cd, Index> {
     /// Names it.
     fn codec_at(self, codec: Cd) -> Self::Out;
 }
+
+/// Names the codec of the answers of the slot bound at `Index`: the `.response_codec(..)` step
+/// applied to a slot. Machinery; never named directly.
+#[doc(hidden)]
+pub trait ResponseCodecAt<Rd, Index> {
+    /// The codec position before the step, which has to be [open](ResponseCodecOpen).
+    type Position;
+
+    /// The attachment tuple with that codec named.
+    type Out;
+
+    /// Names it.
+    fn response_codec_at(self, codec: Rd) -> Self::Out;
+}
+
+/// A slot's codec position with no codec named for the answers yet.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "this slot's response codec is already named",
+    label = "one codec reads the answers of a slot, and it is named",
+    note = "drop one of the `.response_codec(..)` calls; one question takes another codec at the \
+            call, with `.request().codec(..)`"
+)]
+pub trait ResponseCodecOpen {}
+
+impl ResponseCodecOpen for UnnamedCodec {}
+impl<C> ResponseCodecOpen for CallCodec<C> {}
+
+/// Whether the policy bound at the position asks questions, so that a codec for the answers has
+/// something to read. Machinery behind the `.response_codec(..)` step.
+#[doc(hidden)]
+pub trait AsksAt<Last, B> {}
+
+impl<const POS: usize, Rep, Slots, B> AsksAt<SlotPos<POS>, B> for (Rep, Slots)
+where
+    B: Broker,
+    Slots: MapPolicyAt<SlotPos<POS>, Policy: PublishPolicy<Connected<B>, Live: Requester>>,
+{
+}
+
+// The arms where `Step: SlotStep` is the bound that should fail.
+impl<Rep, Slots, B> AsksAt<ReplyLast, B> for (Rep, Slots) {}
+impl<Rep, Slots, B> AsksAt<NoOutBound, B> for (Rep, Slots) {}
 
 /// Replaces the publish policy of the slot bound at `Index`: the `.map_publisher(..)` step
 /// applied to a slot. Machinery; never named directly.
@@ -691,6 +819,70 @@ impl<Cd, Rep, Slots> CodecLast<Cd, NoOutBound> for (Rep, Slots) {
     }
 }
 
+/// A position a codec for the answers can be named at: a slot, and nothing else.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`.response_codec(..)` rides a slot that asks questions",
+    label = "the position this chain named before it is not a slot",
+    note = "name the slot's request policy first: `.out(Pricing, Request).response_codec(..)`; a \
+            reply is encoded with the codec `.codec(..)` names"
+)]
+pub trait SlotStep {}
+
+impl<const POS: usize> SlotStep for SlotPos<POS> {}
+
+/// Names the codec of the answers of whatever a mount chain named last. Machinery; never named
+/// directly.
+#[doc(hidden)]
+pub trait ResponseCodecLast<Rd, Last> {
+    /// See [`TransformLast::Step`].
+    type Step;
+
+    /// See [`ResponseCodecAt::Position`].
+    type Position;
+
+    /// The attachment after the step.
+    type Out;
+
+    /// Names it.
+    fn response_codec_last(self, codec: Rd) -> Self::Out;
+}
+
+impl<Rd, const POS: usize, Rep, Slots> ResponseCodecLast<Rd, SlotPos<POS>> for (Rep, Slots)
+where
+    Slots: ResponseCodecAt<Rd, SlotPos<POS>>,
+{
+    type Step = SlotPos<POS>;
+    type Position = Slots::Position;
+    type Out = (Rep, Slots::Out);
+
+    fn response_codec_last(self, codec: Rd) -> Self::Out {
+        let (reply, slots) = self;
+        (reply, slots.response_codec_at(codec))
+    }
+}
+
+// The reply and the "nothing named yet" arms: present so the step fails on `Step: SlotStep`.
+impl<Rd, Rep, Slots> ResponseCodecLast<Rd, ReplyLast> for (Rep, Slots) {
+    type Step = ReplyLast;
+    type Position = UnnamedCodec;
+    type Out = Self;
+
+    fn response_codec_last(self, _codec: Rd) -> Self {
+        self
+    }
+}
+
+impl<Rd, Rep, Slots> ResponseCodecLast<Rd, NoOutBound> for (Rep, Slots) {
+    type Step = NoOutBound;
+    type Position = UnnamedCodec;
+    type Out = Self;
+
+    fn response_codec_last(self, _codec: Rd) -> Self {
+        self
+    }
+}
+
 /// A position the batch-only steps can ride: the reply, and nothing else.
 ///
 /// [`BatchTransformLast`] and [`TransactionalLast`] report the position as an associated type and
@@ -906,6 +1098,44 @@ macro_rules! impl_step_at {
                 #[allow(non_snake_case)]
                 let ($($before,)* bound, $($after,)*) = self;
                 ($($before,)* bound.map(|slot| slot.name_codec(codec)), $($after,)*)
+            }
+        }
+
+        impl<Cd, Rd, M, Policy, Layers $(, $before)* $(, $after)*> CodecAt<Cd, SlotPos<$pos>>
+            for (
+                $($before,)*
+                WithSource<OutAttachment<M, Policy, Layers, WithResponseCodec<UnnamedCodec, Rd>>>,
+                $($after,)*
+            )
+        {
+            type Out = (
+                $($before,)*
+                WithSource<OutAttachment<M, Policy, Layers, WithResponseCodec<CallCodec<Cd>, Rd>>>,
+                $($after,)*
+            );
+
+            fn codec_at(self, codec: Cd) -> Self::Out {
+                #[allow(non_snake_case)]
+                let ($($before,)* bound, $($after,)*) = self;
+                ($($before,)* bound.map(|slot| slot.name_codec_beside(codec)), $($after,)*)
+            }
+        }
+
+        impl<Rd, M, Policy, Layers, Enc $(, $before)* $(, $after)*>
+            ResponseCodecAt<Rd, SlotPos<$pos>>
+            for ($($before,)* WithSource<OutAttachment<M, Policy, Layers, Enc>>, $($after,)*)
+        {
+            type Position = Enc;
+            type Out = (
+                $($before,)*
+                WithSource<OutAttachment<M, Policy, Layers, WithResponseCodec<Enc, Rd>>>,
+                $($after,)*
+            );
+
+            fn response_codec_at(self, codec: Rd) -> Self::Out {
+                #[allow(non_snake_case)]
+                let ($($before,)* bound, $($after,)*) = self;
+                ($($before,)* bound.map(|slot| slot.name_response_codec(codec)), $($after,)*)
             }
         }
 

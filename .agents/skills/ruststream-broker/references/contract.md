@@ -146,7 +146,8 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
   your own type: it owns what receives the answer (an inbox subscription, a channel fed by your
   reply consumer), keeps an answer that comes before `wait`, counts its time from the sending and
   reports it through `time_left`, ends in `NoResponse::TimedOut` or `NoResponse::Failed`, and
-  gives the answer up when it is dropped. The timeout is a setting of the policy with the call's
+  gives the answer up when it is dropped. Implement `Requester` without its type
+  parameter: that is what a handler's bound says about the codec of its answers. The timeout is a setting of the policy with the call's
   over it. Put the address of the answer in the `reply-to` header and, where you match answers by
   it, the identity in `correlation-id`: the core's `ToRequester` reads both. Run
   `capabilities::requester`, and `questions::in_process` / `questions::live`, which drive two

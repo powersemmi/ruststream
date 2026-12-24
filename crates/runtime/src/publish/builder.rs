@@ -35,7 +35,7 @@ use ruststream_core::wire::WireFailure;
 
 use super::request::{
     Asked, CarriedCodec, MessageResponse, Patience, Request, RequestError, RequestSink,
-    ResponseModel, SentRequest, WaitsForNothing, Within,
+    SentRequest, WaitsForNothing, Within,
 };
 use super::scratch::Scratch;
 use super::sink::{CallCodec, PublishCodec, PublishSink, SinkRefusal};
@@ -1011,7 +1011,10 @@ where
     /// [`response`](Request::response) called on the question itself does both.
     ///
     /// The question leaves as a publish does: encoded with the resolved codec, with its headers,
-    /// through the transforms and the publish layers. The answer is decoded with the same codec.
+    /// through the transforms and the publish layers. The answer is decoded with the same codec,
+    /// unless the mount site names another with
+    /// [`response_codec`](crate::RouterWith::response_codec), or the call with
+    /// [`codec`](Request::codec).
     /// How long to wait is a setting of the publish policy, and [`timeout`](Self::timeout)
     /// changes it for this question.
     ///
@@ -1091,7 +1094,6 @@ where
         T: MessageResponse + MessageWire,
         Sink: RequestSink,
         Enc: CarriedCodec,
-        T::Response: ResponseModel<Enc::Carried>,
         T::Wire: WirePayload<T, Enc>,
         Hdrs: SatisfiesContract<T::Contract>,
         Dest: ResolvedName,
@@ -1217,7 +1219,7 @@ where
             message: None,
         })
     })?;
-    Ok(SentRequest::new(pending, codec.carried()))
+    Ok(SentRequest::new(pending, sink.reader(codec)))
 }
 
 // The future is `Send` exactly where the sink, the codec and the headers are: the
@@ -1263,13 +1265,12 @@ where
     Sink: RequestSink,
     T: OutgoingDestination + MessageHeaders + MessageResponse + MessageWire + MaybeSync,
     Enc: CarriedCodec,
-    T::Response: ResponseModel<Enc::Carried>,
     T::Wire: WirePayload<T, Enc>,
     Hdrs: PublishHeaders + SatisfiesContract<T::Contract>,
     Wait: Patience,
 {
     type Error = Sink::Error;
-    type Sent = SentRequest<Sink::Pending, T::Response, Enc::Carried>;
+    type Sent = SentRequest<Sink::Pending, T::Response, Sink::Reader<Enc>>;
 
     async fn request_at(self, name: &str) -> Result<Self::Sent, RequestError<Sink::Error>> {
         let Self {

@@ -36,9 +36,9 @@ pub use destination::{
 use crate::publish::{CallCodec, PublishTransformStack, Reads, UnnamedCodec};
 use crate::router::{AttachRetry, Router, RouterCommit, RouterWith};
 use crate::slot::{
-    AdmitsAt, AnyTransform, BatchTransformLast, BindAt, CodecLast, MapPolicyLast, NamedStep,
-    NoReply, OutAttachment, OutSlot, Reply, ReplyLast, SlotPos, TransactionalLast, TransformLast,
-    TransformPosition,
+    AdmitsAt, AnyTransform, AsksAt, BatchTransformLast, BindAt, CodecLast, MapPolicyLast,
+    NamedStep, NoReply, OutAttachment, OutSlot, Reply, ReplyLast, ResponseCodecLast, SlotPos,
+    TransactionalLast, TransformLast, TransformPosition,
 };
 
 /// The marker of a registration's deferred-retry slot: `.out(Retry, policy)` names the publish
@@ -418,6 +418,61 @@ where
         self.map(|under| under.codec_last(codec))
     }
 }
+
+impl<Rd, Under, Attachment, Dest> ResponseCodecLast<Rd, ReplyLast>
+    for Retried<Under, Attachment, Dest>
+where
+    Under: ResponseCodecLast<Rd, ReplyLast>,
+{
+    type Step = Under::Step;
+    type Position = Under::Position;
+    type Out = Retried<Under::Out, Attachment, Dest>;
+
+    fn response_codec_last(self, codec: Rd) -> Self::Out {
+        self.map(|under| under.response_codec_last(codec))
+    }
+}
+
+impl<Under, Attachment, Dest, B> AsksAt<ReplyLast, B> for Retried<Under, Attachment, Dest> where
+    Under: AsksAt<ReplyLast, B>
+{
+}
+
+impl<Rd, Under, Attachment, Dest, const POS: usize> ResponseCodecLast<Rd, SlotPos<POS>>
+    for Retried<Under, Attachment, Dest>
+where
+    Under: ResponseCodecLast<Rd, SlotPos<POS>>,
+{
+    type Step = Under::Step;
+    type Position = Under::Position;
+    type Out = Retried<Under::Out, Attachment, Dest>;
+
+    fn response_codec_last(self, codec: Rd) -> Self::Out {
+        self.map(|under| under.response_codec_last(codec))
+    }
+}
+
+impl<Under, Attachment, Dest, B, const POS: usize> AsksAt<SlotPos<POS>, B>
+    for Retried<Under, Attachment, Dest>
+where
+    Under: AsksAt<SlotPos<POS>, B>,
+{
+}
+
+// A copy answers nobody, so the step fails on `Step: SlotStep`.
+impl<Rd, Under, Attachment, Dest> ResponseCodecLast<Rd, RetryPos>
+    for Retried<Under, Attachment, Dest>
+{
+    type Step = RetryPos;
+    type Position = UnnamedCodec;
+    type Out = Self;
+
+    fn response_codec_last(self, _codec: Rd) -> Self {
+        self
+    }
+}
+
+impl<Under, Attachment, Dest, B> AsksAt<RetryPos, B> for Retried<Under, Attachment, Dest> {}
 
 impl<N, Under, Attachment, Dest> TransformLast<N, ReplyLast> for Retried<Under, Attachment, Dest>
 where

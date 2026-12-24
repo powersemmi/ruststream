@@ -8,9 +8,12 @@
 //! the include-site value and instantiates the arena-carrying definition in `BindSlots::bind`,
 //! so the concrete publisher types are still inferred from the attached policies.
 
+use std::mem::take;
+
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
-use syn::{Ident, ItemFn, Pat};
+use syn::punctuated::Punctuated;
+use syn::{Ident, ItemFn, Pat, Token};
 
 use crate::parse::{ReplyArg, SubscriberArgs};
 use crate::runtime::Runtime;
@@ -642,7 +645,10 @@ impl NeutralArena {
             let marker = &out.marker;
             // The bound is named through the facade, and the multi-thread runner checks `Send`
             // at its mount.
-            let capability = Runtime::Embassy.capability(out.bounds);
+            // The codec a bound `Requester<Registry>` names is said of the entry; the publisher
+            // under it only asks.
+            let (asked, response_codec) = without_response_codec(out.bounds);
+            let capability = Runtime::Embassy.capability(&asked);
             let body = body_ty(out.bodies.as_ref());
             bounds.push(quote! {
                 #entry: ::ruststream::runtime::SlotEntry<#marker, #body, Wire: #capability>
@@ -684,8 +690,13 @@ impl NeutralArena {
                     .any(|bound| capability_named(bound, &["Requester"]))
                 {
                     bounds.push(quote! {
-                        <#entry as ::ruststream::runtime::SlotPublish<#marker, #body>>::Enc:
-                            'static
+                        <#entry as ::ruststream::runtime::ReadsResponses>::ResponseCodec:
+                            'static + ::ruststream::runtime::MaybeSendSync
+                    });
+                }
+                if let Some(codec) = response_codec {
+                    bounds.push(quote! {
+                        #entry: ::ruststream::runtime::SlotAnswersIn<#marker, #body, #codec>
                     });
                 }
             }
@@ -693,8 +704,7 @@ impl NeutralArena {
             // the slot (a broker grafts its own capability traits onto the entry types), so the
             // entry passes into positions that demand it. The plain publish is the entry's own
             // supertrait, and owned transactions open through the typed opener below.
-            let on_entry: Vec<&syn::TypeParamBound> = out
-                .bounds
+            let on_entry: Vec<&syn::TypeParamBound> = asked
                 .iter()
                 .filter(|bound| {
                     matches!(bound, syn::TypeParamBound::Trait(_))
@@ -721,6 +731,32 @@ impl NeutralArena {
             bindings,
         }
     }
+}
+
+/// The capability bounds with the codec of a `Requester<Registry>` taken off, and that codec.
+fn without_response_codec(
+    bounds: &Punctuated<syn::TypeParamBound, Token![+]>,
+) -> (
+    Punctuated<syn::TypeParamBound, Token![+]>,
+    Option<syn::Type>,
+) {
+    let mut codec = None;
+    let mut bounds = bounds.clone();
+    for bound in &mut bounds {
+        if !capability_named(bound, &["Requester"]) {
+            continue;
+        }
+        if let syn::TypeParamBound::Trait(written) = bound
+            && let Some(last) = written.path.segments.last_mut()
+            && let syn::PathArguments::AngleBracketed(named) = take(&mut last.arguments)
+        {
+            codec = named.args.into_iter().find_map(|arg| match arg {
+                syn::GenericArgument::Type(codec) => Some(codec),
+                _ => None,
+            });
+        }
+    }
+    (bounds, codec)
 }
 
 /// Whether a capability bound names one of `names` by its last path segment.

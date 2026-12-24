@@ -80,7 +80,8 @@ pub use fn_body::{AsBodyFn, BodyCall, BodyTag, DeclareBody, FnBody, FnDecl};
 pub use fn_body::{AsDeclared, IntoDeclared};
 #[doc(hidden)]
 pub use outs::{
-    AnyOutPos, MaybeSendSink, SelectEntry, SlotAdmit, SlotEntry, SlotPublish, SlotTransactions,
+    AnyOutPos, MaybeSendSink, SelectEntry, SlotAdmit, SlotAnswersIn, SlotEncoding, SlotEntry,
+    SlotPublish, SlotTransactions,
 };
 #[doc(hidden)]
 pub use outs::{EntryMarkers, OutPos, SelectSlot, SlotDictionary};

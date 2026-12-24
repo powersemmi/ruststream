@@ -17,7 +17,8 @@ Its `send` operation carries a [`reply`](api:ruststream::asyncapi::OperationRepl
 The answers have a channel of their own, named after the question's with `.response` behind it.
 Its address is `null`, because the broker opens one with each question.
 The reply's [`address`](api:ruststream::asyncapi::ReplyAddress) says where a client reads it, where the publish policy states it through [`PublishPolicy::reply_address_location`](api:ruststream::PublishPolicy::reply_address_location).
-Each answer reports the media type of the slot's codec, and a type that reads its own bytes reports none.
+Each answer reports the media type of the codec the mount site reads it with, the one `.response_codec(..)` names or the slot's own, and a type that reads its own bytes reports none.
+A codec named for one question at the call, `.request().codec(..)`, is the handler's own business and is not in the document.
 
 Without the macros, [`OutgoingMessageMetadata::with_response`](api:ruststream::runtime::OutgoingMessageMetadata::with_response) lists the answers in [`OutSlot::outgoing`](api:ruststream::runtime::OutSlot::outgoing).
 The example runs with `cargo test --example asyncapi_reports --features macros,memory,asyncapi`.

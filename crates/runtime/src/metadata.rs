@@ -397,6 +397,8 @@ impl IncomingMessageMetadata {
 pub(crate) struct PublishDescription {
     /// The media type the position's codec encodes in, where one does.
     pub(crate) content_type: Option<&'static str>,
+    /// The media type its answers arrive in, when it is a question.
+    pub(crate) response_content_type: Option<&'static str>,
     /// The policy's reply address expression, carried only where a transform on the position
     /// names the destination per delivery.
     pub(crate) reply_address_location: Option<&'static str>,
@@ -433,12 +435,14 @@ impl PublishDescription {
         #[cfg(not(feature = "asyncapi"))]
         let description = Self {
             content_type,
+            response_content_type: content_type,
             reply_address_location: None,
             response_address_location: None,
         };
         #[cfg(feature = "asyncapi")]
         let description = Self {
             content_type,
+            response_content_type: content_type,
             reply_address_location: names_destination
                 .then(|| policy.reply_address_location())
                 .flatten(),
@@ -452,6 +456,14 @@ impl PublishDescription {
         description
     }
 
+    /// The media type of the answers, where the position names a codec for them.
+    pub(crate) fn answered_in(mut self, content_type: Option<&'static str>) -> Self {
+        if content_type.is_some() {
+            self.response_content_type = content_type;
+        }
+        self
+    }
+
     /// Writes what the position says onto one entry.
     ///
     /// A message riding the serialized wire carries bytes that are their own wire format, so it
@@ -462,10 +474,10 @@ impl PublishDescription {
         if !entry.response.is_empty() {
             entry.response_address_location = self.response_address_location;
         }
-        // The codec that encodes the question decodes its answer.
+        // The codec that encodes the question decodes its answer, unless the position names one.
         for answer in &mut entry.response {
             answer.content_type = (!answer.deserialized)
-                .then_some(self.content_type)
+                .then_some(self.response_content_type)
                 .flatten();
         }
         #[cfg(feature = "asyncapi")]

@@ -175,7 +175,12 @@ b.include(price).out(Pricing, Request)
 ```
 
 - `response` takes a `serde` type, an owning `Deserialized` type, or a `#[derive(InMessages)]` enum
-  for several answers; a `by_codec` set needs `.with_codec(codec)` at the call.
+  for several answers. For a `by_codec` set the handler names the codec in the slot's type,
+  `Out<impl Requester<Registry>, Pricing>`; every other handler writes `impl Requester`.
+- The answer is read with the slot's codec. Where the other service answers in another format, name
+  it at the mount site: `.out(Pricing, Request).response_codec(CborCodec)`. For one question only,
+  `.request().codec(CborCodec)`, which wins over the mount site. Do not use `.with_codec(..)` for
+  this: it encodes the question.
 - `.timeout(..)` goes before `.request()`; the policy holds the default.
 - The answering handler is a plain `reply("fallback")` handler mounted with
   `.out_reply(Publish).transform(ToRequester)`. Its reply type declares no `name`.

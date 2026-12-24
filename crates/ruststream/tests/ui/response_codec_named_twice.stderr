@@ -1,0 +1,26 @@
+error[E0277]: this slot's response codec is already named
+  --> tests/ui/response_codec_named_twice.rs:45:29
+   |
+45 |             .response_codec(JsonCodec)
+   |              -------------- ^^^^^^^^^ one codec reads the answers of a slot, and it is named
+   |              |
+   |              required by a bound introduced by this call
+   |
+   = help: the trait `ruststream::runtime::ResponseCodecOpen` is not implemented for `ruststream::runtime::WithResponseCodec<UnnamedCodec, CborCodec>`
+   = note: drop one of the `.response_codec(..)` calls; one question takes another codec at the call, with `.request().codec(..)`
+help: the following other types implement trait `ruststream::runtime::ResponseCodecOpen`
+  --> $WORKSPACE/crates/runtime/src/slot/position.rs
+   |
+   | impl ResponseCodecOpen for UnnamedCodec {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `UnnamedCodec`
+   | impl<C> ResponseCodecOpen for CallCodec<C> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `CallCodec<C>`
+note: required by a bound in `RouterWith::<Mount, R, Def, Attach, Last>::response_codec`
+  --> $WORKSPACE/crates/runtime/src/router/builders.rs
+   |
+   | impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
+...
+   |     pub fn response_codec<Rd>(
+...
+   |         Attach: ResponseCodecLast<Rd, Last, Step: SlotStep, Position: ResponseCodecOpen>
+   |                                                                       ^^^^^^^^^^^^^^^^^ required by this bound in `RouterWith::<Mount, R, Def, Attach, Last>::response_codec`

@@ -5,6 +5,7 @@ use std::array::TryFromSliceError;
 
 use ruststream::PairError;
 use ruststream::asyncapi::build_spec;
+use ruststream::codec::{CborCodec, JsonCodec};
 use ruststream::memory::prelude::*;
 use ruststream::memory::{ConnectedMemoryBroker, MemoryRequester};
 use schemars::JsonSchema;
@@ -113,6 +114,36 @@ fn app() -> RustStream {
     RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
         b.include(price).out(Pricing, Request)
     })
+}
+
+/// The mount site names a codec for the answers: they carry its media type, the question that of
+/// its own, and a type that reads its own bytes none.
+#[test]
+fn the_answers_carry_the_media_type_of_their_codec() {
+    let service = || RustStream::new(AppInfo::new("orders", "0.1.0"));
+    let cbor_answers = service().with_broker(MemoryBroker::new(), |b| {
+        b.include(price)
+            .out(Pricing, Request)
+            .codec(JsonCodec)
+            .response_codec(CborCodec)
+    });
+    let json_answers = service().with_broker(MemoryBroker::new(), |b| {
+        b.include(price)
+            .out(Pricing, Request)
+            .response_codec(JsonCodec)
+            .codec(CborCodec)
+    });
+    for (app, question, answer) in [
+        (cbor_answers, "application/json", "application/cbor"),
+        (json_answers, "application/cbor", "application/json"),
+    ] {
+        let doc = document(&app);
+        let messages = &doc["components"]["messages"];
+        assert_eq!(messages["Ask"]["contentType"], question);
+        assert_eq!(messages["Quote"]["contentType"], answer);
+        assert_eq!(messages["NotSold"]["contentType"], answer);
+        assert_eq!(messages["Receipt"]["contentType"], Value::Null);
+    }
 }
 
 /// One answer: the reply names it, and the message carries its schema, its description and the
