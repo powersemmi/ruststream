@@ -86,7 +86,8 @@ The publisher is any [`Publisher`](../../components/subscribers/publishing/publi
 ## The process
 
 `bindable` lets the process take a publisher token before the shop starts, and [`publisher`](api:ruststream::runtime::RunningApp::publisher) turns it into a live publisher once the broker is connected.
-The server stops on <kbd>Ctrl</kbd>+<kbd>C</kbd>, or when [`stopping`](api:ruststream::runtime::RunningApp::stopping) reports that the shop stopped on its own.
+[`shutdown_signal`](api:ruststream::runtime::shutdown_signal) resolves on <kbd>Ctrl</kbd>+<kbd>C</kbd> and on `SIGTERM`, which Docker and Kubernetes send to stop a container.
+The server stops on either signal, or when [`stopping`](api:ruststream::runtime::RunningApp::stopping) reports that the shop stopped on its own.
 Once HTTP has drained, the process stops the relay, and its last round hands over the rows still pending while the shop runs.
 The shop then drains with [`shutdown`](../../components/application/running/shutdown.md).
 `MemoryBroker` keeps its queues in the process's memory as well: an order the last round hands over that the shop has not taken by the time it drains is lost with the process, and a broker that stores its messages keeps it for the next start.

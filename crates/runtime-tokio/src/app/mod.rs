@@ -14,7 +14,7 @@ pub(crate) use health::HealthReport;
 pub use health::{HealthProbe, SubscriptionEnd};
 #[doc(hidden)]
 pub use include::MountRoutes;
-pub use run::RunningApp;
+pub use run::{RunningApp, shutdown_signal};
 pub use ruststream_runtime::{HealthState, SubscriptionCount};
 pub use scope::BrokerScope;
 #[doc(hidden)]

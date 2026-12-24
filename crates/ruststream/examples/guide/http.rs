@@ -16,6 +16,9 @@
 //!   -d '{"id":1,"customer":"ada@example.com","lines":[{"sku":"mug","quantity":2,"price_cents":1200}]}'
 //! ```
 
+// `main` awaits the running shop on its own task; the app's cold path carries no Send.
+#![allow(clippy::future_not_send)]
+
 mod notifications;
 mod observability;
 mod orders;
@@ -34,9 +37,10 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::routing::post;
 use ruststream::codec::JsonCodec;
 use ruststream::logging;
+use ruststream::memory::MemoryPublisher;
 use ruststream::memory::prelude::*;
+use ruststream::runtime::shutdown_signal;
 use tokio::net::TcpListener;
-use tokio::signal;
 use tokio::sync::Mutex;
 use tokio::time;
 use tokio_util::sync::CancellationToken;
@@ -136,6 +140,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let running = shop(broker).start().await?;
     let egress = running.publisher(egress).await?;
 
+    let listener = TcpListener::bind("127.0.0.1:8080").await?;
+    tracing::info!("storefront on http://127.0.0.1:8080/orders");
+    serve(running, egress, listener).await
+}
+
+/// Serves the storefront beside the running shop until the process is asked to stop, then drains
+/// both.
+async fn serve(
+    running: RunningApp,
+    egress: MemoryPublisher,
+    listener: TcpListener,
+) -> Result<(), Box<dyn Error>> {
     let store = Arc::new(Mutex::new(Store::default()));
     let stop_relay = CancellationToken::new();
     let relay = tokio::spawn(relay_outbox(
@@ -147,14 +163,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .route("/orders", post(place_order))
         .with_state(store);
 
-    let listener = TcpListener::bind("127.0.0.1:8080").await?;
-    tracing::info!("storefront on http://127.0.0.1:8080/orders");
-    // HTTP stops on Ctrl+C, or when the shop stops on its own; the shop then drains.
+    // HTTP stops on Ctrl+C or SIGTERM, or when the shop stops on its own; the shop then drains.
     let stopping = running.stopping();
     axum::serve(listener, router)
         .with_graceful_shutdown(async move {
             tokio::select! {
-                _ = signal::ctrl_c() => {}
+                () = shutdown_signal() => {}
                 () = stopping => {}
             }
         })
@@ -172,14 +186,42 @@ async fn main() -> Result<(), Box<dyn Error>> {
 mod tests {
     use std::error::Error;
     use std::future::ready;
+    #[cfg(unix)]
+    use std::net::SocketAddr;
+    #[cfg(unix)]
+    use std::pin::pin;
+    #[cfg(unix)]
+    use std::process;
+    #[cfg(unix)]
+    use std::process::Command;
     use std::sync::Arc;
+    #[cfg(unix)]
+    use std::time::Duration;
 
     use axum::extract::{Json, State};
     use axum::http::{HeaderMap, StatusCode};
+    #[cfg(unix)]
+    use futures::{FutureExt, StreamExt};
+    #[cfg(unix)]
+    use ruststream::Subscriber;
     use ruststream::memory::prelude::*;
+    #[cfg(unix)]
+    use ruststream::runtime::HealthState;
     use ruststream::testing::TestApp;
+    #[cfg(unix)]
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    #[cfg(unix)]
+    use tokio::net::{TcpListener, TcpStream};
+    #[cfg(unix)]
+    use tokio::signal::unix;
+    #[cfg(unix)]
+    use tokio::signal::unix::SignalKind;
     use tokio::sync::Mutex;
+    #[cfg(unix)]
+    use tokio::time::timeout;
 
+    #[cfg(unix)]
+    use super::serve;
     use super::{Store, place_order, relay_outbox, relay_pending};
     use crate::orders::{Line, Order};
     use crate::service::{shop, test_broker};
@@ -291,6 +333,79 @@ mod tests {
             .published::<Order>("orders.placed")
             .assert_called_once()
             .with(&order(3));
+        Ok(())
+    }
+
+    /// Places an order over the wire and returns the status line of the answer.
+    #[cfg(unix)]
+    async fn post(address: SocketAddr, order: &Order) -> Result<String, Box<dyn Error>> {
+        let body = serde_json::to_string(order)?;
+        let request = format!(
+            "POST /orders HTTP/1.1\r\nhost: shop\r\nconnection: close\r\n\
+             content-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len(),
+        );
+        let mut connection = TcpStream::connect(address).await?;
+        connection.write_all(request.as_bytes()).await?;
+        let mut answer = String::new();
+        connection.read_to_string(&mut answer).await?;
+        Ok(answer.lines().next().unwrap_or_default().to_owned())
+    }
+
+    /// Sends `SIGTERM` to this process through the shell (the example takes no libc dependency).
+    #[cfg(unix)]
+    fn raise_sigterm() -> Result<(), Box<dyn Error>> {
+        let status = Command::new("sh")
+            .arg("-c")
+            .arg(format!("kill -TERM {}", process::id()))
+            .status()?;
+        assert!(status.success(), "kill -TERM failed: {status:?}");
+        Ok(())
+    }
+
+    // The signal reaches the whole process. This example's tests run in a process of their own,
+    // and this is the only one of them that waits for a signal.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_termination_signal_drains_the_storefront_and_the_shop() -> Result<(), Box<dyn Error>>
+    {
+        // Replaces the default disposition, so a server that ignores the signal fails the test
+        // instead of dying with it.
+        let _guard = unix::signal(SignalKind::terminate())?;
+        let broker = test_broker();
+        let mut placed = broker.subscribe("orders.placed");
+        let broker = broker.bindable();
+        let egress = broker.bind(Publish);
+        let running = shop(broker).start().await?;
+        let egress = running.publisher(egress).await?;
+        let health = running.health();
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+
+        // The server answers before the signal, so it is already waiting for one.
+        let client = async {
+            let answer = post(address, &order(4)).await?;
+            raise_sigterm()?;
+            Ok(answer)
+        };
+        let ((), answer) = timeout(Duration::from_secs(10), async {
+            tokio::try_join!(serve(running, egress, listener), client)
+        })
+        .await
+        .expect("the service ignored SIGTERM")?;
+
+        assert_eq!(answer, "HTTP/1.1 202 Accepted");
+        assert_eq!(health.state(), HealthState::Stopped);
+        // The order taken right before the signal reached the broker: nothing is waited for here.
+        let delivery = pin!(placed.stream())
+            .next()
+            .now_or_never()
+            .flatten()
+            .expect("the order was lost in the shutdown")?;
+        assert_eq!(
+            serde_json::from_slice::<Order>(delivery.payload())?,
+            order(4)
+        );
         Ok(())
     }
 }

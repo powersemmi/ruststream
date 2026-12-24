@@ -1295,7 +1295,7 @@ serde_json = "1"
 schemars = "1"
 # 1.49 for the tests alone: they tell the app's runtime from a dedicated thread's by
 # `Handle::id`, which is stable from there on.
-tokio = { version = "1.49", features = ["rt-multi-thread", "macros", "sync", "time", "net", "test-util"] }
+tokio = { version = "1.49", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "test-util"] }
 axum = "0.8"
 # The custom-codec examples build their codec over it.
 rmp-serde = "1"

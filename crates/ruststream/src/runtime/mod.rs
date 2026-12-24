@@ -158,7 +158,7 @@ pub use ruststream_runtime_tokio::Tokio;
 #[cfg(feature = "tokio")]
 pub use ruststream_runtime_tokio::{
     App, AppInfo, BrokerScope, HealthProbe, HealthState, RunningApp, RustStream, RustStreamError,
-    Setup, SubscriptionCount, SubscriptionEnd, Wired,
+    Setup, SubscriptionCount, SubscriptionEnd, Wired, shutdown_signal,
 };
 #[cfg(feature = "tokio")]
 pub use ruststream_runtime_tokio::{MainRuntime, RouterSink};

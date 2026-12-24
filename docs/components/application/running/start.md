@@ -11,6 +11,7 @@ description: "start brings the service up and returns a RunningApp, so the calle
 `start` connects the brokers, opens the subscriptions and runs the startup hooks, then returns.
 A startup failure is the error `start` returns, before the caller accepts its own traffic.
 `start` installs no signal handlers: the caller stops the service with [`shutdown`](./shutdown.md).
+A caller that stops on `SIGINT` or `SIGTERM` waits for them with [`shutdown_signal`](api:ruststream::runtime::shutdown_signal).
 The `RunningApp` also hands out the service's [health](./health.md) and publishers for tasks beside it, as the [HTTP](./http.md) page shows.
 
 ## Example
