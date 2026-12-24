@@ -5,7 +5,7 @@
 //! [`ruststream::asyncapi`](https://docs.rs/ruststream/latest/ruststream/asyncapi/), whose overview
 //! teaches it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod messages;
 mod operations;
@@ -167,8 +167,15 @@ pub fn build_spec<A: Described>(app: &A) -> Spec {
         }
     }
 
+    let mut response_channels = BTreeSet::new();
     for (operation, request, on_servers) in requests {
-        let reply = add_response(request, &on_servers, &mut channels, &mut messages);
+        let reply = add_response(
+            request,
+            &on_servers,
+            &mut channels,
+            &mut messages,
+            &mut response_channels,
+        );
         if let Some(operation) = operations.get_mut(&operation) {
             operation.reply = Some(reply);
         }

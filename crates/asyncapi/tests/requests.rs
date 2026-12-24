@@ -7,7 +7,7 @@ use ruststream::PairError;
 use ruststream::asyncapi::build_spec;
 use ruststream::codec::{CborCodec, JsonCodec};
 use ruststream::memory::prelude::*;
-use ruststream::memory::{ConnectedMemoryBroker, MemoryRequester};
+use ruststream::memory::{ConnectedMemoryBroker, MemoryPublisher, MemoryRequester};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -277,4 +277,64 @@ fn the_responses_of_one_request_share_a_channel_of_their_own() {
         doc["channels"]["quotes.request.response"]["address"],
         "quotes.request.response"
     );
+}
+
+/// The policy of a reply whose destination the request names.
+#[derive(Clone, Copy)]
+struct AddressedPublish;
+
+impl PublishPolicy<ConnectedMemoryBroker> for AddressedPublish {
+    type Live = MemoryPublisher;
+
+    async fn pair(self, connected: &ConnectedMemoryBroker) -> Result<MemoryPublisher, PairError> {
+        Publish.pair(connected).await
+    }
+
+    fn reply_address_location(&self) -> Option<&'static str> {
+        Some("$message.header#/reply-to")
+    }
+}
+
+/// The channel of a reply sent to the address its request names has no address either, and the
+/// responses to a request never land on it.
+#[test]
+fn a_reply_channel_without_an_address_takes_no_responses() {
+    #[derive(Debug, Serialize, JsonSchema, Outgoing)]
+    struct Greeting {
+        text: String,
+    }
+
+    #[subscriber("greetings", reply("quotes.request.response"))]
+    async fn greet(_order: &Order) -> Greeting {
+        Greeting {
+            text: "hello".to_owned(),
+        }
+    }
+
+    let app =
+        RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+            b.include(price)
+                .out(Pricing, Request)
+                .include(price_again)
+                .out(Pricing, Request)
+                .include(greet)
+                .out_reply(AddressedPublish)
+                .transform(ToRequester)
+        });
+    let doc = document(&app);
+    let greetings = &doc["channels"]["quotes.request.response"];
+    assert_eq!(greetings["address"], Value::Null);
+    assert_eq!(
+        greetings["messages"],
+        json!({ "Greeting": { "$ref": "#/components/messages/Greeting" } })
+    );
+    for operation in [
+        "send_orders_quotes_request",
+        "send_orders_again_quotes_request",
+    ] {
+        assert_eq!(
+            doc["operations"][operation]["reply"]["channel"]["$ref"],
+            "#/channels/quotes.request.response_2"
+        );
+    }
 }

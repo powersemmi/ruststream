@@ -2,7 +2,7 @@
 //! operation with what it declared, and a `send` operation (or the reply of the `receive`) per
 //! declared outgoing message.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 use ruststream_core::diag::warn;
@@ -357,8 +357,10 @@ pub(super) fn add_response(
     on_servers: &[Reference],
     channels: &mut BTreeMap<String, Channel>,
     messages: &mut BTreeMap<String, MessageObject>,
+    response_channels: &mut BTreeSet<String>,
 ) -> OperationReply {
-    let id = response_channel_id(channels, request.channel.as_ref());
+    let id = response_channel_id(channels, response_channels, request.channel.as_ref());
+    response_channels.insert(id.clone());
     let channel = channels.entry(id.clone()).or_insert_with(|| Channel {
         // The broker opens the address with the request, so there is none to report.
         address: None,
@@ -389,9 +391,15 @@ pub(super) fn add_response(
 
 /// The id of the channel the responses to a request on `channel` come back on: one for every
 /// handler that sends the request there, and never a channel the service gave that name itself.
-fn response_channel_id(channels: &BTreeMap<String, Channel>, channel: &str) -> String {
+/// `response_channels` are the ones made for responses so far: an address of `null` does not tell
+/// them apart, for the reply a naming transform sends has one too.
+fn response_channel_id(
+    channels: &BTreeMap<String, Channel>,
+    response_channels: &BTreeSet<String>,
+    channel: &str,
+) -> String {
     let base = format!("{channel}.response");
-    let free = |id: &String| channels.get(id).is_none_or(|taken| taken.address.is_none());
+    let free = |id: &String| response_channels.contains(id) || !channels.contains_key(id);
     if free(&base) {
         return base;
     }
