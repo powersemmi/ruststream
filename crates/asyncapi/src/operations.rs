@@ -16,7 +16,8 @@ use ruststream_runtime::{
 
 use super::messages::{MessageContribution, merge_message, message_name, with_header_const};
 use super::spec::{
-    Channel, MessageObject, Operation, OperationReply, Parameter, Reference, RetryExtension,
+    Channel, MessageObject, Operation, OperationReply, Parameter, Reference, ReplyAddress,
+    RetryExtension,
 };
 use ruststream_core::bindings::Bindings;
 
@@ -33,13 +34,19 @@ pub(super) fn add_receive(
 ) {
     let name = handler.name.as_ref();
     // One message for an input that is one message; one per model of a message set.
+    let contribution = |received: Received<'_>| {
+        received.contribution(
+            name,
+            handler.description.as_deref(),
+            handler.bindings.message.clone(),
+        )
+    };
     let received: Vec<MessageContribution> = if handler.incoming.is_empty() {
-        vec![Received::of_handler(handler).contribution(handler)]
+        vec![contribution(Received::of_handler(handler))]
     } else {
-        handler
-            .incoming
-            .iter()
-            .map(|model| Received::of_model(model).contribution(handler))
+        let models = handler.incoming.iter();
+        models
+            .map(|model| contribution(Received::of_model(model)))
             .collect()
     };
 
@@ -125,7 +132,15 @@ impl<'a> Received<'a> {
     }
 
     /// Renders the message as its contribution to the shared component.
-    fn contribution(&self, handler: &HandlerMetadata) -> MessageContribution {
+    ///
+    /// `heard_on` names where it arrives, for the warning about a missing schema; `described` and
+    /// `bindings` are what the subscription adds to the message.
+    fn contribution(
+        &self,
+        heard_on: &str,
+        described: Option<&str>,
+        bindings: Bindings,
+    ) -> MessageContribution {
         let payload = self
             .payload_schema
             .and_then(|json| serde_json::from_str::<Value>(json).ok());
@@ -135,7 +150,7 @@ impl<'a> Received<'a> {
         if payload.is_none() && !self.deserialized && self.message_type != "bytes" {
             warn!(
                 target: "ruststream::asyncapi",
-                subscription = %handler.name,
+                subscription = %heard_on,
                 message_type = self.message_type,
                 "message type has no JSON Schema; its AsyncAPI message carries no payload \
                  schema - derive schemars::JsonSchema on it",
@@ -172,7 +187,7 @@ impl<'a> Received<'a> {
             .message_description
             .map(str::to_owned)
             .or_else(|| schema_str("description"))
-            .or_else(|| handler.description.as_ref().map(ToString::to_string));
+            .or_else(|| described.map(str::to_owned));
         MessageContribution {
             name,
             title: schema_str("title"),
@@ -181,7 +196,7 @@ impl<'a> Received<'a> {
             payload,
             headers,
             schemaless: self.deserialized,
-            bindings: handler.bindings.message.clone(),
+            bindings,
         }
     }
 }
@@ -332,6 +347,59 @@ pub(super) fn add_outgoing(
         channel: channel.to_owned(),
         message: name,
     }
+}
+
+/// Adds the answer to one question to the document: a channel of its own, whose address is decided
+/// when the question is sent, with every message that may come back on it. Answers what the
+/// question's `send` operation carries as its reply.
+pub(super) fn add_response(
+    question: &OutgoingMessageMetadata,
+    on_servers: &[Reference],
+    channels: &mut BTreeMap<String, Channel>,
+    messages: &mut BTreeMap<String, MessageObject>,
+) -> OperationReply {
+    let id = response_channel_id(channels, question.channel.as_ref());
+    let channel = channels.entry(id.clone()).or_insert_with(|| Channel {
+        // The broker opens the address with the question, so there is none to report.
+        address: None,
+        messages: BTreeMap::new(),
+        parameters: BTreeMap::new(),
+        servers: on_servers.to_vec(),
+        bindings: Bindings::new(),
+    });
+    let mut refs = Vec::with_capacity(question.response.len());
+    for model in &question.response {
+        let contribution = Received::of_model(model).contribution(&id, None, Bindings::new());
+        let message = contribution.name.clone();
+        channel.messages.insert(
+            message.clone(),
+            Reference::new(format!("#/components/messages/{message}")),
+        );
+        refs.push(Reference::new(format!(
+            "#/channels/{id}/messages/{message}"
+        )));
+        merge_message(messages, contribution, &id);
+    }
+    OperationReply {
+        address: question.response_address_location.map(ReplyAddress::new),
+        channel: Reference::new(format!("#/channels/{id}")),
+        messages: refs,
+    }
+}
+
+/// The id of the channel the answers to a question on `channel` come back on: one for every
+/// handler that asks there, and never a channel the service gave that name itself.
+fn response_channel_id(channels: &BTreeMap<String, Channel>, channel: &str) -> String {
+    let base = format!("{channel}.response");
+    let free = |id: &String| channels.get(id).is_none_or(|taken| taken.address.is_none());
+    if free(&base) {
+        return base;
+    }
+    // One more suffix than there are channels, so one of them is free.
+    (2..=channels.len() + 2)
+        .map(|suffix| format!("{base}_{suffix}"))
+        .find(free)
+        .unwrap_or(base)
 }
 
 /// Derives a stable `receive` operation id from a subscription name.

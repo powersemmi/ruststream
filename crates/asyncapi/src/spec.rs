@@ -294,7 +294,10 @@ pub struct Operation {
     pub bindings: Bindings,
 }
 
-/// What answers a `receive` operation: the `reply` of an `AsyncAPI` operation.
+/// What answers an operation: the `reply` of an `AsyncAPI` operation.
+///
+/// On a `receive` operation it is the reply the handler returns; on a `send` operation it is the
+/// answer to a question the handler asks.
 #[derive(Debug, Clone, Serialize)]
 #[non_exhaustive]
 pub struct OperationReply {
