@@ -196,9 +196,9 @@ async fn main() -> Result<(), Box<dyn error::Error>> {
 
     let listener = TcpListener::bind("127.0.0.1:8080").await?;
     tracing::info!("orders API on http://127.0.0.1:8080/orders");
-    // The host owns the signals. HTTP stops on Ctrl+C or SIGTERM, or when the messaging side tears itself
-    // down (fail-fast) so the process does not keep serving with a dead consumer; either way the
-    // messaging side then drains gracefully.
+    // The host owns the signals. HTTP stops on Ctrl+C or SIGTERM, or when the messaging side tears
+    // itself down (fail-fast) so the process does not keep serving with a dead consumer; either way
+    // the messaging side then drains gracefully.
     let stopping = running.stopping();
     axum::serve(listener, router)
         .with_graceful_shutdown(async move {

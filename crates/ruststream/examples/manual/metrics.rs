@@ -113,8 +113,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .route("/metrics", get(scrape))
         .with_state(metrics);
     let listener = TcpListener::bind("127.0.0.1:8080").await?;
-    // HTTP stops on Ctrl+C or SIGTERM, or when the messaging side stops on its own; the messaging side then
-    // drains.
+    // HTTP stops on Ctrl+C or SIGTERM, or when the messaging side stops on its own; the messaging
+    // side then drains.
     let stopping = running.stopping();
     axum::serve(listener, router)
         .with_graceful_shutdown(async move {
