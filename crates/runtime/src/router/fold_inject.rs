@@ -22,7 +22,7 @@ use super::fold_batch::{OneTaskBatchRoute, OpenBatchRoute};
 use super::fold_plan::{OneTaskRoute, OpenOneTaskRoute};
 use super::routes_inject::{BatchInjectRoute, InjectRoute};
 
-impl<B, State, Source, M, Def, DecodeCodec, Extra> OpenOneTaskRoute<B, State>
+impl<B, State, Pipe, Source, M, Def, DecodeCodec, Extra> OpenOneTaskRoute<B, State, Pipe>
     for InjectRoute<Source, Def, DecodeCodec, Extra>
 where
     B: Broker,
@@ -51,6 +51,7 @@ where
         connected: &Connected<B>,
         scope: &ScopeDelivery,
         declaration: RetryDeclaration,
+        _pipeline: &Pipe,
     ) -> Result<OneTaskRoute<Self::Sub, Self::Body, Self::Cx>, BoxError> {
         let Self {
             source,
@@ -83,7 +84,7 @@ where
     }
 }
 
-impl<B, State, Source, M, Def, DecodeCodec, Extra, Size> OpenBatchRoute<B, State>
+impl<B, State, Pipe, Source, M, Def, DecodeCodec, Extra, Size> OpenBatchRoute<B, State, Pipe>
     for BatchInjectRoute<Source, Def, DecodeCodec, Extra, Size>
 where
     B: Broker,
@@ -114,6 +115,7 @@ where
         connected: &Connected<B>,
         scope: &ScopeDelivery,
         declaration: RetryDeclaration,
+        _pipeline: &Pipe,
     ) -> Result<OneTaskBatchRoute<Self::Sub, Self::Body, Self::Cx>, BoxError> {
         let Self {
             source,

@@ -143,7 +143,8 @@ below shows its attribute form and its manual form ([`subscriber`], [`Handle`]) 
 # Routing
 
 - [Routers](https://powersemmi.github.io/ruststream/latest/components/subscribers/router/):
-  [`Router`], [`Router::with_codec`], [`Router::layer`] and [`Router::merge`].
+  [`Router`], [`Router::with_codec`], [`Router::layer`], [`Router::publish_layer`] and
+  [`Router::merge`].
 
 # Context and state
 
@@ -202,7 +203,7 @@ below shows its attribute form and its manual form ([`subscriber`], [`Handle`]) 
 - [DynStack](https://powersemmi.github.io/ruststream/latest/components/subscribers/middleware/dyn-stack/):
   a chain assembled at startup, [`DynStack`] of [`DynMiddleware`].
 - [PublishLayer](https://powersemmi.github.io/ruststream/latest/components/subscribers/middleware/publish-layer/):
-  [`PublishLayer`], added with [`RustStream::publish_layer`].
+  [`PublishLayer`], added with [`RustStream::publish_layer`] or [`Router::publish_layer`].
 - [PublishDynStack](https://powersemmi.github.io/ruststream/latest/components/subscribers/middleware/publish-dyn-stack/):
   the publish side's chain assembled at startup.
 - [TracingLayer](https://powersemmi.github.io/ruststream/latest/components/observability/tracing-layer/):

@@ -85,5 +85,117 @@ mod service {
     }
 }
 
+mod routed {
+    use std::error::Error;
+
+    use ruststream::memory::prelude::*;
+    use ruststream::testing::TestApp;
+    use serde::{Deserialize, Serialize};
+
+    use super::{Order, Origin, Receipt};
+
+    #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
+    struct Audit {
+        order_id: u64,
+    }
+
+    // --8<-- [start:router]
+    #[derive(OutSlot)]
+    #[publishes(Audit)]
+    struct Trail;
+
+    #[subscriber("orders", reply)]
+    async fn issue_receipt(order: &Order) -> Receipt {
+        Receipt { order_id: order.id }
+    }
+
+    #[subscriber("orders.cancelled")]
+    async fn record_cancellation(
+        order: &Order,
+        Out(trail): Out<impl Publisher, Trail>,
+    ) -> HandlerOutcome {
+        let audit = Audit { order_id: order.id };
+        if trail.message(&audit).to("audit").publish().await.is_err() {
+            return HandlerOutcome::retry();
+        }
+        HandlerOutcome::ack()
+    }
+
+    /// Everything the orders module publishes passes through its layer.
+    fn orders() -> impl RouterDef<MemoryBroker> {
+        Router::new()
+            .publish_layer(Origin { service: "billing" })
+            .include(issue_receipt)
+            .include(record_cancellation)
+            .out(Trail, Publish)
+            .build()
+    }
+
+    #[subscriber("payments", reply)]
+    async fn confirm_payment(order: &Order) -> Receipt {
+        Receipt { order_id: order.id }
+    }
+
+    fn payments() -> impl RouterDef<MemoryBroker> {
+        Router::new()
+            .publish_layer(Origin { service: "billing" })
+            .include(confirm_payment)
+            .build()
+    }
+
+    fn app() -> impl App {
+        RustStream::new(AppInfo::new("billing", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+            b.include_router(orders()).include_router(payments())
+        })
+    }
+    // --8<-- [end:router]
+
+    #[tokio::test]
+    async fn the_reply_and_the_slot_name_their_service() -> Result<(), Box<dyn Error>> {
+        let tb = TestApp::start(app()).await?;
+        let broker = tb.broker::<MemoryBroker>();
+        broker
+            .message(&Order { id: 7 })
+            .to("orders")
+            .publish()
+            .await?;
+        broker
+            .message(&Order { id: 8 })
+            .to("orders.cancelled")
+            .publish()
+            .await?;
+
+        broker
+            .published::<Receipt>("receipts")
+            .assert_called_once()
+            .with(&Receipt { order_id: 7 })
+            .with_header("origin", "billing");
+        tb.out::<Trail>()
+            .assert_called_once()
+            .with_header("origin", "billing")
+            .decoded_as::<Audit>()
+            .with(&Audit { order_id: 8 });
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_payment_receipt_names_its_service() -> Result<(), Box<dyn Error>> {
+        let tb = TestApp::start(app()).await?;
+        let broker = tb.broker::<MemoryBroker>();
+        broker
+            .message(&Order { id: 9 })
+            .to("payments")
+            .publish()
+            .await?;
+
+        broker
+            .published::<Receipt>("receipts")
+            .assert_called_once()
+            .with(&Receipt { order_id: 9 })
+            .with_header("origin", "billing");
+        Ok(())
+    }
+}
+
 // The scenarios are the tests above; the command in the header runs them.
 fn main() {}

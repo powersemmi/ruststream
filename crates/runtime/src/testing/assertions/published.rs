@@ -252,8 +252,9 @@ impl<T> PublishedAssertions<T> {
 
     /// Asserts the most recent published message carries the header `name` with `value`.
     ///
-    /// What a publish transform or an app-wide
-    /// [`publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer) put on the message is read
+    /// What a publish transform or a publish layer, the app's
+    /// ([`publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer))
+    /// or a router's, put on the message is read
     /// here: the assertion sees the message as it left, so a stamp added on the way out shows up
     /// on the reply channel and on `tb.out::<Marker>()` alike.
     ///

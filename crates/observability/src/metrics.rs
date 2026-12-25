@@ -99,10 +99,14 @@ impl PublishSeries {
 /// Cheap to clone (shares one registry and counter set). Hand [`consume_layer`](Self::consume_layer)
 /// to [`RustStream::layer`](ruststream_runtime_tokio::RustStream::layer) and
 /// [`publish_layer`](Self::publish_layer) to
-/// [`RustStream::publish_layer`](ruststream_runtime_tokio::RustStream::publish_layer).
+/// [`RustStream::publish_layer`](ruststream_runtime_tokio::RustStream::publish_layer). The
+/// [`Out`](ruststream_runtime::Out) slots of a router mounted with `include_router` are counted
+/// when the router carries the layer too
+/// ([`Router::publish_layer`](ruststream_runtime::Router::publish_layer)), and a layer on both
+/// counts that router's replies and retry copies twice.
 ///
 /// The consume layer records every handled message, and the publish layer every publish
-/// attempt, the failed ones included. The registry is the global default unless
+/// attempt it wraps, the failed ones included. The registry is the global default unless
 /// [`with_registry`](Self::with_registry) passes your own.
 ///
 /// | Metric | Type | Labels |

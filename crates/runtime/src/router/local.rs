@@ -17,7 +17,8 @@ use crate::lifecycle::BoxError;
 use crate::middleware::BlanketLayer;
 use crate::middleware::Identity;
 use crate::publish::{
-    OutPipeline, Outgoing, OverPipeline, PublishIdentity, PublishPipeline, SendThrough, SinkOutcome,
+    OutPipeline, Outgoing, OverPipeline, PublishIdentity, PublishLayer, PublishPipeline,
+    PublishStack, SendThrough, SinkOutcome,
 };
 use crate::publish_failure::Returned;
 use crate::settings::{BatchSized, Declared, DefMountCodec, MountsWith, Sequential};
@@ -317,6 +318,85 @@ impl<W> OutPipeline<W> for LocalPipeline<PublishIdentity> {
         // destination it went to, and it does so when the future is polled, inside the slot's
         // publishing scope.
         <PublishIdentity as OutPipeline<W>>::send(&PublishIdentity, leaf, msg, options, places)
+    }
+}
+
+// The same two steps under layers: the router's chain sends, with the futures it has.
+impl<P: Publisher, H: PublishLayer, T: PublishPipeline> SendThrough<P>
+    for LocalPipeline<PublishStack<H, T>>
+{
+    fn send_through<'a>(
+        &'a self,
+        out: &'a mut Outgoing<'_>,
+        send: &'a P,
+        options: Option<&'a P::Options>,
+    ) -> impl Future<Output = Result<(), BoxError>> + MaybeSend + 'a {
+        self.0.send_through(out, send, options)
+    }
+}
+
+impl<W, H, T> OutPipeline<W> for LocalPipeline<PublishStack<H, T>>
+where
+    PublishStack<H, T>: OutPipeline<W>,
+{
+    type Error<E: StdError + Send + Sync + 'static> =
+        <PublishStack<H, T> as OutPipeline<W>>::Error<E>;
+
+    fn from_publish_error<E: StdError + Send + Sync + 'static>(err: E) -> Self::Error<E> {
+        <PublishStack<H, T> as OutPipeline<W>>::from_publish_error(err)
+    }
+
+    fn withheld<E: StdError + Send + Sync + 'static>() -> Option<Self::Error<E>> {
+        <PublishStack<H, T> as OutPipeline<W>>::withheld()
+    }
+
+    fn send<'p, P>(
+        &self,
+        leaf: &P,
+        msg: OutgoingFor<'_, W::Payload>,
+        options: Option<&P::Options>,
+        places: Places<'p>,
+    ) -> impl Future<Output = SinkOutcome<'p, Self::Error<P::Error>>> + MaybeSend
+    where
+        W: Publisher,
+        P: Publisher<Options = W::Options, Payload = W::Payload>,
+    {
+        <PublishStack<H, T> as OutPipeline<W>>::send(&self.0, leaf, msg, options, places)
+    }
+}
+
+/// How a router's publish chain takes one more layer, in front of the ones it has: a local chain
+/// keeps its marker around the result. Machinery.
+#[doc(hidden)]
+pub trait TakesPublishLayer<N> {
+    /// The chain with the layer added.
+    type Out;
+
+    /// Adds `layer` to run ahead of the chain's own.
+    fn with_layer(self, layer: N) -> Self::Out;
+}
+
+impl<N> TakesPublishLayer<N> for PublishIdentity {
+    type Out = PublishStack<N, Self>;
+
+    fn with_layer(self, layer: N) -> Self::Out {
+        PublishStack::new(layer, self)
+    }
+}
+
+impl<N, H, T> TakesPublishLayer<N> for PublishStack<H, T> {
+    type Out = PublishStack<N, Self>;
+
+    fn with_layer(self, layer: N) -> Self::Out {
+        PublishStack::new(layer, self)
+    }
+}
+
+impl<N, Pipe> TakesPublishLayer<N> for LocalPipeline<Pipe> {
+    type Out = LocalPipeline<PublishStack<N, Pipe>>;
+
+    fn with_layer(self, layer: N) -> Self::Out {
+        LocalPipeline(PublishStack::new(layer, self.0))
     }
 }
 

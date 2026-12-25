@@ -15,7 +15,10 @@ A [`Metrics`](api:ruststream::metrics::Metrics) value owns the collectors and th
 [`Metrics::new`](api:ruststream::metrics::Metrics::new) registers them in the process's default registry, so a process builds one.
 [`Metrics::with_registry`](api:ruststream::metrics::Metrics::with_registry) registers them in a registry of your own, and [`registry`](api:ruststream::metrics::Metrics::registry) hands the registry out for collectors of your own.
 [`consume_layer`](api:ruststream::metrics::Metrics::consume_layer) is a [layer](../subscribers/middleware/layer.md) for the app: it times every handler and counts its outcome.
-[`publish_layer`](api:ruststream::metrics::Metrics::publish_layer) is a [publish layer](../subscribers/middleware/publish-layer.md): it counts every publish a handler makes, replies included, and the failed ones too.
+[`publish_layer`](api:ruststream::metrics::Metrics::publish_layer) is a [publish layer](../subscribers/middleware/publish-layer.md): it counts the publishes it wraps, replies included, and the failed ones too.
+On the app it does not see the `Out` slots of a router mounted with `include_router`; a router's [`publish_layer`](api:ruststream::runtime::Router::publish_layer) counts them.
+On both, that router's replies, retry copies and dead letters are counted twice.
+To count each publish once, put the layer on the app where no router has an `Out` slot, and otherwise [on the routers alone](../subscribers/middleware/publish-layer.md#a-layer-of-one-router).
 `Metrics` is cheap to clone, and every clone writes into the same collectors.
 
 | Metric | Type | Labels |

@@ -4,6 +4,7 @@
 // machinery the runtime exports for the other crates of the workspace.
 // The broker wrapper keeps its slot in a `std` mutex, so it stands where the runtime has the
 // standard library: with the tokio runner.
+pub use ruststream_runtime::BoxError;
 #[cfg(feature = "tokio")]
 #[doc(hidden)]
 pub use ruststream_runtime::ConnectedSlot;

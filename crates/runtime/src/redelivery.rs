@@ -101,8 +101,8 @@ type DefaultLive<B> = <DefaultPolicy<B> as PublishPolicy<Connected<B>>>::Live;
 )]
 pub struct RetryRoute<Retry> {
     /// The registration's retry slot, with the delivery context its transforms read left generic
-    /// in the trait. A publish through it travels the mount site's transforms and the app's
-    /// publish pipeline.
+    /// in the trait. A publish through it travels the mount site's transforms and the
+    /// publish layers the registration is mounted under.
     pub(crate) publisher: Retry,
     pub(crate) destination: Option<SubscriptionName>,
     /// The subscription's name, which a copy's context and its diagnostics carry; shared, so a

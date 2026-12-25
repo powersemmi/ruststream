@@ -27,7 +27,7 @@ A message type that declares its response also ends in `.request()`, which sends
 `Publish` carries the broker's own error and, when the client gave it back, the message the broker did not send.
 Without `alloc` that message waits in a place of fixed size: an `Out` slot keeps one, and a publisher used on its own keeps one in each publish.
 [`unsent()`](api:ruststream::runtime::PublishError::unsent) returns that message, and another `Out` publishes it as it was.
-On a slot the message passes the slot's [transforms](./transforms/publish-transform.md) before the send, and the app's [publish layers](../middleware/publish-layer.md) where they apply.
+On a slot the message passes the slot's [transforms](./transforms/publish-transform.md) before the send, and then the [publish layers](../middleware/publish-layer.md) that reach the slot.
 
 ## Example
 

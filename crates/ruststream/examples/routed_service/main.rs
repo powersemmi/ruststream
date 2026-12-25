@@ -62,7 +62,8 @@ fn app() -> impl App {
         )
         // App-wide: log and time every delivery, on every channel and router.
         .layer(Observe)
-        // Publish-side metric: counts every reply that leaves the process.
+        // Publish-side metric: counts the replies, retry copies and dead letters of both routers.
+        // Neither has an `Out` slot, so the app's layer is enough.
         .publish_layer(metrics.publish_layer())
         // Open the shared repository before brokers connect; the produced value becomes the typed
         // app state, shared with every handler.

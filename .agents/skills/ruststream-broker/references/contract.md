@@ -248,8 +248,16 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
   package name breaks every dependent.
 - Integrations that need async I/O around encode/decode (schema registries, wire-format envelopes)
   are middleware on the async edges: transcode on the subscription's delivery path for consuming,
-  and a core `PublishLayer` (`RustStream::publish_layer`) for publishing. Never a custom sync
-  `Codec` and never hooks threaded through the publisher - handlers stay on the default codec.
+  and a core `PublishLayer` (`RustStream::publish_layer`, `Router::publish_layer`) for
+  publishing. Never a custom sync `Codec` and never hooks threaded through the publisher - handlers
+  stay on the default codec. Tell the user where the layer goes: on the app it does not reach the
+  `Out` slots of a mounted router, and on both the app and a router it wraps that router's replies
+  twice. To run a publish layer once on every publish:
+  - where no router has an `Out` slot, add it to the app alone;
+  - otherwise add it to every router, mount each with its own `include_router` and every handler
+    through a router, and leave it off the app.
+
+  A router merged into one that has the layer runs it twice on its replies and copies.
 - Raw librdkafka-style client options go through a passthrough builder (`config(key, value)`), not
   one wrapper method per option. Auth (TLS, SASL) rides that passthrough; surface only the cargo
   features that build hermetically everywhere, and let users enable exotic client features by

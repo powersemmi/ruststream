@@ -4,7 +4,7 @@ mod after_settlement;
 mod batch_error;
 mod decode_error;
 pub(crate) mod error;
-mod failed_message;
+pub(crate) mod failed_message;
 mod headers;
 mod out_continuation;
 mod post_settle_hooks;

@@ -9,4 +9,4 @@ A [publish transform](api:ruststream::runtime::PublishTransform) changes an outg
 A transform belongs to one position: a reply, one slot, or the replies of a batch.
 It is static, so the chain of transforms is one type and costs only its own code.
 What it reads, which settings it writes and whether it names the destination are part of its type, so a transform mounted where it does not fit does not compile.
-The app-wide counterpart, which wraps every publish of the app, is the [publish layer](../../middleware/publish-layer.md).
+The counterpart for a whole app or one router is the [publish layer](../../middleware/publish-layer.md).

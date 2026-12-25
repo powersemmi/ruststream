@@ -191,3 +191,9 @@ harness = false
 [[bench]]
 name = "embedded_idle"
 harness = false
+
+# Publish layers of a local router on the mock clock: a binary of its own, as above.
+[[test]]
+name = "publish_layers"
+path = "tests/publish_layers.rs"
+harness = false

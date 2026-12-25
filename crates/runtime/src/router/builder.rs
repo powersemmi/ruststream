@@ -26,7 +26,7 @@ use crate::middleware::{BlanketLayer, Identity, Layer, Stack};
 use crate::publish::OverPipeline;
 use crate::publish::{
     FitsOffer, ForReply, NamesDestination, NarrowToUse, PublishIdentity, PublishLayer,
-    PublishPipeline, PublishStack, PublishTransform, Reads,
+    PublishPipeline, PublishTransform, Reads,
 };
 #[cfg(ruststream_alloc)]
 use crate::redelivery::RetrySetup;
@@ -39,7 +39,7 @@ use crate::slot::{NoReply, OutAttachment, SlotCodec};
 
 use super::MergedRouter;
 use super::builders::RouterWith;
-use super::local::{LayerFits, TakesWorkers};
+use super::local::{LayerFits, TakesPublishLayer, TakesWorkers};
 #[cfg(ruststream_alloc)]
 use super::mount_sink::MountSink;
 use super::routes::{
@@ -68,6 +68,9 @@ mod mount;
 /// The layer parameter `Layers` is the router's own middleware stack, grown with
 /// [`layer`](Self::layer). It wraps every handler in the router when the router is mounted, inside
 /// the app's global stack.
+///
+/// What the router publishes is wrapped by its own publish layers, added with
+/// [`publish_layer`](Self::publish_layer).
 ///
 /// # Examples
 ///
@@ -184,16 +187,29 @@ impl<B: Broker + 'static, RouteCodec, RouteLayers, RoutePipe>
     ///
     /// So the app's layers stay off the `Out` slots of a router mounted with `include_router`,
     /// and a layer those publishes need goes on the router. The same layer on the app and on a
-    /// router, or on a router and on one merged into it, runs twice on the inner router's replies,
-    /// retry copies and dead letters, and once on its slots. To run a layer once on everything,
-    /// add it to each router that is built apart and leave it off the app and off a router that
-    /// only merges them. Where no router has an `Out` slot, add it to the app alone.
+    /// router runs twice on that router's replies, retry copies and dead letters, and once on
+    /// its slots. To run a publish layer once on every publish:
+    ///
+    /// - where no router has an `Out` slot, add it to the app alone;
+    /// - otherwise add it to every router, mount each with its own `include_router` and every
+    ///   handler through a router, and leave it off the app.
+    ///
+    /// A router merged into one that has the layer runs it twice on its replies and copies.
+    ///
+    /// A router with publish layers has another type, so its function returns
+    /// `impl RouterDef<B>` rather than `Router<B, impl RouterDef<B>>`, and `include_router`
+    /// mounts it.
+    ///
+    /// A `Serialized` reply goes to the broker as it is and runs no publish layer, neither the
+    /// app's nor a router's. The publishes of a transaction a handler opens run no publish layer.
     ///
     /// # Examples
     ///
     /// ```
     /// # #[cfg(feature = "json")]
     /// # mod demo {
+    /// use std::error::Error;
+    ///
     /// use ruststream::memory::prelude::*;
     /// use ruststream::runtime::{Outgoing, PublishLayer, PublishNext, PublishPipeline};
     /// use serde::{Deserialize, Serialize};
@@ -207,7 +223,7 @@ impl<B: Broker + 'static, RouteCodec, RouteLayers, RoutePipe>
     ///         &'a self,
     ///         out: &'a mut Outgoing<'_>,
     ///         next: PublishNext<'a, N, P>,
-    ///     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    ///     ) -> Result<(), Box<dyn Error + Send + Sync>> {
     ///         out.headers_mut().insert("x-module", "orders");
     ///         next.run(out).await
     ///     }
@@ -246,16 +262,16 @@ impl<B: Broker + 'static, RouteCodec, RouteLayers, RoutePipe>
     pub fn publish_layer<N>(
         self,
         layer: N,
-    ) -> Router<B, (), RouteCodec, RouteLayers, PublishStack<N, RoutePipe>>
+    ) -> Router<B, (), RouteCodec, RouteLayers, RoutePipe::Out>
     where
         N: PublishLayer + Clone + 'static,
-        RoutePipe: PublishPipeline,
+        RoutePipe: TakesPublishLayer<N>,
     {
         Router {
             routes: self.routes,
             codec: self.codec,
             layers: self.layers,
-            pipeline: PublishStack::new(layer, self.pipeline),
+            pipeline: self.pipeline.with_layer(layer),
             _broker: PhantomData,
         }
     }
@@ -300,6 +316,10 @@ impl<B: Broker + 'static, Routes, RouteCodec, RouteLayers, RoutePipe>
     ///
     /// The merged router's handlers stay wrapped by its own layers; this router's layers wrap
     /// around them as well once mounted (scopes nest).
+    ///
+    /// Publish layers nest the same way on the merged router's replies, retry copies and dead
+    /// letters: its own run first, then this router's. Its [`Out`](crate::Out) slots run its own
+    /// alone.
     ///
     /// # Examples
     ///

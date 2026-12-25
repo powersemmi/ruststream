@@ -26,6 +26,7 @@ use crate::host::{Detach, Halt, SendHost, ShutdownWait};
 use crate::input::InputKind;
 use crate::lifecycle::BoxError;
 use crate::middleware::BlanketLayer;
+use crate::publish::PublishPipeline;
 use crate::redelivery::{
     AppliesDeclaration, DeclaredOn, DefaultCopies, NoCopies, PairCopies, PrepareCopy,
     ScopeDelivery, Undeclared, open_local_subscription,
@@ -214,7 +215,7 @@ impl OneTaskBatchDispatch for SequentialBatchPlan {
 /// handler and what each batch runs under. Every batch registration of a local router is one; its
 /// plain opening and its planned one ([`Dispatched`]) both go through it.
 #[doc(hidden)]
-pub trait OpenBatchRoute<B: Broker, State> {
+pub trait OpenBatchRoute<B: Broker, State, Pipe> {
     /// The descriptor the registration subscribes through.
     type Source;
     /// What the registration declared about its retries: [`Undeclared`], or [`DeclaredOn`] the
@@ -242,6 +243,7 @@ pub trait OpenBatchRoute<B: Broker, State> {
         connected: &Connected<B>,
         scope: &ScopeDelivery,
         declaration: RetryDeclaration,
+        _pipeline: &Pipe,
     ) -> impl Future<Output = Result<OneTaskBatchRoute<Self::Sub, Self::Body, Self::Cx>, BoxError>>;
 }
 
@@ -270,7 +272,7 @@ where
     })
 }
 
-impl<B, State, Source, M, F, Inner, Cx, Size> OpenBatchRoute<B, State>
+impl<B, State, Pipe, Source, M, F, Inner, Cx, Size> OpenBatchRoute<B, State, Pipe>
     for BatchRoute<Source, DeserializedBatch<M, F, Inner>, Cx, Size>
 where
     B: Broker,
@@ -295,12 +297,13 @@ where
         connected: &Connected<B>,
         scope: &ScopeDelivery,
         declaration: RetryDeclaration,
+        _pipeline: &Pipe,
     ) -> impl Future<Output = Result<OneTaskBatchRoute<Self::Sub, Self::Body, Cx>, BoxError>> {
         open_batch::<B, _, _, _, _>(self, connected, scope, declaration, type_name::<F>())
     }
 }
 
-impl<B, State, Source, M, Input, DecodeCodec, Inner, Cx, Size> OpenBatchRoute<B, State>
+impl<B, State, Pipe, Source, M, Input, DecodeCodec, Inner, Cx, Size> OpenBatchRoute<B, State, Pipe>
     for BatchRoute<Source, TypedBatch<M, Input, DecodeCodec, Inner>, Cx, Size>
 where
     B: Broker,
@@ -326,16 +329,17 @@ where
         connected: &Connected<B>,
         scope: &ScopeDelivery,
         declaration: RetryDeclaration,
+        _pipeline: &Pipe,
     ) -> impl Future<Output = Result<OneTaskBatchRoute<Self::Sub, Self::Body, Cx>, BoxError>> {
         open_batch::<B, _, _, _, _>(self, connected, scope, declaration, Input::input_label())
     }
 }
 
 // A declared registration opens as the one it wraps, with the declaration its mount chain made.
-impl<B, State, Route, Dead> OpenBatchRoute<B, State> for DeclaredRoute<Route, Dead>
+impl<B, State, Pipe, Route, Dead> OpenBatchRoute<B, State, Pipe> for DeclaredRoute<Route, Dead>
 where
     B: Broker,
-    Route: OpenBatchRoute<B, State, Declaration = Undeclared>,
+    Route: OpenBatchRoute<B, State, Pipe, Declaration = Undeclared>,
     Route::Source: SubscriptionSource<Connected<B>>,
 {
     type Source = Route::Source;
@@ -353,9 +357,11 @@ where
         connected: &Connected<B>,
         scope: &ScopeDelivery,
         _declaration: RetryDeclaration,
+        pipeline: &Pipe,
     ) -> impl Future<Output = Result<OneTaskBatchRoute<Self::Sub, Self::Body, Self::Cx>, BoxError>>
     {
-        self.route.open_route(connected, scope, self.declaration)
+        self.route
+            .open_route(connected, scope, self.declaration, pipeline)
     }
 }
 
@@ -400,18 +406,18 @@ where
 /// not apply to a batch handler, and its copies leave through the descriptor.
 macro_rules! open_batch_plain {
     ($([$($param:ident),+] $route:ty),+ $(,)?) => {$(
-        impl<B, State, $($param),+> OpenLayered<B, State> for $route
+        impl<B, State, Pipe, $($param),+> OpenLayered<B, State, Pipe> for $route
         where
             B: Broker,
             State: MaybeSendSync + 'static,
-            $route: OpenBatchRoute<B, State>,
-            NoCopies: AppliesDeclaration<<$route as OpenBatchRoute<B, State>>::Declaration>,
+            $route: OpenBatchRoute<B, State, Pipe>,
+            NoCopies: AppliesDeclaration<<$route as OpenBatchRoute<B, State, Pipe>>::Declaration>,
             $route: AttemptsCounted<B, DefaultCopies>,
         {
             type Opened<Layers: BlanketLayer + Clone> = super::fold::OpenedBatchRoute<
-                <$route as OpenBatchRoute<B, State>>::Sub,
-                <$route as OpenBatchRoute<B, State>>::Body,
-                <$route as OpenBatchRoute<B, State>>::Cx,
+                <$route as OpenBatchRoute<B, State, Pipe>>::Sub,
+                <$route as OpenBatchRoute<B, State, Pipe>>::Body,
+                <$route as OpenBatchRoute<B, State, Pipe>>::Cx,
             >;
 
             async fn open_layered<Layers: BlanketLayer + Clone>(
@@ -419,9 +425,10 @@ macro_rules! open_batch_plain {
                 connected: &Connected<B>,
                 _layers: &Layers,
                 scope: &ScopeDelivery,
+        pipeline: &Pipe,
             ) -> Result<Self::Opened<Layers>, BoxError> {
                 let route = self
-                    .open_route(connected, scope, RetryDeclaration::new())
+                    .open_route(connected, scope, RetryDeclaration::new(), pipeline)
                     .await?;
                 Ok(super::fold::OpenedBatchRoute::new(route))
             }
@@ -445,27 +452,28 @@ open_batch_plain!(
 // One impl per route type, as for single registrations.
 macro_rules! open_batch_dispatched {
     ($([$($param:ident),+] $route:ty),+ $(,)?) => {$(
-        impl<B, State, Plan, $($param),+> OpenLayered<B, State> for Dispatched<$route, Plan>
+        impl<B, State, Pipe, Plan, $($param),+> OpenLayered<B, State, Pipe> for Dispatched<$route, Plan>
         where
             B: Broker,
+            Pipe: PublishPipeline + Clone + 'static,
             State: MaybeSendSync + 'static,
-            $route: OpenBatchRoute<B, State>
+            $route: OpenBatchRoute<B, State, Pipe>
                 + UnboundRetry
                 + AttemptsCounted<B, DefaultCopies>,
-            <$route as OpenBatchRoute<B, State>>::Source: SubscriptionSource<Connected<B>>,
+            <$route as OpenBatchRoute<B, State, Pipe>>::Source: SubscriptionSource<Connected<B>>,
             Plan: OneTaskBatchDispatch<
-                Copies: PairCopies<B, <$route as OpenBatchRoute<B, State>>::Source>
-                    + AppliesDeclaration<<$route as OpenBatchRoute<B, State>>::Declaration>,
+                Copies: PairCopies<B, <$route as OpenBatchRoute<B, State, Pipe>>::Source, Pipe>
+                    + AppliesDeclaration<<$route as OpenBatchRoute<B, State, Pipe>>::Declaration>,
             >,
-            <Plan::Copies as PairCopies<B, <$route as OpenBatchRoute<B, State>>::Source>>::Path:
-                PrepareCopy<<$route as OpenBatchRoute<B, State>>::Cx> + MaybeSendSync,
+            <Plan::Copies as PairCopies<B, <$route as OpenBatchRoute<B, State, Pipe>>::Source, Pipe>>::Path:
+                PrepareCopy<<$route as OpenBatchRoute<B, State, Pipe>>::Cx> + MaybeSendSync,
         {
             type Opened<Layers: BlanketLayer + Clone> = OpenedBatchDispatch<
-                <$route as OpenBatchRoute<B, State>>::Sub,
-                <$route as OpenBatchRoute<B, State>>::Body,
-                <$route as OpenBatchRoute<B, State>>::Cx,
+                <$route as OpenBatchRoute<B, State, Pipe>>::Sub,
+                <$route as OpenBatchRoute<B, State, Pipe>>::Body,
+                <$route as OpenBatchRoute<B, State, Pipe>>::Cx,
                 Plan,
-                <Plan::Copies as PairCopies<B, <$route as OpenBatchRoute<B, State>>::Source>>::Path,
+                <Plan::Copies as PairCopies<B, <$route as OpenBatchRoute<B, State, Pipe>>::Source, Pipe>>::Path,
             >;
 
             async fn open_layered<Layers: BlanketLayer + Clone>(
@@ -473,22 +481,24 @@ macro_rules! open_batch_dispatched {
                 connected: &Connected<B>,
                 _layers: &Layers,
                 scope: &ScopeDelivery,
+        pipeline: &Pipe,
             ) -> Result<Self::Opened<Layers>, BoxError> {
                 let Self { route, plan } = self;
                 // Paired before the subscription opens, so a copy path the broker refuses fails
                 // the startup before any delivery arrives.
                 let path = <Plan::Copies as PairCopies<
                     B,
-                    <$route as OpenBatchRoute<B, State>>::Source,
-                >>::pair(route.source(), connected)
+                    <$route as OpenBatchRoute<B, State, Pipe>>::Source,
+                    Pipe,
+                >>::pair(route.source(), connected, pipeline.clone())
                 .await?;
                 let uncounted = <$route as AttemptsCounted<B, DefaultCopies>>::uncounted(&route);
                 let mut route = route
-                    .open_route(connected, scope, RetryDeclaration::new())
+                    .open_route(connected, scope, RetryDeclaration::new(), pipeline)
                     .await?;
                 route.delivery.answered(uncounted);
                 require_kept_count::<
-                    <<$route as OpenBatchRoute<B, State>>::Source as SubscriptionSource<
+                    <<$route as OpenBatchRoute<B, State, Pipe>>::Source as SubscriptionSource<
                         Connected<B>,
                     >>::Copies,
                     _,

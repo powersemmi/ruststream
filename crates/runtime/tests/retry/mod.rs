@@ -6,7 +6,7 @@ mod counted;
 mod dead_letter_name;
 mod declaration;
 mod declaration_bare_name;
-mod envelope;
+pub(crate) mod envelope;
 mod generic;
 mod redelivery;
 mod refusal;

@@ -164,9 +164,10 @@ impl<State: Send + Sync + 'static> TestApp<State> {
     /// [`TestError::Startup`] if a lifecycle hook fails, [`TestError::Connect`] if a broker fails
     /// to connect in process, or [`TestError::Subscribe`] if a subscription fails to open.
     ///
-    /// The app's publish pipeline is whatever it was built with: an app-wide
-    /// [`publish_layer`](ruststream_runtime_tokio::RustStream::publish_layer) is already baked into the mounted routes, so
-    /// the harness drives the same stack production would.
+    /// The publish pipeline is whatever the app was built with: the publish layers of the app
+    /// ([`publish_layer`](ruststream_runtime_tokio::RustStream::publish_layer)) and of its
+    /// routers are already part of the mounted routes, so the harness drives the same stack
+    /// production would.
     ///
     /// # Examples
     ///

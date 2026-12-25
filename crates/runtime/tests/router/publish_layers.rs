@@ -21,7 +21,14 @@ use ruststream::testing::TestApp;
 use crate::common::{Order, Receipt};
 use crate::copied_queue::Queue;
 use crate::dispatch::error::DownPublish;
+use crate::dispatch::failed_message::ConsumingDownPublish;
 use crate::log_capture::Captured;
+use crate::retry::envelope::BarePublish;
+
+/// A reply that already holds its bytes.
+#[derive(Outgoing, Serialized)]
+#[outgoing(name = "layers.ready.receipts")]
+struct Ready(Vec<u8>);
 
 /// Appends its letter to `x-seen`, so a message shows every layer it passed, in order.
 #[derive(Clone)]
@@ -323,6 +330,36 @@ async fn the_layer_added_last_runs_first() {
     assert_receipt(&tb, "layers.receipts", "21");
 }
 
+#[subscriber("layers.ready", reply)]
+async fn answer_ready(order: &Order) -> Ready {
+    Ready(order.id.to_be_bytes().to_vec())
+}
+
+fn ready_bytes() -> impl RouterDef<MemoryBroker> {
+    Router::new()
+        .publish_layer(Tag("r"))
+        .include(answer_ready)
+        .build()
+}
+
+// A reply that holds its bytes goes to the broker as it is. The change that gives such replies
+// their layers turns this test round.
+#[tokio::test]
+async fn a_serialized_reply_runs_no_publish_layer() {
+    let app = RustStream::new(AppInfo::new("layers-ready", "0.1.0"))
+        .publish_layer(Tag("a"))
+        .with_broker(MemoryBroker::new(), |b| b.include_router(ready_bytes()));
+    let tb = TestApp::start(app).await.expect("harness start");
+
+    drive(&tb, &["layers.ready"]).await;
+
+    let published = tb
+        .broker::<MemoryBroker>()
+        .published::<Order>("layers.ready.receipts")
+        .assert_called_once();
+    assert_eq!(published.messages()[0].headers().get_str("x-seen"), None);
+}
+
 fn outer() -> impl RouterDef<MemoryBroker> {
     Router::new()
         .publish_layer(Tag("o"))
@@ -497,9 +534,12 @@ async fn lose(_order: &Order, ctx: &mut Context<'_, (), Losses>) -> HandlerOutco
             let (error, message) = failed.into_parts();
             let seen = message.headers().get_str("x-seen").unwrap_or_default();
             losses.lock().expect("losses").push(format!(
-                "{}, seen `{seen}`, {} bytes",
+                "{}, seen `{seen}`, {}",
                 kind_of(&*error),
-                message.payload().map_or(0, Bytes::len),
+                message.payload().map_or_else(
+                    || "no payload".to_owned(),
+                    |payload| format!("{} bytes", Bytes::len(payload)),
+                ),
             ));
         }
     })
@@ -561,4 +601,145 @@ async fn a_lost_copy_of_a_router_reports_its_error_and_the_message_as_it_was_sen
 
         assert_eq!(*losses.lock().expect("losses"), [expected]);
     }
+}
+
+fn losing_consumed() -> impl RouterDef<MemoryBroker, Losses> {
+    Router::new()
+        .publish_layer(Tag("r"))
+        .include(lose)
+        .out_retry(ConsumingDownPublish)
+        .build()
+}
+
+/// A publisher that keeps the message it refuses leaves `.error` the pipeline's error alone: no
+/// bytes, and none of the headers the layers wrote.
+#[tokio::test(start_paused = true)]
+async fn a_layered_copy_refused_by_a_publisher_that_takes_the_buffer_leaves_nothing_to_read() {
+    let losses = Losses::default();
+    let state = Arc::clone(&losses);
+    let app = RustStream::new(AppInfo::new("layers-consumed", "0.1.0"))
+        .on_startup(async move |()| Ok::<_, Infallible>(state))
+        .publish_layer(Tag("a"));
+
+    lose_one(mounted!(app, losing_consumed())).await;
+
+    assert_eq!(
+        *losses.lock().expect("losses"),
+        ["pipeline: broker down, seen ``, no payload"]
+    );
+}
+
+fn moved_copies() -> impl RouterDef<MemoryBroker> {
+    Router::new()
+        .publish_layer(Tag("r"))
+        .include(again)
+        .out_retry(Publish)
+        .to("layers.moved")
+        .build()
+}
+
+/// A copy sent to a destination of its own passes the layers like one sent back.
+#[tokio::test(start_paused = true)]
+async fn a_copy_with_a_destination_of_its_own_passes_both_layers() {
+    let app = RustStream::new(AppInfo::new("layers-moved", "0.1.0"))
+        .publish_layer(Tag("a"))
+        .with_broker(MemoryBroker::new(), |b| b.include_router(moved_copies()));
+    let tb = TestApp::start(app).await.expect("harness start");
+
+    drive(&tb, &["layers.again"]).await;
+    tb.advance(DELAY).await.expect("the copy");
+
+    assert_order_seen(&tb, "layers.moved", "ra");
+    tb.broker::<MemoryBroker>()
+        .published::<Order>("layers.again")
+        .assert_called_once();
+}
+
+/// Never gives up by itself, so only the cap ends it.
+#[subscriber(Queue { name: "layers.capped" })]
+async fn capped(_order: &Order) -> HandlerOutcome {
+    HandlerOutcome::retry_after(DELAY)
+}
+
+fn capped_copies() -> impl RouterDef<MemoryBroker> {
+    Router::new()
+        .publish_layer(Tag("r"))
+        .include(capped)
+        .max_attempts(nonzero!(2u32))
+        .dead_letter("layers.capped.dead")
+        .out_retry(Publish)
+        .build()
+}
+
+/// The dead letter is a copy of the copy, so the header shows one pass of the layers for each, and
+/// the layers' rewriting does not lose the count the cap reads.
+#[tokio::test(start_paused = true)]
+async fn a_dead_letter_after_a_delayed_retry_passed_the_layers_once_per_copy() {
+    let app = RustStream::new(AppInfo::new("layers-capped", "0.1.0"))
+        .publish_layer(Tag("a"))
+        .with_broker(MemoryBroker::new(), |b| b.include_router(capped_copies()));
+    let tb = TestApp::start(app).await.expect("harness start");
+
+    drive(&tb, &["layers.capped"]).await;
+    tb.advance(DELAY).await.expect("the copy");
+    tb.advance(DELAY).await.expect("nothing after the cap");
+
+    assert_copy_seen(&tb, "layers.capped", "ra");
+    assert_order_seen(&tb, "layers.capped.dead", "rara");
+    tb.broker::<MemoryBroker>()
+        .subscriber("layers.capped")
+        .assert_called(2);
+}
+
+/// Asks for a later copy every time, with no cap.
+#[subscriber(Queue { name: "layers.bare" })]
+async fn bare(_order: &Order) -> HandlerOutcome {
+    HandlerOutcome::retry_after(DELAY)
+}
+
+/// The copies go through a publisher whose envelope has no headers.
+fn bare_copies() -> impl RouterDef<MemoryBroker> {
+    Router::new().include(bare).out_retry(BarePublish).build()
+}
+
+// This pins a loss, not a wish: a layer that writes headers over a publisher without them has to be
+// refused before the service starts, and the change that does so turns this test round.
+#[tokio::test(start_paused = true)]
+async fn a_header_layer_over_a_publisher_without_headers_loses_the_copy() {
+    let captured = Captured::default();
+    let _installed = captured.install();
+    let app = RustStream::new(AppInfo::new("layers-bare-lost", "0.1.0"))
+        .publish_layer(Tag("a"))
+        .with_broker(MemoryBroker::new(), |b| b.include_router(bare_copies()));
+    let tb = TestApp::start(app).await.expect("harness start");
+
+    drive(&tb, &["layers.bare"]).await;
+    tb.advance(DELAY).await.expect("the copy");
+
+    let broker = tb.broker::<MemoryBroker>();
+    broker.subscriber("layers.bare").assert_called_once();
+    broker
+        .published::<Order>("layers.bare")
+        .assert_called_once();
+    let lines = captured.lines_with("publishing the message failed; message lost");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains("subscription=layers.bare"),
+        "{}",
+        lines[0]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_copy_over_a_publisher_without_headers_arrives_when_no_layer_writes_one() {
+    let app = RustStream::new(AppInfo::new("layers-bare-kept", "0.1.0"))
+        .with_broker(MemoryBroker::new(), |b| b.include_router(bare_copies()));
+    let tb = TestApp::start(app).await.expect("harness start");
+
+    drive(&tb, &["layers.bare"]).await;
+    tb.advance(DELAY).await.expect("the copy");
+
+    let broker = tb.broker::<MemoryBroker>();
+    broker.subscriber("layers.bare").assert_called(2);
+    broker.published::<Order>("layers.bare").assert_called(2);
 }

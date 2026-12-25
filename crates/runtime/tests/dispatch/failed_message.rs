@@ -201,7 +201,7 @@ async fn a_refused_reply_reaches_error_with_what_the_transforms_wrote() {
 
 /// A publisher that takes the buffer and gives nothing back when it fails.
 #[derive(Debug, Clone, Copy)]
-struct ConsumingDown;
+pub(crate) struct ConsumingDown;
 
 impl Publisher for ConsumingDown {
     type Payload = Take;
@@ -221,7 +221,7 @@ impl Publisher for ConsumingDown {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct ConsumingDownPublish;
+pub(crate) struct ConsumingDownPublish;
 
 impl<Log: LogMode> PublishPolicy<ConnectedMemoryBroker<Log>> for ConsumingDownPublish {
     type Live = ConsumingDown;

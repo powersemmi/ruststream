@@ -23,6 +23,7 @@ use crate::host::{Detach, Halt, HostDetach, PrepareKept, ShutdownWait};
 use crate::input::{InputKind, Materialize};
 use crate::lifecycle::BoxError;
 use crate::middleware::BlanketLayer;
+use crate::publish::PublishPipeline;
 use crate::redelivery::{
     AppliesDeclaration, CopyPublisher, DeclaredOn, DefaultCopies, NoCopies, PairCopies,
     PrepareCopy, RetryCopies, Undeclared,
@@ -352,7 +353,7 @@ where
 /// what each delivery runs under. Every single-message registration of a local router is one;
 /// its plain opening and its planned one ([`Dispatched`]) both go through it.
 #[doc(hidden)]
-pub trait OpenOneTaskRoute<B: Broker, State> {
+pub trait OpenOneTaskRoute<B: Broker, State, Pipe> {
     /// The descriptor the registration subscribes through.
     type Source;
     /// What the registration declared about its retries: [`Undeclared`], or
@@ -382,6 +383,7 @@ pub trait OpenOneTaskRoute<B: Broker, State> {
         connected: &Connected<B>,
         scope: &ScopeDelivery,
         declaration: RetryDeclaration,
+        pipeline: &Pipe,
     ) -> impl Future<Output = Result<OneTaskRoute<Self::Sub, Self::Body, Self::Cx>, BoxError>>;
 }
 
@@ -421,20 +423,20 @@ impl<Route: UnboundRetry, Dead> UnboundRetry for DeclaredRoute<Route, Dead> {}
 /// layer stack beside the handler.
 macro_rules! open_plain {
     ($([$($param:ident),+] $route:ty),+ $(,)?) => {$(
-        impl<B, State, $($param),+> OpenLayered<B, State> for $route
+        impl<B, State, Pipe, $($param),+> OpenLayered<B, State, Pipe> for $route
         where
             B: Broker,
             State: MaybeSendSync + 'static,
-            $route: OpenOneTaskRoute<B, State>,
-            <<$route as OpenOneTaskRoute<B, State>>::Sub as Subscriber>::Message: 'static,
-            <$route as OpenOneTaskRoute<B, State>>::Body: 'static,
-            NoCopies: AppliesDeclaration<<$route as OpenOneTaskRoute<B, State>>::Declaration>,
+            $route: OpenOneTaskRoute<B, State, Pipe>,
+            <<$route as OpenOneTaskRoute<B, State, Pipe>>::Sub as Subscriber>::Message: 'static,
+            <$route as OpenOneTaskRoute<B, State, Pipe>>::Body: 'static,
+            NoCopies: AppliesDeclaration<<$route as OpenOneTaskRoute<B, State, Pipe>>::Declaration>,
             $route: AttemptsCounted<B, DefaultCopies>,
         {
             type Opened<Layers: BlanketLayer + Clone> = OpenedRoute<
-                <$route as OpenOneTaskRoute<B, State>>::Sub,
-                <$route as OpenOneTaskRoute<B, State>>::Body,
-                <$route as OpenOneTaskRoute<B, State>>::Cx,
+                <$route as OpenOneTaskRoute<B, State, Pipe>>::Sub,
+                <$route as OpenOneTaskRoute<B, State, Pipe>>::Body,
+                <$route as OpenOneTaskRoute<B, State, Pipe>>::Cx,
                 Layers,
             >;
 
@@ -443,8 +445,9 @@ macro_rules! open_plain {
                 connected: &Connected<B>,
                 layers: &Layers,
                 scope: &ScopeDelivery,
+        pipeline: &Pipe,
             ) -> Result<Self::Opened<Layers>, BoxError> {
-                let route = self.open_route(connected, scope, RetryDeclaration::new()).await?;
+                let route = self.open_route(connected, scope, RetryDeclaration::new(), pipeline).await?;
                 Ok(OpenedRoute::new(
                     route.subscriber,
                     route.handler,
@@ -473,10 +476,10 @@ open_plain!(
 );
 
 // A declared registration opens as the one it wraps, with the declaration its mount chain made.
-impl<B, State, Route, Dead> OpenOneTaskRoute<B, State> for DeclaredRoute<Route, Dead>
+impl<B, State, Pipe, Route, Dead> OpenOneTaskRoute<B, State, Pipe> for DeclaredRoute<Route, Dead>
 where
     B: Broker,
-    Route: OpenOneTaskRoute<B, State, Declaration = Undeclared>,
+    Route: OpenOneTaskRoute<B, State, Pipe, Declaration = Undeclared>,
     Route::Source: SubscriptionSource<Connected<B>>,
 {
     type Source = Route::Source;
@@ -494,12 +497,14 @@ where
         connected: &Connected<B>,
         scope: &ScopeDelivery,
         _declaration: RetryDeclaration,
+        pipeline: &Pipe,
     ) -> impl Future<Output = Result<OneTaskRoute<Self::Sub, Self::Body, Self::Cx>, BoxError>> {
-        self.route.open_route(connected, scope, self.declaration)
+        self.route
+            .open_route(connected, scope, self.declaration, pipeline)
     }
 }
 
-impl<B, State, Source, M, Input, DecodeCodec, Inner, Cx> OpenOneTaskRoute<B, State>
+impl<B, State, Pipe, Source, M, Input, DecodeCodec, Inner, Cx> OpenOneTaskRoute<B, State, Pipe>
     for SubscribeRoute<Source, Typed<M, Input, DecodeCodec, Inner>, Cx>
 where
     B: Broker,
@@ -527,6 +532,7 @@ where
         connected: &Connected<B>,
         scope: &ScopeDelivery,
         declaration: RetryDeclaration,
+        _pipeline: &Pipe,
     ) -> Result<OneTaskRoute<Self::Sub, Self::Body, Cx>, BoxError> {
         let (name, subscriber, delivery) =
             open_local_subscription::<B, _, _>(self.source, connected, scope, declaration).await?;
@@ -574,30 +580,31 @@ pub(super) fn require_kept_count<Copies: CopyPath, Path: CopyPublisher>(
 // this runner opens".
 macro_rules! open_dispatched {
     ($([$($param:ident),+] $route:ty),+ $(,)?) => {$(
-        impl<B, State, Plan, $($param),+> OpenLayered<B, State> for Dispatched<$route, Plan>
+        impl<B, State, Pipe, Plan, $($param),+> OpenLayered<B, State, Pipe> for Dispatched<$route, Plan>
         where
             B: Broker,
+            Pipe: PublishPipeline + Clone + 'static,
             State: MaybeSendSync + 'static,
-            $route: OpenOneTaskRoute<B, State>
+            $route: OpenOneTaskRoute<B, State, Pipe>
                 + UnboundRetry
                 + AttemptsCounted<B, DefaultCopies>,
-            <$route as OpenOneTaskRoute<B, State>>::Source: SubscriptionSource<Connected<B>>,
-            <<$route as OpenOneTaskRoute<B, State>>::Sub as Subscriber>::Message: 'static,
-            <$route as OpenOneTaskRoute<B, State>>::Body: 'static,
+            <$route as OpenOneTaskRoute<B, State, Pipe>>::Source: SubscriptionSource<Connected<B>>,
+            <<$route as OpenOneTaskRoute<B, State, Pipe>>::Sub as Subscriber>::Message: 'static,
+            <$route as OpenOneTaskRoute<B, State, Pipe>>::Body: 'static,
             Plan: OneTaskDispatch<
-                Copies: PairCopies<B, <$route as OpenOneTaskRoute<B, State>>::Source>
-                    + AppliesDeclaration<<$route as OpenOneTaskRoute<B, State>>::Declaration>,
+                Copies: PairCopies<B, <$route as OpenOneTaskRoute<B, State, Pipe>>::Source, Pipe>
+                    + AppliesDeclaration<<$route as OpenOneTaskRoute<B, State, Pipe>>::Declaration>,
             >,
-            <Plan::Copies as PairCopies<B, <$route as OpenOneTaskRoute<B, State>>::Source>>::Path:
-                PrepareCopy<<$route as OpenOneTaskRoute<B, State>>::Cx>,
+            <Plan::Copies as PairCopies<B, <$route as OpenOneTaskRoute<B, State, Pipe>>::Source, Pipe>>::Path:
+                PrepareCopy<<$route as OpenOneTaskRoute<B, State, Pipe>>::Cx>,
         {
             type Opened<Layers: BlanketLayer + Clone> = OpenedDispatch<
-                <$route as OpenOneTaskRoute<B, State>>::Sub,
-                <$route as OpenOneTaskRoute<B, State>>::Body,
-                <$route as OpenOneTaskRoute<B, State>>::Cx,
+                <$route as OpenOneTaskRoute<B, State, Pipe>>::Sub,
+                <$route as OpenOneTaskRoute<B, State, Pipe>>::Body,
+                <$route as OpenOneTaskRoute<B, State, Pipe>>::Cx,
                 Layers,
                 Plan,
-                <Plan::Copies as PairCopies<B, <$route as OpenOneTaskRoute<B, State>>::Source>>::Path,
+                <Plan::Copies as PairCopies<B, <$route as OpenOneTaskRoute<B, State, Pipe>>::Source, Pipe>>::Path,
             >;
 
             async fn open_layered<Layers: BlanketLayer + Clone>(
@@ -605,22 +612,24 @@ macro_rules! open_dispatched {
                 connected: &Connected<B>,
                 layers: &Layers,
                 scope: &ScopeDelivery,
+        pipeline: &Pipe,
             ) -> Result<Self::Opened<Layers>, BoxError> {
                 let Self { route, plan } = self;
                 // Paired before the subscription opens, so a copy path the broker refuses fails
                 // the startup before any delivery arrives.
                 let path = <Plan::Copies as PairCopies<
                     B,
-                    <$route as OpenOneTaskRoute<B, State>>::Source,
-                >>::pair(route.source(), connected)
+                    <$route as OpenOneTaskRoute<B, State, Pipe>>::Source,
+                    Pipe,
+                >>::pair(route.source(), connected, pipeline.clone())
                 .await?;
                 let uncounted = <$route as AttemptsCounted<B, DefaultCopies>>::uncounted(&route);
                 let mut route = route
-                    .open_route(connected, scope, RetryDeclaration::new())
+                    .open_route(connected, scope, RetryDeclaration::new(), pipeline)
                     .await?;
                 route.delivery.answered(uncounted);
                 require_kept_count::<
-                    <<$route as OpenOneTaskRoute<B, State>>::Source as SubscriptionSource<
+                    <<$route as OpenOneTaskRoute<B, State, Pipe>>::Source as SubscriptionSource<
                         Connected<B>,
                     >>::Copies,
                     _,

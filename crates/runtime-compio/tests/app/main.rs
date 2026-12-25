@@ -10,6 +10,7 @@ mod harness;
 mod health;
 mod lifecycle;
 mod methods;
+mod publish_layers;
 mod replies;
 mod retry;
 mod scope;

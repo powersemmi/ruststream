@@ -384,7 +384,7 @@ pub use router::{
     OpenedBatchRoute, OpenedRoute, Plain, Poison, PoisonAt, PoisonMode, Poisoned, PoolFits,
     PublishInjectMount, PublishMount, RawReplyInjectMount, RawReplyMount, ReplyAttachment,
     RetryDestinationsDeclared, RouteMetadata, RouteSubscription, RouterBroker, RouterCommit,
-    RouterMount, RouterPipe, RunRoutes, RunsBatches, SplitHead, TakesWorkers,
+    RouterMount, RouterPipe, RunRoutes, RunsBatches, SplitHead, TakesPublishLayer, TakesWorkers,
 };
 #[doc(hidden)]
 pub use router::{

@@ -291,9 +291,12 @@ impl<Rhs: DestinationUse> Either<Rhs> for Names {
 /// per-destination transforms that belong to the publisher itself - a Confluent / Avro envelope, a
 /// fixed content-type header, or stamping the delivery's trace / correlation id onto the reply
 /// (read it from `cx`). For cross-cutting
-/// *observation* across every publish (metrics), use the app-wide [`PublishLayer`](crate::PublishLayer) via
-/// [`RustStream::publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer) instead; the per-publisher
-/// transforms run first (closest to the value), then the app-wide publish pipeline, then the send.
+/// *observation* across publishes (metrics), use a [`PublishLayer`](crate::PublishLayer), added to
+/// the app with
+/// [`RustStream::publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer)
+/// or to a router with [`Router::publish_layer`](crate::Router::publish_layer), instead; the
+/// per-publisher transforms run first (closest to the value), then the publish layers, then the
+/// send.
 ///
 /// # Which positions a transform mounts on
 ///

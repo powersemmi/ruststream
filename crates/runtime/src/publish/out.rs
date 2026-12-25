@@ -1,19 +1,22 @@
 //! The publish path of one [`Out`](crate::Out) slot: the mount site's per-slot transform
-//! stack, then the app-wide publish pipeline, then the slot's attributed leaf.
+//! stack, then the publish layers the slot was bound under, then the slot's attributed leaf.
 //!
 //! A slot publish is issued by the handler body itself, so it never passes the dispatch that
 //! carries a reply. The pieces here are what puts the same wiring on it anyway: the mount site's
 //! `.out(marker, policy).transform(..)` steps compose into the same
 //! [`PublishTransformStack`](super::PublishTransformStack) a reply uses, the stack is paired with
-//! the slot it was named on and with the app's pipeline underneath it ([`SlotTransforms`],
+//! the slot it was named on and with that pipeline underneath it ([`SlotTransforms`],
 //! composed by [`LowerOutTransforms`]), and the entry sends through the whole path
-//! ([`OutPipeline`]). A slot that names no transform in an app that adds no
-//! [`publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer) keeps
+//! ([`OutPipeline`]). The layers are the app's
+//! ([`publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer))
+//! for a handler included in a broker scope, and the router's
+//! ([`Router::publish_layer`](crate::Router::publish_layer)) for one registered on a router. A
+//! slot that names no transform and runs no layer keeps
 //! [`PublishIdentity`] there, which sends the message straight to the leaf - the same call the
 //! entry made before any of this existed.
 //!
-//! The transforms sit above the app-wide pipeline rather than inside it because they are the
-//! one publish stage that writes the broker's per-message options, and an app-wide
+//! The transforms sit above the publish layers rather than among them because they are the
+//! one publish stage that writes the broker's per-message options, and a
 //! [`PublishLayer`](super::PublishLayer) is generic over the publisher it runs for, so it cannot
 //! name an options type.
 
@@ -52,13 +55,13 @@ pub struct SlotTransforms<Stack, Pipeline> {
     pipeline: Pipeline,
 }
 
-/// Lowers a slot's [`PublishTransform`] stack onto the app's publish pipeline, producing the
+/// Lowers a slot's [`PublishTransform`] stack onto the publish pipeline under it, producing the
 /// publish path the slot entry sends through. Machinery; never named in user code.
 ///
-/// The empty stack lowers to the app's pipeline unchanged, so a slot that names no transform in an
-/// app that adds no middleware keeps [`PublishIdentity`] and publishes with nothing in the way. A
+/// The empty stack lowers to that pipeline unchanged, so a slot that names no transform and runs
+/// no publish layer keeps [`PublishIdentity`] and publishes with nothing in the way. A
 /// non-empty stack wraps it, which is the reply path's order too: the mount
-/// site's own transforms run first (closest to the encoded value), then the app-wide middleware,
+/// site's own transforms run first (closest to the encoded value), then the publish layers,
 /// then the send.
 #[doc(hidden)]
 pub trait LowerOutTransforms<Pipeline> {
@@ -222,13 +225,14 @@ impl<P: Publisher> Publisher for NamedDestinationSend<P> {
 
 /// The publish path of one [`Out`](crate::Out) slot, as the entry sends through it.
 ///
-/// A slot entry carries the path its mount site composed - the app-wide
-/// [`publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer) chain, with the slot's own
-/// `.transform(..)` steps above it - and this is how a publish travels it. `W` is the slot's
+/// A slot entry carries the path its mount site composed - the publish layers of the app
+/// ([`publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer))
+/// or of the router the handler is registered on, with the slot's own
+/// `.transform(..)` steps above them - and this is how a publish travels it. `W` is the slot's
 /// wired live value, which is what fixes the broker's per-message options the transforms write.
 /// It is implemented for exactly the three shapes a mount can compose: [`PublishIdentity`]
 /// (nothing to run: the message goes straight to the leaf, with the leaf's own error),
-/// [`PublishStack`] (the app's middleware runs, and its errors travel boxed as a
+/// [`PublishStack`] (the publish layers run, and its errors travel boxed as a
 /// [`PipelinePublishError`], like every other message that goes through publish middleware) and
 /// [`SlotTransforms`] (the slot's own transforms run first, over a copy of the call's options,
 /// then whichever of the two is underneath).
@@ -237,16 +241,16 @@ impl<P: Publisher> Publisher for NamedDestinationSend<P> {
 /// bound on the entry's pipeline parameter; nothing else does.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not the publish path of a slot over `{W}`",
-    note = "a slot publishes through the app's own pipeline - `PublishIdentity` when the app adds \
-            no `publish_layer`, and the `PublishStack` those calls build otherwise - with the \
-            `SlotTransforms` its `.transform(..)` steps composed above it. A transform there \
-            writes the wired publisher's own `Publisher::Options`, so a stack written for another \
-            broker's options is not this slot's path"
+    note = "a slot publishes through the pipeline of the app, or of the router that mounts it - \
+            `PublishIdentity` with no `publish_layer` there, and the `PublishStack` those calls \
+            build otherwise - with the `SlotTransforms` its `.transform(..)` steps composed above \
+            it. A transform there writes the wired publisher's own `Publisher::Options`, so a \
+            stack written for another broker's options is not this slot's path"
 )]
 pub trait OutPipeline<W>: MaybeSendSync + Clone {
     /// The error a publish through this path reports, over the leaf publisher's own error
-    /// `E`: the leaf's error itself when nothing runs, a [`PipelinePublishError`] once the app's
-    /// middleware does.
+    /// `E`: the leaf's error itself when nothing runs, a [`PipelinePublishError`] once a publish
+    /// layer does.
     type Error<E: StdError + Send + Sync + 'static>: StdError + Send + Sync + 'static;
 
     /// Reports a leaf-publisher error that did not travel this path (a transaction call, a
