@@ -1,0 +1,336 @@
+//! Doubles over the local bus for publishers and subscriptions whose envelope has no headers, and
+//! for a subscription the broker counts in one of its modes.
+
+// Each binary and snapshot includes the whole file and names only its part of it.
+#![allow(dead_code)]
+// The bus is not `Send`, and neither is anything that holds it.
+#![allow(clippy::future_not_send)]
+
+use core::future::ready;
+use core::marker::PhantomData;
+use core::time::Duration;
+use std::io;
+
+use embassy_time::{Duration as Ticks, Timer};
+use futures::{Stream, StreamExt};
+use ruststream::memory::local::{
+    ClosedLocalMemoryBroker, ConnectedLocalMemoryBroker, LocalMemoryBroker, LocalMemoryError,
+    LocalMemoryMessage, LocalMemoryPublish, LocalMemoryPublisher, LocalMemorySource,
+    LocalMemorySubscriber,
+};
+use ruststream::runtime::IntoSource;
+use ruststream::{
+    AckError, AddressedCopies, AddressesCopies, Bare, Broker, ConnectedBroker, CopyPath,
+    DefaultPublish, FromFramework, Headers, IncomingMessage, OutgoingFor, PairError,
+    PublishMessageError, PublishOutcome, PublishPolicy, Publisher, RedeliveryAddress,
+    RedeliveryAddressed, Settle, Subscriber, SubscriptionSource,
+};
+
+/// The bus every double sits on.
+pub(crate) type Bus = LocalMemoryBroker<4>;
+
+type ConnectedBus = ConnectedLocalMemoryBroker<4>;
+type Form = <LocalMemoryPublisher<4> as Publisher>::Payload;
+
+/// Why the fresh mode of [`Moded`] keeps no count.
+pub(crate) const FRESH: &str = "the `fresh` mode hands an entry out once";
+
+/// Refuses a message with headers, the way a queue whose envelope has none does.
+fn refused() -> io::Error {
+    io::Error::other("this queue has no headers")
+}
+
+/// A publisher whose envelope is the payload alone.
+#[derive(Clone)]
+pub(crate) struct BareQueue(LocalMemoryPublisher<4>);
+
+impl Publisher for BareQueue {
+    type Payload = Bare<Form>;
+    type Error = io::Error;
+    type Options = ();
+
+    async fn send<'msg>(
+        &self,
+        msg: OutgoingFor<'msg, Bare<Form>>,
+        options: Option<&()>,
+        by: FromFramework,
+    ) -> PublishOutcome<'msg, io::Error, Bare<Form>> {
+        if !msg.headers().is_empty() {
+            return Err(PublishMessageError::new(refused()));
+        }
+        self.0
+            .send(msg, options, by)
+            .await
+            .map_err(|failed| PublishMessageError::new(io::Error::other(failed.to_string())))
+    }
+}
+
+/// The policy of the queue without headers.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct BarePublish;
+
+impl PublishPolicy<ConnectedBus> for BarePublish {
+    type Live = BareQueue;
+
+    async fn pair(self, connected: &ConnectedBus) -> Result<BareQueue, PairError> {
+        Ok(BareQueue(LocalMemoryPublish.pair(connected).await?))
+    }
+}
+
+impl PublishPolicy<ConnectedBare> for BarePublish {
+    type Live = BareQueue;
+
+    async fn pair(self, connected: &ConnectedBare) -> Result<BareQueue, PairError> {
+        PublishPolicy::<ConnectedBus>::pair(self, &connected.0).await
+    }
+}
+
+/// A publisher that picks the envelope by name: a name starting with `bare.` takes the payload alone.
+#[derive(Clone)]
+pub(crate) struct ByNameQueue(LocalMemoryPublisher<4>);
+
+impl Publisher for ByNameQueue {
+    type Payload = Form;
+    type Error = io::Error;
+    type Options = ();
+
+    fn carries_headers(&self, destination: &str) -> bool {
+        !destination.starts_with("bare.")
+    }
+
+    async fn send<'msg>(
+        &self,
+        msg: OutgoingFor<'msg, Form>,
+        options: Option<&()>,
+        by: FromFramework,
+    ) -> PublishOutcome<'msg, io::Error, Form> {
+        if !self.carries_headers(msg.name()) && !msg.headers().is_empty() {
+            return Err(PublishMessageError::new(refused()));
+        }
+        self.0
+            .send(msg, options, by)
+            .await
+            .map_err(|failed| PublishMessageError::new(io::Error::other(failed.to_string())))
+    }
+}
+
+/// The policy of [`ByNameQueue`].
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ByNamePublish;
+
+impl PublishPolicy<ConnectedBus> for ByNamePublish {
+    type Live = ByNameQueue;
+
+    async fn pair(self, connected: &ConnectedBus) -> Result<ByNameQueue, PairError> {
+        Ok(ByNameQueue(LocalMemoryPublish.pair(connected).await?))
+    }
+}
+
+/// A broker whose default publisher writes no headers.
+#[derive(Clone)]
+pub(crate) struct BareBroker(pub(crate) Bus);
+
+pub(crate) struct ConnectedBare(ConnectedBus);
+
+impl Broker for BareBroker {
+    type Error = LocalMemoryError;
+    type Connected = ConnectedBare;
+
+    async fn connect(self) -> Result<ConnectedBare, LocalMemoryError> {
+        self.0.connect().await.map(ConnectedBare)
+    }
+}
+
+impl ConnectedBroker for ConnectedBare {
+    type Error = LocalMemoryError;
+    type Closed = ClosedLocalMemoryBroker;
+
+    async fn shutdown(self) -> Result<ClosedLocalMemoryBroker, LocalMemoryError> {
+        self.0.shutdown().await
+    }
+}
+
+impl DefaultPublish for ConnectedBare {
+    type Policy = BarePublish;
+}
+
+/// A queue of [`BareBroker`], whose retries this process publishes back to it.
+#[derive(Clone)]
+pub(crate) struct Jobs(&'static str);
+
+impl Jobs {
+    pub(crate) const fn new(name: &'static str) -> Self {
+        Self(name)
+    }
+}
+
+impl IntoSource for Jobs {
+    type Source = Self;
+
+    fn into_source(self) -> Self {
+        self
+    }
+}
+
+impl SubscriptionSource<ConnectedBare> for Jobs {
+    type Subscriber = LocalMemorySubscriber<4>;
+    type Copies = AddressedCopies;
+
+    fn name(&self) -> &str {
+        self.0
+    }
+
+    async fn subscribe(
+        self,
+        connected: &ConnectedBare,
+    ) -> Result<LocalMemorySubscriber<4>, LocalMemoryError> {
+        LocalMemorySource::new(self.0).subscribe(&connected.0).await
+    }
+}
+
+impl RedeliveryAddressed<ConnectedBare> for Jobs {
+    fn redelivery_address(
+        &self,
+        _connected: &ConnectedBare,
+    ) -> impl Future<Output = Result<RedeliveryAddress, LocalMemoryError>> {
+        ready(Ok(RedeliveryAddress::new(self.0)))
+    }
+}
+
+/// Whether the broker counts the deliveries of a [`Moded`] subscription.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Mode {
+    /// Deliveries report the bus's own count, and a delay is held by the delivery itself.
+    Counting,
+    /// Deliveries report no count.
+    Fresh,
+}
+
+/// A descriptor on the copy path `Path` with a mode that keeps no count.
+pub(crate) struct Moded<Path> {
+    name: &'static str,
+    mode: Mode,
+    path: PhantomData<fn() -> Path>,
+}
+
+impl<Path> Moded<Path> {
+    pub(crate) const fn new(name: &'static str, mode: Mode) -> Self {
+        Self {
+            name,
+            mode,
+            path: PhantomData,
+        }
+    }
+}
+
+impl<Path> Clone for Moded<Path> {
+    fn clone(&self) -> Self {
+        Self::new(self.name, self.mode)
+    }
+}
+
+impl<Path> IntoSource for Moded<Path> {
+    type Source = Self;
+
+    fn into_source(self) -> Self {
+        self
+    }
+}
+
+impl<Path: CopyPath + 'static> SubscriptionSource<ConnectedBus> for Moded<Path> {
+    type Subscriber = ModedSubscriber;
+    type Copies = Path;
+
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    fn uncounted(&self) -> Option<&'static str> {
+        match self.mode {
+            Mode::Counting => None,
+            Mode::Fresh => Some(FRESH),
+        }
+    }
+
+    async fn subscribe(
+        self,
+        connected: &ConnectedBus,
+    ) -> Result<ModedSubscriber, LocalMemoryError> {
+        Ok(ModedSubscriber {
+            inner: LocalMemorySource::new(self.name)
+                .subscribe(connected)
+                .await?,
+            mode: self.mode,
+        })
+    }
+}
+
+impl<Path: AddressesCopies + 'static> RedeliveryAddressed<ConnectedBus> for Moded<Path> {
+    fn redelivery_address(
+        &self,
+        _connected: &ConnectedBus,
+    ) -> impl Future<Output = Result<RedeliveryAddress, LocalMemoryError>> {
+        ready(Ok(RedeliveryAddress::new(self.name)))
+    }
+}
+
+/// The subscriber of a [`Moded`] descriptor.
+pub(crate) struct ModedSubscriber {
+    inner: LocalMemorySubscriber<4>,
+    mode: Mode,
+}
+
+impl Subscriber for ModedSubscriber {
+    type Message = ModedMessage;
+    type Error = <LocalMemorySubscriber<4> as Subscriber>::Error;
+
+    fn stream(&mut self) -> impl Stream<Item = Result<ModedMessage, Self::Error>> + '_ {
+        let mode = self.mode;
+        self.inner
+            .stream()
+            .map(move |item| item.map(|inner| ModedMessage { inner, mode }))
+    }
+}
+
+/// A delivery of [`ModedSubscriber`].
+pub(crate) struct ModedMessage {
+    inner: LocalMemoryMessage<4>,
+    mode: Mode,
+}
+
+impl IncomingMessage for ModedMessage {
+    fn payload(&self) -> &[u8] {
+        self.inner.payload()
+    }
+
+    fn headers(&self) -> &Headers {
+        self.inner.headers()
+    }
+
+    fn redelivery_count(&self) -> Option<u64> {
+        match self.mode {
+            Mode::Counting => self.inner.redelivery_count(),
+            Mode::Fresh => None,
+        }
+    }
+}
+
+impl Settle for ModedMessage {
+    fn ack(self) -> impl Future<Output = Result<(), AckError>> {
+        self.inner.ack()
+    }
+
+    fn nack(self, requeue: bool) -> impl Future<Output = Result<(), AckError>> {
+        self.inner.nack(requeue)
+    }
+
+    fn supports_nack_after(&self) -> bool {
+        matches!(self.mode, Mode::Counting)
+    }
+
+    async fn nack_after(self, delay: Duration) -> Result<(), AckError> {
+        let delay = Ticks::try_from(delay).map_err(|_| AckError::Unsupported)?;
+        Timer::after(delay).await;
+        self.inner.nack(true).await
+    }
+}

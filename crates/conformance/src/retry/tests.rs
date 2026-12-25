@@ -27,6 +27,7 @@ use ruststream_core::{
 use ruststream_core::{FromFramework, PublishMessageError, PublishOutcome};
 use ruststream_runtime::RETRY_COUNT_HEADER;
 
+mod bare_envelope;
 mod broker_moves;
 
 // The factories stay closures throughout: their bounds are higher-ranked, which a method path

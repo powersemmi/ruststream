@@ -17,6 +17,7 @@ use core::error::Error as StdError;
 use core::fmt;
 use core::future::ready;
 use core::marker::PhantomData;
+use core::mem;
 #[cfg(ruststream_alloc)]
 use core::num::NonZeroU32;
 #[cfg(not(ruststream_alloc))]
@@ -24,6 +25,7 @@ use ruststream_core::Cause;
 use ruststream_core::NameText;
 #[cfg(not(ruststream_alloc))]
 use ruststream_core::diag;
+use ruststream_core::diag::warn;
 use ruststream_core::{MaybeSend, MaybeSendSync, MaybeSync, Places};
 
 #[cfg(ruststream_alloc)]
@@ -32,7 +34,7 @@ use thiserror::Error;
 
 use crate::Meta;
 use crate::copied::{CopiedName, NoRoom, diagnostic_name, form_of, lay_over};
-use crate::dispatch::Delivery;
+use crate::dispatch::{Delivery, RETRY_COUNT_HEADER};
 use crate::lifecycle::BoxError;
 #[cfg(ruststream_alloc)]
 use crate::metadata::PublishDescription;
@@ -50,9 +52,9 @@ use crate::shared::subscription_name;
 use crate::shared::{SubscriptionName, subscription_name_of};
 use crate::{
     AddressedCopies, Bare, Broker, BrokerMoves, Connected, ConnectedBroker, Counted,
-    DeclareRetryError, DefaultPublish, NamedCopies, OutgoingMessage, PairError, PayloadForm,
-    PublishPolicy, Publisher, RedeliveryAddress, RedeliveryAddressed, RetryDeclaration,
-    SubscriptionSource,
+    DeclareRetryError, DefaultPublish, HeaderSet, NamedCopies, OutgoingMessage, PairError,
+    PayloadForm, PublishPolicy, Publisher, RedeliveryAddress, RedeliveryAddressed,
+    RetryDeclaration, SubscriptionSource,
 };
 
 #[cfg(feature = "testing")]
@@ -224,6 +226,11 @@ where
         if naming == CopyName::Declared {
             out.set_name(name);
         }
+        // Asked here because only now are the name and the headers final. Taken out and put
+        // back: the name is borrowed from the same message.
+        let mut written = mem::take(out.headers_mut());
+        headers_of_copy(&self.live, &mut written, cx.name(), out.name());
+        *out.headers_mut() = written;
         // The copy is spent once the leaf has it, so what the transforms wrote moves on
         // rather than being copied on.
         let mut kept = <Live::Payload as PayloadForm>::Spent::default();
@@ -239,6 +246,32 @@ where
         refused
             .map_err(|refusal| Refusal::from_sink(refusal.reclaiming::<Live::Payload>(&mut kept)))
     }
+}
+
+/// Fits the headers of one copy to the envelope it leaves in. Where `publisher` keeps no headers
+/// at `destination` the copy is the payload alone: sent with them it would be refused, after the
+/// original was already dropped. The retry count going is expected; anything else is warned about.
+pub(crate) fn headers_of_copy<Live: Publisher>(
+    publisher: &Live,
+    headers: &mut HeaderSet,
+    subscription: &str,
+    destination: &str,
+) {
+    if publisher.carries_headers(destination) {
+        return;
+    }
+    if headers
+        .iter()
+        .any(|(name, _)| !name.eq_ignore_ascii_case(RETRY_COUNT_HEADER))
+    {
+        warn!(
+            target: "ruststream::dispatch",
+            subscription = %subscription,
+            destination = %destination,
+            "the envelope of this destination has no headers; the delivery's headers stay behind",
+        );
+    }
+    *headers = HeaderSet::new();
 }
 
 /// The retry publisher of a registration that named neither a transform nor a middleware: what a

@@ -14,7 +14,7 @@ use ruststream_core::{NameText, RedeliveryAddress};
 
 use ruststream_core::PayloadBuf;
 
-use super::{RetryDestinationError, startup_failure};
+use super::{RetryDestinationError, headers_of_copy, startup_failure};
 use crate::copied::{KeptName, NoRoom, diagnostic_name, form_of, lay_over};
 use crate::host::KeptDelivery;
 use crate::lifecycle::BoxError;
@@ -38,6 +38,9 @@ pub trait CopyPublisher: MaybeSync {
 
     /// The address a copy back to the subscription is published under.
     fn address(&self) -> &str;
+
+    /// Whether a copy sent to `destination` keeps its headers.
+    fn keeps_headers(&self, destination: &str) -> bool;
 
     /// Publishes one copy to `destination`, as [`PrepareCopy::prepare`] left it. A refused copy
     /// moves into one of `places`.
@@ -88,6 +91,10 @@ impl<Live: Publisher, Stack: MaybeSync> CopyPublisher for AddressedCopy<Live, St
 
     fn address(&self) -> &str {
         kept_str(&self.address)
+    }
+
+    fn keeps_headers(&self, destination: &str) -> bool {
+        self.live.carries_headers(destination)
     }
 
     async fn publish_copy<'p>(
@@ -141,6 +148,8 @@ where
         }
         self.stack
             .apply_kept(payload, headers, options, destination, delivery);
+        // After the transforms, whose headers go by the same rule.
+        headers_of_copy(&self.live, headers, delivery.subscription, destination);
     }
 }
 
@@ -230,6 +239,10 @@ impl CopyPublisher for NoCopyPath {
     type Options = ();
 
     fn address(&self) -> &str {
+        match *self {}
+    }
+
+    fn keeps_headers(&self, _destination: &str) -> bool {
         match *self {}
     }
 

@@ -698,6 +698,11 @@ impl<Path: CopyPublisher, const CAP: usize, Timers: Schedule, Fan: Fanned> KeptC
         self.fan.as_ref()
     }
 
+    fn keeps_headers(&self, destination: Option<&str>) -> bool {
+        self.path
+            .keeps_headers(destination.unwrap_or_else(|| self.path.address()))
+    }
+
     fn take_record(&self) -> Option<usize> {
         self.records.lock(|records| {
             let index = records
@@ -1068,6 +1073,10 @@ mod tests {
     impl CopyPublisher for &Recorded {
         type Options = ();
 
+        fn keeps_headers(&self, _destination: &str) -> bool {
+            true
+        }
+
         fn address(&self) -> &'static str {
             "jobs"
         }
@@ -1092,6 +1101,10 @@ mod tests {
 
     impl CopyPublisher for Refusing {
         type Options = ();
+
+        fn keeps_headers(&self, _destination: &str) -> bool {
+            true
+        }
 
         fn address(&self) -> &'static str {
             "jobs"
@@ -1225,6 +1238,10 @@ mod tests {
 
     impl CopyPublisher for &Flaky {
         type Options = ();
+
+        fn keeps_headers(&self, _destination: &str) -> bool {
+            true
+        }
 
         fn address(&self) -> &'static str {
             "jobs"
@@ -1490,6 +1507,10 @@ mod fixed_tests {
 
     impl CopyPublisher for &Taking {
         type Options = ();
+
+        fn keeps_headers(&self, _destination: &str) -> bool {
+            true
+        }
 
         fn address(&self) -> &'static str {
             "jobs"

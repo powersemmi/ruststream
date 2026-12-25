@@ -57,7 +57,10 @@ where
         Target::Subscription => None,
         Target::DeadLetter(destination) => Some(destination),
     };
-    let Some(headers) = counted(slot.get()) else {
+    // A count with no room left stops a copy only where the envelope would have carried it.
+    let headers = counted(slot.get())
+        .or_else(|| (!kept.keeps_headers(destination)).then(|| slot.get().headers().clone()));
+    let Some(headers) = headers else {
         return slot.take().nack(true).await;
     };
     let Some(record) = kept.take_record() else {
@@ -159,8 +162,9 @@ where
 }
 
 /// The delivery's headers with the retry count advanced: what the copy carries. Without `alloc`
-/// the count has to fit the fixed header room: `None` when it does not, and the delivery then goes
-/// back to the broker with a requeue, like one with no copy path.
+/// the count has to fit the fixed header room: `None` when it does not. The delivery then goes
+/// back to the broker with a requeue, like one with no copy path, unless the copy's envelope has
+/// no headers.
 #[cfg(ruststream_alloc)]
 #[expect(clippy::unnecessary_wraps, reason = "one signature for both variants")]
 fn counted<M: Settle>(msg: &M) -> Option<HeaderSet> {
@@ -171,8 +175,9 @@ fn counted<M: Settle>(msg: &M) -> Option<HeaderSet> {
 }
 
 /// The delivery's headers with the retry count advanced: what the copy carries. Without `alloc`
-/// the count has to fit the fixed header room: `None` when it does not, and the delivery then goes
-/// back to the broker with a requeue, like one with no copy path.
+/// the count has to fit the fixed header room: `None` when it does not. The delivery then goes
+/// back to the broker with a requeue, like one with no copy path, unless the copy's envelope has
+/// no headers.
 #[cfg(not(ruststream_alloc))]
 fn counted<M: Settle>(msg: &M) -> Option<HeaderSet> {
     use core::fmt::Write;
@@ -295,6 +300,10 @@ mod tests {
 
     impl KeptCopies for Store {
         type Spilled = ();
+
+        fn keeps_headers(&self, _destination: Option<&str>) -> bool {
+            true
+        }
 
         fn take_record(&self) -> Option<usize> {
             (self.room > 0).then_some(0)
