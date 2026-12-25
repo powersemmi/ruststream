@@ -58,7 +58,7 @@ impl<State: Send + Sync + 'static> StandInParts<State> {
             .downcast_ref::<ConnectedSlot<B>>()
             .expect("a broker of type B holds the slot of type B");
         let mut sink = CoreSink::<B, State>::new();
-        routes.mount(&Identity, &PublishIdentity, &PublishIdentity, &mut sink);
+        routes.mount(&Identity, &PublishIdentity, &mut sink);
         let (bound, handlers) = sink.into_parts();
         for ((bound, workers), meta) in bound.into_iter().zip(handlers) {
             let slot = Arc::clone(slot);

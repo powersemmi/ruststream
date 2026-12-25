@@ -3,7 +3,7 @@
 mod after_settlement;
 mod batch_error;
 mod decode_error;
-mod error;
+pub(crate) mod error;
 mod failed_message;
 mod headers;
 mod out_continuation;

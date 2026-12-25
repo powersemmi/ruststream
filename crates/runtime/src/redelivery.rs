@@ -46,7 +46,7 @@ use crate::poll_diagnostics::PollDiagnostics;
 #[cfg(ruststream_alloc)]
 use crate::publish::PublishIdentity;
 use crate::publish::{
-    ForReply, OutPipeline, PublishContext, PublishTransform, PublishTransformIdentity,
+    ForReply, PublishContext, PublishPipeline, PublishTransform, PublishTransformIdentity,
 };
 use crate::publish_failure::Refusal;
 #[cfg(all(test, ruststream_alloc))]
@@ -193,7 +193,8 @@ impl<Cx> RetryCopies<Cx> for NoRetry {
 }
 
 /// The live retry publisher: the leaf the policy paired into, the mount site's transform stack,
-/// and the app's publish pipeline underneath it. Machinery; never named directly.
+/// and the publish pipeline underneath it, the same one the registration's replies travel.
+/// Machinery; never named directly.
 #[doc(hidden)]
 pub struct RetryLeaf<Live, Stack, Pipeline> {
     live: Live,
@@ -215,7 +216,7 @@ where
     Cx: MaybeSendSync + 'static,
     Live: Publisher + MaybeSendSync + 'static,
     Stack: PublishTransform<ForReply<Cx>, Live::Options> + MaybeSendSync + 'static,
-    Pipeline: OutPipeline<Live> + 'static,
+    Pipeline: PublishPipeline + 'static,
 {
     async fn publish_copy<'a, 'p: 'a>(
         &'a self,
@@ -266,20 +267,16 @@ where
         let mut written = mem::take(out.headers_mut());
         headers_of_copy(&self.live, &mut written, cx.name(), out.name());
         *out.headers_mut() = written;
-        // The copy is spent once the leaf has it, so what the transforms wrote moves on
-        // rather than being copied on.
-        let mut kept = <Live::Payload as PayloadForm>::Spent::default();
-        let sent = <Live::Payload as PayloadForm>::handed_on(out, &mut kept);
-        let publish = self
-            .pipeline
-            .send(&self.live, sent, options.as_ref(), places);
+        let publish = self.pipeline.run(&mut out, &self.live, options.as_ref());
         #[cfg(feature = "testing")]
         let publish = publishing_to(self.origin, publish);
-        // What comes back is the message that was sent, transforms applied: its headers, and its
-        // bytes, a buffer of this call that a transform wrote included.
-        let refused = publish.await;
-        refused
-            .map_err(|refusal| Refusal::from_sink(refusal.reclaiming::<Live::Payload>(&mut kept)))
+        // The stages rewrite the message in place, so what comes back is the message that was
+        // sent: its headers, and its bytes, a buffer a transform wrote included.
+        let sent = publish.await;
+        sent.map_err(|error| {
+            let refused = Refusal::of(Pipeline::copy_error(error), &mut out, places);
+            Refusal::from_sink(refused.into_sink(out.name(), |error| error))
+        })
     }
 
     fn keeps_headers(&self, destination: Option<&str>) -> bool {
@@ -365,34 +362,29 @@ impl<Source> CopiesAddressed<Source> for BrokerMoves {}
             on the broker's connected form, or declare `Copies = BrokerMoves` on a descriptor \
             whose deliveries the broker moves itself"
 )]
-pub trait CopyPathPairing<B: Broker, Cx, Pipeline> {
+pub trait CopyPathPairing<B: Broker, Cx> {
     /// The pairing this copy path owes: the broker's default publisher, or none.
     type Pairing: BoundRetry<B, Cx>;
 
-    /// The pairing, over the app's publish pipeline.
-    fn pairing(pipeline: Pipeline) -> Self::Pairing;
+    /// The pairing.
+    fn pairing() -> Self::Pairing;
 }
 
 /// Implements the default pairing for the copy paths this process publishes on.
 macro_rules! impl_default_pairing {
     ($($path:ident),+ $(,)?) => {$(
-        impl<B, Cx, Pipeline> CopyPathPairing<B, Cx, Pipeline> for $path
+        impl<B, Cx> CopyPathPairing<B, Cx> for $path
         where
             B: Broker + 'static,
             Cx: MaybeSendSync + 'static,
             Connected<B>: DefaultPublish,
             DefaultPolicy<B>: MaybeSend + 'static,
             DefaultLive<B>: Publisher + MaybeSendSync + 'static,
-            Pipeline: OutPipeline<DefaultLive<B>> + 'static,
         {
-            type Pairing = RetryParts<DefaultPolicy<B>, PublishTransformIdentity, Pipeline>;
+            type Pairing = RetryParts<DefaultPolicy<B>, PublishTransformIdentity>;
 
-            fn pairing(pipeline: Pipeline) -> Self::Pairing {
-                RetryParts::new(
-                    DefaultPolicy::<B>::default(),
-                    PublishTransformIdentity,
-                    pipeline,
-                )
+            fn pairing() -> Self::Pairing {
+                RetryParts::new(DefaultPolicy::<B>::default(), PublishTransformIdentity)
             }
         }
     )+};
@@ -400,10 +392,10 @@ macro_rules! impl_default_pairing {
 
 impl_default_pairing!(AddressedCopies, NamedCopies);
 
-impl<B: Broker + 'static, Cx, Pipeline> CopyPathPairing<B, Cx, Pipeline> for BrokerMoves {
+impl<B: Broker + 'static, Cx> CopyPathPairing<B, Cx> for BrokerMoves {
     type Pairing = NoPairing;
 
-    fn pairing(_pipeline: Pipeline) -> NoPairing {
+    fn pairing() -> NoPairing {
         NoPairing
     }
 }
@@ -521,35 +513,34 @@ pub struct NamedRetry<Pairing>(Pairing);
 /// What fills a registration's retry slot, once the descriptor's copy path is known: the pairing
 /// the mount site named, or the copy path's default. Machinery; never named directly.
 #[doc(hidden)]
-pub trait RetrySlot<B: Broker, Cx, Copies, Pipeline> {
+pub trait RetrySlot<B: Broker, Cx, Copies> {
     /// The pairing the slot resolves to.
     type Resolved: BoundRetry<B, Cx>;
 
-    /// Resolves the slot over the app's publish pipeline.
-    fn resolve(self, pipeline: &Pipeline) -> Self::Resolved;
+    /// Resolves the slot.
+    fn resolve(self) -> Self::Resolved;
 }
 
-impl<B, Cx, Copies, Pipeline> RetrySlot<B, Cx, Copies, Pipeline> for UnnamedRetry
+impl<B, Cx, Copies> RetrySlot<B, Cx, Copies> for UnnamedRetry
 where
     B: Broker,
-    Copies: CopyPathPairing<B, Cx, Pipeline>,
-    Pipeline: Clone,
+    Copies: CopyPathPairing<B, Cx>,
 {
     type Resolved = Copies::Pairing;
 
-    fn resolve(self, pipeline: &Pipeline) -> Self::Resolved {
-        Copies::pairing(pipeline.clone())
+    fn resolve(self) -> Self::Resolved {
+        Copies::pairing()
     }
 }
 
-impl<B, Cx, Copies, Pipeline, Pairing> RetrySlot<B, Cx, Copies, Pipeline> for NamedRetry<Pairing>
+impl<B, Cx, Copies, Pairing> RetrySlot<B, Cx, Copies> for NamedRetry<Pairing>
 where
     B: Broker,
     Pairing: BoundRetry<B, Cx>,
 {
     type Resolved = Pairing;
 
-    fn resolve(self, _pipeline: &Pipeline) -> Pairing {
+    fn resolve(self) -> Pairing {
         self.0
     }
 }
@@ -599,15 +590,11 @@ impl<B: Broker + 'static, Cx, Slot> RetrySetup<B, Cx, Slot> {
     /// whether the mount site named a publisher or took the broker's default.
     #[cfg(ruststream_alloc)]
     #[must_use]
-    pub(crate) fn resolve<Copies, Pipeline>(
-        self,
-        pipeline: &Pipeline,
-        meta: &mut Meta,
-    ) -> RetrySetup<B, Cx, Slot::Resolved>
+    pub(crate) fn resolve<Copies>(self, meta: &mut Meta) -> RetrySetup<B, Cx, Slot::Resolved>
     where
-        Slot: RetrySlot<B, Cx, Copies, Pipeline>,
+        Slot: RetrySlot<B, Cx, Copies>,
     {
-        let publisher = self.publisher.resolve(pipeline);
+        let publisher = self.publisher.resolve();
         publisher.describe_copies(meta);
         RetrySetup {
             publisher,
@@ -621,8 +608,8 @@ impl<B: Broker + 'static, Cx, Slot> RetrySetup<B, Cx, Slot> {
     }
 }
 
-/// What one retry position bound: the policy, the mount site's transforms and the app's publish
-/// pipeline, waiting for the connected form.
+/// What one retry position bound: the policy and the mount site's transforms, waiting for the
+/// connected form and for the publish pipeline the registration is mounted under.
 ///
 /// A policy is declaration and pairs only against a connected broker, which exists after the
 /// synchronous builder has run. The policy itself is kept rather than a closure over it, because
@@ -632,22 +619,24 @@ impl<B: Broker + 'static, Cx, Slot> RetrySetup<B, Cx, Slot> {
 /// policy later still, at startup. Machinery; never named directly.
 #[doc(hidden)]
 pub trait BoundRetry<B: Broker, Cx>: MaybeSend + 'static {
-    /// The live retry publisher the pairing produces, in its concrete type.
-    type Leaf: RetryCopies<Cx>;
+    /// The live retry publisher the pairing produces over the publish pipeline `Pipe`, in its
+    /// concrete type.
+    type Leaf<Pipe: PublishPipeline + Clone + MaybeSend + 'static>: RetryCopies<Cx>;
 
     /// Tells `meta` what the bound policy says about the channels the copies go to.
     fn describe_copies(&self, meta: &mut Meta);
 
-    /// Pairs it against the connected broker, producing the publisher a copy leaves through;
-    /// `None` where this registration publishes no copy.
+    /// Pairs it against the connected broker, producing the publisher a copy leaves through
+    /// `pipeline`; `None` where this registration publishes no copy.
     ///
     /// # Errors
     ///
     /// Returns the policy's own [`PairError`].
-    fn pair(
+    fn pair<Pipe: PublishPipeline + Clone + MaybeSend + 'static>(
         self,
         connected: &Connected<B>,
-    ) -> impl Future<Output = Result<Option<Self::Leaf>, PairError>>;
+        pipeline: Pipe,
+    ) -> impl Future<Output = Result<Option<Self::Leaf<Pipe>>, PairError>>;
 }
 
 /// The pairing of a registration whose broker moves a spent delivery itself: it publishes no
@@ -657,40 +646,36 @@ pub trait BoundRetry<B: Broker, Cx>: MaybeSend + 'static {
 pub struct NoPairing;
 
 impl<B: Broker + 'static, Cx> BoundRetry<B, Cx> for NoPairing {
-    type Leaf = NoRetry;
+    type Leaf<Pipe: PublishPipeline + Clone + MaybeSend + 'static> = NoRetry;
 
     fn describe_copies(&self, _meta: &mut Meta) {}
 
-    fn pair(
+    fn pair<Pipe: PublishPipeline + Clone + MaybeSend + 'static>(
         self,
         _connected: &Connected<B>,
+        _pipeline: Pipe,
     ) -> impl Future<Output = Result<Option<NoRetry>, PairError>> {
         ready(Ok(None))
     }
 }
 
-/// The bound retry position: the policy, the mount site's transforms and the app's publish
-/// pipeline. Machinery; never named directly.
+/// The bound retry position: the policy and the mount site's transforms. Machinery; never named
+/// directly.
 #[doc(hidden)]
 #[derive(Debug)]
-pub struct RetryParts<Policy, Stack, Pipe> {
+pub struct RetryParts<Policy, Stack> {
     policy: Policy,
     stack: Stack,
-    pipeline: Pipe,
 }
 
-impl<Policy, Stack, Pipe> RetryParts<Policy, Stack, Pipe> {
-    /// The position bound with `policy`, the transforms on it and the app's `pipeline`.
-    pub(crate) const fn new(policy: Policy, stack: Stack, pipeline: Pipe) -> Self {
-        Self {
-            policy,
-            stack,
-            pipeline,
-        }
+impl<Policy, Stack> RetryParts<Policy, Stack> {
+    /// The position bound with `policy` and the transforms on it.
+    pub(crate) const fn new(policy: Policy, stack: Stack) -> Self {
+        Self { policy, stack }
     }
 }
 
-impl<B, Cx, Policy, Stack, Pipe> BoundRetry<B, Cx> for RetryParts<Policy, Stack, Pipe>
+impl<B, Cx, Policy, Stack> BoundRetry<B, Cx> for RetryParts<Policy, Stack>
 where
     B: Broker + 'static,
     Cx: MaybeSendSync + 'static,
@@ -700,9 +685,9 @@ where
         + MaybeSend
         + MaybeSync
         + 'static,
-    Pipe: OutPipeline<Policy::Live> + MaybeSend + 'static,
 {
-    type Leaf = RetryLeaf<Policy::Live, Stack, Pipe>;
+    type Leaf<Pipe: PublishPipeline + Clone + MaybeSend + 'static> =
+        RetryLeaf<Policy::Live, Stack, Pipe>;
 
     fn describe_copies(
         &self,
@@ -716,15 +701,12 @@ where
         });
     }
 
-    async fn pair(
+    async fn pair<Pipe: PublishPipeline + Clone + MaybeSend + 'static>(
         self,
         connected: &Connected<B>,
+        pipeline: Pipe,
     ) -> Result<Option<RetryLeaf<Policy::Live, Stack, Pipe>>, PairError> {
-        let Self {
-            policy,
-            stack,
-            pipeline,
-        } = self;
+        let Self { policy, stack } = self;
         let pairing = policy.pair(connected);
         #[cfg(feature = "testing")]
         let (live, origin) = paired(connected, pairing).await;
@@ -948,19 +930,21 @@ pub(crate) fn startup_failure(
 /// Returns the broker's error when the address lookup or the subscription fails,
 /// [`RetryPairError`] when the bound retry policy fails to pair, and [`UncountedRetryError`](counted::UncountedRetryError)
 /// when the registration declared a cap or a dead letter that nothing counts.
-pub(crate) async fn open_subscription<B, Source, Cx, Pairing>(
+pub(crate) async fn open_subscription<B, Source, Cx, Pairing, Pipe>(
     source: Source,
     connected: &Connected<B>,
     scope: &ScopeDelivery,
     subscription: &str,
     setup: RetrySetup<B, Cx, Pairing>,
-) -> Result<OpenedSubscription<Source::Subscriber, Cx, Pairing::Leaf>, BoxError>
+    pipeline: Pipe,
+) -> Result<OpenedSubscription<Source::Subscriber, Cx, Pairing::Leaf<Pipe>>, BoxError>
 where
     B: Broker + 'static,
     Cx: MaybeSendSync + 'static,
     Pairing: BoundRetry<B, Cx>,
     Source: SubscriptionSource<Connected<B>>,
     <Source::Copies as CopyPath>::Path: CopyPathAddress<Connected<B>, Source>,
+    Pipe: PublishPipeline + Clone + MaybeSend + 'static,
 {
     let RetrySetup {
         publisher,
@@ -981,7 +965,7 @@ where
                 source: err,
             })
         })?;
-    let paired = publisher.pair(connected).await.map_err(|err| {
+    let paired = publisher.pair(connected, pipeline).await.map_err(|err| {
         BoxError::from(RetryPairError {
             subscription: diagnostic_name(subscription),
             source: err,

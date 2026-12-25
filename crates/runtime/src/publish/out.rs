@@ -406,7 +406,7 @@ where
 /// reply's does.
 #[derive(Debug, Error)]
 #[error("failed to publish through the publish pipeline")]
-pub struct PipelinePublishError(#[source] BoxError);
+pub struct PipelinePublishError(#[source] pub(super) BoxError);
 
 impl PipelinePublishError {
     /// The error the middleware chain or the broker reported.

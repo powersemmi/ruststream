@@ -3,7 +3,7 @@
 use core::fmt;
 use ruststream_core::{MaybeSend, MaybeSendSync, MaybeSync};
 
-use super::Outgoing;
+use super::{Outgoing, PipelinePublishError};
 use crate::lifecycle::BoxError;
 use crate::publish_failure::Returned;
 #[cfg(feature = "testing")]
@@ -30,6 +30,15 @@ pub trait PublishPipeline: MaybeSendSync {
         send: &'a P,
         options: Option<&'a P::Options>,
     ) -> impl Future<Output = Result<(), BoxError>> + MaybeSend + 'a;
+
+    /// The error a retry or dead-letter copy reports for `error`, which [`run`](Self::run)
+    /// returned: `.error` reads the publisher's own where no layer runs, and a
+    /// [`PipelinePublishError`] where one does.
+    #[doc(hidden)]
+    #[must_use]
+    fn copy_error(error: BoxError) -> BoxError {
+        error
+    }
 }
 
 /// The last step of a typed publish: how the message reaches the leaf publisher `P`.
@@ -109,6 +118,10 @@ impl<Head, Tail> PublishStack<Head, Tail> {
 }
 
 impl<Head: PublishLayer, Tail: PublishPipeline> PublishPipeline for PublishStack<Head, Tail> {
+    fn copy_error(error: BoxError) -> BoxError {
+        BoxError::from(PipelinePublishError(error))
+    }
+
     fn run<'a, P: Publisher>(
         &'a self,
         out: &'a mut Outgoing<'_>,

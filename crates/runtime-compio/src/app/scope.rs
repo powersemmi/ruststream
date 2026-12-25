@@ -144,9 +144,7 @@ where
         sink: &mut CoreSink<B, State>,
         _hooks: &mut Vec<LifecycleHook<State>>,
     ) {
-        // A router hands its own publish path down, so what the scope names here is the
-        // fallback for a bare registration list mounted directly.
-        self.0.mount(global, pipeline, &PublishIdentity, sink);
+        self.0.mount(global, pipeline, sink);
     }
 }
 

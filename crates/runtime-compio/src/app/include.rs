@@ -89,7 +89,7 @@ where
         pre.register(global, pipeline, sink, hooks);
         // The chain's router was built on the scope's publish pipeline, so it is mounted over
         // nothing: the app's layers run once.
-        RouterDef::mount(routes, global, &PublishIdentity, &PublishIdentity, sink);
+        RouterDef::<B, State, RP>::mount(routes, global, &PublishIdentity, sink);
     }
 }
 
