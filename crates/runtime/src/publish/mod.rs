@@ -74,7 +74,9 @@ pub use out::{
     SendOnlyPolicy, SlotStackUse, SlotTransforms,
 };
 pub(crate) use pipeline::SendThrough;
-pub use pipeline::{PublishIdentity, PublishLayer, PublishNext, PublishPipeline, PublishStack};
+pub use pipeline::{
+    OverPipeline, PublishIdentity, PublishLayer, PublishNext, PublishPipeline, PublishStack,
+};
 pub use placed::{SharedPlaces, WithPlaces};
 pub use publisher::{Transactional, TypedPublisher};
 pub use reply::{BatchRefusal, ReplyPublisher};

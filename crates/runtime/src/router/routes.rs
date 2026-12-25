@@ -682,9 +682,9 @@ where
 /// mounts on any app.
 ///
 /// `RetryPipeline` is the publish path a registration's retry copies travel: a router hands its
-/// own down to its registrations, and the parameter defaults to
-/// [`PublishIdentity`](crate::PublishIdentity), which is the path of a router built
-/// without publish middleware - so `RouterDef<B>` names what a builder function returns.
+/// own publish layers down to its registrations whatever the caller names, so `RouterDef<B>`,
+/// with the parameter at its [`PublishIdentity`](crate::PublishIdentity) default, names what a
+/// builder function returns, with publish layers or without.
 pub trait RouterDef<B: Broker, State = (), RetryPipeline = PublishIdentity>:
     PoisonAt<Mode = Plain> + RetryDestinationsDeclared
 {

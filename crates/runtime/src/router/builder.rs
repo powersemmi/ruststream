@@ -22,9 +22,11 @@ use crate::handler::Handler;
 #[cfg(ruststream_alloc)]
 use crate::metadata::{HandlerMetadata, OutgoingKind, PublishDescription};
 use crate::middleware::{BlanketLayer, Identity, Layer, Stack};
+#[cfg(ruststream_alloc)]
+use crate::publish::OverPipeline;
 use crate::publish::{
-    FitsOffer, ForReply, NamesDestination, NarrowToUse, OutPipeline, PublishIdentity,
-    PublishPipeline, PublishTransform, Reads,
+    FitsOffer, ForReply, NamesDestination, NarrowToUse, OutPipeline, PublishIdentity, PublishLayer,
+    PublishPipeline, PublishStack, PublishTransform, Reads,
 };
 #[cfg(ruststream_alloc)]
 use crate::redelivery::RetrySetup;
@@ -104,15 +106,15 @@ pub struct Router<B, Routes = (), C = (), Layers = Identity, Pipe = PublishIdent
     pub(super) routes: Routes,
     pub(super) codec: C,
     pub(super) layers: Layers,
-    /// The publish pipeline this chain's [`Out`](crate::Out) slots send through, under
-    /// each slot's own `.transform(..)` steps.
+    /// The publish layers of this chain. Its [`Out`](crate::Out) slots send through them, under
+    /// each slot's own `.transform(..)` steps, and so do its retry copies and dead letters.
+    /// Its replies run them ahead of the layers the router is mounted under.
     ///
     /// A slot's pipeline is part of the instantiated definition's type, so it is fixed when the
     /// slot binds - which is at `include`, before an app exists. A router built on its own
-    /// therefore carries [`PublishIdentity`] here and its slots publish with nothing in the way;
-    /// the chain a [`BrokerScope`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.BrokerScope.html) drives carries the app's own
-    /// pipeline, because there the app is already known. Replies are not affected either way:
-    /// their publisher pairs at startup, so they travel the app's pipeline on both surfaces.
+    /// therefore carries its own layers alone here ([`PublishIdentity`] when it has none); the
+    /// chain a [`BrokerScope`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.BrokerScope.html) drives carries the app's own
+    /// pipeline, because there the app is already known.
     pub(super) pipeline: Pipe,
     pub(super) _broker: PhantomData<fn() -> B>,
 }
@@ -165,6 +167,94 @@ impl<B: Broker + 'static, RouteCodec, RouteLayers, RoutePipe>
             codec: self.codec,
             layers: Stack::new(layer, self.layers),
             pipeline: self.pipeline,
+            _broker: PhantomData,
+        }
+    }
+
+    /// Adds a publish layer around what this router publishes: its replies, batch replies,
+    /// [`Out`](crate::Out) slots, retry copies and dead letters.
+    ///
+    /// The layer added last runs first, as with the app's
+    /// [`publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer).
+    /// It is declared before the router's first registration.
+    ///
+    /// On a reply, this router's layers run first, then those of the router it is merged into,
+    /// then the app's, then the send. Retry copies and dead letters run the layers of the router
+    /// that holds the registration. So does an `Out` slot: it is closed at `include`, before the
+    /// router is merged or mounted.
+    ///
+    /// The app's layers therefore stay off the `Out` slots of a router mounted with
+    /// `include_router`, and a layer those publishes need goes on the router. The same layer
+    /// added to the app and to a router runs twice on that router's replies. To run a layer once
+    /// on everything the routers publish, add it to every router and leave it off the app.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[cfg(feature = "json")]
+    /// # mod demo {
+    /// use ruststream::memory::prelude::*;
+    /// use ruststream::runtime::{Outgoing, PublishLayer, PublishNext, PublishPipeline};
+    /// use serde::{Deserialize, Serialize};
+    ///
+    /// /// Marks what leaves the orders module.
+    /// #[derive(Clone)]
+    /// struct FromOrders;
+    ///
+    /// impl PublishLayer for FromOrders {
+    ///     async fn on_publish<'a, N: PublishPipeline, P: Publisher>(
+    ///         &'a self,
+    ///         out: &'a mut Outgoing<'_>,
+    ///         next: PublishNext<'a, N, P>,
+    ///     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    ///         out.headers_mut().insert("x-module", "orders");
+    ///         next.run(out).await
+    ///     }
+    /// }
+    ///
+    /// #[derive(Deserialize)]
+    /// struct Order {
+    ///     id: u64,
+    /// }
+    ///
+    /// #[derive(Serialize, Outgoing)]
+    /// struct Receipt {
+    ///     id: u64,
+    /// }
+    ///
+    /// #[subscriber("orders", reply("receipts"))]
+    /// async fn confirm(order: &Order) -> Receipt {
+    ///     Receipt { id: order.id }
+    /// }
+    ///
+    /// fn orders() -> impl RouterDef<MemoryBroker> {
+    ///     Router::new()
+    ///         .publish_layer(FromOrders)
+    ///         .include(confirm)
+    ///         .build()
+    /// }
+    ///
+    /// fn app() -> RustStream {
+    ///     RustStream::new(AppInfo::new("orders", "0.1.0"))
+    ///         .with_broker(MemoryBroker::new(), |b| b.include_router(orders()))
+    /// }
+    /// # }
+    /// # fn main() {}
+    /// ```
+    #[must_use]
+    pub fn publish_layer<N>(
+        self,
+        layer: N,
+    ) -> Router<B, (), RouteCodec, RouteLayers, PublishStack<N, RoutePipe>>
+    where
+        N: PublishLayer + Clone + 'static,
+        RoutePipe: PublishPipeline,
+    {
+        Router {
+            routes: self.routes,
+            codec: self.codec,
+            layers: self.layers,
+            pipeline: PublishStack::new(layer, self.pipeline),
             _broker: PhantomData,
         }
     }
@@ -879,8 +969,9 @@ impl<Outer: BlanketLayer, Inner: BlanketLayer> BlanketLayer for ComposedBlanket<
     }
 }
 
-// A router carries its own publish path, so the one it is mounted with plays no part: whatever
-// `RetryPipeline` the caller names, the registrations below take this router's.
+// A reply travels this router's publish layers and then the ones it is mounted under, so the
+// pipeline handed down is this router's laid over the caller's. A retry copy and a dead letter
+// take this router's alone, so whatever `RetryPipeline` the caller names plays no part.
 #[cfg(ruststream_alloc)]
 impl<B, Routes, C, Layers, Pipe, State, RetryPipeline> RouterDef<B, State, RetryPipeline>
     for Router<B, Routes, C, Layers, Pipe>
@@ -888,6 +979,7 @@ where
     B: Broker + 'static,
     Routes: RouterDef<B, State, Pipe>,
     Layers: BlanketLayer + Clone + MaybeSendSync + 'static,
+    Pipe: OverPipeline,
 {
     fn mount<G, PP, Sink>(
         self,
@@ -904,9 +996,10 @@ where
             outer: global.clone(),
             inner: self.layers,
         };
+        let replies = self.pipeline.over(pipeline);
         // The router's own publish path is what a retry copy travels, named or defaulted, so it
-        // travels down beside the app's.
-        self.routes.mount(&composed, pipeline, &self.pipeline, sink);
+        // travels down beside the replies'.
+        self.routes.mount(&composed, &replies, &self.pipeline, sink);
     }
 }
 
@@ -928,6 +1021,7 @@ where
     B: Broker + 'static,
     Routes: RouterDef<B, State, Pipe>,
     Layers: BlanketLayer + Clone + MaybeSendSync + 'static,
+    Pipe: OverPipeline,
 {
     // A whole router is many registrations, each with its own context; nothing here reads one.
     type Context = ();

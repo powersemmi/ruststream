@@ -126,6 +126,47 @@ impl<Head: PublishLayer, Tail: PublishPipeline> PublishPipeline for PublishStack
     }
 }
 
+/// A publish chain that can be laid over another: how a router's own layers run ahead of the ones
+/// it is mounted under. Machinery.
+#[doc(hidden)]
+pub trait OverPipeline {
+    /// This chain's layers in front of `Tail`.
+    type Over<Tail: PublishPipeline + Clone + MaybeSend + 'static>: PublishPipeline
+        + Clone
+        + MaybeSend
+        + 'static;
+
+    /// Lays this chain's layers in front of `tail`.
+    fn over<Tail: PublishPipeline + Clone + MaybeSend + 'static>(
+        &self,
+        tail: &Tail,
+    ) -> Self::Over<Tail>;
+}
+
+impl OverPipeline for PublishIdentity {
+    type Over<Tail: PublishPipeline + Clone + MaybeSend + 'static> = Tail;
+
+    fn over<Tail: PublishPipeline + Clone + MaybeSend + 'static>(&self, tail: &Tail) -> Tail {
+        tail.clone()
+    }
+}
+
+impl<Head, Rest> OverPipeline for PublishStack<Head, Rest>
+where
+    Head: PublishLayer + Clone + MaybeSend + 'static,
+    Rest: OverPipeline,
+{
+    type Over<Tail: PublishPipeline + Clone + MaybeSend + 'static> =
+        PublishStack<Head, Rest::Over<Tail>>;
+
+    fn over<Tail: PublishPipeline + Clone + MaybeSend + 'static>(
+        &self,
+        tail: &Tail,
+    ) -> Self::Over<Tail> {
+        PublishStack::new(self.head.clone(), self.tail.over(tail))
+    }
+}
+
 /// Middleware that transforms (or observes) an [`Outgoing`] message before it is published.
 ///
 /// Each middleware inspects / mutates `out`, then calls [`PublishNext::run`] to continue; the chain

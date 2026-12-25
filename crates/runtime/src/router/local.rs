@@ -17,7 +17,7 @@ use crate::lifecycle::BoxError;
 use crate::middleware::BlanketLayer;
 use crate::middleware::Identity;
 use crate::publish::{
-    OutPipeline, Outgoing, PublishIdentity, PublishPipeline, SendThrough, SinkOutcome,
+    OutPipeline, Outgoing, OverPipeline, PublishIdentity, PublishPipeline, SendThrough, SinkOutcome,
 };
 use crate::publish_failure::Returned;
 use crate::settings::{BatchSized, Declared, DefMountCodec, MountsWith, Sequential};
@@ -258,6 +258,19 @@ impl<Layer, Pipe: PublishPipeline> LayerFits<Pipe> for Layer {}
 
 #[diagnostic::do_not_recommend]
 impl<Layer: BlanketLayer, Pipe> LayerFits<LocalPipeline<Pipe>> for Layer {}
+
+// A local chain's replies travel the pipeline it was built with, over the one it is mounted
+// under, the way any router's do.
+impl<Pipe: OverPipeline> OverPipeline for LocalPipeline<Pipe> {
+    type Over<Tail: PublishPipeline + Clone + MaybeSend + 'static> = Pipe::Over<Tail>;
+
+    fn over<Tail: PublishPipeline + Clone + MaybeSend + 'static>(
+        &self,
+        tail: &Tail,
+    ) -> Self::Over<Tail> {
+        self.0.over(tail)
+    }
+}
 
 // A local chain's replies and slot publishes go straight to the broker: the publish layers of
 // the multi-thread runner's app do not reach it.
