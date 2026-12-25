@@ -1,5 +1,6 @@
 //! The `handle` tests: each file is a module of it.
 
+mod generics;
 mod matrix;
 mod outs;
 mod outs_manual;

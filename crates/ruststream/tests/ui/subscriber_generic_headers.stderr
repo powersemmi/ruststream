@@ -1,0 +1,5 @@
+error: the type parameter `P` stands in the typed headers: the AsyncAPI document reads the schema of this type where the handler is declared, and a parameter has none there. Name a concrete type here; a parameter may stand in `State`, `Ctx`, an extractor of your own and the bounds of an `Out`
+  --> tests/ui/subscriber_generic_headers.rs:19:33
+   |
+19 |     Headers(meta): Headers<Meta<P>>,
+   |                                 ^

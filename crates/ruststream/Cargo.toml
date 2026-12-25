@@ -772,6 +772,15 @@ path = "examples/manual/app_state.rs"
 required-features = ["testing", "memory", "json"]
 
 [[example]]
+name = "static_ports"
+required-features = ["testing", "macros", "memory", "json"]
+
+[[example]]
+name = "manual_static_ports"
+path = "examples/manual/static_ports.rs"
+required-features = ["testing", "memory", "json"]
+
+[[example]]
 name = "app_lifecycle"
 required-features = ["testing", "macros", "memory", "json"]
 

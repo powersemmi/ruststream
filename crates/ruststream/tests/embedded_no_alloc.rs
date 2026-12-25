@@ -190,6 +190,61 @@ fn a_delivery_with_headers_makes_no_allocation_of_the_framework() -> Result<(), 
     })
 }
 
+/// What a board's wiring says about its sensor.
+trait Wiring {
+    const SENSOR: &'static str;
+}
+
+/// A board wired to the boiler.
+struct BoilerBoard;
+
+impl Wiring for BoilerBoard {
+    const SENSOR: &'static str = "boiler";
+}
+
+/// Takes the jobs of the sensor the board is wired to.
+#[subscriber(LocalMemorySource::new("wired"))]
+async fn on_wired<W: Wiring>(job: &Job<'_>, ctx: &mut Context<'_>) -> HandlerOutcome {
+    let _ = job.0;
+    match ctx.headers().get_str("sensor") {
+        Some(sensor) if sensor == W::SENSOR => HandlerOutcome::ack(),
+        _ => HandlerOutcome::drop(),
+    }
+}
+
+/// A job from a sensor, to the destination of wired jobs.
+#[derive(Outgoing, Serialized)]
+#[outgoing(name = "wired")]
+struct Wired(&'static [u8]);
+
+/// The wired board's own bus.
+static WIRED_BUS: LocalMemoryBus<4> = LocalMemoryBus::new();
+
+fn wired_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
+    EmbeddedApp::new().with_broker(bus, |b| b.include(on_wired::<BoilerBoard, _>))
+}
+
+#[test]
+fn a_generic_handler_makes_no_allocation_of_the_framework() -> Result<(), Box<dyn Error>> {
+    block_on(async {
+        let tb = TestApp::start(wired_app(Bus::new(&WIRED_BUS))).await?;
+        let mut headers = Headers::new();
+        headers.insert("sensor", "boiler")?;
+        tb.broker::<Bus>()
+            .message(&Wired(b"job"))
+            .with_headers(headers)
+            .publish()
+            .await?;
+
+        tb.broker::<Bus>()
+            .subscriber("wired")
+            .assert_called_once()
+            .settled(HandlerOutcome::ack());
+        tb.shutdown().await?;
+        Ok(())
+    })
+}
+
 #[test]
 fn a_reply_makes_no_allocation_of_the_framework() -> Result<(), Box<dyn Error>> {
     block_on(async {

@@ -1995,3 +1995,50 @@ mod publish_bindings {
         assert!(value["defaultContentType"].is_null());
     }
 }
+
+/// What a set of adapters decides about an order.
+trait Limits: Send + Sync + 'static {
+    const MOST: u32;
+}
+
+struct Strict;
+
+impl Limits for Strict {
+    const MOST: u32 = 1;
+}
+
+#[test]
+fn a_generic_handler_documents_its_input_and_headers() {
+    use ruststream::schemars::JsonSchema;
+    use ruststream::subscriber;
+    use serde::{Deserialize, Serialize};
+
+    #[derive(Serialize, Deserialize, JsonSchema)]
+    struct Parcel {
+        weight: u32,
+    }
+
+    #[derive(Serialize, Deserialize, JsonSchema)]
+    struct Route {
+        tenant: String,
+    }
+
+    /// Weighs a parcel.
+    #[subscriber("parcels")]
+    async fn weigh<P: Limits>(parcel: &Parcel, Headers(route): Headers<Route>) -> HandlerOutcome {
+        if parcel.weight > P::MOST || route.tenant.is_empty() {
+            return HandlerOutcome::drop();
+        }
+        HandlerOutcome::ack()
+    }
+
+    let app = RustStream::new(AppInfo::new("svc", "1.0.0"))
+        .with_broker(MemoryBroker::new(), |b| b.include(weigh::<Strict, _>));
+
+    let spec = build_spec(&app);
+    let message = &spec.components.messages["Parcel"];
+    let payload = message.payload.as_ref().expect("the input schema");
+    assert!(payload["properties"].get("weight").is_some());
+    let headers = message.headers.as_ref().expect("the headers schema");
+    assert!(headers["properties"].get("tenant").is_some());
+}

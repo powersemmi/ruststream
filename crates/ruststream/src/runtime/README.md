@@ -156,6 +156,8 @@ below shows its attribute form and its manual form ([`subscriber`], [`Handle`]) 
 - [State](https://powersemmi.github.io/ruststream/latest/components/application/state/): one
   value built by [`on_startup`](RustStream::on_startup), read as [`State<T>`] through
   [`FromRef`](macro@crate::FromRef).
+- [Static ports](https://powersemmi.github.io/ruststream/latest/components/application/state/static-ports/):
+  a handler generic over the service's adapters, each set compiled on its own.
 
 # Typed headers
 

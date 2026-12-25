@@ -208,6 +208,33 @@ use parse::SubscriberArgs;
 /// async fn handle(order: &Order, State(db): State<Db>) -> HandlerOutcome { /* ... */ }
 /// ```
 ///
+/// The handler may have type and const parameters of its own, with bounds and a `where` clause,
+/// so one handler serves several sets of static adapters, each monomorphized. A parameter may
+/// stand in `State`, `Ctx`, an extractor of your own, the context's state, the bounds of an
+/// `Out`, the return type of a handler without `reply`, and in `workers(N)` and `reply(P::DEST)`.
+/// It may not stand in the message input, the typed headers, the reply type or the message set of
+/// an `Out`: the `AsyncAPI` document reads these schemas where the handler is declared. It may not
+/// stand in the slot marker of an `Out` either: the marker is a unit type the handler and the
+/// mount site both name as a value. The mount site names the handler's parameters first and leaves
+/// the rest to inference: one `_` for each `Out` slot, then one for the state unless the
+/// `&mut Context` parameter names it.
+///
+/// ```ignore
+/// #[subscriber("requests")]
+/// async fn split<P: Ports>(key: &Key, State(service): State<Split<P>>) -> HandlerOutcome {
+///     match service.storage.put(&key.key).await {
+///         Ok(_) => HandlerOutcome::ack(),
+///         Err(_) => HandlerOutcome::drop(),
+///     }
+/// }
+///
+/// fn app<P: Ports>(state: AppState<P>) -> impl App {
+///     RustStream::new(AppInfo::new("media-router", "0.1.0"))
+///         .on_startup(async move |()| Ok::<_, Infallible>(state))
+///         .with_broker(MemoryBroker::new(), |b| b.include(split::<P, _>.workers(nonzero!(2))))
+/// }
+/// ```
+///
 /// The attribute expands into the definition and then the settings builder over it, so the
 /// clauses above are exactly the calls a user would write at the mount site (see
 /// `SubscriberSettings` in the core crate). A setting the attribute names is fixed in the
