@@ -28,11 +28,13 @@ use ruststream_runtime::testing::HookFailures;
 mod brokers;
 mod busy;
 mod drive;
+mod staged;
 
 pub use brokers::TestBrokers;
 use brokers::registration_of;
 pub(crate) use brokers::{BrokerEntry, Mode};
 use busy::until_idle;
+pub(crate) use staged::Staged;
 
 /// The default cap on dispatched deliveries before [`TestApp::publish`] gives up driving a reaction
 /// to quiescence. Guards against a non-terminating requeue loop.
@@ -52,8 +54,10 @@ const DEFAULT_SETTLE_DEADLINE: Duration = Duration::from_secs(10);
 /// per-broker assertions addressed by the production broker type, so one test body runs in both
 /// modes and only the start call differs.
 ///
-/// Build one with [`start`](Self::start) (runs the app's real `on_startup`) or
-/// [`with_state`](Self::with_state) (injects a mirror state for non-broker dependencies). Drive
+/// Build one with [`start`](Self::start) (runs the app's real `on_startup`),
+/// [`with_state`](Self::with_state) (injects a mirror state for non-broker dependencies) or
+/// [`with`](Self::with) (adds [stand-ins](crate::StandIns) for the other services); against running
+/// brokers, [`start_live`](Self::start_live) or [`with_live`](Self::with_live). Drive
 /// input with [`broker`](Self::broker) / [`broker_named`](Self::broker_named) and assert on what
 /// happened.
 ///
@@ -242,6 +246,14 @@ impl<State: Send + Sync + 'static> TestApp<State> {
         A: App<State = State>,
     {
         let (coordinator, parts) = Self::prepare(app);
+        Self::in_process(coordinator, parts).await
+    }
+
+    /// Starts an app taken apart in process: its state, then its brokers, then the dispatch.
+    async fn in_process(
+        coordinator: Coordinator,
+        parts: TestParts<State>,
+    ) -> Result<Self, TestError> {
         let TestParts {
             brokers,
             starters,
@@ -408,6 +420,17 @@ impl<State: Send + Sync + 'static> TestApp<State> {
             return Err(TestError::PausedClock);
         }
         let (coordinator, parts) = Self::prepare(app);
+        Self::live(coordinator, parts, 0, deadline).await
+    }
+
+    /// Starts an app taken apart against its running brokers. `stand_ins` is how many of the
+    /// subscriptions mounted last open first.
+    async fn live(
+        coordinator: Coordinator,
+        parts: TestParts<State>,
+        stand_ins: usize,
+        deadline: Duration,
+    ) -> Result<Self, TestError> {
         let TestParts {
             brokers,
             starters,
@@ -424,7 +447,10 @@ impl<State: Send + Sync + 'static> TestApp<State> {
         // As in process: the state first, the brokers after it.
         let state = state_init().await.map_err(TestError::Startup)?;
         let entries = connect_live(brokers).await?;
-        let subscriptions = test_hooks.subscriptions();
+        let mut subscriptions = test_hooks.subscriptions();
+        // The stand-ins are mounted after the app's subscriptions and open before them; a broker
+        // that picks between equal names is asked in the opening order.
+        subscriptions.rotate_right(stand_ins);
         let mode = Mode::Live {
             deadline,
             subscriptions,

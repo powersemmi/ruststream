@@ -264,7 +264,9 @@ pub trait TestableBroker: MaybeSendSync {
 
     /// Which subscriptions of this broker a message published to `destination` is delivered to,
     /// as the broker's own routing picks them: the positions in `subscriptions` (the names the
-    /// app subscribed under on this broker) of the ones it delivers to.
+    /// app subscribed under on this broker) of the ones it delivers to. The names are in the
+    /// order the subscriptions opened, so a broker that picks between equal names by that order
+    /// answers as the server does.
     ///
     /// The answer is the broker's routing, not a guess about it, and a setting the broker was
     /// configured with is read here, off the connected form. The default delivers to every

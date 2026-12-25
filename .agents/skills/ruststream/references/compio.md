@@ -33,6 +33,6 @@ and the broker's own types. On `compio` alone the in-process bus is
 
 `ruststream::testing::compio::TestApp` runs the app on the test's own compio runtime as the one
 core: `Runtime::new()?.block_on(async { .. })` in a plain `#[test]`, then `start`, `broker::<B>()`,
-`settle`, `advance` on the runner's virtual clock, `out::<M>()` and `shutdown`. One `TestApp` runs
+`broker_named(label)`, `settle`, `advance` on the runner's virtual clock, `out::<M>()` and `shutdown`. One `TestApp` runs
 per thread. A handler that calls `compio::time::sleep` directly is not advanced; use
 `ruststream::runtime::compio::time::sleep`.

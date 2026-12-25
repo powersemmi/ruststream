@@ -15,6 +15,7 @@ A broker crate provides the in-process mode under its own `testing` feature: it 
 - [Starting and stopping](https://powersemmi.github.io/ruststream/latest/components/application/testing/starting-and-stopping/): how a test starts the production app, gives it state, and shuts it down.
 - [start](https://powersemmi.github.io/ruststream/latest/components/application/testing/starting-and-stopping/start/): [`TestApp::start`] runs the app with every broker connected in process.
 - [with_state](https://powersemmi.github.io/ruststream/latest/components/application/testing/starting-and-stopping/with-state/): [`TestApp::with_state`] starts it with a state the test builds in place of `on_startup`.
+- [Stand-ins](https://powersemmi.github.io/ruststream/latest/components/application/testing/stand-ins/): [`TestApp::with`] starts it beside [stand-ins](StandIns): subscribers of the test's own that respond to the app's requests and receive what it publishes.
 - [shutdown](https://powersemmi.github.io/ruststream/latest/components/application/testing/starting-and-stopping/shutdown/): [`TestApp::shutdown`] tears the service down and returns what `run` would return.
 
 # Driving
@@ -160,3 +161,4 @@ under [`TestApp::start`] and [`TestApp::start_live`] alike.
 # Against a running broker
 
 - [start_live](https://powersemmi.github.io/ruststream/latest/components/application/testing/starting-and-stopping/start-live/): [`TestApp::start_live`] connects the same app to a running stand, and [`TestApp::start_live_within`] bounds the wait for a reaction.
+- [Stand-ins](https://powersemmi.github.io/ruststream/latest/components/application/testing/stand-ins/): [`TestApp::with_live`] starts it against a running stand beside the same stand-ins.

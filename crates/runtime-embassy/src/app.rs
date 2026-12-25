@@ -12,6 +12,8 @@ use core::pin::pin;
 
 use futures::future::{Either, join3, select};
 #[cfg(feature = "testing")]
+use ruststream_core::MaybeSendSync;
+#[cfg(feature = "testing")]
 use ruststream_runtime::testing::InProcessRun;
 use ruststream_runtime::{
     Balance, BoxError, Identity, LocalPipeline, MountChain, Router, RunRoutes,
@@ -22,10 +24,12 @@ use crate::control::{Control, LoopSignal};
 use crate::hooks::{HookList, Hooks, NoHooks};
 use crate::host::AppHost;
 #[cfg(feature = "testing")]
-use crate::in_process::StartInProcess;
+use crate::in_process::{StartInProcess, start_with_stand_ins};
 use ruststream_core::diag::Logger;
 
 use crate::mounts::{BrokerMount, CloseAll, Registration, StartMounts};
+#[cfg(feature = "testing")]
+use crate::stand_ins::StandInList;
 
 /// The router a broker's scope hands the closure of [`EmbeddedApp::with_broker`].
 ///
@@ -549,7 +553,8 @@ impl<M: Mounts> EmbeddedApp<M> {
 
     /// Runs the app with every broker connected in process and noted in `run`: the test
     /// harness's run of the production app. Once every broker is connected, `state` turns the
-    /// app's state into the one its handlers read: the app's own, or a state the test builds.
+    /// app's state into the one its handlers read: the app's own, or a state the test builds. The
+    /// `stand_ins` open before the app's own routes and run beside them.
     ///
     /// # Errors
     ///
@@ -561,6 +566,7 @@ impl<M: Mounts> EmbeddedApp<M> {
         control: &Control,
         run: &InProcessRun,
         state: Swap,
+        stand_ins: StandInList<M::State>,
     ) -> impl Future<Output = Result<(), RunError>>
     where
         Swap: FnOnce(M::State) -> M::State,
@@ -568,7 +574,7 @@ impl<M: Mounts> EmbeddedApp<M> {
         if let Some(select) = self.logger {
             select();
         }
-        self.mounts.run_in_process(control, run, state)
+        self.mounts.run_in_process(control, run, state, stand_ins)
     }
 }
 
@@ -589,7 +595,16 @@ pub trait Mounts {
     /// The state the app's handlers read: the one [`EmbeddedApp::with_state`] set, `()` without
     /// one. A function that builds the app names it as `EmbeddedApp<impl Mounts<State = ..>>`
     /// for a test that hands the app a state of its own.
+    #[cfg(not(feature = "testing"))]
     type State;
+
+    /// The state the app's handlers read: the one [`EmbeddedApp::with_state`] set, `()` without
+    /// one. A function that builds the app names it as `EmbeddedApp<impl Mounts<State = ..>>`
+    /// for a test that hands the app a state of its own.
+    // Why the bound under `testing` alone: a test mounts stand-ins on an app whose state type it
+    // cannot see, and a stand-in's handler reads that state.
+    #[cfg(feature = "testing")]
+    type State: MaybeSendSync;
 
     /// Runs the app; [`EmbeddedApp::run`] is the call.
     #[doc(hidden)]
@@ -604,10 +619,29 @@ pub trait Mounts {
         control: &Control,
         run: &InProcessRun,
         state: Swap,
+        stand_ins: StandInList<Self::State>,
     ) -> impl Future<Output = Result<(), RunError>>
     where
         Swap: FnOnce(Self::State) -> Self::State;
 }
+
+/// What the state of an app is: any type in production, and one a test's stand-ins can read under
+/// the `testing` feature.
+#[cfg(not(feature = "testing"))]
+#[doc(hidden)]
+pub trait AppState {}
+
+#[cfg(not(feature = "testing"))]
+impl<State> AppState for State {}
+
+/// What the state of an app is: any type in production, and one a test's stand-ins can read under
+/// the `testing` feature.
+#[cfg(feature = "testing")]
+#[doc(hidden)]
+pub trait AppState: MaybeSendSync {}
+
+#[cfg(feature = "testing")]
+impl<State: MaybeSendSync> AppState for State {}
 
 /// The app's broker list, balanced: what starts it in production and, under the `testing`
 /// feature, in process.
@@ -633,6 +667,7 @@ impl<State, Tree: StartMounts<State> + StartInProcess<State>> AppBrokers<State> 
 impl<State, Brokers, AfterStartup, OnShutdown, AfterShutdown> Mounts
     for Parts<State, Brokers, Hooks<AfterStartup, OnShutdown, AfterShutdown>>
 where
+    State: AppState,
     Brokers: Balance<Tree: AppBrokers<State>>,
     AfterStartup: HookList<State>,
     OnShutdown: HookList<State>,
@@ -655,6 +690,7 @@ where
         control: &Control,
         run: &InProcessRun,
         swap: Swap,
+        stand_ins: StandInList<State>,
     ) -> impl Future<Output = Result<(), RunError>>
     where
         Swap: FnOnce(State) -> State,
@@ -668,7 +704,7 @@ where
             move || swap(state),
             hooks,
             control,
-            brokers.balance().start_in_process(run),
+            start_with_stand_ins(brokers.balance(), run, stand_ins, control),
         )
     }
 }

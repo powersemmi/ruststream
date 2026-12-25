@@ -133,6 +133,12 @@ name = "compio_reply"
 path = "tests/compio_reply.rs"
 required-features = ["compio", "json"]
 
+# Subscriptions a test mounts on a compio app's brokers, through the compio `TestApp`.
+[[test]]
+name = "compio_stand_ins"
+path = "tests/compio_stand_ins.rs"
+required-features = ["compio", "json"]
+
 # The compio services of the three tests above, declared without the macros.
 [[test]]
 name = "compio_manual"

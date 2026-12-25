@@ -698,6 +698,15 @@ path = "examples/manual/testing_requests.rs"
 required-features = ["testing", "memory", "json"]
 
 [[example]]
+name = "testing_stand_ins"
+required-features = ["testing", "macros", "memory", "json"]
+
+[[example]]
+name = "manual_testing_stand_ins"
+path = "examples/manual/testing_stand_ins.rs"
+required-features = ["testing", "memory", "json"]
+
+[[example]]
 name = "testing_service_state"
 required-features = ["testing", "macros", "memory", "json"]
 
@@ -921,6 +930,12 @@ required-features = ["embassy", "memory", "macros", "testing", "postcard"]
 [[test]]
 name = "embedded_no_alloc_requests"
 path = "tests/embedded_no_alloc_requests.rs"
+required-features = ["embassy", "memory", "macros", "testing", "postcard"]
+
+# Stand-ins on the harness of an app, on the build without `alloc`.
+[[test]]
+name = "embedded_no_alloc_stand_ins"
+path = "tests/embedded_no_alloc_stand_ins.rs"
 required-features = ["embassy", "memory", "macros", "testing", "postcard"]
 
 # What a broker crate of the device variant names through the facade alone.

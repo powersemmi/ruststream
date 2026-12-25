@@ -17,6 +17,7 @@ Each broker connects through its in-process transition, which performs no I/O an
 A networked broker provides the in-process mode under its crate's `testing` feature, which a service enables in `[dev-dependencies]`.
 A broker without it makes `start` fail with [`TestError::NoTransport`](api:ruststream::testing::TestError) naming the broker.
 A failing `on_startup` fails `start` with `TestError::Startup` before any broker connects.
+[`with`](../stand-ins.md) starts it beside stand-ins, which respond in place of other services.
 [`start_live`](./start-live.md) runs the same app against a running stand, and [`with_state`](./with-state.md) starts it with a state the test builds.
 A test ends with [`shutdown`](./shutdown.md).
 

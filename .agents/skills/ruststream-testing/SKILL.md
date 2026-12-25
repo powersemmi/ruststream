@@ -143,7 +143,30 @@ broker.published::<Confirmed>("orders.confirmed").assert_called_once().with(&Con
 
 `TestApp::start(app())` takes the builder `main` runs. A networked broker is addressed by its own
 type, `tb.broker::<NatsBroker>()`; its crate's `testing` feature runs it in process. Never build
-a second app for tests, mock a broker trait, or name a stand-in broker type.
+a second app for tests, mock a broker trait, or name a broker type of the test's own.
+
+### Play an absent service with stand-ins
+
+`TestApp::with(app(), |stand_ins| ..)` starts the production app beside subscribers of the test's
+own on its brokers. Use it when the service requests or publishes something another service handles.
+
+```rust
+let tb = TestApp::with(app(), |stand_ins| {
+    stand_ins
+        .broker::<MemoryBroker>()
+        .respond("quotes.request", |request: &QuoteRequest| Quote { price: request.id * 10 })
+        .receive("orders.priced", |_: &Priced| HandlerOutcome::ack());
+})
+.await?;
+```
+
+`respond` sends its response to the address a request names, `receive` settles as its closure says, and `include`
+mounts a whole handler or chain, for a delay, a transform or a publish of its own. The closures are
+plain, not `async`. A stand-in is open before the `after_startup` hooks. In process, what the app
+published while it started is handled once `tb.settle().await?` returns. `TestApp::with_live` runs the
+same stand-ins against running brokers, where such a message may arrive later.
+Where two brokers share a type, `stand_ins.broker_named::<B>(label)` picks one by the label
+`with_broker_labeled` gave it.
 
 ### Never sleep: settle, and advance a paused clock
 
@@ -193,7 +216,8 @@ of `on_startup`. Builder methods such as `app().state(..)` do not exist for this
 ### A compio service rides the compio `TestApp`
 
 `ruststream::testing::compio::TestApp` drives a compio app on the test's own compio runtime, as the
-one core, with the same `start`, `broker::<B>()`, `settle`, `advance` and `out::<M>()`. The test is a
+one core, with the same `start`, `broker::<B>()`,
+`broker_named(label)`, `settle`, `advance` and `out::<M>()`. The test is a
 plain `#[test]` that blocks on `compio::runtime::Runtime::new()?.block_on(..)`. `advance` moves the
 runner's virtual clock, which a handler reads through `ruststream::runtime::compio::time::sleep`.
 See the `ruststream` skill, `references/compio.md`.
@@ -212,6 +236,7 @@ state in `static` counters. See the `ruststream` skill, `references/embedded.md`
 | Need | Call |
 |---|---|
 | Start | `TestApp::start(app()).await?`, `TestApp::with_state(app(), \|_\| state).await?` |
+| Other services | `TestApp::with(app(), \|stand_ins\| ..)`, then `.respond(..)`, `.receive(..)`, `.include(..)` on `stand_ins.broker::<B>()`, or `broker_named::<B>(label)` where two brokers share a type |
 | Input | `broker.message(&v).to("name").publish().await?`; `tb.message(&v)` in a single-broker app; a type with a declared name needs no `.to(..)` |
 | Headers | `broker.publish_with_headers("name", &v, &meta).await?`; `.with_headers(&meta)` on the input builder only for a type declaring `#[outgoing(headers = Meta)]` |
 | Handler calls | `.assert_called_once()`, `.assert_called(n)`, `.assert_not_called()` |
@@ -221,7 +246,7 @@ state in `static` counters. See the `ruststream` skill, `references/embedded.md`
 | A slot | `tb.out::<Marker>()`, then `.decoded_as::<T>()` |
 | Time | `#[tokio::test(start_paused = true)]` and `tb.advance(d).await?`; `tb.drain().await` for `and_after` work |
 | At the event | `.subscriber("name").on_call(async move \|calls\| ..)`, `.published::<T>("name").on_publish(async move \|published\| ..)`: runs at each call or publish, before the publish returns |
-| A real broker | `TestApp::start_live(app())`: the same body against a running stand |
+| A real broker | `TestApp::start_live(app())`, or `TestApp::with_live(app(), ..)` with stand-ins: the same body against a running stand |
 
 Every function has its own page under
 <https://powersemmi.github.io/ruststream/latest/components/application/testing/>, and the

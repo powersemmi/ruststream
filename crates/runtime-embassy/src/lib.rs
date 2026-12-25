@@ -49,6 +49,8 @@ mod host;
 mod in_process;
 mod mailbox;
 mod mounts;
+#[cfg(feature = "testing")]
+mod stand_ins;
 mod workers;
 
 #[doc(hidden)]
@@ -77,6 +79,9 @@ pub use mounts::Registration;
 #[doc(hidden)]
 pub use mounts::{BrokerMount, CloseAll, ConnectSlot, NoSlot, SharedConnection, StartMounts};
 pub use ruststream_runtime::MountChain;
+#[cfg(feature = "testing")]
+#[doc(hidden)]
+pub use stand_ins::{StandInList, StandInRefusal};
 pub use workers::MountSteps;
 #[doc(hidden)]
 pub use workers::{

@@ -343,7 +343,7 @@ jobs:
             --test embedded_no_alloc_batch --test embedded_no_alloc_batch_input \
             --test embedded_no_alloc_batch_reply --test embedded_no_alloc_batch_out \
             --test embedded_no_alloc_batch_lanes --test embedded_no_alloc_batch_carried \
-            --test embedded_no_alloc_name --test embedded_no_alloc_requests --test doc_device --test doc_device_manual \
+            --test embedded_no_alloc_name --test embedded_no_alloc_requests --test embedded_no_alloc_stand_ins --test doc_device --test doc_device_manual \
             --test ui_no_alloc -- -D warnings
           cargo clippy --locked --no-default-features \
             --features embassy,memory,macros,testing,log --test embedded_diagnostics \
@@ -889,6 +889,8 @@ jobs:
             --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_name
           cargo test --locked --no-default-features \
             --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_requests
+          cargo test --locked --no-default-features \
+            --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_stand_ins
           # The device service the embedded runtime page teaches, under the failing allocator.
           cargo test --locked --no-default-features \
             --features embassy,memory,macros,testing,postcard --test doc_device

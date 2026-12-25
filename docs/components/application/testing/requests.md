@@ -73,3 +73,5 @@ The responding service is down.
 
 </TabItem>
 </Tabs>
+
+When a test needs the response, a [stand-in](./stand-ins.md) responds in its place.

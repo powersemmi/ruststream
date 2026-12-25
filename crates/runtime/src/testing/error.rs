@@ -108,9 +108,60 @@ pub enum TestError {
          app nor the clock wakes"
     )]
     Stalled,
+    /// A stand-in names a broker type the app does not have, or has more than once.
+    #[error("{}", stand_in_broker(broker, *count))]
+    StandInBroker {
+        /// The broker's type name, as the stand-in named it.
+        broker: String,
+        /// How many brokers of that type the app has.
+        count: usize,
+    },
+    /// A stand-in names a label the app does not give, or one it gives a broker of another type.
+    #[error("{}", stand_in_label(label, broker, found.as_deref()))]
+    StandInLabel {
+        /// The label, as the stand-in named it.
+        label: String,
+        /// The broker's type name, as the stand-in named it.
+        broker: String,
+        /// The type name of the broker the app registers under the label, if it gives the label.
+        found: Option<String>,
+    },
     /// The message failed to encode for publishing.
     #[error("failed to encode the message: {0}")]
     Encode(String),
+}
+
+/// The message of [`TestError::StandInBroker`].
+fn stand_in_broker(broker: &str, count: usize) -> String {
+    if count == 0 {
+        return format!(
+            "a stand-in names the broker {broker}, which the app does not have: name a broker type \
+             the app registers with with_broker"
+        );
+    }
+    format!(
+        "a stand-in names the broker {broker}, which the app has {count} times: name one with \
+         broker_named(label) where the app labels its brokers with with_broker_labeled, else give \
+         them types of their own (an embedded app cannot label)"
+    )
+}
+
+/// The message of [`TestError::StandInLabel`].
+fn stand_in_label(label: &str, broker: &str, found: Option<&str>) -> String {
+    found.map_or_else(
+        || {
+            format!(
+                "a stand-in names the broker {label:?}, and the app has no broker with that \
+                 label: name a label the app gives with with_broker_labeled"
+            )
+        },
+        |found| {
+            format!(
+                "a stand-in names the broker {label:?} as {broker}, and the app registers {found} \
+                 under that label: name that type, or the label of a {broker}"
+            )
+        },
+    )
 }
 
 /// What a live settle was still waiting on at its deadline, for [`TestError::NotSettled`].

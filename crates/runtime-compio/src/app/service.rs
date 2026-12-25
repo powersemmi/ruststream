@@ -29,7 +29,7 @@ use super::{AppInfo, Launch, LifecycleHook, LifecyclePhase, Mounted, StateInit};
 
 /// The delivery context of a mount: recorded into the harness where a test drives the app.
 #[cfg_attr(not(feature = "testing"), allow(unused_variables))]
-fn scope_delivery(launch: &Launch, scope_id: usize) -> ScopeDelivery {
+pub(super) fn scope_delivery(launch: &Launch, scope_id: usize) -> ScopeDelivery {
     let scope = ScopeDelivery::new();
     #[cfg(feature = "testing")]
     if let Some(hooks) = &launch.harness {
@@ -68,6 +68,10 @@ pub struct RustStream<Layers = Identity, State = (), Pipeline = PublishIdentity,
     pub(super) brokers: Vec<RegisteredBroker>,
     pub(super) starters: Vec<Mounted<State>>,
     pub(super) handlers: Vec<HandlerMetadata>,
+    /// How many entries at the front of `handlers` are the test's stand-ins: they are placed with
+    /// the app's own, and the app's metadata leaves them out.
+    #[cfg(feature = "testing")]
+    pub(super) stand_ins: usize,
     pub(super) servers: BTreeMap<String, ServerSpec>,
     pub(super) publish_pipeline: Pipeline,
     pub(super) state_init: StateInit<State>,
@@ -133,6 +137,8 @@ impl RustStream<Identity, (), PublishIdentity, Setup> {
             brokers: Vec::new(),
             starters: Vec::new(),
             handlers: Vec::new(),
+            #[cfg(feature = "testing")]
+            stand_ins: 0,
             servers: BTreeMap::new(),
             publish_pipeline: PublishIdentity,
             state_init: Box::new(|| Box::pin(async { Ok(()) })),
@@ -162,6 +168,8 @@ impl<Layers, State, Pipeline> RustStream<Layers, State, Pipeline, Setup> {
             brokers: self.brokers,
             starters: self.starters,
             handlers: self.handlers,
+            #[cfg(feature = "testing")]
+            stand_ins: self.stand_ins,
             servers: self.servers,
             publish_pipeline: self.publish_pipeline,
             state_init: self.state_init,
@@ -222,6 +230,8 @@ impl<Layers, State, Pipeline> RustStream<Layers, State, Pipeline, Setup> {
             // Provably empty: with_broker (the only way to add starters) leaves Setup.
             starters: Vec::new(),
             handlers: self.handlers,
+            #[cfg(feature = "testing")]
+            stand_ins: self.stand_ins,
             servers: self.servers,
             publish_pipeline: self.publish_pipeline,
             state_init: Box::new(move || {
@@ -273,6 +283,8 @@ impl<Layers, State, Pipeline> RustStream<Layers, State, Pipeline, Setup> {
             brokers: self.brokers,
             starters: self.starters,
             handlers: self.handlers,
+            #[cfg(feature = "testing")]
+            stand_ins: self.stand_ins,
             servers: self.servers,
             publish_pipeline: PublishStack::new(middleware, self.publish_pipeline),
             state_init: self.state_init,
@@ -297,6 +309,8 @@ impl<Layers, State, Pipeline, Phase> RustStream<Layers, State, Pipeline, Phase> 
             brokers: self.brokers,
             starters: self.starters,
             handlers: self.handlers,
+            #[cfg(feature = "testing")]
+            stand_ins: self.stand_ins,
             servers: self.servers,
             publish_pipeline: self.publish_pipeline,
             state_init: self.state_init,
@@ -695,6 +709,14 @@ impl<Layers, State, Pipeline, Phase> RustStream<Layers, State, Pipeline, Phase> 
     /// `AsyncAPI` generator.
     #[must_use]
     pub fn handlers(&self) -> &[HandlerMetadata] {
+        self.own_handlers()
+    }
+
+    /// The metadata of the handlers the app mounts itself.
+    fn own_handlers(&self) -> &[HandlerMetadata] {
+        #[cfg(feature = "testing")]
+        return &self.handlers[self.stand_ins..];
+        #[cfg(not(feature = "testing"))]
         &self.handlers
     }
 
@@ -750,7 +772,7 @@ impl<Layers, State, Pipeline, Phase> Described for RustStream<Layers, State, Pip
     }
 
     fn described_handlers(&self) -> &[HandlerMetadata] {
-        &self.handlers
+        self.own_handlers()
     }
 
     fn select_logger(&self) {

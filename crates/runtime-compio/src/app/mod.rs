@@ -13,6 +13,8 @@ mod include;
 mod run;
 mod scope;
 mod service;
+#[cfg(feature = "testing")]
+mod stand_ins;
 mod teardown;
 #[cfg(feature = "testing")]
 mod testing;
@@ -33,6 +35,9 @@ pub use scope::BrokerScope;
 pub use scope::{ScopeRegistrations, ScopedHandle, ScopedRouter, ScopedStartup};
 pub use service::RegisteredBroker;
 pub use service::{RustStream, Setup, Wired};
+#[cfg(feature = "testing")]
+#[doc(hidden)]
+pub use stand_ins::StandInParts;
 #[cfg(feature = "testing")]
 #[doc(hidden)]
 pub use testing::{Harness, InProcessError, InProcessStart, StateSource};

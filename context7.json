@@ -58,6 +58,7 @@
     "Misuse is rejected at compile time by design: read the compiler error, it names the missing derive, the unbound slot or the wrong position; do not work around it with runtime checks.",
     "Check what a change costs per message with `just bench --baseline=main`: it counts instructions and allocations per delivery on the core's own scenarios, and its numbers are the ones a pull request cites.",
     "`just bench --baseline=main` fails on more than two percent more instructions, or on an allocation above a scenario's declared floor.",
-    "Open a pull request as a draft and leave it a draft until the maintainer marks it ready for review: CI runs nothing on a draft, so its time is spent once, on the work the maintainer wants checked."
+    "Open a pull request as a draft and leave it a draft until the maintainer marks it ready for review: CI runs nothing on a draft, so its time is spent once, on the work the maintainer wants checked.",
+    "In a test, play a service the app talks to with stand-ins mounted by `TestApp::with`, never by changing the app."
   ]
 }
