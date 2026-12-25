@@ -39,18 +39,54 @@ jobs:
       github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     outputs:
-      rust: ${{ steps.filter.outputs.rust }}
-      dist: ${{ steps.filter.outputs.dist }}
-      templates: ${{ steps.filter.outputs.templates }}
+      rust: ${{ steps.filter.outputs.rust == 'true' && steps.comments.outputs.only != 'true' }}
+      dist: ${{ steps.filter.outputs.dist == 'true' && steps.comments.outputs.only != 'true' }}
+      templates: ${{ steps.filter.outputs.templates == 'true' && steps.comments.outputs.only != 'true' }}
       docs: ${{ steps.filter.outputs.docs }}
+      comments: ${{ steps.comments.outputs.only }}
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
+      # A push to a pull request is compared with the last commit of it that passed: what was
+      # checked there needs no second run. Until one has passed, with the base of the pull request.
+      - name: Find the last commit that passed
+        id: passed
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          sha=$(gh run list --workflow ci.yml --event pull_request --branch "$BRANCH" \
+            --status success --limit 1 --json headSha --jq '.[].headSha')
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      # Whether the Rust sources differ from that commit in comment lines alone. The compile-fail
+      # cases do not count: a comment there moves the line numbers in their snapshots.
+      - name: Look for changes outside comments
+        id: comments
+        if: steps.passed.outputs.sha != ''
+        env:
+          PASSED: ${{ steps.passed.outputs.sha }}
+        run: |
+          git fetch --quiet --depth=1 origin "$PASSED"
+          if git diff --quiet "$PASSED" HEAD -- 'crates/*/tests/ui*' 'checks/**/ui*' \
+            && git diff --quiet -I '^[[:space:]]*//' "$PASSED" HEAD -- crates checks '*.toml' \
+              Cargo.lock .github/workflows/ci.yml \
+            && ! git diff --quiet "$PASSED" HEAD -- crates checks; then
+            echo "only=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: dorny/paths-filter@v4
         id: filter
         with:
+          # Without a token the action compares with `base` through git, in a pull request too.
+          token: ""
+          base: ${{ steps.passed.outputs.sha }}
           filters: |
             rust:
               - 'crates/**'
@@ -1002,6 +1038,60 @@ jobs:
         if: always()
         run: rm -rf target/tests
 
+  # A change in comments alone: what it can break is the format, the lints that read doc comments,
+  # the links and the examples in them.
+  comments:
+    name: Comments and doc examples
+    needs: changes
+    if: ${{ needs.changes.outputs.comments == 'true' }}
+    runs-on: ubuntu-latest
+    env:
+      CARGO_BUILD_WARNINGS: deny
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          # The newest cache of the `rust` job, read only. Its key ends in a hash of its
+          # toolchains, more than this job installs, so the hash stays out of the lookup.
+          shared-key: rust
+          add-rust-environment-hash-key: false
+          save-if: false
+
+      - name: cargo fmt
+        run: |
+          cargo fmt --all -- --check
+          for manifest in checks/{embedded-broker,firmware-noalloc,no-std-probe,noalloc}/Cargo.toml; do
+            cargo fmt --manifest-path "$manifest" --all -- --check
+          done
+
+      - name: cargo clippy
+        run: |
+          cargo clippy --locked --workspace $EMBASSY_TESTS_EXCLUDE --lib --bins --tests --examples \
+            --all-features -- -D warnings
+          cargo clippy --locked -p ruststream-runtime-embassy --features alloc -- -D warnings
+
+      - name: cargo doc
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --locked --workspace --all-features --no-deps
+
+      - name: cargo test --doc
+        run: |
+          cargo test --locked --workspace $EMBASSY_TESTS_EXCLUDE --doc --all-features
+          cargo test --locked -p ruststream --doc --no-default-features
+          cargo test --locked -p ruststream-runtime-embassy --doc
+          cargo test --locked -p ruststream-memory --no-default-features --features embassy --doc
+          cargo test --locked -p ruststream-testing --features embassy,json --doc
+
   docs:
     name: Build site
     needs: [changes, lint]
@@ -1093,6 +1183,7 @@ jobs:
     # A draft skips it with the rest, and the run that marking it ready starts reports again.
     needs:
       - changes
+      - comments
       - rust
       - lint
       - docs

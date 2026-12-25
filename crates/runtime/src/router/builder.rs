@@ -59,8 +59,9 @@ mod mount;
 /// an opaque nested tuple, so a builder function returns `impl RouterDef<B>` instead of naming the
 /// type.
 ///
-/// The codec parameter `C` is the codec the `include` family decodes with. It starts as `()`, meaning the [`DefaultCodec`](crate::codec::DefaultCodec); switch it
-/// for the rest of the chain with [`with_codec`](Self::with_codec).
+/// The codec parameter `C` is the codec the `include` family decodes with. It starts as `()`,
+/// meaning the [`DefaultCodec`](crate::codec::DefaultCodec); switch it for the rest of the chain
+/// with [`with_codec`](Self::with_codec).
 ///
 /// The layer parameter `Layers` is the router's own middleware stack, grown with
 /// [`layer`](Self::layer). It wraps every handler in the router when the router is mounted, inside
