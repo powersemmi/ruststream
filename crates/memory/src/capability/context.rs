@@ -28,24 +28,30 @@ impl Positioned for MemoryMessage<Retaining> {
 ///
 /// ```
 /// # mod demo {
-/// use ruststream::memory::{MemoryContext, Position, SeekHandle};
+/// use ruststream::memory::{MemoryContext, MemoryPosition, Position, SeekHandle};
 /// use ruststream::prelude::*;
 /// use ruststream::Seeker;
 /// # #[derive(serde::Deserialize, schemars::JsonSchema)]
-/// # struct Job { id: u64 }
+/// # struct Job { skip_to: Option<usize> }
 ///
-/// struct Replayer;
+/// /// A job may order the subscription past a range of the log that is not worth handling.
+/// struct Skipper;
 ///
-/// impl Handle<Job, (), (), MemoryContext> for Replayer {
+/// impl Handle<Job, (), (), MemoryContext> for Skipper {
 ///     async fn handle(
 ///         &self,
 ///         job: &Job,
 ///         _outs: &(),
 ///         ctx: &mut Context<'_, MemoryContext>,
 ///     ) -> Result<(), HandlerOutcome> {
-///         let here = ctx.context(Position);
-///         if job.id == u64::MAX && ctx.context(SeekHandle).seek(here).await.is_err() {
-///             return Err(HandlerOutcome::retry());
+///         if let Some(sequence) = job.skip_to {
+///             // Only forward: a target at or before this delivery would bring the order back.
+///             let target = MemoryPosition::sequence(sequence);
+///             if target > ctx.context(Position)
+///                 && ctx.context(SeekHandle).seek(target).await.is_err()
+///             {
+///                 return Err(HandlerOutcome::retry());
+///             }
 ///         }
 ///         Ok(())
 ///     }
@@ -85,14 +91,23 @@ impl ruststream_core::BuildContext<MemoryMessage<Retaining>> for MemoryContext {
 /// # Examples
 ///
 /// ```
-/// # mod demo {
+/// use std::sync::atomic::{AtomicBool, Ordering};
+///
 /// use ruststream::Seeker;
-/// use ruststream::memory::{MemoryBatchContext, MemoryPosition, SeekHandle};
+/// use ruststream::memory::{
+///     MemoryBatchContext, MemoryBroker, MemoryPosition, Retention, SeekHandle,
+/// };
 /// use ruststream::prelude::*;
-/// # #[derive(serde::Deserialize, schemars::JsonSchema)]
+/// # use ruststream::memory::Retaining;
+/// # use ruststream::testing::TestApp;
+/// # #[derive(ruststream::Outgoing, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 /// # struct Job { id: u64 }
 ///
-/// struct Replayer;
+/// /// Replays the log from its start the first time a batch carries the rewind marker.
+/// #[derive(Default)]
+/// struct Replayer {
+///     rewound: AtomicBool,
+/// }
 ///
 /// impl Handle<[Job], (), (), MemoryBatchContext> for Replayer {
 ///     async fn handle(
@@ -101,20 +116,37 @@ impl ruststream_core::BuildContext<MemoryMessage<Retaining>> for MemoryContext {
 ///         _outs: &(),
 ///         ctx: &mut Context<'_, MemoryBatchContext>,
 ///     ) -> Result<(), Vec<HandlerOutcome>> {
-///         // A batch that saw the rewind marker repositions the whole subscription once it is
-///         // settled; the next batch opens at the target.
-///         if batch.iter().any(|job| job.id == u64::MAX)
-///             && ctx
-///                 .context(SeekHandle)
-///                 .seek(MemoryPosition::start())
-///                 .await
-///                 .is_err()
-///         {
-///             return Err(batch.iter().map(|_| HandlerOutcome::retry()).collect());
+///         // The replay holds the same marker, so only its first sighting repositions the
+///         // subscription. The next batch after this one is settled opens at the target.
+///         let marked = batch.iter().any(|job| job.id == u64::MAX);
+///         if marked && !self.rewound.load(Ordering::Relaxed) {
+///             let sought = ctx.context(SeekHandle).seek(MemoryPosition::start()).await;
+///             if sought.is_err() {
+///                 return Err(batch.iter().map(|_| HandlerOutcome::retry()).collect());
+///             }
+///             self.rewound.store(true, Ordering::Relaxed);
 ///         }
 ///         Ok(())
 ///     }
 /// }
+///
+/// fn app() -> RustStream {
+///     let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(1024)));
+///     RustStream::new(AppInfo::new("jobs", "0.1.0")).with_broker(broker, |b| {
+///         b.include(subscriber("jobs", Replayer::default()).batch(nonzero!(8)).build())
+///     })
+/// }
+/// # #[tokio::main(flavor = "current_thread")]
+/// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// #     let tb = TestApp::start(app()).await?;
+/// #     let jobs = tb.broker::<MemoryBroker<Retaining>>();
+/// #     jobs.message(&Job { id: u64::MAX }).to("jobs").publish().await?;
+/// #     tb.settle().await?;
+/// #     // The marker, and the replay of it.
+/// #     tb.broker::<MemoryBroker<Retaining>>()
+/// #         .subscriber("jobs")
+/// #         .assert_called(2);
+/// #     Ok(())
 /// # }
 /// ```
 #[derive(Debug)]

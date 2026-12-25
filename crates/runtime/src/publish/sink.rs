@@ -242,20 +242,6 @@ impl<C: Codec> PublishCodec for &C {
 /// position - publishes with no codec feature at all.
 ///
 /// You never name this type; the entry points return it and the compiler carries it.
-///
-/// # Examples
-///
-/// ```
-/// # #[cfg(feature = "json")]
-/// # {
-/// use ruststream::codec::JsonCodec;
-/// use ruststream::runtime::UnnamedCodec;
-///
-/// // The position is inert on its own; a publish resolves it, or names a codec over it.
-/// let unnamed = UnnamedCodec::new();
-/// let _ = (unnamed, JsonCodec);
-/// # }
-/// ```
 // A codec is stateless but carries no equality or hash of its own, so this position derives
 // exactly what every codec provides.
 #[derive(Debug, Clone, Copy, Default)]

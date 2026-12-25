@@ -16,8 +16,14 @@ pub mod embedded;
 mod handle;
 #[cfg(feature = "tokio")]
 mod harness;
+#[cfg(any(feature = "tokio", feature = "compio", feature = "embassy"))]
+mod stand_in_bodies;
+#[cfg(any(feature = "tokio", feature = "compio"))]
+mod stand_ins;
 
 #[cfg(feature = "tokio")]
 pub use handle::{BrokerHandle, InjectSink};
 #[cfg(feature = "tokio")]
 pub use harness::{TestApp, TestBrokers};
+#[cfg(any(feature = "tokio", feature = "compio"))]
+pub use stand_ins::{BrokerStandIns, StandIns};

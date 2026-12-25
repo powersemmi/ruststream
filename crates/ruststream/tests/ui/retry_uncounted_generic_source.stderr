@@ -1,0 +1,24 @@
+error[E0277]: `max_attempts(..)` or `dead_letter(..)` cannot be applied to `S`: how its deliveries are counted is not known here
+  --> tests/ui/retry_uncounted_generic_source.rs:41:51
+   |
+41 |     RustStream::new(AppInfo::new("app", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+   |                                                   ^^^^^^^^^^^ the bounds here do not say how `S` sends its retry copies
+   |
+   = help: the trait `ruststream_runtime::redelivery::counted::CountSource<MemoryBroker, ruststream_runtime::redelivery::counted::DefaultCopies, S>` is not implemented for `<S as SubscriptionSource<ConnectedMemoryBroker>>::Copies`
+   = note: add it to the `where` clause, with the connected type of your broker for `C`: `S: SubscriptionSource<C, Copies = AddressedCopies>`, or the `Copies` your descriptors declare
+   = note: required for `ruststream_runtime::router::routes::DeclaredRoute<ruststream_runtime::router::routes::SubscribeRoute<S, Typed<<<S as SubscriptionSource<ConnectedMemoryBroker>>::Subscriber as Subscriber>::Message, ruststream_runtime::input::Decoded<Order>, JsonCodec, ruststream_runtime::handle::eager::SoloBody<Solo<Order>, (), Work>>>>` to implement `ruststream_runtime::router::routes::AttemptsCounted<MemoryBroker, ruststream_runtime::redelivery::counted::DefaultCopies>`
+   = note: required for `(ruststream_runtime::router::routes::DeclaredRoute<ruststream_runtime::router::routes::SubscribeRoute<S, Typed<<<S as SubscriptionSource<ConnectedMemoryBroker>>::Subscriber as Subscriber>::Message, ruststream_runtime::input::Decoded<Order>, JsonCodec, ruststream_runtime::handle::eager::SoloBody<Solo<Order>, (), Work>>>>, ())` to implement `RouterDef<MemoryBroker>`
+   = note: required for `Router<MemoryBroker, (ruststream_runtime::router::routes::DeclaredRoute<ruststream_runtime::router::routes::SubscribeRoute<S, Typed<<<S as SubscriptionSource<ConnectedMemoryBroker>>::Subscriber as Subscriber>::Message, ruststream_runtime::input::Decoded<Order>, JsonCodec, ruststream_runtime::handle::eager::SoloBody<Solo<Order>, (), Work>>>>, ruststream::runtime::ChainHead<()>)>` to implement `ruststream::runtime::MountRoutes<MemoryBroker>`
+note: required by a bound in `ruststream::RustStream::<Layers, State, Pipeline, Phase>::with_broker`
+  --> $WORKSPACE/crates/runtime-tokio/src/app/service.rs
+   |
+   | impl<Layers, State, Pipeline, Phase> RustStream<Layers, State, Pipeline, Phase> {
+...
+   |     pub fn with_broker<R, F, Chain, Routes>(
+...
+   |         Routes: MountRoutes<R::Broker, Layers, State, Pipeline>,
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `RustStream::<Layers, State, Pipeline, Phase>::with_broker`
+help: consider further restricting the associated type
+   |
+39 |         + 'static, <S as SubscriptionSource<ConnectedMemoryBroker>>::Copies: ruststream_runtime::redelivery::counted::CountSource<MemoryBroker, ruststream_runtime::redelivery::counted::DefaultCopies, S>
+   |                    +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++

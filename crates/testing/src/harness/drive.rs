@@ -87,7 +87,8 @@ impl<State: Send + Sync + 'static> TestApp<State> {
     ///
     /// ```
     /// # #[cfg(feature = "json")]
-    /// # async fn demo() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    /// # #[tokio::main(flavor = "current_thread")]
+    /// # async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     /// use ruststream::memory::{MemoryBroker, MemoryPublish};
     /// use ruststream::runtime::{AppInfo, HandlerOutcome, Out, RustStream};
     /// use ruststream::testing::TestApp;
@@ -130,6 +131,8 @@ impl<State: Send + Sync + 'static> TestApp<State> {
     /// tb.out::<Encoded>().assert_called_once().with_raw(b"frame");
     /// # Ok(())
     /// # }
+    /// # #[cfg(not(feature = "json"))]
+    /// # fn main() {}
     /// ```
     #[must_use]
     pub fn out<M: OutSlot>(&self) -> PublishedAssertions<()> {

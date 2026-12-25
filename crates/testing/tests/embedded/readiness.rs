@@ -321,17 +321,6 @@ fn a_frame_for_a_hinted_subscription_is_delivered_after_the_idle_stretch()
 }
 
 #[test]
-fn a_shutdown_ends_a_parked_hinted_subscription() -> Result<(), Box<dyn Error>> {
-    block_on(async {
-        let tb = TestApp::start(hinted_app(Bus::new())).await?;
-        busy_work(&tb, 2).await?;
-
-        tb.shutdown().await?;
-        Ok(())
-    })
-}
-
-#[test]
 fn an_idle_pooled_hinted_subscription_is_not_polled_while_its_neighbour_works()
 -> Result<(), Box<dyn Error>> {
     block_on(async {

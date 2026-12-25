@@ -35,6 +35,10 @@ A service with a subscriber of its own turns the bridge off with [`tracing_bridg
 | `ruststream.message.payload.size` | published payload sizes |
 | `ruststream.batch.size` | decoded batch sizes, recorded by batch dispatch once `start` has run |
 
+The publish layer on the app does not see the `Out` slots of a router mounted with `include_router`; a router's [`publish_layer`](api:ruststream::runtime::Router::publish_layer) records them.
+On both, that router's replies, retry copies and dead letters are recorded twice.
+To record each publish once, put the layer on the app where no router has an `Out` slot, and otherwise [on the routers alone](../subscribers/middleware/publish-layer.md#a-layer-of-one-router).
+
 The duration histograms use the buckets the conventions advise, 5 ms to 10 s; [`view`](api:ruststream::otel::export::OtelBuilder::view) changes them per instrument.
 With the `poll-diagnostics` feature, [`observe_poll_diagnostics`](api:ruststream::otel::export::Otel::observe_poll_diagnostics) adds the poll-time gauges and counter of [Diagnostics](../subscribers/dispatch/poll-diagnostics.md): `ruststream.handler.poll.average`, `ruststream.handler.poll.p99` and `ruststream.handler.poll.samples`.
 [`observe_health`](api:ruststream::otel::export::RunningOtel::observe_health) adds the `ruststream.app.state` gauge over the [health](../application/running/health.md) probe of a running app.

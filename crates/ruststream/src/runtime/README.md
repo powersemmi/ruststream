@@ -34,7 +34,9 @@ below shows its attribute form and its manual form ([`subscriber`], [`Handle`]) 
   what a panic or a payload that does not decode settles as, [`FailurePolicies`] and
   [`FailurePolicy`].
 - [Attempts](https://powersemmi.github.io/ruststream/latest/components/subscribers/retry-cap/):
-  `max_attempts(n)` and `dead_letter(name)` end a message that keeps coming back.
+  `max_attempts(n)` and `dead_letter(name)` end a message that keeps coming back. Both need the
+  broker's count or a retry header the subscription reads back, unless the broker moves a spent
+  delivery itself.
 - [Retry](https://powersemmi.github.io/ruststream/latest/components/subscribers/retry-destination/):
   the [`Retry`] slot a `retry_after` copy leaves through, and where it goes
   ([`RedeliveryAddressed`](crate::RedeliveryAddressed), [`NamedCopies`](crate::NamedCopies)).
@@ -141,7 +143,8 @@ below shows its attribute form and its manual form ([`subscriber`], [`Handle`]) 
 # Routing
 
 - [Routers](https://powersemmi.github.io/ruststream/latest/components/subscribers/router/):
-  [`Router`], [`Router::with_codec`], [`Router::layer`] and [`Router::merge`].
+  [`Router`], [`Router::with_codec`], [`Router::layer`], [`Router::publish_layer`] and
+  [`Router::merge`].
 
 # Context and state
 
@@ -156,6 +159,8 @@ below shows its attribute form and its manual form ([`subscriber`], [`Handle`]) 
 - [State](https://powersemmi.github.io/ruststream/latest/components/application/state/): one
   value built by [`on_startup`](RustStream::on_startup), read as [`State<T>`] through
   [`FromRef`](macro@crate::FromRef).
+- [Static ports](https://powersemmi.github.io/ruststream/latest/components/application/state/static-ports/):
+  a handler generic over the service's adapters, each set compiled on its own.
 
 # Typed headers
 
@@ -198,7 +203,7 @@ below shows its attribute form and its manual form ([`subscriber`], [`Handle`]) 
 - [DynStack](https://powersemmi.github.io/ruststream/latest/components/subscribers/middleware/dyn-stack/):
   a chain assembled at startup, [`DynStack`] of [`DynMiddleware`].
 - [PublishLayer](https://powersemmi.github.io/ruststream/latest/components/subscribers/middleware/publish-layer/):
-  [`PublishLayer`], added with [`RustStream::publish_layer`].
+  [`PublishLayer`], added with [`RustStream::publish_layer`] or [`Router::publish_layer`].
 - [PublishDynStack](https://powersemmi.github.io/ruststream/latest/components/subscribers/middleware/publish-dyn-stack/):
   the publish side's chain assembled at startup.
 - [TracingLayer](https://powersemmi.github.io/ruststream/latest/components/observability/tracing-layer/):

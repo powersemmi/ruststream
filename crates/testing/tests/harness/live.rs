@@ -13,9 +13,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use ruststream::memory::{MemoryBroker, MemoryPublish, MemoryPublisher};
-use ruststream::runtime::{AppInfo, HandlerOutcome, Identity, PublishExt, RustStream};
+use ruststream::runtime::{
+    AppInfo, HandlerOutcome, Identity, PublishExt, RustStream, SubscriberSettings,
+};
 use ruststream::testing::{TestApp, TestError};
-use ruststream::{Broker, Outgoing, subscriber};
+use ruststream::{Broker, Buffered, Name, Outgoing, nonzero, subscriber};
 use serde::{Deserialize, Serialize};
 use tokio::time;
 use tokio::time::Instant;
@@ -149,12 +151,11 @@ async fn a_live_settle_that_outlasts_the_deadline_says_so() {
     );
 }
 
-/// Takes its time over an order, so a settle that stopped waiting too soon finds it unhandled.
-#[subscriber("orders")]
-async fn take_order_slowly(order: &Order) -> HandlerOutcome {
-    let _ = order.id;
-    // The scenario is a handler that takes time, not a wait for synchronisation.
-    time::sleep(Duration::from_millis(50)).await;
+/// Takes orders in batches that stay open far longer than any test runs, so a delivery waits in the
+/// buffer with no handler running: a settle that waits for it runs out of its deadline.
+#[subscriber(Buffered::<Name>::new(Name::new("orders")).max_wait(Duration::from_secs(3600)))]
+async fn take_orders_lingering(orders: &[Order]) -> HandlerOutcome {
+    let _ = orders.len();
     HandlerOutcome::ack()
 }
 
@@ -163,8 +164,9 @@ async fn take_order_slowly(order: &Order) -> HandlerOutcome {
 #[error("the announcement failed: {0}")]
 struct AnnounceError(String);
 
-/// Two brokers of one app, each with a slow `orders` subscription; a startup hook of the east
-/// scope announces itself on west's `orders`, through a publisher it pairs from a token itself.
+/// Two brokers of one app, each with an `orders` subscription, west's holding its batch open; a
+/// startup hook of the east scope announces itself on west's `orders`, through a publisher it pairs
+/// from a token itself.
 fn announcing_app() -> RustStream {
     let west = MemoryBroker::new().bindable();
     let to_west = west.bind(MemoryPublish);
@@ -181,9 +183,11 @@ fn announcing_app() -> RustStream {
                     .await
                     .map_err(|err| AnnounceError(err.to_string()))
             })
-            .include(take_order_slowly)
+            .include(take_order)
         })
-        .with_broker_labeled("west", west, |b| b.include(take_order_slowly))
+        .with_broker_labeled("west", west, |b| {
+            b.include(take_orders_lingering.batch(nonzero!(8)))
+        })
 }
 
 /// What a startup hook publishes is the service's own publishing, like a publisher it holds: a

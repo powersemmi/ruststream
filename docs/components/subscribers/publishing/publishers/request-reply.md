@@ -44,6 +44,7 @@ A mount site that reads the responses with another codec then does not compile.
 
 The responder is an ordinary [reply](../replies.md) handler with the [`ToRequester`](../transforms/to-requester.md) transform.
 The [testing page](../../../application/testing/requests.md) shows how a test sees both sides, and the generated document lists the response as the [reply](../../../asyncapi/reports/requests.md) of the request.
+Where another service responds, a test puts a [stand-in](../../../application/testing/stand-ins.md) in its place.
 
 ## Example
 

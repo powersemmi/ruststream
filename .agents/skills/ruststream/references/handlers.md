@@ -44,12 +44,34 @@ start on a scope. Each step is declared once. Below the cap a copy goes back to 
 the dead-letter destination, or the delivery is rejected where none is named. A destination
 declared without a cap takes over every copy. The count is the broker's own where the transport
 keeps one (`IncomingMessage::redelivery_count`) and the framework's `x-ruststream-retry-count`
-header otherwise, never both, and an immediate `retry()` obeys the same cap. A broker with native
+header otherwise, never both (the header alone in a mode whose `CountsDeliveries::uncounted`
+says it keeps no count), and an immediate `retry()` obeys the same cap. A broker with native
 delayed redelivery gets the delay only below the cap: the count is read first, and a delivery at
 the cap is carried away instead of coming back - on a transport that counts its own deliveries and
 on one whose crate honours the delay by publishing a copy that carries the header. The generated
 `AsyncAPI` document reports the dead-letter destination as a channel the registration publishes
 to.
+
+A cap and a dead letter need a source of the count, `max_attempts(1)` and a lone `dead_letter(..)`
+included. Either the broker counts the deliveries of the subscription and the subscription declares
+it, or the retry copy carries the count in a header that the subscription reads back. A broker that
+moves a spent delivery itself needs neither. Where the types at the mount site say that nothing
+counts, the registration does not compile. Where only a destination name or a subscription mode
+says so, the service refuses to start, and the error names the remedy. The remedies:
+
+- name a publisher that writes headers with `.out_retry(policy)` after the declaration, or remove
+  the `.out_retry(..)` that names one without them;
+- subscribe in a mode in which the broker counts the deliveries itself, if there is one;
+- on a subscription that reads the payload alone, read it in a format with headers, if the broker
+  offers one (no publisher helps there);
+- remove `.max_attempts(..)` and `.dead_letter(..)`.
+
+A function generic over its descriptor that declares a cap or a dead letter states how the
+descriptor sends retry copies in its bounds: `S: SubscriptionSource<C, Copies = AddressedCopies>`,
+where `C` is the broker's connected type. A retry copy sent where no headers are written is the
+payload alone, and on a broker that keeps no count, a naming transform
+under a cap has to choose names that take headers; a copy sent elsewhere loses its count and only a
+warning says so.
 
 ## Post-settle work (`and_after`)
 

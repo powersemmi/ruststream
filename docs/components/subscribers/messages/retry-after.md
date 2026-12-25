@@ -16,8 +16,11 @@ A broker with native delayed redelivery holds the delivery and returns it after 
 The in-memory broker is one: the delivery comes back to the same subscriber, and nothing is published.
 On a broker without it, the runtime drops the delivery and publishes a copy back to the subscription after the delay, through the [`Retry`](../retry-destination.md) slot.
 That copy carries the [`RETRY_COUNT_HEADER`](api:ruststream::runtime::RETRY_COUNT_HEADER) (`x-ruststream-retry-count`), incremented on every copy.
+Where the publisher writes no headers at the destination, the copy is the payload alone.
 The copy is at most once over the delay: a process that exits before the timer fires loses it.
 A graceful shutdown waits for pending copies within the app's [`shutdown_timeout`](api:ruststream::runtime::RustStream::shutdown_timeout).
+Without a timeout the stop lasts as long as the longest pending delay: a minute of delay makes it take up to a minute.
+With one, a copy still waiting at the deadline is lost.
 A zero delay redelivers at once, as `retry()` does; write `retry()` when no delay is meant.
 A batch body sets a delay per element, and only those elements come back.
 A test runs on a paused clock (`#[tokio::test(start_paused = true)]`), and [`tb.advance(delay)`](api:ruststream::testing::TestApp::advance) brings the delivery back, as the [advance](../../application/testing/driving/advance.md) page shows.

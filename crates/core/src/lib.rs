@@ -121,8 +121,9 @@ pub use headers::{FixedHeaders, HEADER_BYTES, HEADER_ENTRIES, HeadersFull};
 pub use message::RawMessage;
 pub use message::{IncomingMessage, OutgoingMessage, Settle};
 pub use publisher::{
-    Capped, DefaultPublish, Lend, OutgoingFor, PairError, PayloadForm, PublishMessageError,
-    PublishOutcome, PublishPolicy, Publisher, Take, Unbounded,
+    Bare, Capped, DefaultPublish, EnvelopeKind, Headered, Lend, OutgoingFor, PairError,
+    PayloadForm, PayloadOnly, PublishMessageError, PublishOutcome, PublishPolicy, Publisher, Take,
+    Unbounded, WireForm,
 };
 #[doc(hidden)]
 pub use publisher::{KeptPayload, PayloadEncode};
@@ -139,8 +140,9 @@ pub use schema::{
 pub use send::{IfSend, MaybeSend, MaybeSendSync, MaybeSync};
 pub use subscriber::{ReadyHint, Subscriber};
 pub use subscription::{
-    AddressedCopies, BrokerMoves, CopyPath, FromName, Name, NameText, NamedCopies,
-    RedeliveryAddress, RedeliveryAddressed, RetryDeclaration, StartAt, SubscriptionSource, Unnamed,
+    AddressedCopies, AddressesCopies, BrokerMoves, CopyPath, Counted, CountedPath,
+    CountsDeliveries, FromName, Name, NameText, NamedCopies, RedeliveryAddress,
+    RedeliveryAddressed, RetryDeclaration, StartAt, SubscriptionSource, Unnamed,
 };
 pub use typed_headers::{DeserializeHeadersError, SerializeHeadersError};
 

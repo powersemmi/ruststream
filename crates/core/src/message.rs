@@ -242,7 +242,7 @@ impl<'a, Payload> OutgoingMessage<'a, Payload> {
     /// # Examples
     ///
     /// ```
-    /// use ruststream::{BytesMut, FromFramework, OutgoingMessage, Publisher, Take, PublishOutcome, PublishMessageError};
+    /// use ruststream::{BytesMut, FromFramework, Headers, OutgoingMessage, Publisher, Take, PublishOutcome, PublishMessageError};
     ///
     /// /// A publisher that files every message under the tenant's namespace. The buffer the
     /// /// publish handed over moves across as it is, never downgraded to a borrow.
@@ -271,6 +271,10 @@ impl<'a, Payload> OutgoingMessage<'a, Payload> {
     ///             .send(renamed, options, by)
     ///             .await
     ///             .map_err(PublishMessageError::without_message)
+    ///     }
+    ///
+    ///     fn base_headers(&self) -> Option<&Headers> {
+    ///         self.inner.base_headers()
     ///     }
     /// }
     /// ```
@@ -338,7 +342,8 @@ impl<'a, Payload> OutgoingMessage<'a, Payload> {
     ///
     /// ```
     /// use ruststream::{
-    ///     FromFramework, OutgoingMessage, PublishMessageError, PublishOutcome, Publisher, Take,
+    ///     FromFramework, Headers, OutgoingMessage, PublishMessageError, PublishOutcome, Publisher,
+    ///     Take,
     /// };
     /// use ruststream::BytesMut;
     /// use serde::Serialize;
@@ -350,7 +355,7 @@ impl<'a, Payload> OutgoingMessage<'a, Payload> {
     ///     shard: u32,
     /// }
     ///
-    /// /// A layer that says where a message comes from, and drops the headers of the caller.
+    /// /// A layer that says where a message comes from, on top of the headers it was given.
     /// #[derive(Clone)]
     /// struct Stamped<P>(P);
     ///
@@ -366,12 +371,17 @@ impl<'a, Payload> OutgoingMessage<'a, Payload> {
     ///         by: FromFramework,
     ///     ) -> PublishOutcome<'msg, Self::Error, Take> {
     ///         let origin = Origin { service: "orders", shard: 3 };
-    ///         let (name, payload, _) = msg.into_parts();
+    ///         let (name, payload, headers) = msg.into_parts();
     ///         let stamped = OutgoingMessage::produced(name, payload)
+    ///             .with_headers(headers)
     ///             .with_typed_headers(&origin)
     ///             .expect("a flat struct is a header contract");
     ///         let sent = self.0.send(stamped, options, by).await;
     ///         sent.map_err(PublishMessageError::without_message)
+    ///     }
+    ///
+    ///     fn base_headers(&self) -> Option<&Headers> {
+    ///         self.0.base_headers()
     ///     }
     /// }
     /// ```
@@ -578,8 +588,8 @@ impl<'a> OutgoingMessage<'a, BytesMut> {
     ///
     /// ```
     /// use ruststream::{
-    ///     BytesMut, FromFramework, OutgoingMessage, PublishMessageError, PublishOutcome, Publisher,
-    ///     Take,
+    ///     BytesMut, FromFramework, Headers, OutgoingMessage, PublishMessageError, PublishOutcome,
+    ///     Publisher, Take,
     /// };
     ///
     /// /// A layer that puts the length in front of every payload: it writes a buffer of its own,
@@ -606,6 +616,10 @@ impl<'a> OutgoingMessage<'a, BytesMut> {
     ///             .send(OutgoingMessage::produced(name, buf).with_headers(headers), options, by)
     ///             .await
     ///             .map_err(PublishMessageError::without_message)
+    ///     }
+    ///
+    ///     fn base_headers(&self) -> Option<&Headers> {
+    ///         self.0.base_headers()
     ///     }
     /// }
     /// ```
@@ -682,10 +696,17 @@ pub trait IncomingMessage {
     /// broker's own redeliveries rather than only the copies this process published. The first
     /// delivery of a message answers `1`.
     ///
-    /// Where the transport counts, this count is the only one a cap reads: the framework's
-    /// header is never mixed in, and a copy your crate republishes starts the transport's count
-    /// afresh. A delay or a requeue the count does not grow on is the broker's behaviour to
-    /// document, not something to work around by adding the header back.
+    /// A subscription that declares [`Counted`](crate::Counted) copies promises this count after
+    /// an immediate retry and after a delayed one. A cap does not read a count reported in a mode
+    /// whose [`CountsDeliveries::uncounted`](crate::CountsDeliveries::uncounted) says it keeps
+    /// none.
+    ///
+    /// Where the transport counts, this count is the only one a cap reads: it and the framework's
+    /// header are never added or mixed. A transport whose own wait queue brings a message back as
+    /// a new entry starts the count over, so that mode does not count. Either hold the original
+    /// delivery through the delay, so that the count keeps growing, or name the mode in
+    /// [`CountsDeliveries::uncounted`](crate::CountsDeliveries::uncounted) and bring the message
+    /// back with the retry header advanced.
     ///
     /// # Examples
     ///
@@ -819,11 +840,11 @@ pub trait IncomingMessage {
 /// overridden alone is never called.
 ///
 /// A broker may honour a delay with a copy of its own (a wait queue behind a dead-letter
-/// exchange, a retry topic). It increments `RETRY_COUNT_HEADER` on that copy only where the
-/// transport counts nothing. Where the transport counts, the copy is a new message counted
-/// from one again, so a delivery that went round the wait queue reaches the cap as a first
-/// attempt: that is the behaviour of the broker's delay scheme, documented by its crate,
-/// with the header left out.
+/// exchange, a retry topic). It increments `RETRY_COUNT_HEADER` on that copy where a cap reads
+/// the header: where the transport counts nothing, or in a mode
+/// [`CountsDeliveries::uncounted`](crate::CountsDeliveries::uncounted) names. A transport that
+/// counts starts over on such a copy, because it is a new message, so a subscription delayed this
+/// way is in a mode of the second kind.
 ///
 /// # Cancel safety
 ///

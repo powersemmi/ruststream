@@ -50,8 +50,10 @@ use crate::RequestReply;
 /// with [`OutEntry`], which projects `W`, `E` and `Pipe` so a mount the body never sees cannot
 /// change its signature. Spelling the entry is for pinning it to a concrete live value.
 ///
-/// `Pipe` is that publish path: the app's own publish pipeline (the
-/// [`publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer) chain) with the slot's
+/// `Pipe` is that publish path: the publish layers of the app
+/// ([`publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer))
+/// for a handler included in a broker scope, or of the router it is registered on
+/// ([`Router::publish_layer`](crate::Router::publish_layer)), with the slot's
 /// `.transform(..)` steps composed on top. It is [`PublishIdentity`] - nothing in the way, the
 /// bare leaf call - until a mount site names either.
 ///
@@ -222,7 +224,7 @@ impl<M: OutSlot, W: Publisher, E: SlotEncoding + MaybeSendSync, Pipe: OutPipelin
     /// # }
     /// ```
     // The builder rides the entry itself, so a publish issued here travels the slot's publish
-    // path - its transforms, then the app-wide pipeline - and is recorded against the slot by
+    // path - its transforms, then the publish layers - and is recorded against the slot by
     // the test harness on the way out.
     pub fn message<'a, T, Index>(
         &'a self,
@@ -253,7 +255,7 @@ impl<M: OutSlot, W: TransactionalPublisher, E: MaybeSendSync, Pipe: MaybeSendSyn
     /// what the slot's own does (the marker's dictionary, narrowed by the parameter's declared
     /// set), and publishes issued through it keep the slot's test-capture attribution. They go
     /// to the broker as they are: the scope opens on the attributed leaf, so the slot's
-    /// transforms and the app-wide pipeline stay on the direct publish path (see
+    /// transforms and the publish layers stay on the direct publish path (see
     /// [`TransactionScope`]).
     ///
     /// # Errors
@@ -290,9 +292,12 @@ impl<M: OutSlot, W: TransactionalPublisher, E: MaybeSendSync, Pipe: MaybeSendSyn
     ///     let Ok(scope) = journal.begin().await else {
     ///         return HandlerOutcome::retry();
     ///     };
-    ///     if scope.message(&Settled { id: order.id }).publish().await.is_err()
-    ///         || scope.commit().await.is_err()
-    ///     {
+    ///     if scope.message(&Settled { id: order.id }).publish().await.is_err() {
+    ///         // Dropped, the scope would leave the transaction open on the broker.
+    ///         let _ = scope.abort().await;
+    ///         return HandlerOutcome::retry();
+    ///     }
+    ///     if scope.commit().await.is_err() {
     ///         return HandlerOutcome::retry();
     ///     }
     ///     HandlerOutcome::ack()
@@ -423,6 +428,10 @@ impl<M: OutSlot, W: Publisher, E: Clone + MaybeSendSync, Pipe: OutPipeline<W>, B
 
     fn base_headers(&self) -> Option<&HeaderSet> {
         self.wired.base_headers()
+    }
+
+    fn carries_headers(&self, destination: &str) -> bool {
+        self.wired.carries_headers(destination)
     }
 }
 
@@ -627,6 +636,7 @@ where
 /// # impl PublishedThrough<Audit> for Event {}
 /// # struct Journal;
 /// # impl OutSlot for Journal { const NAME: &'static str = "Journal"; type Destination = Reads; }
+/// # impl PublishedThrough<Journal> for Event {}
 ///
 /// struct Route;
 ///
@@ -641,8 +651,18 @@ where
 ///         outs: &Outs<(A, J)>,
 ///         _ctx: &mut Context<'_>,
 ///     ) -> Result<(), HandlerOutcome> {
-///         let scope = outs.get(Journal).begin().await;
-///         let _ = scope.is_ok();
+///         let Ok(scope) = outs.get(Journal).begin().await else {
+///             return Err(HandlerOutcome::retry());
+///         };
+///         let event = Event { id: order.id };
+///         if scope.message(&event).to("journal").publish().await.is_err() {
+///             // Dropped, the scope would leave the transaction open on the broker.
+///             let _ = scope.abort().await;
+///             return Err(HandlerOutcome::retry());
+///         }
+///         if scope.commit().await.is_err() {
+///             return Err(HandlerOutcome::retry());
+///         }
 ///         if outs
 ///             .get(Audit)
 ///             .message(&Event { id: order.id })
@@ -660,8 +680,9 @@ where
 /// ```
 ///
 /// The three projections are the include site's business, so nothing the mount does reaches the
-/// body's signature: a `.transform(..)` on the slot, an app-wide
-/// [`publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer), a `.codec(..)` override, or a
+/// body's signature: a `.transform(..)` on the slot, a publish layer of the app
+/// ([`publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer))
+/// or of the router, a `.codec(..)` override, or a
 /// different broker behind the policy all land in [`Pipe`](Self::Pipe) and [`Enc`](Self::Enc)
 /// and leave the `where` clause alone.
 ///
@@ -693,7 +714,7 @@ pub trait OutEntry<M, Body = ()>: MaybeSendSync {
     /// codec then does not compile.
     type ResponseCodec: Codec;
 
-    /// The publish path every message leaving the entry travels: the app's publish pipeline with
+    /// The publish path every message leaving the entry travels: the publish layers with
     /// the slot's `.transform(..)` steps composed on top. It is stated over the wired value,
     /// because a transform there writes that publisher's own per-message options.
     type Pipe: OutPipeline<Self::Wire>

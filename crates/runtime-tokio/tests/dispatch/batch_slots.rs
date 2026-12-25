@@ -9,18 +9,21 @@ use std::convert::Infallible;
 use std::future::ready;
 use std::num::NonZeroUsize;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
-use std::task::{Context, Poll, ready};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use ruststream::memory::prelude::*;
 use ruststream::memory::{ConnectedMemoryBroker, MemoryMessage, MemorySubscriber};
-use ruststream::testing::TestApp;
+use ruststream::testing::{Outcome, TestApp};
 use ruststream::{
     AddressedCopies, BatchStream, BatchSubscriber, RedeliveryAddress, RedeliveryAddressed,
     Seekable, Subscribe, Subscriber, SubscriptionSource,
 };
+use ruststream_runtime::RING;
 use serde::{Deserialize, Serialize};
+use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
 /// The message the batches carry.
@@ -29,13 +32,18 @@ struct Job {
     id: u32,
 }
 
-/// Where in memory each filled slot lay: one entry per batch the broker collected.
-type Storage = Arc<Mutex<Vec<usize>>>;
+/// How many different buffers the broker was lent to fill.
+type Buffers = Arc<AtomicUsize>;
 
-/// The in-memory subscription, which notes the storage of every slot it is lent.
+/// The capacity a lent buffer is marked with. A buffer keeps it through the runtime's exchanges,
+/// and a new one comes with the batch size, far below. An address would not tell them apart: an
+/// allocator hands a freed one back.
+const MARK: usize = 64;
+
+/// The in-memory subscription, which marks and counts every buffer it has not been lent before.
 struct Probed {
     inner: MemorySubscriber<Retaining>,
-    storage: Storage,
+    buffers: Buffers,
 }
 
 impl Subscriber for Probed {
@@ -58,7 +66,7 @@ impl BatchSubscriber for Probed {
     ) -> impl BatchStream<Self::Batch, Error = Self::Error> + Send + '_ {
         Probing {
             inner: Box::pin(self.inner.batches(size)),
-            storage: Arc::clone(&self.storage),
+            buffers: Arc::clone(&self.buffers),
         }
     }
 }
@@ -73,7 +81,7 @@ impl Seekable for Probed {
 
 struct Probing<Inner> {
     inner: Pin<Box<Inner>>,
-    storage: Storage,
+    buffers: Buffers,
 }
 
 impl<Inner> Unpin for Probing<Inner> {}
@@ -89,12 +97,12 @@ where
         cx: &mut Context<'_>,
         slot: &mut Vec<MemoryMessage<Retaining>>,
     ) -> Poll<Option<Result<(), Self::Error>>> {
-        let step = ready!(self.inner.as_mut().poll_fill(cx, slot));
-        if matches!(step, Some(Ok(()))) {
-            let at = slot.as_ptr() as usize;
-            self.storage.lock().expect("storage").push(at);
+        // Marked before the fill, so a fill polled several times counts its buffer once.
+        if slot.capacity() < MARK {
+            slot.reserve(MARK - slot.len());
+            self.buffers.fetch_add(1, Ordering::Relaxed);
         }
-        Poll::Ready(step)
+        self.inner.as_mut().poll_fill(cx, slot)
     }
 }
 
@@ -102,7 +110,7 @@ where
 #[derive(Clone)]
 struct Probe {
     name: &'static str,
-    storage: Storage,
+    buffers: Buffers,
 }
 
 impl SubscriptionSource<ConnectedMemoryBroker<Retaining>> for Probe {
@@ -119,7 +127,7 @@ impl SubscriptionSource<ConnectedMemoryBroker<Retaining>> for Probe {
     ) -> Result<Probed, MemoryError> {
         Ok(Probed {
             inner: Subscribe::subscribe(connected, self.name).await?,
-            storage: self.storage,
+            buffers: self.buffers,
         })
     }
 }
@@ -133,18 +141,19 @@ impl RedeliveryAddressed<ConnectedMemoryBroker<Retaining>> for Probe {
     }
 }
 
-#[subscriber(Probe { name: "sequential", storage: Storage::default() })]
+#[subscriber(Probe { name: "sequential", buffers: Buffers::default() })]
 async fn sequential(_jobs: &[Job]) -> HandlerOutcome {
     HandlerOutcome::ack()
 }
 
-#[subscriber(Probe { name: "pooled", storage: Storage::default() }, workers(2))]
+#[subscriber(Probe { name: "pooled", buffers: Buffers::default() }, workers(2))]
 async fn pooled(_jobs: &[Job]) -> HandlerOutcome {
     HandlerOutcome::ack()
 }
 
-#[subscriber(Probe { name: "threaded", storage: Storage::default() }, threads(2))]
-async fn threaded(_jobs: &[Job]) -> HandlerOutcome {
+#[subscriber(Probe { name: "threaded", buffers: Buffers::default() }, threads(2))]
+async fn threaded(_jobs: &[Job], ctx: &mut Context<'_, (), Arc<Semaphore>>) -> HandlerOutcome {
+    ctx.state().add_permits(1);
     HandlerOutcome::ack()
 }
 
@@ -166,25 +175,19 @@ async fn replayed() -> MemoryBroker<Retaining> {
             .publish()
             .await
             .expect("publish");
-        publisher
-            .message(&Job { id })
-            .to("threaded")
-            .publish()
-            .await
-            .expect("publish");
     }
     broker
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sequential_loop_fills_two_buffers_for_every_batch() {
-    let storage = Storage::default();
+    let buffers = Buffers::default();
     let app = RustStream::new(AppInfo::new("slots", "0.1.0")).with_broker(replayed().await, |b| {
         b.include(
             sequential
                 .batch(nonzero!(1))
                 .map_source(|probe| Probe {
-                    storage: Arc::clone(&storage),
+                    buffers: Arc::clone(&buffers),
                     ..probe
                 })
                 .start_at(MemoryPosition::start()),
@@ -197,26 +200,19 @@ async fn a_sequential_loop_fills_two_buffers_for_every_batch() {
         .subscriber("sequential")
         .assert_batch_sizes(&[1, 1, 1, 1, 1, 1])
         .settled(HandlerOutcome::ack());
-    let mut storage = storage.lock().expect("storage").clone();
-    assert_eq!(storage.len(), 6);
-    storage.sort_unstable();
-    storage.dedup();
-    assert!(
-        storage.len() <= 2,
-        "six batches on one worker used {} buffers",
-        storage.len()
-    );
+    let lent = buffers.load(Ordering::Relaxed);
+    assert!(lent <= 2, "six batches on one worker used {lent} buffers");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_pool_fills_two_buffers_per_worker() {
-    let storage = Storage::default();
+    let buffers = Buffers::default();
     let app = RustStream::new(AppInfo::new("slots", "0.1.0")).with_broker(replayed().await, |b| {
         b.include(
             pooled
                 .batch(nonzero!(1))
                 .map_source(|probe| Probe {
-                    storage: Arc::clone(&storage),
+                    buffers: Arc::clone(&buffers),
                     ..probe
                 })
                 .start_at(MemoryPosition::start()),
@@ -229,59 +225,74 @@ async fn a_pool_fills_two_buffers_per_worker() {
         .subscriber("pooled")
         .assert_called(6)
         .settled(HandlerOutcome::ack());
-    let mut storage = storage.lock().expect("storage").clone();
-    assert_eq!(storage.len(), 6);
-    storage.sort_unstable();
-    storage.dedup();
+    let lent = buffers.load(Ordering::Relaxed);
     assert!(
-        storage.len() <= 4,
-        "six batches on a crew of two used {} buffers",
-        storage.len()
+        lent <= 4,
+        "six batches on a crew of two used {lent} buffers"
     );
 }
 
 /// Slots travel to a thread with their batch and come back with its settlement: the loop collects
-/// more batches than it ever allocates slots for.
+/// far more batches than it ever allocates buffers for.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn threads_settle_every_batch_and_return_its_slot() {
-    let storage = Storage::default();
-    let app = RustStream::new(AppInfo::new("slots", "0.1.0")).with_broker(replayed().await, |b| {
-        b.include(
-            threaded
-                .batch(nonzero!(2))
-                .map_source(|probe| Probe {
-                    storage: Arc::clone(&storage),
-                    ..probe
-                })
-                .start_at(MemoryPosition::start()),
-        )
-    });
-    let tb = TestApp::start(app).await.expect("startup failed");
-    tb.settle().await.expect("the replayed batches settle");
+    const BATCHES: u32 = 64;
+    // A full ring and a batch in hand for each of the two threads, the one being filled, and the
+    // buffer each thread takes a batch into.
+    const MOST: usize = 2 * (RING + 1) + 1 + 2;
 
-    tb.broker::<MemoryBroker<Retaining>>()
-        .subscriber("threaded")
-        .assert_called(3)
-        .assert_batch_sizes(&[2, 2, 2])
-        .settled(HandlerOutcome::ack());
-    assert_eq!(storage.lock().expect("storage").len(), 3);
+    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(64)));
+    let publisher = broker.publisher();
+    for id in 1..=BATCHES {
+        publisher
+            .message(&Job { id })
+            .to("threaded")
+            .publish()
+            .await
+            .expect("publish");
+    }
+    let buffers = Buffers::default();
+    let handled = Arc::new(Semaphore::new(0));
+    let state = Arc::clone(&handled);
+    let app = RustStream::new(AppInfo::new("slots", "0.1.0"))
+        .on_startup(async move |()| Ok::<_, Infallible>(state))
+        .with_broker(broker, |b| {
+            b.include(
+                threaded
+                    .batch(nonzero!(1))
+                    .map_source(|probe| Probe {
+                        buffers: Arc::clone(&buffers),
+                        ..probe
+                    })
+                    .start_at(MemoryPosition::start()),
+            )
+        });
+    // The harness runs `threads(n)` on the test's runtime; the threads need the app itself.
+    let running = app.start().await.expect("startup");
+    timeout(Duration::from_secs(10), handled.acquire_many(BATCHES))
+        .await
+        .expect("every batch reaches a thread")
+        .expect("the semaphore stays open")
+        .forget();
+    running.shutdown().await.expect("shutdown");
+
+    let lent = buffers.load(Ordering::Relaxed);
+    assert!(
+        lent <= MOST,
+        "{BATCHES} batches on two threads used {lent} buffers"
+    );
 }
 
-/// Every batch the handler saw, as the ids it carried.
-#[derive(Clone, Default, FromRef)]
-struct Calls {
-    seen: Arc<Mutex<Vec<Vec<u32>>>>,
-}
+/// Whether the handler already panicked: it panics once.
+type Tripped = Arc<AtomicBool>;
 
 /// Panics on its first batch, which `panic = drop` logs and skips, and acks every later one.
 #[subscriber("panicky", on_failure(panic = drop))]
-async fn panicky(jobs: &[Job], ctx: &mut Context<'_, (), Calls>) -> HandlerOutcome {
-    let first = {
-        let mut seen = ctx.state().seen.lock().expect("calls");
-        seen.push(jobs.iter().map(|job| job.id).collect());
-        seen.len() == 1
-    };
-    assert!(!first, "the first batch panics");
+async fn panicky(_jobs: &[Job], ctx: &mut Context<'_, (), Tripped>) -> HandlerOutcome {
+    assert!(
+        ctx.state().swap(true, Ordering::Relaxed),
+        "the first batch panics"
+    );
     HandlerOutcome::ack()
 }
 
@@ -289,12 +300,8 @@ async fn panicky(jobs: &[Job], ctx: &mut Context<'_, (), Calls>) -> HandlerOutco
 /// subscription arrives alone in the next batch, with nothing of the first one beside it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_batch_after_a_panicked_one_holds_only_its_own_deliveries() {
-    let calls = Calls::default();
     let app = RustStream::new(AppInfo::new("slots", "0.1.0"))
-        .on_startup({
-            let calls = calls.clone();
-            async move |()| Ok::<_, Infallible>(calls.clone())
-        })
+        .on_startup(async move |()| Ok::<_, Infallible>(Tripped::default()))
         .with_broker(MemoryBroker::new(), |b| {
             b.include(panicky.batch(nonzero!(4)))
         });
@@ -311,5 +318,11 @@ async fn a_batch_after_a_panicked_one_holds_only_its_own_deliveries() {
     .await
     .expect("the batch after a panicked one settles");
 
-    assert_eq!(*calls.seen.lock().expect("calls"), [vec![1], vec![1]]);
+    let broker = tb.broker::<MemoryBroker>();
+    let subscriber = broker.subscriber("panicky");
+    assert_eq!(subscriber.outcomes(), [Outcome::Panicked, Outcome::Ack]);
+    assert_eq!(
+        subscriber.batches::<Job>(),
+        [vec![Job { id: 1 }], vec![Job { id: 1 }]]
+    );
 }

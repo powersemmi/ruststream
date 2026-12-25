@@ -9,12 +9,11 @@
 // The apps and their handlers are not `Send`: the harness polls them inside the test's future.
 #![allow(clippy::future_not_send)]
 
+use super::embedded_batch::{hold_if, publish_gated};
+
 use std::error::Error;
-use std::iter::once;
-use std::time::Duration;
 
 use embassy_futures::block_on;
-use embassy_time::{Duration as EmbassyDuration, Timer};
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemorySource};
 use ruststream::nonzero;
 use ruststream::runtime::{EmbeddedApp, MountSteps, Mounts, SubscriberSettings};
@@ -44,9 +43,7 @@ const GATE: u8 = 0;
 /// Answers every ask with its id.
 #[subscriber(LocalMemorySource::new("asks"), reply)]
 async fn on_asks(asks: &[Ask]) -> Vec<Verdict> {
-    if asks.iter().any(|ask| ask.id == GATE) {
-        Timer::after(EmbassyDuration::from_secs(1)).await;
-    }
+    hold_if(asks.iter().any(|ask| ask.id == GATE)).await;
     asks.iter().map(|ask| Verdict { id: ask.id }).collect()
 }
 
@@ -63,21 +60,24 @@ fn app(bus: Bus) -> EmbeddedApp<impl Mounts> {
 fn every_reply_of_a_batch_without_retry_room_reaches_the_bus() -> Result<(), Box<dyn Error>> {
     block_on(async {
         let tb = TestApp::start(app(Bus::new())).await?;
-        for id in once(GATE).chain([1, 2, 3]) {
+        publish_gated(&tb, GATE, [1, 2, 3], async |id| {
             tb.broker::<Bus>()
                 .message(&Ask { id })
                 .to("asks")
                 .publish()
                 .await?;
-        }
-        tb.advance(Duration::from_secs(1)).await?;
+            Ok(())
+        })
+        .await?;
 
         tb.broker::<Bus>()
             .subscriber("asks")
             .assert_batch_sizes(&[1, 3]);
-        tb.broker::<Bus>()
-            .published::<()>("answers")
-            .assert_called(4);
+        let answered = tb.broker::<Bus>().published::<Verdict>("answers").decoded();
+        assert_eq!(
+            answered.iter().map(|one| one.id).collect::<Vec<_>>(),
+            [0, 1, 2, 3]
+        );
         tb.shutdown().await?;
         Ok(())
     })

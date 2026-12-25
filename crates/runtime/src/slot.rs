@@ -614,6 +614,10 @@ impl<P: Publisher, M: OutSlot> Publisher for SlotPublisher<P, M> {
     fn base_headers(&self) -> Option<&HeaderSet> {
         self.inner.base_headers()
     }
+
+    fn carries_headers(&self, destination: &str) -> bool {
+        self.inner.carries_headers(destination)
+    }
 }
 
 impl<P: TransactionalPublisher, M: OutSlot> TransactionalPublisher for SlotPublisher<P, M> {

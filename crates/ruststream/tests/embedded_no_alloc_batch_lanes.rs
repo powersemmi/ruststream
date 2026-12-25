@@ -11,13 +11,9 @@
 
 use std::cell::Cell;
 use std::error::Error;
-use std::iter::once;
 use std::rc::Rc;
-use std::thread;
-use std::time::Duration;
 
 use assert_no_alloc::AllocDisabler;
-use futures::executor::block_on;
 use ruststream::codec::PostcardCodec;
 use ruststream::memory::local::{
     LocalMemoryBroker, LocalMemoryBus, LocalMemoryPublish, LocalMemorySource,
@@ -30,16 +26,17 @@ use ruststream::testing::embedded::TestApp;
 use ruststream::{Deserialized, OutSlot, Outgoing, Publisher, Serialized, subscriber};
 use serde::Serialize;
 
+#[path = "support/embedded_batch.rs"]
+mod embedded_batch;
+
+use embedded_batch::{hold_if, on_big_stack, publish_gated};
+
 /// Fails an allocation made while the harness polls the app.
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
 
 /// The board's bus: each subscription holds four messages, waiting or in hand.
 type Bus = LocalMemoryBroker<4>;
-
-/// The stack a batch scenario is held to: the build without optimisation lays every frame of the
-/// settling out in full.
-const STACK: usize = 8 * 1024 * 1024;
 
 /// A frame as its bytes, borrowed from the delivery; its first byte is its id.
 #[derive(Deserialized)]
@@ -82,9 +79,7 @@ const GATE: u8 = 0;
 /// Holds the handler for a second of the mock clock on the gate, so the frames behind it make
 /// one batch.
 async fn hold_on_gate(frames: &[Frame<'_>]) {
-    if frames.iter().any(|frame| frame.id() == GATE) {
-        embassy_time::Timer::after(embassy_time::Duration::from_secs(1)).await;
-    }
+    hold_if(frames.iter().any(|frame| frame.id() == GATE)).await;
 }
 
 /// Writes one entry per frame through the slot.
@@ -189,27 +184,15 @@ async fn publish_batch(
     to: &str,
     frames: [&'static [u8]; 3],
 ) -> Result<(), Box<dyn Error>> {
-    for frame in once(&[GATE][..]).chain(frames) {
+    publish_gated(tb, &[GATE][..], frames, async |body| {
         tb.broker::<Bus>()
-            .message(&Sent(frame))
+            .message(&Sent(body))
             .to(to)
             .publish()
             .await?;
-    }
-    tb.advance(Duration::from_secs(1)).await?;
-    Ok(())
-}
-
-/// Runs a scenario on a thread of the stack [`STACK`].
-fn on_big_stack(
-    scenario: impl AsyncFnOnce() -> Result<(), Box<dyn Error>> + Send + 'static,
-) -> Result<(), Box<dyn Error>> {
-    thread::Builder::new()
-        .stack_size(STACK)
-        .spawn(move || block_on(scenario()).map_err(|err| err.to_string()))?
-        .join()
-        .map_err(|_| "the batch scenario panicked")??;
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 /// This test's bus for the slot scenario.

@@ -4,10 +4,6 @@ path = "src/bin/ruststream/main.rs"
 required-features = ["cli"]
 
 [[example]]
-name = "macro_app"
-required-features = ["macros", "memory", "tokio"]
-
-[[example]]
 name = "otel_propagation"
 required-features = ["testing", "macros", "memory", "json", "otel"]
 
@@ -24,7 +20,8 @@ test = true
 [[example]]
 name = "routed_service"
 path = "examples/routed_service/main.rs"
-required-features = ["macros", "memory", "json", "metrics", "asyncapi", "logging"]
+required-features = ["testing", "macros", "memory", "json", "metrics", "asyncapi", "logging"]
+test = true
 
 [[example]]
 name = "quickstart"
@@ -276,7 +273,7 @@ required-features = ["testing", "memory", "json", "logging"]
 [[example]]
 name = "manual_routed_service_orders"
 path = "examples/manual/routed_service_orders.rs"
-required-features = ["memory", "json", "tokio"]
+required-features = ["testing", "memory", "json", "tokio"]
 
 [[example]]
 name = "manual_otel_export"
@@ -674,15 +671,6 @@ path = "examples/manual/testing_published_payloads.rs"
 required-features = ["testing", "memory", "json"]
 
 [[example]]
-name = "testing_published_options"
-required-features = ["testing", "macros", "memory", "json"]
-
-[[example]]
-name = "manual_testing_published_options"
-path = "examples/manual/testing_published_options.rs"
-required-features = ["testing", "memory", "json"]
-
-[[example]]
 name = "testing_starting"
 required-features = ["testing", "macros", "memory", "json"]
 
@@ -707,6 +695,15 @@ required-features = ["testing", "macros", "memory", "json"]
 [[example]]
 name = "manual_testing_requests"
 path = "examples/manual/testing_requests.rs"
+required-features = ["testing", "memory", "json"]
+
+[[example]]
+name = "testing_stand_ins"
+required-features = ["testing", "macros", "memory", "json"]
+
+[[example]]
+name = "manual_testing_stand_ins"
+path = "examples/manual/testing_stand_ins.rs"
 required-features = ["testing", "memory", "json"]
 
 [[example]]
@@ -768,13 +765,11 @@ required-features = ["testing", "memory", "json"]
 [[example]]
 name = "app_running"
 required-features = ["testing", "macros", "memory", "json"]
-test = true
 
 [[example]]
 name = "manual_app_running"
 path = "examples/manual/app_running.rs"
 required-features = ["testing", "memory", "json"]
-test = true
 
 [[example]]
 name = "app_state"
@@ -783,6 +778,15 @@ required-features = ["testing", "macros", "memory", "json"]
 [[example]]
 name = "manual_app_state"
 path = "examples/manual/app_state.rs"
+required-features = ["testing", "memory", "json"]
+
+[[example]]
+name = "static_ports"
+required-features = ["testing", "macros", "memory", "json"]
+
+[[example]]
+name = "manual_static_ports"
+path = "examples/manual/static_ports.rs"
 required-features = ["testing", "memory", "json"]
 
 [[example]]
@@ -890,6 +894,13 @@ name = "embedded_no_alloc_out_retry"
 path = "tests/embedded_no_alloc_out_retry.rs"
 required-features = ["embassy", "memory", "macros", "testing", "postcard"]
 
+# A local router's publish layer on every publish position, on the build without `alloc`: a binary
+# of its own, as above.
+[[test]]
+name = "embedded_no_alloc_publish_layers"
+path = "tests/embedded_no_alloc_publish_layers.rs"
+required-features = ["embassy", "memory", "macros", "testing", "postcard"]
+
 # The `Out` slots of a batch handler, on the build without `alloc`: a binary of its own, as above.
 [[test]]
 name = "embedded_no_alloc_batch_out"
@@ -926,6 +937,12 @@ required-features = ["embassy", "memory", "macros", "testing", "postcard"]
 [[test]]
 name = "embedded_no_alloc_requests"
 path = "tests/embedded_no_alloc_requests.rs"
+required-features = ["embassy", "memory", "macros", "testing", "postcard"]
+
+# Stand-ins on the harness of an app, on the build without `alloc`.
+[[test]]
+name = "embedded_no_alloc_stand_ins"
+path = "tests/embedded_no_alloc_stand_ins.rs"
 required-features = ["embassy", "memory", "macros", "testing", "postcard"]
 
 # What a broker crate of the device variant names through the facade alone.

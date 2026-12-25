@@ -1,50 +1,12 @@
-//! The subscriptions and the naming transform the `retry` suites share.
+//! The subscription that addresses nothing and the naming transform the `retry` suites share.
 
 // A test drives the app on its own task; the app's cold path carries no Send.
 #![allow(clippy::future_not_send)]
 
-use futures::{Stream, StreamExt};
+use crate::copied_queue::ShapedSubscriber;
+
 use ruststream::runtime::{ForReply, Names, Outgoing, PublishContext, PublishTransform};
-use ruststream::{
-    AckError, HeaderMap, IncomingMessage, NamedCopies, Settle, Subscribe, Subscriber,
-    SubscriptionSource,
-};
-
-/// The broker's subscriber, with its deliveries reshaped to report what most transports report.
-pub(super) struct ShapedSubscriber<S>(pub(super) S);
-
-impl<S: Subscriber> Subscriber for ShapedSubscriber<S> {
-    type Message = ShapedMessage<S::Message>;
-    type Error = S::Error;
-
-    fn stream(&mut self) -> impl Stream<Item = Result<Self::Message, Self::Error>> + Send + '_ {
-        self.0.stream().map(|item| item.map(ShapedMessage))
-    }
-}
-
-/// A delivery that settles like the broker's own and keeps the trait defaults for its delivery
-/// count and its delayed redelivery, which is what nearly every real broker ships.
-pub(super) struct ShapedMessage<M>(M);
-
-impl<M: IncomingMessage> IncomingMessage for ShapedMessage<M> {
-    fn payload(&self) -> &[u8] {
-        self.0.payload()
-    }
-
-    fn headers(&self) -> &HeaderMap {
-        self.0.headers()
-    }
-}
-
-impl<M: Settle> Settle for ShapedMessage<M> {
-    async fn ack(self) -> Result<(), AckError> {
-        self.0.ack().await
-    }
-
-    async fn nack(self, requeue: bool) -> Result<(), AckError> {
-        self.0.nack(requeue).await
-    }
-}
+use ruststream::{NamedCopies, Subscribe, Subscriber, SubscriptionSource};
 
 /// A subscription that reads many destinations and addresses none of them: a filter, a wildcard,
 /// a pattern. The mount site is what names where a copy goes.

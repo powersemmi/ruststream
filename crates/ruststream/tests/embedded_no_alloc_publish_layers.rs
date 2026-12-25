@@ -1,0 +1,206 @@
+//! A local router's publish layer runs on every publish position of the build without `alloc`: a
+//! reply, a batch reply, an `Out` slot, a retry copy and a dead letter, under an allocator that
+//! fails the framework's own allocations.
+//!
+//! The layer marks what it wraps with a header, and each destination counts the marked messages.
+
+// The app and its handlers are not `Send`: the harness polls them inside the test's future.
+#![allow(clippy::future_not_send)]
+#![cfg(not(ruststream_alloc))]
+
+use std::error::Error;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
+
+use assert_no_alloc::AllocDisabler;
+use futures::executor::block_on;
+use ruststream::codec::PostcardCodec;
+use ruststream::memory::local::{
+    LocalMemoryBroker, LocalMemoryBus, LocalMemoryPublish, LocalMemorySource,
+};
+use ruststream::runtime::{
+    BoxError, EmbeddedApp, HandlerOutcome, MountSteps, Mounts, Out, Outcomes, Outgoing,
+    PublishLayer, PublishNext, PublishPipeline, Router, SubscriberSettings,
+};
+use ruststream::testing::embedded::TestApp;
+use ruststream::{OutSlot, Outgoing, Publisher, Serialized, nonzero, subscriber};
+use serde::{Deserialize, Serialize};
+
+/// Fails an allocation made while the harness polls the app.
+#[global_allocator]
+static ALLOCATOR: AllocDisabler = AllocDisabler;
+
+/// The board's bus: room for the nine subscriptions of the app.
+type Bus = LocalMemoryBroker<4, 64, 16>;
+
+/// This test's bus.
+static BUS: LocalMemoryBus<4, 64, 16> = LocalMemoryBus::new();
+
+/// The delay the retries ask for.
+const LATER: Duration = Duration::from_secs(5);
+
+/// The header the layer marks a message with.
+const MARK: &str = "x-module";
+
+/// Marks what leaves the router.
+#[derive(Clone)]
+struct Mark;
+
+impl PublishLayer for Mark {
+    async fn on_publish<'a, N: PublishPipeline, P: Publisher>(
+        &'a self,
+        out: &'a mut Outgoing<'_>,
+        next: PublishNext<'a, N, P>,
+    ) -> Result<(), BoxError> {
+        out.headers_mut().insert(MARK, "1")?;
+        next.run(out).await
+    }
+}
+
+/// An ask, decoded by the codec.
+#[derive(Deserialize)]
+struct Ask {
+    id: u8,
+}
+
+/// The reply to one ask.
+#[derive(Serialize, Outgoing)]
+#[outgoing(name = "receipts")]
+struct Receipt {
+    id: u8,
+}
+
+/// The reply to one ask of a batch.
+#[derive(Serialize, Outgoing)]
+#[outgoing(name = "verdicts")]
+struct Verdict {
+    id: u8,
+}
+
+/// The entry the slot writes.
+#[derive(Outgoing, Serialized)]
+#[outgoing(name = "audit-log")]
+struct Entry([u8; 1]);
+
+#[derive(OutSlot)]
+#[publishes(Entry)]
+struct Audit;
+
+/// A message the test publishes: postcard bytes, so `[id]` is an ask.
+#[derive(Outgoing, Serialized)]
+struct Sent(&'static [u8]);
+
+/// The marked messages each position delivered.
+static REPLIED: AtomicU32 = AtomicU32::new(0);
+static BATCH_REPLIED: AtomicU32 = AtomicU32::new(0);
+static SLOTTED: AtomicU32 = AtomicU32::new(0);
+static COPIED: AtomicU32 = AtomicU32::new(0);
+static BURIED: AtomicU32 = AtomicU32::new(0);
+
+fn count(marked: bool, at: &AtomicU32) -> HandlerOutcome {
+    if marked {
+        at.fetch_add(1, Ordering::Relaxed);
+    }
+    HandlerOutcome::ack()
+}
+
+#[subscriber(LocalMemorySource::new("asks"), reply)]
+async fn answer(ask: &Ask) -> Receipt {
+    Receipt { id: ask.id }
+}
+
+#[subscriber(LocalMemorySource::new("batches"), reply)]
+async fn answer_batch(asks: &[Ask]) -> Outcomes<Verdict, 3> {
+    asks.iter().map(|ask| Verdict { id: ask.id }).collect()
+}
+
+#[subscriber(LocalMemorySource::new("forwarded"))]
+async fn forward(ask: &Ask, Out(audit): Out<impl Publisher, Audit>) -> HandlerOutcome {
+    match audit.message(&Entry([ask.id])).publish().await {
+        Ok(()) => HandlerOutcome::ack(),
+        Err(_) => HandlerOutcome::drop(),
+    }
+}
+
+/// Asks for the delivery back until the copy the layer marked arrives.
+#[subscriber(LocalMemorySource::new("again"))]
+async fn again(_ask: &Ask, ctx: &mut Context<'_>) -> HandlerOutcome {
+    if ctx.headers().get_str(MARK).is_none() {
+        return HandlerOutcome::retry_after(LATER);
+    }
+    count(true, &COPIED)
+}
+
+#[subscriber(LocalMemorySource::new("spent"))]
+async fn spend(_ask: &Ask) -> HandlerOutcome {
+    HandlerOutcome::retry()
+}
+
+#[subscriber(LocalMemorySource::new("receipts"))]
+async fn on_receipt(_ask: &Ask, ctx: &mut Context<'_>) -> HandlerOutcome {
+    count(ctx.headers().get_str(MARK).is_some(), &REPLIED)
+}
+
+#[subscriber(LocalMemorySource::new("verdicts"))]
+async fn on_verdict(_ask: &Ask, ctx: &mut Context<'_>) -> HandlerOutcome {
+    count(ctx.headers().get_str(MARK).is_some(), &BATCH_REPLIED)
+}
+
+#[subscriber(LocalMemorySource::new("audit-log"))]
+async fn on_entry(_ask: &Ask, ctx: &mut Context<'_>) -> HandlerOutcome {
+    count(ctx.headers().get_str(MARK).is_some(), &SLOTTED)
+}
+
+#[subscriber(LocalMemorySource::new("dead"))]
+async fn on_dead(_ask: &Ask, ctx: &mut Context<'_>) -> HandlerOutcome {
+    count(ctx.headers().get_str(MARK).is_some(), &BURIED)
+}
+
+#[ruststream::app(runtime = embassy)]
+fn marked_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
+    EmbeddedApp::new().with_broker(bus, |b| {
+        b.with_codec(PostcardCodec)
+            .include(on_receipt)
+            .include(on_verdict)
+            .include(on_entry)
+            .include(on_dead)
+            .merge(
+                Router::local()
+                    .publish_layer(Mark)
+                    .include(answer)
+                    .include(answer_batch.batch::<3>())
+                    .include(forward)
+                    .out(Audit, LocalMemoryPublish)
+                    .include(again)
+                    .retry_capacity::<1>()
+                    .include(spend)
+                    .max_attempts(nonzero!(1u32))
+                    .dead_letter("dead")
+                    .retry_capacity::<1>(),
+            )
+    })
+}
+
+#[test]
+fn a_local_routers_layer_runs_on_every_publish_position() -> Result<(), Box<dyn Error>> {
+    block_on(async {
+        let tb = TestApp::start(marked_app(Bus::new(&BUS))).await?;
+        for (name, at) in [
+            ("asks", &REPLIED),
+            ("batches", &BATCH_REPLIED),
+            ("forwarded", &SLOTTED),
+            ("again", &COPIED),
+            ("spent", &BURIED),
+        ] {
+            tb.broker::<Bus>()
+                .message(&Sent(&[1]))
+                .to(name)
+                .publish()
+                .await?;
+            tb.advance(LATER).await?;
+            assert_eq!(at.load(Ordering::Relaxed), 1, "the publish of `{name}`");
+        }
+        tb.shutdown().await?;
+        Ok(())
+    })
+}

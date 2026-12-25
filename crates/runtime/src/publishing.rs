@@ -627,10 +627,9 @@ mod tests {
     use core::future::ready;
 
     use super::{PublishingCall, PublishingDef, publishing_metadata};
-    use crate::HeaderSet;
     use crate::Name;
     use crate::context::Context;
-    use crate::dispatch::{Delivery, Workers};
+    use crate::dispatch::Workers;
     use crate::failure::FailurePolicies;
     use crate::handler::HandlerOutcome;
     use crate::input::Decoded;
@@ -670,8 +669,8 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn defaults_metadata_and_call() {
+    #[test]
+    fn defaults_and_metadata() {
         let def = ManualPub;
         assert_eq!(def.workers(), Workers::sequential());
         assert_eq!(def.failure_policies(), FailurePolicies::default());
@@ -686,23 +685,17 @@ mod tests {
 
         let meta = publishing_metadata("in", &def);
         assert_eq!(meta.name, "in");
-
-        let state = ();
-        let delivery = Delivery::empty();
-        let headers = HeaderSet::new();
-        let mut ctx = Context::new("in", &headers, &state, (), &delivery);
-        assert_eq!(def.call(&5, &(), &mut ctx).await.unwrap(), 5);
     }
 
-    /// The two diagnostics of the publishing path. They are asserted on the handler itself
+    /// The decode diagnostic of the publishing path. It is asserted on the handler itself
     /// because the subject is the warning's content, and a field value is only evaluated while a
     /// subscriber listens.
     #[cfg(feature = "json")]
     mod diagnostics {
         use alloc::string::String;
-        use core::future::ready;
 
         use super::ManualPub;
+        use crate::HeaderSet;
         use crate::codec::JsonCodec;
         use crate::context::Context;
         use crate::dispatch::Delivery;
@@ -714,31 +707,7 @@ mod tests {
         use crate::testing::coordinator::Origin;
         use crate::testkit::delivery::one_delivery;
         use crate::testkit::log_capture::{find, start};
-        use crate::{HeaderSet, Lend, OutgoingMessage, Publisher};
-        use ruststream::memory::{MemoryBroker, MemoryError};
-        use ruststream_core::{FromFramework, PublishMessageError, PublishOutcome};
-
-        /// A publisher that always refuses, modelling a broker rejecting the reply.
-        #[derive(Clone)]
-        struct Rejecting;
-
-        impl Publisher for Rejecting {
-            type Payload = Lend;
-            type Error = MemoryError;
-            type Options = ();
-
-            fn send<'msg>(
-                &self,
-                msg: OutgoingMessage<'msg, &'msg [u8]>,
-                _options: Option<&Self::Options>,
-                _by: FromFramework,
-            ) -> impl Future<Output = PublishOutcome<'msg, Self::Error, Lend>> {
-                ready(Err(PublishMessageError::with_message(
-                    MemoryError::ShutDown,
-                    msg,
-                )))
-            }
-        }
+        use ruststream::memory::MemoryBroker;
 
         /// The decode diagnostic names the subscription and the type that was expected, so the
         /// offending producer is findable from the logs; `fail_fast` still settles the message
@@ -775,45 +744,6 @@ mod tests {
                 "the diagnostic must carry the codec error: {failure:?}",
             );
             assert!(settle.is_drop());
-        }
-
-        /// A reply the broker rejects is diagnosed with the reply channel, the reply type and the
-        /// error, and the delivery is acknowledged: the handler already did its work.
-        #[tokio::test]
-        async fn a_failed_reply_publish_names_the_reply_channel_and_acks() {
-            let broker = MemoryBroker::new();
-            let msg = one_delivery(&broker, "in", b"5").await;
-            let handler = PublishingHandler {
-                def: ManualPub,
-                codec: JsonCodec,
-                publisher: TypedPublisher::with_codec(Rejecting, JsonCodec),
-                pipeline: PublishIdentity,
-                injections: (),
-                decode: FailurePolicy::Drop,
-                #[cfg(feature = "testing")]
-                origin: Origin::default(),
-            };
-
-            let state = ();
-            let delivery = Delivery::empty();
-            let headers = HeaderSet::new();
-            let mut ctx = Context::new("in", &headers, &state, (), &delivery);
-
-            let (events, guard) = start();
-            let settle = handler.handle(&msg, &mut ctx).await;
-            drop(guard);
-
-            let failure = find(&events, "publishing the message failed; message lost");
-            assert_eq!(failure.get("subscription").map(String::as_str), Some("in"));
-            assert_eq!(failure.get("destination").map(String::as_str), Some("out"));
-            assert_eq!(failure.get("message_type").map(String::as_str), Some("u32"));
-            assert!(
-                failure
-                    .get("error")
-                    .is_some_and(|e| e.contains("shut down")),
-                "the diagnostic must carry the broker error: {failure:?}",
-            );
-            assert!(settle.is_ack());
         }
     }
 

@@ -5,11 +5,12 @@
 // The apps and their handlers are not `Send`: the harness polls them inside the test's future.
 #![allow(clippy::future_not_send)]
 
+use super::embedded_batch::{hold_if, publish_gated};
+
 use std::error::Error;
 use std::time::Duration;
 
 use embassy_futures::block_on;
-use embassy_time::{Duration as EmbassyDuration, Timer};
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};
 use ruststream::nonzero;
 use ruststream::runtime::{EmbeddedApp, HandlerOutcome, MountSteps, Mounts, SubscriberSettings};
@@ -34,9 +35,7 @@ struct Sent(&'static [u8]);
 /// the mock clock so the jobs behind it make one batch.
 #[subscriber(LocalMemorySource::new("jobs"))]
 async fn on_jobs(jobs: &[Job<'_>]) -> Vec<HandlerOutcome> {
-    if jobs.iter().any(|job| job.0 == b"gate") {
-        Timer::after(EmbassyDuration::from_secs(1)).await;
-    }
+    hold_if(jobs.iter().any(|job| job.0 == b"gate")).await;
     jobs.iter()
         .map(|job| match job.0 {
             b"gate" => HandlerOutcome::ack(),
@@ -45,10 +44,15 @@ async fn on_jobs(jobs: &[Job<'_>]) -> Vec<HandlerOutcome> {
         .collect()
 }
 
-/// Asks one retry for the whole batch.
+/// Asks one retry for the whole batch; a `gate` batch holds the handler for a second of the mock
+/// clock and is acknowledged.
 #[subscriber(LocalMemorySource::new("whole"))]
 async fn on_whole(jobs: &[Job<'_>]) -> HandlerOutcome {
-    let _ = jobs.len();
+    let gate = jobs.iter().any(|job| job.0 == b"gate");
+    hold_if(gate).await;
+    if gate {
+        return HandlerOutcome::ack();
+    }
     HandlerOutcome::retry_after(LATER)
 }
 
@@ -104,6 +108,12 @@ fn the_element_that_reaches_the_cap_goes_to_the_dead_letter_while_its_batch_mate
             dead.iter().map(|one| one.to_vec()).collect::<Vec<_>>(),
             [b"a"]
         );
+
+        // The batch-mate's copy comes back after its own delay.
+        tb.advance(LATER).await?;
+        let bus = tb.broker::<Bus>();
+        let jobs = bus.subscriber("jobs").assert_batch_sizes(&[1, 1, 2, 1]);
+        assert_eq!(jobs.batches_raw()[3], [&b"n"[..]]);
         tb.shutdown().await?;
         Ok(())
     })
@@ -114,17 +124,33 @@ fn a_whole_batch_that_reaches_the_cap_sends_every_element_to_the_dead_letter()
 -> Result<(), Box<dyn Error>> {
     block_on(async {
         let tb = TestApp::start(app(Bus::new())).await?;
+        // The gate lets go at one second, and the three jobs queued behind it make one batch.
+        publish_gated(&tb, &b"gate"[..], [&b"x"[..], b"y", b"z"], async |job| {
+            tb.broker::<Bus>()
+                .message(&Sent(job))
+                .to("whole")
+                .publish()
+                .await?;
+            Ok(())
+        })
+        .await?;
+        // A second gate holds the handler while their copies come back at six seconds, so the
+        // copies make one batch too.
+        tb.advance(Duration::from_millis(4500)).await?;
         tb.broker::<Bus>()
-            .message(&Sent(b"a"))
+            .message(&Sent(b"gate"))
             .to("whole")
             .publish()
             .await?;
-        tb.advance(LATER).await?;
-        tb.advance(LATER).await?;
+        tb.advance(Duration::from_millis(600)).await?;
+        tb.advance(Duration::from_millis(500)).await?;
 
         let bus = tb.broker::<Bus>();
-        bus.subscriber("whole").assert_called(2);
-        bus.subscriber("dead").assert_called_once();
+        bus.subscriber("whole").assert_batch_sizes(&[1, 3, 1, 3]);
+        assert_eq!(
+            bus.subscriber("dead").received_raw(),
+            [&b"x"[..], &b"y"[..], &b"z"[..]]
+        );
         tb.shutdown().await?;
         Ok(())
     })

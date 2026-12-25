@@ -33,7 +33,7 @@ pub(super) enum BodyDecl<'a> {
 /// The type arguments of an `Out<..>`-shaped parameter type, when the type has that shape.
 /// Purely syntactic (the last path segment `Out` with one or two type arguments), like the
 /// `Ctx<K>` probe below.
-fn out_param_args(ty: &Type) -> Option<Vec<&Type>> {
+pub(super) fn out_param_args(ty: &Type) -> Option<Vec<&Type>> {
     let Type::Path(path) = ty else {
         return None;
     };

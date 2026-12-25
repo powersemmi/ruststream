@@ -55,6 +55,8 @@ enum Fault {
     ServerRefusesOver(usize),
     /// The in-process transport refuses a payload over this many bytes; the server accepts it.
     InProcessRefusesOver(usize),
+    /// Both transports refuse a payload over this many bytes.
+    RefusesOver(usize),
     /// Both transports refuse a publish to a name nothing subscribed.
     RefusesUnread,
     /// The server refuses a publish to a name nothing subscribed; the in-process transport
@@ -192,6 +194,7 @@ impl FaultyConnected {
                 .faulty(Fault::CountsUnread)
                 .then(|| (Arc::clone(&self.opened), Arc::clone(&self.coordinator))),
             refuses_over: match self.fault {
+                Fault::RefusesOver(limit) => Some(limit),
                 Fault::ServerRefusesOver(limit) if self.server => Some(limit),
                 Fault::InProcessRefusesOver(limit) if !self.server => Some(limit),
                 _ => None,
@@ -664,11 +667,17 @@ async fn the_memory_broker_refuses_like_its_server() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn honest_refusals_pass() {
     refuses_like_the_server(
-        faulty(Fault::ServerRefusesOver(8)),
+        faulty(Fault::RefusesOver(8)),
         FaultyConnected::publisher,
-        [Refusal::Subscription {
-            source: Name::new("orders.*"),
-        }],
+        [
+            Refusal::Subscription {
+                source: Name::new("orders.*"),
+            },
+            Refusal::PayloadOver {
+                name: "orders".to_owned(),
+                limit: 8,
+            },
+        ],
     )
     .await;
 }

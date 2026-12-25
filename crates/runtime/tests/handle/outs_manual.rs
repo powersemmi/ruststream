@@ -9,9 +9,10 @@
 
 use std::convert::Infallible;
 
-use ruststream::PairError;
+use crate::common;
+
+use super::shard_router::{ShardPolicy, ShardRoutes, sent};
 use ruststream::memory::prelude::*;
-use ruststream::memory::{ConnectedMemoryBroker, MemoryPublisher};
 use ruststream::testing::TestApp;
 use serde::{Deserialize, Serialize};
 
@@ -179,61 +180,6 @@ async fn slots_bind_by_marker_and_capture_per_slot() {
         .assert_called_once();
 }
 
-// A paired value that is NOT a publisher: a route router in the shape of a broker's
-// per-partition producer cache. The capability is broker-defined; the core knows nothing
-// about it.
-#[derive(Clone)]
-struct ShardRouter {
-    publisher: MemoryPublisher,
-}
-
-/// The broker-defined capability: pick a destination route for a shard.
-trait ShardRoutes {
-    fn route(&self, shard: u64) -> (&MemoryPublisher, &'static str);
-}
-
-impl ShardRoutes for ShardRouter {
-    fn route(&self, shard: u64) -> (&MemoryPublisher, &'static str) {
-        let dest = if shard.is_multiple_of(2) {
-            "slots.route.even"
-        } else {
-            "slots.route.odd"
-        };
-        (&self.publisher, dest)
-    }
-}
-
-// Grafted onto the arena entry once, for every marker, delegating through the entry's
-// transparent `Deref`: this is how a broker crate extends the slot vocabulary with its own
-// traits. A body holds the entry, so without this impl the capability is reachable by autoderef
-// for a method call but never satisfies a trait bound.
-impl<M, W: ShardRoutes, E, Pipe, Body> ShardRoutes for Slot<M, W, E, Pipe, Body> {
-    fn route(&self, shard: u64) -> (&MemoryPublisher, &'static str) {
-        (**self).route(shard)
-    }
-}
-
-/// The bound the graft buys: a helper generic over the capability, not over the concrete live
-/// type, takes the entry a body holds.
-async fn sent<L: ShardRoutes + Sync>(routes: &L, event: &Event) -> bool {
-    let (publisher, dest) = routes.route(event.id);
-    publisher.message(event).to(dest).publish().await.is_ok()
-}
-
-/// The policy half: pure declaration pairing into the router, like a broker's
-/// `per_partition()` policy pairs into its producer cache. No `Clone`: resolution consumes it.
-struct ShardPolicy;
-
-impl PublishPolicy<ConnectedMemoryBroker> for ShardPolicy {
-    type Live = ShardRouter;
-
-    async fn pair(self, connected: &ConnectedMemoryBroker) -> Result<Self::Live, PairError> {
-        Ok(ShardRouter {
-            publisher: Publish.pair(connected).await?,
-        })
-    }
-}
-
 /// The body leaves the wired live value generic and bounds it with the broker-defined
 /// capability, exactly as the attribute's `Out<impl ShardRoutes>` does.
 struct RouteShard;
@@ -245,13 +191,13 @@ impl OutSlot for Routes {
     type Destination = Reads;
 }
 
-impl<L> Handle<Event, (), Outs<(L,)>> for RouteShard
+impl<L> Handle<common::Event, (), Outs<(L,)>> for RouteShard
 where
     L: OutEntry<Routes, Wire: ShardRoutes>,
 {
     async fn handle(
         &self,
-        event: &Event,
+        event: &common::Event,
         outs: &Outs<(L,)>,
         _ctx: &mut Context<'_>,
     ) -> Result<(), HandlerOutcome> {
@@ -278,7 +224,7 @@ async fn a_broker_defined_capability_extends_the_slot_vocabulary() {
     let tb = TestApp::start(app).await.expect("harness start");
 
     for id in [2u64, 3u64] {
-        tb.message(&Event { id })
+        tb.message(&common::Event { id })
             .to("slots.sharded")
             .publish()
             .await
@@ -286,13 +232,13 @@ async fn a_broker_defined_capability_extends_the_slot_vocabulary() {
     }
 
     tb.broker::<MemoryBroker>()
-        .published::<Event>("slots.route.even")
+        .published::<common::Event>("slots.route.even")
         .assert_called_once()
-        .with(&Event { id: 2 });
+        .with(&common::Event { id: 2 });
     tb.broker::<MemoryBroker>()
-        .published::<Event>("slots.route.odd")
+        .published::<common::Event>("slots.route.odd")
         .assert_called_once()
-        .with(&Event { id: 3 });
+        .with(&common::Event { id: 3 });
     // The live value's publishes are not attributed to the slot: the capture boundary.
     tb.out::<Routes>().assert_not_called();
 }

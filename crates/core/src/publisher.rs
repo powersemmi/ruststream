@@ -4,6 +4,7 @@
 use alloc::boxed::Box;
 use core::error::Error as StdError;
 use core::fmt;
+use core::marker::PhantomData;
 
 #[cfg(feature = "alloc")]
 use bytes::Bytes;
@@ -39,11 +40,11 @@ use crate::{EncodeBuf, PayloadBuf};
 /// ```
 /// use std::io;
 ///
-/// use ruststream::{FromFramework, Lend, OutgoingMessage, Publisher, PublishOutcome, PublishMessageError};
+/// use ruststream::{FromFramework, Headers, Lend, OutgoingMessage, Publisher, PublishOutcome, PublishMessageError};
 /// # #[derive(Clone)]
 /// # struct Socket;
 /// # impl Socket {
-/// #     async fn send_frame(&self, _name: &str, _payload: &[u8]) -> io::Result<()> {
+/// #     async fn send_frame(&self, _name: &str, _headers: &Headers, _payload: &[u8]) -> io::Result<()> {
 /// #         Ok(())
 /// #     }
 /// # }
@@ -65,7 +66,10 @@ use crate::{EncodeBuf, PayloadBuf};
 ///         _options: Option<&()>,
 ///         _by: FromFramework,
 ///     ) -> PublishOutcome<'msg, io::Error, Lend> {
-///         let sent = self.socket.send_frame(msg.name(), msg.payload()).await;
+///         let sent = self
+///             .socket
+///             .send_frame(msg.name(), msg.headers(), msg.payload())
+///             .await;
 ///         // The frame was copied, so the refused message goes back as it came.
 ///         sent.map_err(|err| PublishMessageError::with_message(err, msg))
 ///     }
@@ -85,6 +89,10 @@ pub trait PayloadForm: sealed::Sealed {
     /// without `alloc` fixes at [`PAYLOAD_CAPACITY`](crate::PAYLOAD_CAPACITY).
     #[doc(hidden)]
     type Room;
+
+    /// The envelope a message in this form travels in: [`Headered`] for [`Lend`] and [`Take`],
+    /// [`PayloadOnly`] for [`Bare`].
+    type Envelope: EnvelopeKind;
 
     /// The payload as this form carries it: `&'a [u8]` for [`Lend`], [`BytesMut`](crate::BytesMut) for [`Take`].
     ///
@@ -276,11 +284,11 @@ pub trait PayloadEncode {
 /// ```
 /// use std::io;
 ///
-/// use ruststream::{FromFramework, Lend, OutgoingMessage, Publisher, PublishOutcome, PublishMessageError};
+/// use ruststream::{FromFramework, Headers, Lend, OutgoingMessage, Publisher, PublishOutcome, PublishMessageError};
 /// # #[derive(Clone)]
 /// # struct Connection;
 /// # impl Connection {
-/// #     async fn write(&self, _subject: &str, _payload: &[u8]) -> io::Result<()> {
+/// #     async fn write(&self, _subject: &str, _headers: &Headers, _payload: &[u8]) -> io::Result<()> {
 /// #         Ok(())
 /// #     }
 /// # }
@@ -303,7 +311,10 @@ pub trait PayloadEncode {
 ///         _options: Option<&()>,
 ///         _by: FromFramework,
 ///     ) -> PublishOutcome<'msg, io::Error, Lend> {
-///         let written = self.connection.write(msg.name(), msg.payload()).await;
+///         let written = self
+///             .connection
+///             .write(msg.name(), msg.headers(), msg.payload())
+///             .await;
 ///         // The client only read the bytes, so the refused message goes back as it came.
 ///         written.map_err(|err| PublishMessageError::with_message(err, msg))
 ///     }
@@ -335,11 +346,11 @@ pub struct Capped<const BYTES: usize>;
 /// ```
 /// use std::io;
 ///
-/// use ruststream::{Bytes, BytesMut, FromFramework, OutgoingMessage, Publisher, Take, PublishOutcome, PublishMessageError};
+/// use ruststream::{Bytes, BytesMut, FromFramework, Headers, OutgoingMessage, Publisher, Take, PublishOutcome, PublishMessageError};
 /// # #[derive(Clone)]
 /// # struct Producer;
 /// # impl Producer {
-/// #     async fn send(&self, _topic: &str, _payload: Bytes) -> io::Result<()> {
+/// #     async fn send(&self, _topic: &str, _payload: Bytes, _headers: Headers) -> io::Result<()> {
 /// #         Ok(())
 /// #     }
 /// # }
@@ -362,9 +373,9 @@ pub struct Capped<const BYTES: usize>;
 ///         _options: Option<&()>,
 ///         _by: FromFramework,
 ///     ) -> PublishOutcome<'msg, io::Error, Take> {
-///         let topic = msg.name();
+///         let (topic, payload, headers) = msg.into_parts();
 ///         self.producer
-///             .send(topic, msg.into_payload().freeze())
+///             .send(topic, payload.freeze(), headers)
 ///             .await
 ///             // The client consumed the buffer, so the refusal has no message to return.
 ///             .map_err(PublishMessageError::new)
@@ -373,6 +384,148 @@ pub struct Capped<const BYTES: usize>;
 /// ```
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Take;
+
+/// What the envelope of a message holds besides its payload: headers ([`Headered`]) or nothing
+/// ([`PayloadOnly`]).
+///
+/// A publisher names it through its [`Publisher::Payload`] form. Sealed.
+pub trait EnvelopeKind: sealed::Kind {
+    /// Whether the envelope has room for headers.
+    #[doc(hidden)]
+    const CARRIES_HEADERS: bool;
+}
+
+/// The envelope with headers beside the payload, what [`Lend`] and [`Take`] travel in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct Headered;
+
+/// The envelope that is the payload and nothing else, what [`Bare`] travels in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct PayloadOnly;
+
+impl EnvelopeKind for Headered {
+    const CARRIES_HEADERS: bool = true;
+}
+
+impl EnvelopeKind for PayloadOnly {
+    const CARRIES_HEADERS: bool = false;
+}
+
+/// The forms a [`Bare`] envelope travels as: [`Lend`] and [`Take`]. Machinery.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`Bare<{Self}>` is not a payload form",
+    note = "write `Bare<Lend>` or `Bare<Take>`"
+)]
+pub trait WireForm: PayloadForm + sealed::Wired {}
+
+impl WireForm for Lend {}
+impl WireForm for Take {}
+
+/// The declaration that an envelope has no headers: nothing travels beside the payload.
+///
+/// It has two uses. A publisher names it as its [`Publisher::Payload`], over the form the payload
+/// travels in ([`Lend`] or [`Take`]). A subscription names it as its
+/// [`SubscriptionSource::Copies`](crate::SubscriptionSource::Copies), over
+/// [`AddressedCopies`](crate::AddressedCopies) or [`NamedCopies`](crate::NamedCopies): the
+/// subscription reads the payload alone, while everything but the count works as with the path
+/// inside.
+///
+/// As a publisher's payload the declaration is certain: it holds for every destination the
+/// publisher reaches. A publisher that picks the envelope by the destination's name declares
+/// [`Lend`] or [`Take`] and answers
+/// [`carries_headers`](Publisher::carries_headers) for each name.
+///
+/// The declaration drops no headers from a message somebody else publishes: a publisher still
+/// refuses a message that has any, because a publish that loses them is not a success.
+///
+/// For a retry, a publisher that declares it sends the copy of a delivery as the payload alone.
+/// A subscription that declares it never reads a count written on a copy, so no publisher gives it
+/// one, and `max_attempts` / `dead_letter` need the broker to count its deliveries
+/// ([`Counted`](crate::Counted)).
+///
+/// # Examples
+///
+/// ```
+/// use std::io;
+///
+/// use ruststream::{Bare, BytesMut, FromFramework, OutgoingMessage, Publisher, PublishMessageError, PublishOutcome, Take};
+/// # #[derive(Clone)]
+/// # struct Client;
+/// # impl Client {
+/// #     async fn push(&self, _queue: &str, _entry: Vec<u8>) -> io::Result<()> {
+/// #         Ok(())
+/// #     }
+/// # }
+///
+/// /// A queue whose entries are the payload itself.
+/// #[derive(Clone)]
+/// struct Queue {
+///     client: Client,
+/// }
+///
+/// impl Publisher for Queue {
+///     type Payload = Bare<Take>;
+///     type Error = io::Error;
+///     type Options = ();
+///
+///     async fn send<'msg>(
+///         &self,
+///         msg: OutgoingMessage<'msg, BytesMut>,
+///         _options: Option<&()>,
+///         _by: FromFramework,
+///     ) -> PublishOutcome<'msg, io::Error, Bare<Take>> {
+///         if !msg.headers().is_empty() {
+///             let error = io::Error::other("a queue entry has no room for headers");
+///             return Err(PublishMessageError::with_message(error, msg));
+///         }
+///         let (name, payload, _) = msg.into_parts();
+///         self.client
+///             .push(name, payload.into())
+///             .await
+///             // The client consumed the buffer, so the refusal has no message to return.
+///             .map_err(PublishMessageError::new)
+///     }
+/// }
+/// ```
+///
+/// A list descriptor whose entries are the payload alone:
+///
+/// ```
+/// use std::borrow::Cow;
+///
+/// use ruststream::{
+///     AddressedCopies, Bare, RedeliveryAddress, RedeliveryAddressed, Subscribe,
+///     SubscriptionSource,
+/// };
+///
+/// /// A broker crate's list descriptor: a copy of a delivery is pushed back onto the list.
+/// #[derive(Debug, Clone)]
+/// struct List {
+///     key: Cow<'static, str>,
+/// }
+///
+/// impl<C: Subscribe> SubscriptionSource<C> for List {
+///     type Subscriber = C::Subscriber;
+///     type Copies = Bare<AddressedCopies>;
+///
+///     fn name(&self) -> &str {
+///         &self.key
+///     }
+///
+///     async fn subscribe(self, connected: &C) -> Result<Self::Subscriber, C::Error> {
+///         connected.subscribe(&self.key).await
+///     }
+/// }
+///
+/// impl<C: Subscribe> RedeliveryAddressed<C> for List {
+///     async fn redelivery_address(&self, _connected: &C) -> Result<RedeliveryAddress, C::Error> {
+///         Ok(RedeliveryAddress::new(self.key.clone()))
+///     }
+/// }
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct Bare<Wire>(PhantomData<fn() -> Wire>);
 
 /// The message a publisher of form `Form` is handed: [`OutgoingMessage`] over that form's
 /// payload.
@@ -444,12 +597,20 @@ pub type PublishOutcome<'msg, Error, Form> =
 /// ```
 /// use std::io;
 ///
-/// use ruststream::{BytesMut, FromFramework, OutgoingMessage, PublishMessageError, PublishOutcome, Publisher, Take};
+/// use ruststream::{
+///     BytesMut, FromFramework, Headers, OutgoingMessage, PublishMessageError, PublishOutcome,
+///     Publisher, Take,
+/// };
 /// # #[derive(Clone)]
 /// # struct Producer;
 /// # impl Producer {
 /// #     // A client that gives the buffer back when its queue is full.
-/// #     async fn try_send(&self, _topic: &str, payload: BytesMut) -> Result<(), (io::Error, BytesMut)> {
+/// #     async fn try_send(
+/// #         &self,
+/// #         _topic: &str,
+/// #         payload: BytesMut,
+/// #         _headers: &Headers,
+/// #     ) -> Result<(), (io::Error, BytesMut)> {
 /// #         Err((io::Error::other("queue full"), payload))
 /// #     }
 /// # }
@@ -471,7 +632,7 @@ pub type PublishOutcome<'msg, Error, Form> =
 ///         _by: FromFramework,
 ///     ) -> PublishOutcome<'msg, io::Error, Take> {
 ///         let (name, payload, headers) = msg.into_parts();
-///         match self.producer.try_send(name, payload).await {
+///         match self.producer.try_send(name, payload, &headers).await {
 ///             Ok(()) => Ok(()),
 ///             Err((error, payload)) => {
 ///                 let unsent = OutgoingMessage::with_payload(name, payload).with_headers(headers);
@@ -610,6 +771,19 @@ mod sealed {
 
     impl Sealed for super::Lend {}
     impl Sealed for super::Take {}
+    impl<Wire: super::WireForm> Sealed for super::Bare<Wire> {}
+
+    /// Seals [`EnvelopeKind`](super::EnvelopeKind).
+    pub trait Kind {}
+
+    impl Kind for super::Headered {}
+    impl Kind for super::PayloadOnly {}
+
+    /// Seals [`WireForm`](super::WireForm).
+    pub trait Wired {}
+
+    impl Wired for super::Lend {}
+    impl Wired for super::Take {}
 }
 
 /// A producer that sends messages into the broker.
@@ -664,7 +838,8 @@ mod sealed {
 )]
 pub trait Publisher: MaybeSendSync + Clone {
     /// How this transport consumes the payload: [`Lend`] where it reads the bytes and keeps
-    /// nothing, [`Take`] where its client keeps them.
+    /// nothing, [`Take`] where its client keeps them, and [`Bare<Lend>`](Bare) or
+    /// [`Bare<Take>`](Bare) where what it sends has no headers.
     ///
     /// The declaration decides what [`send`] receives - `&[u8]` under `Lend`, a
     /// [`BytesMut`](crate::BytesMut) of its own under `Take` - and what the framework does with its own buffers
@@ -909,12 +1084,18 @@ pub trait Publisher: MaybeSendSync + Clone {
     /// use std::io;
     ///
     /// use ruststream::{
-    ///     FromFramework, Lend, OutgoingMessage, PublishMessageError, PublishOutcome, Publisher,
+    ///     FromFramework, Headers, Lend, OutgoingMessage, PublishMessageError, PublishOutcome,
+    ///     Publisher,
     /// };
     /// # #[derive(Clone)]
     /// # struct Socket;
     /// # impl Socket {
-    /// #     async fn write(&self, _subject: &str, _payload: &[u8]) -> io::Result<()> {
+    /// #     async fn write(
+    /// #         &self,
+    /// #         _subject: &str,
+    /// #         _headers: &Headers,
+    /// #         _payload: &[u8],
+    /// #     ) -> io::Result<()> {
     /// #         Err(io::Error::other("connection reset"))
     /// #     }
     /// # }
@@ -935,7 +1116,10 @@ pub trait Publisher: MaybeSendSync + Clone {
     ///         _options: Option<&()>,
     ///         _by: FromFramework,
     ///     ) -> PublishOutcome<'msg, io::Error, Lend> {
-    ///         let written = self.socket.write(msg.name(), msg.payload()).await;
+    ///         let written = self
+    ///             .socket
+    ///             .write(msg.name(), msg.headers(), msg.payload())
+    ///             .await;
     ///         // The socket only read the bytes, so the refused message goes back whole.
     ///         written.map_err(|error| PublishMessageError::with_message(error, msg))
     ///     }
@@ -1046,6 +1230,19 @@ pub trait Publisher: MaybeSendSync + Clone {
     fn base_headers(&self) -> Option<&Headers> {
         None
     }
+
+    /// Whether what this publisher sends to `destination` keeps headers.
+    ///
+    /// The default is the answer of the [`Payload`](Self::Payload) form. A publisher that picks
+    /// the envelope by the destination's name declares [`Lend`] or [`Take`] and overrides this to
+    /// answer per name; a policy fixed to one envelope without headers declares [`Bare`].
+    /// A retry copy or a dead letter sent where this answers `false` is the payload alone.
+    /// The runtime asks when a subscription opens and for each retry copy or dead letter it
+    /// publishes, so the answer is one the publisher already holds.
+    fn carries_headers(&self, destination: &str) -> bool {
+        let _ = destination;
+        <<Self::Payload as PayloadForm>::Envelope as EnvelopeKind>::CARRIES_HEADERS
+    }
 }
 
 /// The declaration half of a publisher: pure policy, no connection, no publish surface.
@@ -1153,8 +1350,10 @@ pub trait PublishPolicy<C: ConnectedBroker> {
     ///
     /// ```
     /// # #[cfg(feature = "asyncapi")]
-    /// # fn demo() -> Result<(), ruststream::asyncapi::BindingError> {
+    /// # fn main() -> Result<(), ruststream::asyncapi::BindingError> {
     /// use ruststream::asyncapi::{Binding, Bindings};
+    /// use ruststream::memory::{ConnectedMemoryBroker, MemoryPublish, MemoryPublisher};
+    /// use ruststream::{PairError, PublishPolicy};
     /// use serde::Serialize;
     ///
     /// #[derive(Serialize)]
@@ -1163,20 +1362,26 @@ pub trait PublishPolicy<C: ConnectedBroker> {
     /// }
     ///
     /// # struct SnsPublish;
-    /// # impl SnsPublish {
-    /// fn channel_bindings(&self, channel: &str) -> Bindings {
-    ///     let body = SnsChannel { name: channel.to_owned() };
-    ///     // A binding that fails to build is a binding the document goes without: a broker
-    ///     // never holds up a service over a description of itself.
-    ///     match Binding::new("sns", "0.1.0", &body) {
-    ///         Ok(binding) => Bindings::new().with(binding),
-    ///         Err(_) => Bindings::new(),
+    /// impl PublishPolicy<ConnectedMemoryBroker> for SnsPublish {
+    /// #     type Live = MemoryPublisher;
+    /// #     async fn pair(self, connected: &ConnectedMemoryBroker) -> Result<MemoryPublisher, PairError> {
+    /// #         MemoryPublish.pair(connected).await
+    /// #     }
+    ///     fn channel_bindings(&self, channel: &str) -> Bindings {
+    ///         let body = SnsChannel { name: channel.to_owned() };
+    ///         // A binding that fails to build is a binding the document goes without: a broker
+    ///         // never holds up a service over a description of itself.
+    ///         match Binding::new("sns", "0.1.0", &body) {
+    ///             Ok(binding) => Bindings::new().with(binding),
+    ///             Err(_) => Bindings::new(),
+    ///         }
     ///     }
     /// }
-    /// # }
     /// # assert!(!SnsPublish.channel_bindings("orders").is_empty());
     /// # Ok(())
     /// # }
+    /// # #[cfg(not(feature = "asyncapi"))]
+    /// # fn main() {}
     /// ```
     fn channel_bindings(&self, channel: &str) -> Bindings {
         let _ = channel;
@@ -1199,8 +1404,10 @@ pub trait PublishPolicy<C: ConnectedBroker> {
     ///
     /// ```
     /// # #[cfg(feature = "asyncapi")]
-    /// # fn demo() -> Result<(), ruststream::asyncapi::BindingError> {
+    /// # fn main() -> Result<(), ruststream::asyncapi::BindingError> {
     /// use ruststream::asyncapi::{Binding, Bindings};
+    /// use ruststream::memory::{ConnectedMemoryBroker, MemoryPublish, MemoryPublisher};
+    /// use ruststream::{PairError, PublishPolicy};
     /// use serde::Serialize;
     ///
     /// #[derive(Serialize)]
@@ -1214,18 +1421,24 @@ pub trait PublishPolicy<C: ConnectedBroker> {
     /// }
     ///
     /// # struct SqsPublish;
-    /// # impl SqsPublish {
-    /// fn operation_bindings(&self, channel: &str) -> Bindings {
-    ///     let body = SqsOperation { queues: vec![SqsQueue { name: channel.to_owned() }] };
-    ///     match Binding::new("sqs", "0.3.0", &body) {
-    ///         Ok(binding) => Bindings::new().with(binding),
-    ///         Err(_) => Bindings::new(),
+    /// impl PublishPolicy<ConnectedMemoryBroker> for SqsPublish {
+    /// #     type Live = MemoryPublisher;
+    /// #     async fn pair(self, connected: &ConnectedMemoryBroker) -> Result<MemoryPublisher, PairError> {
+    /// #         MemoryPublish.pair(connected).await
+    /// #     }
+    ///     fn operation_bindings(&self, channel: &str) -> Bindings {
+    ///         let body = SqsOperation { queues: vec![SqsQueue { name: channel.to_owned() }] };
+    ///         match Binding::new("sqs", "0.3.0", &body) {
+    ///             Ok(binding) => Bindings::new().with(binding),
+    ///             Err(_) => Bindings::new(),
+    ///         }
     ///     }
     /// }
-    /// # }
     /// # assert!(!SqsPublish.operation_bindings("orders").is_empty());
     /// # Ok(())
     /// # }
+    /// # #[cfg(not(feature = "asyncapi"))]
+    /// # fn main() {}
     /// ```
     fn operation_bindings(&self, channel: &str) -> Bindings {
         let _ = channel;
@@ -1244,8 +1457,10 @@ pub trait PublishPolicy<C: ConnectedBroker> {
     ///
     /// ```
     /// # #[cfg(feature = "asyncapi")]
-    /// # fn demo() -> Result<(), ruststream::asyncapi::BindingError> {
+    /// # fn main() -> Result<(), ruststream::asyncapi::BindingError> {
     /// use ruststream::asyncapi::{Binding, Bindings};
+    /// use ruststream::memory::{ConnectedMemoryBroker, MemoryPublish, MemoryPublisher};
+    /// use ruststream::{PairError, PublishPolicy};
     /// use serde::Serialize;
     ///
     /// #[derive(Serialize)]
@@ -1255,18 +1470,24 @@ pub trait PublishPolicy<C: ConnectedBroker> {
     /// }
     ///
     /// # struct PubSubPublish;
-    /// # impl PubSubPublish {
-    /// fn message_bindings(&self, _channel: &str) -> Bindings {
-    ///     let body = GooglePubSubMessage { ordering_key: "tenant" };
-    ///     match Binding::new("googlepubsub", "0.2.0", &body) {
-    ///         Ok(binding) => Bindings::new().with(binding),
-    ///         Err(_) => Bindings::new(),
+    /// impl PublishPolicy<ConnectedMemoryBroker> for PubSubPublish {
+    /// #     type Live = MemoryPublisher;
+    /// #     async fn pair(self, connected: &ConnectedMemoryBroker) -> Result<MemoryPublisher, PairError> {
+    /// #         MemoryPublish.pair(connected).await
+    /// #     }
+    ///     fn message_bindings(&self, _channel: &str) -> Bindings {
+    ///         let body = GooglePubSubMessage { ordering_key: "tenant" };
+    ///         match Binding::new("googlepubsub", "0.2.0", &body) {
+    ///             Ok(binding) => Bindings::new().with(binding),
+    ///             Err(_) => Bindings::new(),
+    ///         }
     ///     }
     /// }
-    /// # }
     /// # assert!(!PubSubPublish.message_bindings("orders").is_empty());
     /// # Ok(())
     /// # }
+    /// # #[cfg(not(feature = "asyncapi"))]
+    /// # fn main() {}
     /// ```
     fn message_bindings(&self, channel: &str) -> Bindings {
         let _ = channel;
@@ -1299,15 +1520,25 @@ pub trait PublishPolicy<C: ConnectedBroker> {
     ///
     /// ```
     /// # #[cfg(feature = "asyncapi")]
-    /// # {
+    /// # fn main() {
+    /// use ruststream::memory::{ConnectedMemoryBroker, MemoryPublish, MemoryPublisher};
+    /// use ruststream::{PairError, PublishPolicy};
+    ///
     /// # struct NatsPublish;
-    /// # impl NatsPublish {
-    /// /// NATS replies go to the inbox a request names in its `reply-to` header.
-    /// fn reply_address_location(&self) -> Option<&'static str> {
-    ///     Some("$message.header#/reply-to")
+    /// impl PublishPolicy<ConnectedMemoryBroker> for NatsPublish {
+    /// #     type Live = MemoryPublisher;
+    /// #     async fn pair(self, connected: &ConnectedMemoryBroker) -> Result<MemoryPublisher, PairError> {
+    /// #         MemoryPublish.pair(connected).await
+    /// #     }
+    ///     /// NATS replies go to the inbox a request names in its `reply-to` header.
+    ///     fn reply_address_location(&self) -> Option<&'static str> {
+    ///         Some("$message.header#/reply-to")
+    ///     }
     /// }
+    /// # assert_eq!(NatsPublish.reply_address_location(), Some("$message.header#/reply-to"));
     /// # }
-    /// # }
+    /// # #[cfg(not(feature = "asyncapi"))]
+    /// # fn main() {}
     /// ```
     fn reply_address_location(&self) -> Option<&'static str> {
         None

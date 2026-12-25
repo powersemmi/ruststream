@@ -10,12 +10,12 @@
 // The apps and their handlers are not `Send`: the harness polls them inside the test's future.
 #![allow(clippy::future_not_send)]
 
+use super::embedded_batch::{hold_if, publish_gated};
+
 use std::error::Error;
-use std::iter::once;
 use std::time::Duration;
 
 use embassy_futures::block_on;
-use embassy_time::{Duration as EmbassyDuration, Timer};
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemorySource};
 use ruststream::nonzero;
 use ruststream::runtime::{EmbeddedApp, HandlerOutcome, MountSteps, Mounts, SubscriberSettings};
@@ -39,9 +39,7 @@ struct Sent(&'static [u8]);
 /// Holds the handler for a second of the mock clock on a `gate` job, so the jobs behind it make
 /// one batch.
 async fn hold_on_gate(jobs: &[Job<'_>]) {
-    if jobs.iter().any(|job| job.0 == b"gate") {
-        Timer::after(EmbassyDuration::from_secs(1)).await;
-    }
+    hold_if(jobs.iter().any(|job| job.0 == b"gate")).await;
 }
 
 /// Asks for one retry of the whole batch.
@@ -88,15 +86,15 @@ async fn publish_batch(
     to: &str,
     jobs: [&'static [u8]; 3],
 ) -> Result<(), Box<dyn Error>> {
-    for job in once(&b"gate"[..]).chain(jobs) {
+    publish_gated(tb, &b"gate"[..], jobs, async |body| {
         tb.broker::<Bus>()
-            .message(&Sent(job))
+            .message(&Sent(body))
             .to(to)
             .publish()
             .await?;
-    }
-    tb.advance(Duration::from_secs(1)).await?;
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 #[test]

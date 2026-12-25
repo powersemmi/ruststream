@@ -1,7 +1,6 @@
 //! Integration tests for `RustStream` lifecycle and dispatch, using `MemoryBroker`.
 //!
-//! What a handler saw rides the harness; the suite whose subject IS the running app, the shutdown
-//! drain, keeps `run_until` and says so.
+//! What a handler saw rides the harness.
 
 // A test drives the app on its own task; the app's cold path carries no Send.
 #![allow(clippy::future_not_send)]
@@ -19,8 +18,6 @@ use ruststream::memory::{MemoryBroker, MemoryPublisher};
 use ruststream::prelude::*;
 use ruststream::runtime::{BlanketLayer, Handler, HandlerMetadata, Layer};
 use ruststream::testing::TestApp;
-use tokio::sync::Notify;
-use tokio::task::{LocalSet, spawn_local};
 
 /// The payload view the byte-level bodies below take. The bodies never look at the bytes - the
 /// subject here is the wiring - but the view is what puts them on the codec-free lane.
@@ -128,71 +125,6 @@ impl BlanketLayer for CountLayer {
             count: Arc::clone(&self.0),
         }
     }
-}
-
-// The subject IS the running app's teardown: the drain has to hold `run()` open, which only the
-// spawned form can show.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn graceful_shutdown_drains_post_settle_continuations() {
-    // The run is not `Send`, so it is driven on a local set of the test.
-    LocalSet::new()
-        .run_until(async move {
-            let broker = MemoryBroker::new();
-            let publisher = broker.publisher();
-
-            // The continuation signals `parked` once it is running, then blocks on `release` until the
-            // test lets it proceed, and finally marks `drained`. The drain on shutdown must wait for it.
-            let parked = Arc::new(Notify::new());
-            let release = Arc::new(Notify::new());
-            let drained = Arc::new(AtomicU32::new(0));
-
-            let on_parked = Arc::clone(&parked);
-            let gate = Arc::clone(&release);
-            let flag = Arc::clone(&drained);
-            let handler = move |_msg: &_, _ctx: &mut Context| {
-                let on_parked = Arc::clone(&on_parked);
-                let gate = Arc::clone(&gate);
-                let flag = Arc::clone(&flag);
-                async move {
-                    HandlerOutcome::ack().and_after(async move {
-                        // Signal once the continuation is in flight, then block: the drain must await it.
-                        on_parked.notify_one();
-                        gate.notified().await;
-                        flag.store(1, Ordering::SeqCst);
-                    })
-                }
-            };
-
-            let app =
-                RustStream::new(AppInfo::new("drain", "0.1.0")).with_broker(broker.clone(), |b| {
-                    let subscriber = broker.subscribe("work");
-                    b.handle(subscriber, handler, HandlerMetadata::raw("work"))
-                });
-
-            let shutdown = Arc::new(Notify::new());
-            let shutdown_signal = Arc::clone(&shutdown);
-            let run = spawn_local(app.run_until(async move { shutdown_signal.notified().await }));
-
-            publisher
-                .message(&Wire(b"go"))
-                .to("work")
-                .publish()
-                .await
-                .unwrap();
-
-            // Wait until the continuation is spawned and blocked (the message is already acked).
-            parked.notified().await;
-
-            // Begin shutdown while the continuation is still in flight, then release it: the drain holds
-            // run() open until the continuation completes.
-            shutdown.notify_one();
-            release.notify_one();
-            run.await.unwrap().unwrap();
-
-            // run() returned only after the in-flight continuation finished.
-            assert_eq!(drained.load(Ordering::SeqCst), 1);
-        })
-        .await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

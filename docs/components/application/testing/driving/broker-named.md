@@ -16,6 +16,7 @@ The handle is the one [`broker::<B>()`](./broker.md) returns: it publishes onto 
 A publish onto one broker reaches only that broker's subscriptions.
 In the example [`with`](../subscriber-assertions/with.md) shows which handler received the value.
 `broker_named` panics when no broker carries the label.
+A [stand-in](../stand-ins.md) takes the same label, to stand on one of the two brokers.
 
 ## Example
 

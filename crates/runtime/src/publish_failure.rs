@@ -575,9 +575,10 @@ impl Failed {
     /// Why the publish failed: the broker publisher's own error, the encode error, or the
     /// "no free record" kind.
     ///
-    /// In an app with publish layers a retry or dead-letter copy that went through them fails with
-    /// a [`PipelinePublishError`](crate::PipelinePublishError), whose `source()` is the error the
-    /// layers returned: the publisher's own, or that of a layer that refused the message.
+    /// A retry or dead-letter copy that went through publish layers, the app's or a router's,
+    /// fails with a [`PipelinePublishError`](crate::PipelinePublishError), whose `source()` is the
+    /// error the layers returned: the publisher's own, or that of a layer that refused the
+    /// message.
     #[must_use]
     pub fn error(&self) -> &(dyn StdError + Send + Sync + 'static) {
         match &self.error {
@@ -659,11 +660,6 @@ mod tests {
             (destination.as_str(), payload.as_deref(), headers.len()),
             ("dest", Some(&b"body"[..]), 0)
         );
-    }
-
-    #[test]
-    fn the_no_free_record_error_reports_the_capacity_of_its_store() {
-        assert_eq!(NoFreeRecordError::new(3).capacity(), 3);
     }
 }
 

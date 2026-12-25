@@ -12,8 +12,10 @@
 // The scenarios drive brokers of their own that have no in-process mode. With `testing` on, the
 // embedded app asks every broker for one, so they build in the embassy-alone legs.
 #[cfg(not(feature = "testing"))]
-mod scenarios {
+mod support;
 
+#[cfg(not(feature = "testing"))]
+mod scenarios {
     use core::cell::{Cell, RefCell};
     use core::future::ready;
     use core::sync::atomic::{AtomicU32, Ordering};
@@ -22,10 +24,10 @@ mod scenarios {
     use std::fmt;
     use std::sync::Arc;
 
-    use embassy_executor::{Executor, Spawner};
-    use embassy_futures::yield_now;
-    use ruststream_core::__alloc::bytes::BytesMut;
-    use ruststream_core::{Broker, ConnectedBroker, FromFramework, OutgoingMessage, Publisher};
+    use embassy_executor::Spawner;
+
+    use crate::support::{passed, publish, run, settle};
+    use ruststream_core::{Broker, ConnectedBroker};
     use ruststream_memory::local::{LocalMemoryBroker, LocalMemorySource};
     use ruststream_runtime::{
         Context, Deserialized, FailurePolicies, FailurePolicy, Handle, HandlerOutcome, Input,
@@ -41,9 +43,6 @@ mod scenarios {
     // Counts every allocation of the process, so a scenario reads how many its deliveries made.
     #[global_allocator]
     static ALLOCATOR: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
-
-    /// Executor rounds a step yields: a round polls every task woken before it began.
-    const SETTLE_ROUNDS: usize = 8;
 
     /// The local bus of the scenarios: each subscription holds four messages.
     type Bus = LocalMemoryBroker<4>;
@@ -258,18 +257,6 @@ mod scenarios {
         }
     }
 
-    /// Lets every task the last step woke run until it parks again.
-    async fn settle() {
-        for _ in 0..SETTLE_ROUNDS {
-            yield_now().await;
-        }
-    }
-
-    /// Reports one passed check the way the test harness does.
-    fn passed(check: &str) {
-        println!("test {check} ... ok");
-    }
-
     fn frame(payload: &[u8]) -> Frame {
         Frame::new(payload).expect("the payload fits a frame")
     }
@@ -290,21 +277,11 @@ mod scenarios {
         settle().await;
         let running = stand.two.health();
 
-        let connected = stand.bus.clone().connect().await.expect("the bus connects");
-        let publisher = connected.publisher();
         let delivery_path = Region::new(ALLOCATOR);
         stand.frames.send(frame(b"reading")).await;
         settle().await;
         let frame_allocations = delivery_path.change().allocations;
-        let payload = BytesMut::from(&b"reading"[..]);
-        publisher
-            .send(
-                OutgoingMessage::produced("bus/readings", payload),
-                None,
-                FromFramework::__VALUE,
-            )
-            .await
-            .expect("the bus takes the reading");
+        publish(&stand.bus, "bus/readings", b"reading").await;
         settle().await;
         let seen = (
             stand.seen_frames.load(Ordering::Relaxed),
@@ -466,7 +443,6 @@ mod scenarios {
 
     pub(super) fn main() {
         static STAND: StaticCell<Stand> = StaticCell::new();
-        static EXECUTOR: StaticCell<Executor> = StaticCell::new();
 
         let stand: &'static Stand = STAND.init(Stand {
             frames: Frames::new(),
@@ -486,7 +462,7 @@ mod scenarios {
             outcome: RefCell::new(None),
             done: Cell::new(false),
         });
-        EXECUTOR.init(Executor::new()).run_until(
+        run(
             |spawner: Spawner| {
                 spawner.spawn(drive(spawner, stand).expect("the driver task is free"));
             },

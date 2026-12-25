@@ -1,7 +1,7 @@
 //! The sealed `App` trait: a builder returns `impl App`, and the service runs and exposes its
 //! AsyncAPI metadata through the trait without naming the concrete `RustStream<L, St, PP>` type.
 
-use std::sync::Arc;
+use std::future::ready;
 
 use ruststream::ServerSpec;
 use ruststream::asyncapi;
@@ -10,8 +10,6 @@ use ruststream::memory::MemoryBroker;
 use ruststream::runtime::{App, AppInfo, RustStream};
 use ruststream::subscriber;
 use serde::{Deserialize, Serialize};
-use tokio::sync::Notify;
-use tokio::task::{LocalSet, spawn_local};
 
 #[derive(Serialize, Deserialize)]
 struct Order {
@@ -39,19 +37,9 @@ fn metadata_is_readable_through_the_trait() {
     assert_eq!(app.handlers().len(), 1);
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn an_impl_app_runs_and_shuts_down_through_the_trait() {
-    // The run is not `Send`, so it is driven on a local set of the test.
-    LocalSet::new()
-        .run_until(async move {
-            let shutdown = Arc::new(Notify::new());
-            let signal = Arc::clone(&shutdown);
-            // `run_until` is reached only through `App` here; spawning it proves the future is `Send`.
-            let run = spawn_local(build().run_until(async move { signal.notified().await }));
-            shutdown.notify_one();
-            run.await.expect("join").expect("run");
-        })
-        .await;
+    build().run_until(ready(())).await.expect("run");
 }
 
 #[test]

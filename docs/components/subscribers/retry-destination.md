@@ -16,12 +16,14 @@ Every registration has a publisher for those copies, paired from the broker's de
 `.out_retry(policy)` replaces it; it is the `Out` slot `Retry`, so `.codec(..)` and `.transform(..)` follow it as on any [slot](./publishing/out-slots.md).
 A copy carries the delivery's own bytes, so no codec encodes it, and its [`PublishTransform`](api:ruststream::runtime::PublishTransform)s read the delivery being retried.
 A copy sent back to the subscription carries the `RETRY_COUNT_HEADER`, incremented.
+Where the publisher writes no headers at the destination, the copy is the payload alone, and a warning says so when the delivery had headers of its own.
 On the in-memory broker the delay is native, so only the dead-letter copy leaves through this slot.
 A subscription whose [source](./subscription-source.md) descriptor declares [`AddressedCopies`](api:ruststream::AddressedCopies) reports where it is reached again, and copies go there.
 One that declares [`NamedCopies`](api:ruststream::NamedCopies) reads many destinations and addresses none: a wildcard, a filter, a pattern.
 On it the mount site names the destination with `.to(name)`, or a transform names one per delivery.
 Without either, a router chain does not compile, and a mount in a broker scope refuses to start.
 A naming transform names the copies that go back to the subscription; a dead letter keeps the name `dead_letter(..)` declared.
+Under a [cap or a dead letter](./retry-cap.md) on a broker that keeps no count, such a transform has to choose names that take headers: a copy sent to any other name leaves without its count, and only a warning says so.
 A name given with `.to(name)` is a channel the registration sends to, and the generated document reports it.
 A broker that moves a spent delivery itself declares `BrokerMoves`, and `.out_retry(..)` does not compile there.
 

@@ -214,9 +214,9 @@ check: && check-firmware
         --features alloc,conformance,embassy,memory,testing -- -D warnings
     # The test builds of `just test` and of the compile-fail snapshots below, in the feature sets
     # no leg above has: the facade with its default features and with none, the suite without a
-    # codec and without the macros, the manual examples (`cargo test --example` builds an example
-    # as a test), the harness on the tokio runner alone, the local suites beside the embedded
-    # runner, and the CLI's compile-fail suite.
+    # codec and without the macros, the manual examples, the harness on the tokio runner
+    # alone, the local suites beside the embedded runner, and the CLI's compile-fail
+    # suite.
     cargo clippy -p ruststream --lib --bins --tests --examples -- -D warnings
     cargo clippy --no-default-features --lib --tests -- -D warnings
     cargo clippy --no-default-features --features macros,memory,testing,tokio --test suite \
@@ -224,8 +224,6 @@ check: && check-firmware
     cargo clippy --no-default-features --features memory,testing,tokio --test suite -- -D warnings
     cargo clippy --no-default-features --features testing,memory,json,tokio --examples \
         --test examples -- -D warnings
-    cargo clippy --no-default-features --features testing,memory,json,tokio \
-        --example manual_app_running --profile test -- -D warnings
     cargo clippy -p ruststream-testing --all-targets --features tokio,json -- -D warnings
     cargo clippy --no-default-features --features memory,testing,json,embassy --test local_family \
         -- -D warnings
@@ -236,10 +234,10 @@ check: && check-firmware
         --test embedded_no_alloc --test embedded_no_alloc_broker_surface -- -D warnings
     cargo clippy --no-default-features --features embassy,memory,macros,testing,postcard \
         --test embedded_no_alloc_out --test embedded_no_alloc_out_retry \
-        --test embedded_no_alloc_batch --test embedded_no_alloc_batch_input \
+        --test embedded_no_alloc_publish_layers --test embedded_no_alloc_batch --test embedded_no_alloc_batch_input \
         --test embedded_no_alloc_batch_reply --test embedded_no_alloc_batch_out \
         --test embedded_no_alloc_batch_lanes --test embedded_no_alloc_batch_carried \
-        --test embedded_no_alloc_name --test embedded_no_alloc_requests --test doc_device --test doc_device_manual \
+        --test embedded_no_alloc_name --test embedded_no_alloc_requests --test embedded_no_alloc_stand_ins --test doc_device --test doc_device_manual \
         --test ui_no_alloc --test embedded_no_alloc_typed_out -- -D warnings
     cargo clippy --no-default-features --features embassy,memory,macros,testing,postcard,json-core \
         --test embedded_no_alloc_typed_out -- -D warnings
@@ -286,6 +284,7 @@ check: && check-firmware
     RUN_UI_TESTS=1 REQUIRE_UI_TESTS=1 cargo test --all-features --test suite ui::
     RUN_UI_TESTS=1 REQUIRE_UI_TESTS=1 cargo test --no-default-features --features macros,memory,testing,tokio --test suite ui_codec_free::
     RUN_UI_TESTS=1 REQUIRE_UI_TESTS=1 cargo test -p ruststream-runtime-embassy --test ui
+    RUN_UI_TESTS=1 REQUIRE_UI_TESTS=1 cargo test -p ruststream-runtime-compio --all-features --test ui
     RUN_UI_TESTS=1 REQUIRE_UI_TESTS=1 cargo test -p ruststream-cli --test ui
 
 # A firmware binary on the no-alloc build, linked as a board links it, with no global allocator.
@@ -353,6 +352,8 @@ test-no-alloc:
         --test embedded_no_alloc_broker_surface
     cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_out
     cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_out_retry
+    cargo test --no-default-features --features embassy,memory,macros,testing,postcard \
+        --test embedded_no_alloc_publish_layers
     cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_batch
     cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_batch_input
     cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_batch_reply
@@ -362,6 +363,7 @@ test-no-alloc:
     cargo test --no-default-features --features embassy,memory,macros,testing,log --test embedded_diagnostics
     cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_name
     cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_requests
+    cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_stand_ins
     # A typed value through an `Out` slot under the default codec: `postcard` alone selects it, and
     # `json-core` beside it takes its place.
     cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_typed_out
@@ -418,7 +420,6 @@ test:
     # The manual examples teach the API with `macros` off; build and run them that way.
     cargo check --no-default-features --features testing,memory,json,tokio --examples
     cargo test --no-default-features --features testing,memory,json,tokio --test examples
-    cargo test --no-default-features --features testing,memory,json,tokio --example manual_app_running
     # Plain `cargo test`: every target needing a non-default feature has to gate itself. The
     # facade alone, since the crates behind it build their doc examples against the facade with
     # the features those examples name, which a workspace run would turn on for the facade too.

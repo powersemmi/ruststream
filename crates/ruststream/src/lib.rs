@@ -215,8 +215,9 @@ pub use ruststream_core::RawMessage;
 pub use ruststream_core::SendBroker;
 pub use ruststream_core::{AckError, DeclareRetryError};
 pub use ruststream_core::{
-    AddressedCopies, BrokerMoves, CopyPath, FromName, Name, NameText, NamedCopies,
-    RedeliveryAddress, RedeliveryAddressed, RetryDeclaration, StartAt, SubscriptionSource, Unnamed,
+    AddressedCopies, AddressesCopies, BrokerMoves, CopyPath, Counted, CountedPath,
+    CountsDeliveries, FromName, Name, NameText, NamedCopies, RedeliveryAddress,
+    RedeliveryAddressed, RetryDeclaration, StartAt, SubscriptionSource, Unnamed,
 };
 #[cfg(ruststream_alloc)]
 pub use ruststream_core::{
@@ -239,6 +240,10 @@ pub use ruststream_core::{FixedBuf, FixedBufOf, FixedBufView};
 // The device variant's own vocabulary: the cause a broker error carries where there is no heap to
 // box the client's error on, and the fixed headers and payload with the rooms that size them.
 pub use ruststream_core::wire::WireFailure;
+pub use ruststream_core::{
+    Bare, DefaultPublish, EnvelopeKind, Headered, Lend, OutgoingFor, PairError, PayloadForm,
+    PayloadOnly, PublishMessageError, PublishOutcome, PublishPolicy, Publisher, Take, WireForm,
+};
 pub use ruststream_core::{BuildBatchContext, BuildContext, ContextField, Field, FieldMut};
 pub use ruststream_core::{
     CallerName, DestinationForm, FixedName, HeadersContract, MessageHeaders, MessageInfo,
@@ -247,10 +252,6 @@ pub use ruststream_core::{
 #[cfg(not(ruststream_alloc))]
 pub use ruststream_core::{
     Cause, FixedHeaders, HEADER_BYTES, HEADER_ENTRIES, HeadersFull, PAYLOAD_CAPACITY,
-};
-pub use ruststream_core::{
-    DefaultPublish, Lend, OutgoingFor, PairError, PayloadForm, PublishMessageError, PublishOutcome,
-    PublishPolicy, Publisher, Take,
 };
 pub use ruststream_core::{DeserializeHeadersError, SerializeHeadersError};
 pub use ruststream_core::{IncomingMessage, OutgoingMessage, Settle};

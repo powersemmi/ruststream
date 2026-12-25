@@ -81,7 +81,7 @@ pub(crate) mod rings;
 /// ```
 /// # #[cfg(feature = "json")]
 /// # mod demo {
-/// use ruststream::prelude::*;
+/// use ruststream::memory::prelude::*;
 /// use ruststream::runtime::RETRY_COUNT_HEADER;
 /// use serde::Deserialize;
 ///
@@ -92,17 +92,20 @@ pub(crate) mod rings;
 ///
 /// #[subscriber("orders")]
 /// async fn reconcile(order: &Order, ctx: &mut Context<'_>) -> HandlerOutcome {
-///     // The copies the runtime publishes count themselves; the first delivery carries no header.
-///     let attempt: u64 = ctx
-///         .headers()
-///         .get_str(RETRY_COUNT_HEADER)
-///         .and_then(|v| v.parse().ok())
-///         .unwrap_or(0);
-///     if attempt >= 3 {
-///         tracing::warn!(order.id, attempt, "giving up");
-///         return HandlerOutcome::drop();
-///     }
+///     // The runtime counts its own copies here; a first delivery, and one the broker brings back
+///     // itself, carries no header.
+///     let attempt = ctx.headers().get_str(RETRY_COUNT_HEADER).unwrap_or("0");
+///     tracing::info!(order.id, attempt, "not settled yet");
 ///     HandlerOutcome::retry()
+/// }
+///
+/// // The declared cap is what stops the retries, and what puts them on the runtime's copies.
+/// fn app() -> impl App {
+///     RustStream::new(AppInfo::new("ledger", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+///         b.include(reconcile)
+///             .max_attempts(nonzero!(3u32))
+///             .out_retry(Publish)
+///     })
 /// }
 /// # }
 /// # fn main() {}

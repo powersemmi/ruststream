@@ -1,22 +1,24 @@
 //! The publish pipeline: the static layer chain and its opt-in dynamic counterpart.
 
 use core::fmt;
-use ruststream_core::{MaybeSend, MaybeSendSync, MaybeSync};
+use ruststream_core::{MaybeSend, MaybeSendSync, MaybeSync, Places};
 
-use super::Outgoing;
+use super::{Outgoing, PipelinePublishError};
 use crate::lifecycle::BoxError;
-use crate::publish_failure::Returned;
+use crate::publish_failure::{Refusal, Returned};
 #[cfg(feature = "testing")]
 use crate::testing::coordinator::PipelinePublish;
-use crate::{FromFramework, PayloadForm, Publisher};
+use crate::{FromFramework, HeaderSet, OutgoingMessage, PayloadForm, Publisher};
 
-/// A static, app-wide publish pipeline: an around-style chain of [`PublishLayer`] ending in
+/// A static publish pipeline: an around-style chain of [`PublishLayer`] ending in
 /// the broker send.
 ///
 /// The publish-side analog of the consume-side static [`Stack`](crate::Stack) /
 /// [`Identity`](crate::Identity): the
-/// app's publish middleware (added with
-/// [`RustStream::publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer)) compose into a concrete type, so
+/// publish layers of the app
+/// ([`RustStream::publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer))
+/// and of a router ([`Router::publish_layer`](crate::Router::publish_layer)) compose into a
+/// concrete type, so
 /// the default path ([`PublishIdentity`], no middleware) is a zero-cost direct send with no `dyn`
 /// dispatch. You rarely name this trait; it is built for you. (A runtime-composed escape hatch, the
 /// publish counterpart of [`DynStack`](crate::DynStack), can be layered in later without changing
@@ -30,6 +32,40 @@ pub trait PublishPipeline: MaybeSendSync {
         send: &'a P,
         options: Option<&'a P::Options>,
     ) -> impl Future<Output = Result<(), BoxError>> + MaybeSend + 'a;
+
+    /// The error a retry or dead-letter copy reports for `error`, which [`run`](Self::run)
+    /// returned: `.error` reads the publisher's own where no layer runs, and a
+    /// [`PipelinePublishError`] where one does.
+    #[doc(hidden)]
+    #[must_use]
+    fn copy_error(error: BoxError) -> BoxError {
+        error
+    }
+
+    /// Sends one retry or dead-letter copy a mount kept: through the layers, or straight to
+    /// `send` where none runs, with no message built.
+    ///
+    /// A refused copy moves into one of `places`, carrying the message as the layers left it.
+    #[doc(hidden)]
+    fn send_copy<'a, 'p: 'a, P: Publisher>(
+        &'a self,
+        send: &'a P,
+        destination: &'a str,
+        payload: <P::Payload as PayloadForm>::Form<'a>,
+        headers: HeaderSet,
+        options: Option<&'a P::Options>,
+        places: Places<'p>,
+    ) -> impl Future<Output = Result<(), Refusal<'p>>> + MaybeSend + 'a {
+        async move {
+            let mut out =
+                <P::Payload as PayloadForm>::rebuilt(destination.into(), payload, headers);
+            let sent = self.run(&mut out, send, options).await;
+            sent.map_err(|error| {
+                let refused = Refusal::of(Self::copy_error(error), &mut out, places);
+                Refusal::from_sink(refused.into_sink(out.name(), |error| error))
+            })
+        }
+    }
 }
 
 /// The last step of a typed publish: how the message reaches the leaf publisher `P`.
@@ -61,12 +97,36 @@ impl<Pipeline: PublishPipeline, P: Publisher> SendThrough<P> for Pipeline {
     }
 }
 
-/// The terminal [`PublishPipeline`]: no middleware, just the broker send. The default for an app
-/// with no [`publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer).
+/// The terminal [`PublishPipeline`]: no middleware, just the broker send. The default where
+/// neither the app ([`publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer))
+/// nor the router ([`Router::publish_layer`](crate::Router::publish_layer)) adds a layer.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PublishIdentity;
 
 impl PublishPipeline for PublishIdentity {
+    async fn send_copy<'a, 'p: 'a, P: Publisher>(
+        &'a self,
+        send: &'a P,
+        destination: &'a str,
+        payload: <P::Payload as PayloadForm>::Form<'a>,
+        headers: HeaderSet,
+        options: Option<&'a P::Options>,
+        places: Places<'p>,
+    ) -> Result<(), Refusal<'p>> {
+        #[cfg(ruststream_alloc)]
+        let msg = OutgoingMessage::assembled(destination, payload, headers);
+        // The copy's map lies in this publish's state, and the message borrows it there.
+        #[cfg(not(ruststream_alloc))]
+        let msg = OutgoingMessage::assembled(
+            destination,
+            <P::Payload as PayloadForm>::shortened(payload),
+            &headers,
+        );
+        send.send(msg, options, FromFramework::__VALUE)
+            .await
+            .map_err(|failed| Refusal::returned::<P::Payload>(failed, places))
+    }
+
     async fn run<'a, P: Publisher>(
         &'a self,
         out: &'a mut Outgoing<'_>,
@@ -93,7 +153,8 @@ impl PublishPipeline for PublishIdentity {
 }
 
 /// Prepends a [`PublishLayer`] `Head` to a [`PublishPipeline`] `Tail`. Built by
-/// [`RustStream::publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer); you rarely name it directly.
+/// [`RustStream::publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer)
+/// and [`Router::publish_layer`](crate::Router::publish_layer); you rarely name it directly.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PublishStack<Head, Tail> {
     head: Head,
@@ -109,6 +170,10 @@ impl<Head, Tail> PublishStack<Head, Tail> {
 }
 
 impl<Head: PublishLayer, Tail: PublishPipeline> PublishPipeline for PublishStack<Head, Tail> {
+    fn copy_error(error: BoxError) -> BoxError {
+        BoxError::from(PipelinePublishError(error))
+    }
+
     fn run<'a, P: Publisher>(
         &'a self,
         out: &'a mut Outgoing<'_>,
@@ -126,12 +191,54 @@ impl<Head: PublishLayer, Tail: PublishPipeline> PublishPipeline for PublishStack
     }
 }
 
+/// A publish chain that can be laid over another: how a router's own layers run ahead of the ones
+/// it is mounted under. Machinery.
+#[doc(hidden)]
+pub trait OverPipeline {
+    /// This chain's layers in front of `Tail`.
+    type Over<Tail: PublishPipeline + Clone + MaybeSend + 'static>: PublishPipeline
+        + Clone
+        + MaybeSend
+        + 'static;
+
+    /// Lays this chain's layers in front of `tail`.
+    fn over<Tail: PublishPipeline + Clone + MaybeSend + 'static>(
+        &self,
+        tail: &Tail,
+    ) -> Self::Over<Tail>;
+}
+
+impl OverPipeline for PublishIdentity {
+    type Over<Tail: PublishPipeline + Clone + MaybeSend + 'static> = Tail;
+
+    fn over<Tail: PublishPipeline + Clone + MaybeSend + 'static>(&self, tail: &Tail) -> Tail {
+        tail.clone()
+    }
+}
+
+impl<Head, Rest> OverPipeline for PublishStack<Head, Rest>
+where
+    Head: PublishLayer + Clone + MaybeSend + 'static,
+    Rest: OverPipeline,
+{
+    type Over<Tail: PublishPipeline + Clone + MaybeSend + 'static> =
+        PublishStack<Head, Rest::Over<Tail>>;
+
+    fn over<Tail: PublishPipeline + Clone + MaybeSend + 'static>(
+        &self,
+        tail: &Tail,
+    ) -> Self::Over<Tail> {
+        PublishStack::new(self.head.clone(), self.tail.over(tail))
+    }
+}
+
 /// Middleware that transforms (or observes) an [`Outgoing`] message before it is published.
 ///
 /// Each middleware inspects / mutates `out`, then calls [`PublishNext::run`] to continue; the chain
 /// ends in the actual broker publish. Static (no `dyn` dispatch): a middleware is generic over the
 /// rest of the pipeline `N`, so the whole chain monomorphizes. Added app-wide with
-/// [`RustStream::publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer).
+/// [`RustStream::publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer),
+/// or to one router with [`Router::publish_layer`](crate::Router::publish_layer).
 pub trait PublishLayer: MaybeSendSync {
     /// Handle the outgoing message, calling `next` to continue the pipeline.
     fn on_publish<'a, N: PublishPipeline, P: Publisher>(

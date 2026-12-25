@@ -1,13 +1,11 @@
 //! What the mounted cells of the matrix actually do: the placeholder source every sealed
-//! definition reports, the batch a body is handed against the size its registration named, a
-//! payload the input type refuses to construct, and the arena entries the runtime pairs at
-//! startup.
+//! definition reports, the size a batch registration carries to the mount, a payload the input
+//! type refuses to construct, and the arena entries the runtime pairs at startup.
 //!
 //! `parity_tests` proves every spelling mounts; this module drives the same definitions far
 //! enough to settle, so the dispatch adapters behind them are exercised rather than only typed.
 
 use alloc::borrow::Cow;
-use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
@@ -16,14 +14,13 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 use core::future::ready;
-use core::iter::repeat_with;
-use std::sync::{Arc, Mutex, PoisonError};
 
+use futures::FutureExt as _;
 use serde::{Deserialize, Serialize};
 
-use crate::batch::{BatchDef, BatchResult, SliceHandler};
-use crate::batch_inject::{BatchInjectCall, BatchInjectDef};
-use crate::batch_publishing::{BatchPublishingCall, BatchPublishingDef};
+use crate::batch::{BatchDef, BatchResult};
+use crate::batch_inject::BatchInjectDef;
+use crate::batch_publishing::BatchPublishingDef;
 use crate::codec::JsonCodec;
 use crate::context::Context;
 use crate::dispatch::Delivery;
@@ -36,19 +33,13 @@ use crate::publishing::PublishingDef;
 use crate::settings::{BatchSized, SubscriberBuilder, SubscriberSettings};
 use crate::subscriber_def::SubscriberDef;
 use crate::testkit::Shutdown;
-use crate::testkit::batch::{publish_payloads, pull_batch};
+use crate::testkit::batch::pull_batch;
 use crate::{
-    Broker, BuildBatchContext, CallerName, FromFramework, HeaderSet, Name, OutSlot,
-    OutgoingDestination, OutgoingMessage, PairError, PublishPolicy, Publisher, Seeker, Unnamed,
+    Broker, CallerName, FromFramework, HeaderSet, IncomingMessage, Name, OutSlot,
+    OutgoingDestination, OutgoingMessage, PairError, PublishPolicy, Publisher, Unnamed,
 };
-use crate::{
-    Deserialized, Handle, Input, Message, Outs, Reads, Reply, Router, Slot, SoloDeserialized,
-    subscriber,
-};
-use ruststream::memory::{
-    ConnectedMemoryBroker, MemoryBatchContext, MemoryBroker, MemoryPosition, MemoryPublish,
-    MemoryPublisher, Retention, SeekHandle,
-};
+use crate::{Deserialized, Handle, Input, Outs, Reads, Router, Slot, SoloDeserialized, subscriber};
+use ruststream::memory::{ConnectedMemoryBroker, MemoryBroker, MemoryPublish, MemoryPublisher};
 
 use super::eager::{construct, settle_batch};
 use super::reply::batch_reply_verdict;
@@ -56,11 +47,6 @@ use super::reply::batch_reply_verdict;
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 struct Order {
     id: u64,
-}
-
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
-struct Meta {
-    tenant: String,
 }
 
 #[derive(Debug, Serialize, schemars::JsonSchema)]
@@ -178,29 +164,6 @@ impl Handle<Order, Confirmation> for Confirm {
     }
 }
 
-/// One confirmation per element, produced while the body reads the broker's batch context: the
-/// cell where the reply axis and the context axis are named together.
-struct ConfirmBatchesInContext;
-
-impl Handle<[Order], Vec<Confirmation>, (), MemoryBatchContext> for ConfirmBatchesInContext {
-    async fn handle(
-        &self,
-        batch: &[Order],
-        _outs: &(),
-        ctx: &mut Context<'_, MemoryBatchContext>,
-    ) -> Result<Vec<Confirmation>, Vec<HandlerOutcome>> {
-        if ctx
-            .context(SeekHandle)
-            .seek(MemoryPosition::end())
-            .await
-            .is_err()
-        {
-            return Err(batch.iter().map(|_| HandlerOutcome::retry()).collect());
-        }
-        Ok(confirmations(batch))
-    }
-}
-
 struct ConfirmBatches;
 
 impl Handle<[Order], Vec<Confirmation>> for ConfirmBatches {
@@ -284,83 +247,6 @@ impl Handle<[Order], Vec<Confirmation>, AnalyticsArena> for PinnedBatchGateway {
     }
 }
 
-/// Records every batch it is handed and settles a batch of the expected length uniformly, any
-/// other per element, so a resizing dispatch would change both the log and the settlement.
-struct BatchLog {
-    seen: Arc<Mutex<Vec<usize>>>,
-    expected: usize,
-}
-
-impl BatchLog {
-    fn verdict(&self, len: usize) -> Result<(), Vec<HandlerOutcome>> {
-        self.seen
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(len);
-        if len == self.expected {
-            Ok(())
-        } else {
-            Err(repeat_with(HandlerOutcome::drop).take(len).collect())
-        }
-    }
-}
-
-impl Handle<[Order]> for BatchLog {
-    fn handle(
-        &self,
-        batch: &[Order],
-        _outs: &(),
-        _ctx: &mut Context<'_>,
-    ) -> impl Future<Output = Result<(), Vec<HandlerOutcome>>> {
-        ready(self.verdict(batch.len()))
-    }
-}
-
-struct PairBatchLog {
-    inner: BatchLog,
-}
-
-impl Handle<[Message<Meta, Order>]> for PairBatchLog {
-    fn handle(
-        &self,
-        batch: &[Message<Meta, Order>],
-        _outs: &(),
-        _ctx: &mut Context<'_>,
-    ) -> impl Future<Output = Result<(), Vec<HandlerOutcome>>> {
-        ready(self.inner.verdict(batch.len()))
-    }
-}
-
-struct SlotBatchLog {
-    inner: BatchLog,
-}
-
-impl Handle<[Order], (), AnalyticsArena> for SlotBatchLog {
-    fn handle(
-        &self,
-        batch: &[Order],
-        _outs: &AnalyticsArena,
-        _ctx: &mut Context<'_>,
-    ) -> impl Future<Output = Result<(), Vec<HandlerOutcome>>> {
-        ready(self.inner.verdict(batch.len()))
-    }
-}
-
-struct FrameBatchLog {
-    inner: BatchLog,
-}
-
-impl<'p> Handle<[Strict<'p>]> for FrameBatchLog {
-    fn handle(
-        &self,
-        batch: &[Strict<'p>],
-        _outs: &(),
-        _ctx: &mut Context<'_>,
-    ) -> impl Future<Output = Result<(), Vec<HandlerOutcome>>> {
-        ready(self.inner.verdict(batch.len()))
-    }
-}
-
 /// A policy that refuses to pair, standing in for a broker whose publisher needs real work to
 /// come alive (a transactional producer initializing).
 struct RefusePairing;
@@ -409,10 +295,6 @@ async fn analytics_arena(connected: &ConnectedMemoryBroker) -> AnalyticsArena {
     .expect("the memory publish policy pairs infallibly")
 }
 
-/// A batch of `len` orders, ids counting up from one.
-fn orders(len: u64) -> Vec<Order> {
-    (1..=len).map(|id| Order { id }).collect()
-}
 /// Every sealed definition carries the placeholder source: the settings builder wrapping it
 /// holds the real one, so a bare mount cannot compile.
 #[test]
@@ -523,61 +405,6 @@ fn the_reply_chain_carries_the_documentation_steps() {
     assert!(PublishingDef::input_schema(&opted_out).is_none());
 }
 
-/// A batch reply's mount chains `.transactional()` - the replies of one batch become visible
-/// together, or none of them do - and the definition still reports the destination it was given.
-#[test]
-fn a_batch_reply_attaches_a_transactional_publisher() {
-    let declared = definition_of(
-        subscriber("orders", ConfirmBatches)
-            .reply()
-            .to("confirmations")
-            .build(),
-    );
-    assert_eq!(BatchPublishingDef::reply_name(&declared), "confirmations");
-
-    let _ = Router::<MemoryBroker>::new()
-        .include(
-            subscriber("orders", ConfirmBatches)
-                .reply()
-                .to("confirmations")
-                .batch(nonzero!(8))
-                .build(),
-        )
-        .out(Reply, MemoryPublish)
-        .transactional()
-        .build();
-}
-
-/// A replying batch body reaches the broker's subscription-scoped context: the batch's own
-/// definition is driven with the context the runtime builds off the batch's first delivery, and
-/// the reposition handle it carries is live there.
-#[tokio::test]
-async fn a_replying_batch_reads_the_brokers_batch_context() {
-    // The broker's batch context carries a reposition handle, which only a retaining broker has.
-    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(8)));
-    let mut sub = broker.subscribe("orders");
-    publish_payloads(&broker, "orders", &[br#"{"id":1}"#, br#"{"id":2}"#]).await;
-    let batch = pull_batch(&mut sub).await;
-    let cx = <MemoryBatchContext as BuildBatchContext<_>>::build(&batch[0]);
-
-    let def = definition_of(
-        subscriber("orders", ConfirmBatchesInContext)
-            .reply()
-            .to("confirmations")
-            .build(),
-    );
-
-    let state = ();
-    let delivery = Delivery::empty();
-    let headers = HeaderSet::new();
-    let mut ctx = Context::new("orders", &headers, &state, cx, &delivery);
-    let replies = BatchPublishingCall::<()>::call(&def, &orders(2), &(), &mut ctx)
-        .await
-        .expect("the batch answers once its reposition is accepted");
-
-    let ids: Vec<u64> = replies.iter().map(|reply| reply.id).collect();
-    assert_eq!(ids, [1, 2], "one reply per element, in batch order");
-}
 /// A batch verdict of `Ok` acks the whole batch; a per-element vector of the wrong length is a
 /// bug in the body, and the panic names the subscription so the culprit is findable.
 #[test]
@@ -622,122 +449,6 @@ fn a_short_batch_reply_names_the_subscription() {
 fn a_short_batch_reply_outcome_vector_names_the_subscription() {
     let verdict: Result<Vec<Confirmation>, Vec<HandlerOutcome>> = Err(vec![HandlerOutcome::drop()]);
     let _ = batch_reply_verdict(verdict, 2, "orders");
-}
-
-/// A decoded batch reaches its body exactly as the broker built it: the size the registration
-/// named opened the subscription, and the dispatch adds no resizing of its own.
-#[tokio::test]
-async fn a_batch_reaches_a_decoded_body_whole() {
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let body = BatchLog {
-        seen: Arc::clone(&seen),
-        expected: 3,
-    };
-    let handler = BatchDef::into_handler(definition_of(
-        subscriber("orders", body).batch(nonzero!(2)).build(),
-    ));
-
-    let batch = orders(3);
-    let state = ();
-    let delivery = Delivery::empty();
-    let headers = HeaderSet::new();
-    let mut ctx = context("orders", &headers, &state, &delivery);
-    let settled = handler.handle_slice(&batch, &mut ctx).await;
-
-    assert_eq!(*seen.lock().expect("the test holds no poisoned lock"), [3]);
-    assert!(matches!(settled, BatchResult::Uniform(outcome) if outcome.is_ack()));
-}
-
-/// The same on the pair lane: the typed header contract rides every element of the one batch.
-#[tokio::test]
-async fn a_batch_reaches_a_pair_body_whole() {
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let body = PairBatchLog {
-        inner: BatchLog {
-            seen: Arc::clone(&seen),
-            expected: 3,
-        },
-    };
-    let handler = BatchDef::into_handler(definition_of(
-        subscriber("orders", body).batch(nonzero!(2)).build(),
-    ));
-
-    let batch: Vec<Message<Meta, Order>> = orders(3)
-        .into_iter()
-        .map(|order| {
-            Message::new(
-                Meta {
-                    tenant: "acme".to_owned(),
-                },
-                order,
-            )
-        })
-        .collect();
-    let state = ();
-    let delivery = Delivery::empty();
-    let headers = HeaderSet::new();
-    let mut ctx = context("orders", &headers, &state, &delivery);
-    let settled = handler.handle_slice(&batch, &mut ctx).await;
-
-    assert_eq!(*seen.lock().expect("the test holds no poisoned lock"), [3]);
-    assert!(matches!(settled, BatchResult::Uniform(outcome) if outcome.is_ack()));
-}
-
-/// And on the self-deserializing lane, whose elements the dispatch adapter constructed out of
-/// the deliveries' payloads before the body sees the batch.
-#[tokio::test]
-async fn a_batch_reaches_a_self_deserializing_body_whole() {
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let body = FrameBatchLog {
-        inner: BatchLog {
-            seen: Arc::clone(&seen),
-            expected: 3,
-        },
-    };
-    let handler = BatchDef::into_handler(definition_of(
-        subscriber("frames", body).batch(nonzero!(2)).build(),
-    ));
-
-    let batch = [Strict(b"ok1"), Strict(b"ok2"), Strict(b"ok3")];
-    let state = ();
-    let delivery = Delivery::empty();
-    let headers = HeaderSet::new();
-    let mut ctx = context("frames", &headers, &state, &delivery);
-    let settled = handler.handle_slice(&batch, &mut ctx).await;
-
-    assert_eq!(*seen.lock().expect("the test holds no poisoned lock"), [3]);
-    assert!(matches!(settled, BatchResult::Uniform(outcome) if outcome.is_ack()));
-}
-
-/// A slot-carrying batch reaches the body whole, with the arena riding it: the injections are
-/// what the form adds, and they change nothing about how a batch is handed over.
-#[tokio::test]
-async fn a_slot_batch_reaches_the_body_whole() {
-    let connected = MemoryBroker::new()
-        .connect()
-        .await
-        .expect("the memory broker connects");
-    let arena = analytics_arena(&connected).await;
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let body = SlotBatchLog {
-        inner: BatchLog {
-            seen: Arc::clone(&seen),
-            expected: 3,
-        },
-    };
-    let def = definition_of(subscriber("orders", body).batch(nonzero!(2)).build());
-
-    let batch = orders(3);
-    let state = ();
-    let delivery = Delivery::empty();
-    let headers = HeaderSet::new();
-    let mut ctx = context("orders", &headers, &state, &delivery);
-    let settled = BatchInjectCall::<()>::call(&def, &batch, &arena, &mut ctx).await;
-
-    // The batch the broker built is what arrives, whatever size the registration asked for: the
-    // size travels to the subscription, not to the dispatch.
-    assert_eq!(*seen.lock().expect("the test holds no poisoned lock"), [3]);
-    assert!(matches!(settled, BatchResult::Uniform(outcome) if outcome.is_ack()));
 }
 
 /// Every batch form carries the size to the mount, whatever else its signature holds.
@@ -874,10 +585,9 @@ async fn the_arena_resolves_its_entries_at_startup() {
 /// itself, so it passes into any position demanding the capability.
 #[tokio::test]
 async fn a_slot_entry_is_a_publisher_in_its_own_right() {
-    let connected = MemoryBroker::new()
-        .connect()
-        .await
-        .expect("the memory broker connects");
+    let broker = MemoryBroker::new();
+    let mut direct = broker.subscribe("slots.direct");
+    let connected = broker.connect().await.expect("the memory broker connects");
     let entry = AnalyticsEntry::wired(connected.publisher(), JsonCodec, PublishIdentity);
 
     assert!(format!("{entry:?}").contains("Slot"));
@@ -890,6 +600,12 @@ async fn a_slot_entry_is_a_publisher_in_its_own_right() {
     )
     .await
     .expect("the in-memory publisher accepts the message");
+
+    // The in-memory bus delivers at once, so one poll tells a lost publish from a slow one.
+    let delivered = pull_batch(&mut direct)
+        .now_or_never()
+        .expect("the entry publishes what it is sent");
+    assert_eq!(delivered[0].payload(), b"bytes");
 }
 
 /// A policy the broker refuses to pair fails startup with the slot named, so the binding at

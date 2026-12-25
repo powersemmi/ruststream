@@ -9,22 +9,23 @@ use core::any::type_name;
 use core::future::ready;
 use core::marker::PhantomData;
 use core::mem;
-use ruststream_core::{FromFramework, MaybeSend, MaybeSendSync, MaybeSync, Places};
+use ruststream_core::{MaybeSend, MaybeSendSync, MaybeSync, Places};
 use ruststream_core::{NameText, RedeliveryAddress};
 
 use ruststream_core::PayloadBuf;
 
-use super::{RetryDestinationError, startup_failure};
+use super::{RetryDestinationError, headers_of_copy, startup_failure};
 use crate::copied::{KeptName, NoRoom, diagnostic_name, form_of, lay_over};
 use crate::host::KeptDelivery;
 use crate::lifecycle::BoxError;
 use crate::publish::{
-    ForReply, PublishContext, PublishTransform, PublishTransformIdentity, PublishTransformStack,
+    ForReply, PublishContext, PublishIdentity, PublishPipeline, PublishTransform,
+    PublishTransformIdentity, PublishTransformStack,
 };
 use crate::publish_failure::Refusal;
 use crate::{
-    AddressedCopies, Broker, BrokerMoves, Connected, DefaultPublish, HeaderSet, NamedCopies,
-    Outgoing, OutgoingMessage, PublishPolicy, Publisher, Reads, RedeliveryAddressed, Settle,
+    AddressedCopies, Broker, BrokerMoves, Connected, CopyPath, DefaultPublish, HeaderSet,
+    NamedCopies, Outgoing, PublishPolicy, Publisher, Reads, RedeliveryAddressed, Settle,
     SubscriptionSource,
 };
 
@@ -38,6 +39,9 @@ pub trait CopyPublisher: MaybeSync {
 
     /// The address a copy back to the subscription is published under.
     fn address(&self) -> &str;
+
+    /// Whether a copy sent to `destination` keeps its headers.
+    fn keeps_headers(&self, destination: &str) -> bool;
 
     /// Publishes one copy to `destination`, as [`PrepareCopy::prepare`] left it. A refused copy
     /// moves into one of `places`.
@@ -77,17 +81,28 @@ pub trait PrepareCopy<Cx>: CopyPublisher {
 /// named directly.
 #[doc(hidden)]
 #[derive(Debug)]
-pub struct AddressedCopy<Live, Stack = PublishTransformIdentity> {
+pub struct AddressedCopy<Live, Stack = PublishTransformIdentity, Pipe = PublishIdentity> {
     live: Live,
     address: KeptName,
     stack: Stack,
+    /// The publish layers a copy passes through on each send.
+    pipe: Pipe,
 }
 
-impl<Live: Publisher, Stack: MaybeSync> CopyPublisher for AddressedCopy<Live, Stack> {
+impl<Live, Stack, Pipe> CopyPublisher for AddressedCopy<Live, Stack, Pipe>
+where
+    Live: Publisher,
+    Stack: MaybeSync,
+    Pipe: PublishPipeline,
+{
     type Options = Live::Options;
 
     fn address(&self) -> &str {
         kept_str(&self.address)
+    }
+
+    fn keeps_headers(&self, destination: &str) -> bool {
+        self.live.carries_headers(destination)
     }
 
     async fn publish_copy<'p>(
@@ -103,22 +118,17 @@ impl<Live: Publisher, Stack: MaybeSync> CopyPublisher for AddressedCopy<Live, St
         let Some(form) = form_of::<Live::Payload>(payload) else {
             return Err(Refusal::new(NoRoom));
         };
-        #[cfg(ruststream_alloc)]
-        let msg = OutgoingMessage::assembled(destination, form, headers);
-        // The copy's map lies in this publish's state, and the message borrows it there.
-        #[cfg(not(ruststream_alloc))]
-        let msg = OutgoingMessage::assembled(destination, form, &headers);
-        self.live
-            .send(msg, options, FromFramework::__VALUE)
+        self.pipe
+            .send_copy(&self.live, destination, form, headers, options, places)
             .await
-            .map_err(|failed| Refusal::returned::<Live::Payload>(failed, places))
     }
 }
 
-impl<Cx, Live, Stack> PrepareCopy<Cx> for AddressedCopy<Live, Stack>
+impl<Cx, Live, Stack, Pipe> PrepareCopy<Cx> for AddressedCopy<Live, Stack, Pipe>
 where
     Live: Publisher,
     Stack: KeptTransforms<Cx, Live::Options> + MaybeSync,
+    Pipe: PublishPipeline,
 {
     fn prepare<M: Settle>(
         &self,
@@ -141,6 +151,8 @@ where
         }
         self.stack
             .apply_kept(payload, headers, options, destination, delivery);
+        // After the transforms, whose headers go by the same rule.
+        headers_of_copy(&self.live, headers, delivery.subscription, destination);
     }
 }
 
@@ -233,6 +245,10 @@ impl CopyPublisher for NoCopyPath {
         match *self {}
     }
 
+    fn keeps_headers(&self, _destination: &str) -> bool {
+        match *self {}
+    }
+
     async fn publish_copy<'p>(
         &self,
         _destination: &str,
@@ -313,11 +329,12 @@ impl<Copies> AppliesDeclaration<DeclaredOn<Copies>> for KeepCopies {}
 /// What a plan's copies need when its registration opens on broker `B` through `Source`.
 /// Machinery; never named directly.
 #[doc(hidden)]
-pub trait PairCopies<B: Broker, Source> {
+pub trait PairCopies<B: Broker, Source, Pipe> {
     /// The copy path the registration opens with.
     type Path: CopyPublisher;
 
-    /// Pairs the copy path against the connected broker; `None` where the plan keeps no copy.
+    /// Pairs the copy path against the connected broker, under the publish layers its copies
+    /// pass through; `None` where the plan keeps no copy.
     ///
     /// # Errors
     ///
@@ -325,35 +342,40 @@ pub trait PairCopies<B: Broker, Source> {
     fn pair(
         source: &Source,
         connected: &Connected<B>,
+        pipe: Pipe,
     ) -> impl Future<Output = Result<Option<Self::Path>, BoxError>>;
 }
 
-impl<B: Broker, Source> PairCopies<B, Source> for NoCopies {
+impl<B: Broker, Source, Pipe> PairCopies<B, Source, Pipe> for NoCopies {
     type Path = NoCopyPath;
 
     fn pair(
         _source: &Source,
         _connected: &Connected<B>,
+        _pipe: Pipe,
     ) -> impl Future<Output = Result<Option<NoCopyPath>, BoxError>> {
         ready(Ok(None))
     }
 }
 
-impl<B, Source> PairCopies<B, Source> for KeepCopies
+impl<B, Source, Pipe> PairCopies<B, Source, Pipe> for KeepCopies
 where
     B: Broker,
     Source: SubscriptionSource<Connected<B>>,
-    Source::Copies: KeptAddress<B, Source>,
+    <Source::Copies as CopyPath>::Path: KeptAddress<B, Source, Pipe>,
 {
-    type Path = <Source::Copies as KeptAddress<B, Source>>::Path;
+    type Path = <<Source::Copies as CopyPath>::Path as KeptAddress<B, Source, Pipe>>::Path;
 
     async fn pair(
         source: &Source,
         connected: &Connected<B>,
+        pipe: Pipe,
     ) -> Result<Option<Self::Path>, BoxError> {
-        <Source::Copies as KeptAddress<B, Source>>::pair(source, connected)
-            .await
-            .map(Some)
+        <<Source::Copies as CopyPath>::Path as KeptAddress<B, Source, Pipe>>::pair(
+            source, connected, pipe,
+        )
+        .await
+        .map(Some)
     }
 }
 
@@ -371,7 +393,7 @@ where
             many destinations (`NamedCopies`) keeps no copy in place: leave out \
             `.retry_capacity`, and `retry_after` requeues"
 )]
-pub trait KeptAddress<B: Broker, Source> {
+pub trait KeptAddress<B: Broker, Source, Pipe> {
     /// The copy path paired for it.
     type Path: CopyPublisher;
 
@@ -383,6 +405,7 @@ pub trait KeptAddress<B: Broker, Source> {
     fn pair(
         source: &Source,
         connected: &Connected<B>,
+        pipe: Pipe,
     ) -> impl Future<Output = Result<Self::Path, BoxError>>;
 }
 
@@ -425,16 +448,21 @@ const fn kept_named(name: NameText) -> KeptName {
 type DefaultLive<B> =
     <<Connected<B> as DefaultPublish>::Policy as PublishPolicy<Connected<B>>>::Live;
 
-impl<B, Source> KeptAddress<B, Source> for AddressedCopies
+impl<B, Source, Pipe> KeptAddress<B, Source, Pipe> for AddressedCopies
 where
     B: Broker,
+    Pipe: PublishPipeline,
     Source: RedeliveryAddressed<Connected<B>>,
     Connected<B>: DefaultPublish,
     DefaultLive<B>: Publisher,
 {
-    type Path = AddressedCopy<DefaultLive<B>>;
+    type Path = AddressedCopy<DefaultLive<B>, PublishTransformIdentity, Pipe>;
 
-    async fn pair(source: &Source, connected: &Connected<B>) -> Result<Self::Path, BoxError> {
+    async fn pair(
+        source: &Source,
+        connected: &Connected<B>,
+        pipe: Pipe,
+    ) -> Result<Self::Path, BoxError> {
         let address = source
             .redelivery_address(connected)
             .await
@@ -447,6 +475,7 @@ where
             live,
             address: kept_address(address),
             stack: PublishTransformIdentity,
+            pipe,
         })
     }
 }
@@ -474,7 +503,7 @@ pub struct LocalRetrySlot<Policy, Stack = PublishTransformIdentity> {
             `.retry_capacity::<CAP>()` after `.out_retry(..)`, with room for the copies that \
             wait at once"
 )]
-pub trait PairSlot<B: Broker, Source, Policy, Stack, Cx> {
+pub trait PairSlot<B: Broker, Source, Policy, Stack, Cx, Pipe = PublishIdentity> {
     /// The copy path the registration opens with, preparing copies of deliveries whose broker
     /// context is `Cx`.
     type Path: PrepareCopy<Cx>;
@@ -489,31 +518,39 @@ pub trait PairSlot<B: Broker, Source, Policy, Stack, Cx> {
         slot: LocalRetrySlot<Policy, Stack>,
         source: &Source,
         connected: &Connected<B>,
+        pipe: Pipe,
     ) -> impl Future<Output = Result<Option<Self::Path>, BoxError>>;
 }
 
-impl<B, Source, Policy, Stack, Cx> PairSlot<B, Source, Policy, Stack, Cx> for KeepCopies
+impl<B, Source, Policy, Stack, Cx, Pipe> PairSlot<B, Source, Policy, Stack, Cx, Pipe> for KeepCopies
 where
     B: Broker,
     Source: SubscriptionSource<Connected<B>>,
-    Source::Copies: SlotAddress<B, Source>,
+    <Source::Copies as CopyPath>::Path: SlotAddress<B, Source>,
     Policy: PublishPolicy<Connected<B>>,
     Policy::Live: Publisher,
     // The transforms run over each copy as it is kept, reading the delivery it copies.
     Stack: KeptTransforms<Cx, <Policy::Live as Publisher>::Options> + MaybeSync,
+    Pipe: PublishPipeline,
 {
-    type Path = AddressedCopy<Policy::Live, Stack>;
+    type Path = AddressedCopy<Policy::Live, Stack, Pipe>;
 
     async fn pair_slot(
         slot: LocalRetrySlot<Policy, Stack>,
         source: &Source,
         connected: &Connected<B>,
+        pipe: Pipe,
     ) -> Result<Option<Self::Path>, BoxError> {
         // A destination the mount site named is where the copies go; the descriptor is asked
         // only otherwise, as on the multi-thread runner.
         let address = match slot.destination {
             Some(named) => kept_named(named),
-            None => <Source::Copies as SlotAddress<B, Source>>::address(source, connected).await?,
+            None => {
+                <<Source::Copies as CopyPath>::Path as SlotAddress<B, Source>>::address(
+                    source, connected,
+                )
+                .await?
+            }
         };
         let live = slot
             .policy
@@ -524,6 +561,7 @@ where
             live,
             address,
             stack: slot.stack,
+            pipe,
         }))
     }
 }
@@ -594,7 +632,7 @@ mod tests {
 
     use ruststream_core::{PayloadBuf, Places};
 
-    use super::{AddressedCopy, CopyPublisher, PrepareCopy};
+    use super::{AddressedCopy, CopyPublisher, PrepareCopy, PublishIdentity};
     use crate::dispatch::RETRY_COUNT_HEADER;
     use crate::host::KeptDelivery;
     use crate::publish::{
@@ -710,6 +748,7 @@ mod tests {
                 inner: PublishTransformIdentity,
                 outer: Escalate,
             },
+            pipe: PublishIdentity,
         };
         let mut delivered = HeaderSet::new();
         delivered.insert(Str::from_static(RETRY_COUNT_HEADER), "1");

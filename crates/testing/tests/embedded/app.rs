@@ -13,7 +13,7 @@ use std::future::pending;
 use std::io;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use embassy_futures::{block_on, yield_now};
@@ -22,7 +22,9 @@ use ruststream::memory::local::prelude::{
     Broker, ConnectedLocalMemoryBroker, LocalMemoryBroker, LocalMemoryError, LocalMemoryPublish,
     LocalMemoryPublisher, LocalMemorySource, Publisher,
 };
-use ruststream::runtime::{EmbeddedApp, HandlerOutcome, Mounts, Out, PublishError, PublishExt};
+use ruststream::runtime::{
+    Control, EmbeddedApp, HandlerOutcome, Mounts, Out, PublishError, PublishExt,
+};
 use ruststream::testing::InProcess;
 use ruststream::testing::TestError;
 use ruststream::testing::embedded::TestApp;
@@ -406,6 +408,25 @@ fn a_failing_after_startup_hook_fails_the_start() {
         matches!(err, TestError::Startup(_)),
         "a failed after_startup hook is a startup error: {err:?}"
     );
+}
+
+#[test]
+fn an_app_whose_state_borrows_runs_in_production() -> Result<(), Box<dyn Error>> {
+    let level = AtomicU8::new(0);
+    let control = Control::new();
+    let app = EmbeddedApp::new()
+        .with_state(&level)
+        .with_broker(Bus::new(), |b| b)
+        .after_startup(async |level: Arc<&AtomicU8>| {
+            level.store(7, Ordering::Relaxed);
+            control.stop();
+            Ok::<(), io::Error>(())
+        });
+
+    block_on(app.run(&control))?;
+
+    assert_eq!(level.load(Ordering::Relaxed), 7);
+    Ok(())
 }
 
 #[test]

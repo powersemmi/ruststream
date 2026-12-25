@@ -13,11 +13,12 @@ use std::mem::take;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
 use syn::punctuated::Punctuated;
-use syn::{Ident, ItemFn, Pat, Token};
+use syn::{Ident, ItemFn, Pat, Token, Type};
 
 use crate::parse::{ReplyArg, SubscriberArgs};
 use crate::runtime::Runtime;
 
+use super::generics::{Generics, Position};
 use super::{
     BodyDecl, HandlerParts, OutParam, Shape, batch_reply_body, extractor_preds, extractor_prelude,
     headers_schema_expr, outgoing_entry, publishing_reply, subst_elided_lifetime, where_clause,
@@ -43,7 +44,7 @@ enum ReplyPlan<'a> {
     /// declares, or at the clause's default, on the wire its type selects.
     Reply {
         dest: &'a ReplyArg,
-        ty: TokenStream2,
+        ty: &'a Type,
         body: TokenStream2,
     },
 }
@@ -56,14 +57,14 @@ impl ReplyPlan<'_> {
     /// The channel one reply entry documents: the destination the mount site and the reply
     /// type resolve between them, not the clause's literal, so the document reports where the
     /// reply actually goes.
-    fn channel(dest: &ReplyArg, ty: &TokenStream2) -> TokenStream2 {
+    fn channel(dest: &ReplyArg, ty: &Type) -> TokenStream2 {
         let resolved = Self::resolved(dest, ty);
         quote!(#resolved.name())
     }
 
     /// The resolved destination the definition carries: the name replies go to, plus the
     /// clause's name when the reply type's declaration overrides it (reported at startup).
-    fn resolved(dest: &ReplyArg, ty: &TokenStream2) -> TokenStream2 {
+    fn resolved(dest: &ReplyArg, ty: &Type) -> TokenStream2 {
         match dest {
             ReplyArg::Declared => {
                 quote!(::ruststream::runtime::declared_reply_destination::<#ty>())
@@ -99,6 +100,7 @@ pub(super) fn expand(
     let HandlerParts {
         vis,
         name,
+        generics,
         block,
         pat,
         input_ty,
@@ -121,6 +123,9 @@ pub(super) fn expand(
     } = input_axis(shape, input_ty, pat);
 
     let reply = reply_plan(args, func, block, batched)?;
+    if let ReplyPlan::Reply { ty, .. } = &reply {
+        generics.refuse(Position::Reply, ty)?;
+    }
     let r_tokens = reply.r_tokens(batched);
     let _ = in_ty;
 
@@ -154,7 +159,12 @@ pub(super) fn expand(
         let o_ty = &arena.o_ty;
         quote!(__rs_outs: &#o_ty)
     };
-    let mut preds = extractor_preds(extractors, &ctx_ty, &state_in_ctx);
+    // The author's parameters come first and the state stays last, so a mount site names the
+    // former and infers the latter.
+    let declarations = generics.declarations();
+    let self_ty = generics.self_ty(name);
+    let mut preds = generics.predicates();
+    preds.extend(extractor_preds(extractors, &ctx_ty, &state_in_ctx));
     preds.extend(arena.bounds.iter().cloned());
     let body_where = where_clause(&preds);
     let body_fn = quote! {
@@ -165,8 +175,8 @@ pub(super) fn expand(
             clippy::trivially_copy_pass_by_ref,
             clippy::used_underscore_binding,
         )]
-        #vis async fn #name<#lifetime #(#params,)* #state_param>(
-            _: ::ruststream::runtime::BodyTag<#name>,
+        #vis async fn #name<#lifetime #(#declarations,)* #(#params,)* #state_param>(
+            _: ::ruststream::runtime::BodyTag<#self_ty>,
             #input_arg,
             #outs_param,
             #ctx_param: &mut ::ruststream::runtime::Context<'_, #ctx_ty, #state_in_ctx>,
@@ -187,10 +197,11 @@ pub(super) fn expand(
 
     let docs_expr = probed_docs_expr(parts, &reply);
     let wiring = body_wiring(parts, &reply, &docs_expr, &axis, &r_tokens, &ctx_ty);
+    let marker_struct = generics.marker_struct(vis, name);
     Ok(quote! {
         #[allow(non_camel_case_types)]
         #[doc(hidden)]
-        #vis struct #name {}
+        #marker_struct
 
         #body_fn
 
@@ -211,7 +222,7 @@ struct InputAxis {
     input_binding: TokenStream2,
 }
 
-fn input_axis(shape: Shape, input_ty: &syn::Type, pat: &Pat) -> InputAxis {
+fn input_axis(shape: Shape, input_ty: &Type, pat: &Pat) -> InputAxis {
     // A `Deserialized` view's elided lifetime (`&Frame<'_>`) becomes the impl's own lifetime in
     // the `In` position and the `'static` representative in the lifetime-free projections.
     let (in_elem, borrows) = subst_elided_lifetime(input_ty, "'__rs");
@@ -260,7 +271,7 @@ fn input_axis(shape: Shape, input_ty: &syn::Type, pat: &Pat) -> InputAxis {
 /// `Result` shape the verdict lowers from.
 fn reply_plan<'a>(
     args: &'a SubscriberArgs,
-    func: &ItemFn,
+    func: &'a ItemFn,
     block: &syn::Block,
     batched: bool,
 ) -> syn::Result<ReplyPlan<'a>> {
@@ -271,16 +282,12 @@ fn reply_plan<'a>(
         let (elem, body) = batch_reply_body(func, block)?;
         ReplyPlan::Reply {
             dest,
-            ty: quote!(#elem),
+            ty: elem,
             body,
         }
     } else {
         let (ty, body) = publishing_reply(func, block)?;
-        ReplyPlan::Reply {
-            dest,
-            ty: quote!(#ty),
-            body,
-        }
+        ReplyPlan::Reply { dest, ty, body }
     })
 }
 
@@ -298,6 +305,7 @@ fn body_wiring(
 ) -> TokenStream2 {
     let HandlerParts {
         name,
+        generics,
         source_expr,
         outs,
         settings_chain,
@@ -332,8 +340,13 @@ fn body_wiring(
     } else {
         (quote!(__RsBody), quote!(__rs_body))
     };
+    let declarations = generics.declarations();
+    let self_ty = generics.self_ty(name);
+    let bounds = where_clause(&generics.predicates());
     let declared = quote! {
-        impl<__RsBody> ::ruststream::runtime::DeclareBody<__RsBody> for #name {
+        impl<#(#declarations,)* __RsBody> ::ruststream::runtime::DeclareBody<__RsBody> for #self_ty
+        #bounds
+        {
             type Form = #form;
             type Settings = ::ruststream::runtime::SubscriberBuilder<
                 #settings_def_ty,
@@ -353,8 +366,9 @@ fn body_wiring(
         return declared;
     }
     let declares_reply = (!reply.is_none()).then(|| {
+        let list = generics.list();
         quote! {
-            impl ::ruststream::runtime::DeclaresReply for #name {
+            impl #list ::ruststream::runtime::DeclaresReply for #self_ty #bounds {
                 type Reply = #r_tokens;
                 type Context = #ctx_ty;
             }
@@ -362,6 +376,7 @@ fn body_wiring(
     });
     let binding_impls = slot_binding_impls(
         name,
+        generics,
         outs,
         &sealed_ty,
         &def_expr,
@@ -382,14 +397,18 @@ fn body_wiring(
 /// same function in both.
 fn slot_binding_impls(
     name: &Ident,
+    generics: &Generics<'_>,
     outs: &[OutParam<'_>],
     sealed_ty: &dyn Fn(&TokenStream2) -> TokenStream2,
     def_expr: &TokenStream2,
     batched: bool,
 ) -> TokenStream2 {
+    let list = generics.list();
+    let self_ty = generics.self_ty(name);
+    let bounds = where_clause(&generics.predicates());
     let caps_batches = batched.then(|| {
         quote! {
-            impl ::ruststream::runtime::CapsBatches for #name {}
+            impl #list ::ruststream::runtime::CapsBatches for #self_ty #bounds {}
         }
     });
     let markers: Vec<&TokenStream2> = outs.iter().map(|out| &out.marker).collect();
@@ -398,12 +417,14 @@ fn slot_binding_impls(
     let pipelines = numbered_idents("__RsPipeline", outs.len(), name);
     let entries = bound_slot_entries(outs, &policies, &codecs, &pipelines);
     let bound_ty = sealed_ty(&quote!(::ruststream::runtime::Outs<(#(#entries,)*)>));
-    let binding = bind_slots_impl(name, &policies, &codecs, &pipelines, &bound_ty, def_expr);
-    let witness_tys: Vec<&syn::Type> = outs.iter().map(|out| out.ty).collect();
+    let binding = bind_slots_impl(
+        name, generics, &policies, &codecs, &pipelines, &bound_ty, def_expr,
+    );
+    let witness_tys: Vec<&Type> = outs.iter().map(|out| out.ty).collect();
     quote! {
         #caps_batches
 
-        impl ::ruststream::runtime::HasSlots for #name {
+        impl #list ::ruststream::runtime::HasSlots for #self_ty #bounds {
             type Markers = (#(#markers,)*);
         }
 
@@ -411,7 +432,7 @@ fn slot_binding_impls(
 
         const _: () = {
             #[allow(dead_code)]
-            fn __rs_signature_witness(#(_: #witness_tys),*) {}
+            fn __rs_signature_witness #list (#(_: #witness_tys),*) #bounds {}
         };
     }
 }
@@ -420,36 +441,33 @@ fn slot_binding_impls(
 /// sealed arena definition around the body and hands the sources back as the extra state.
 fn bind_slots_impl(
     name: &Ident,
+    generics: &Generics<'_>,
     policies: &[Ident],
     codecs: &[Ident],
     pipelines: &[Ident],
     bound_ty: &TokenStream2,
     def_expr: &TokenStream2,
 ) -> TokenStream2 {
-    let (bind_slots, connected, policy, bind) = {
-        (
-            quote!(::ruststream::runtime::BindSlotsBody),
-            quote!(::ruststream::ConnectedBroker),
-            quote!(::ruststream::PublishPolicy),
-            Ident::new("bind_body", proc_macro2::Span::call_site()),
-        )
-    };
+    let declarations = generics.declarations();
+    let self_ty = generics.self_ty(name);
+    let predicates = generics.predicates();
     quote! {
-        impl<__RsBody, __RsConn, #(#policies,)* #(#codecs,)* #(#pipelines,)*>
-            #bind_slots<
+        impl<#(#declarations,)* __RsBody, __RsConn, #(#policies,)* #(#codecs,)* #(#pipelines,)*>
+            ::ruststream::runtime::BindSlotsBody<
                 __RsConn,
                 (#((#policies, #codecs, #pipelines),)*),
                 __RsBody,
             >
-            for #name
+            for #self_ty
         where
-            __RsConn: #connected,
-            #(#policies: #policy<__RsConn>,)*
+            __RsConn: ::ruststream::ConnectedBroker,
+            #(#policies: ::ruststream::PublishPolicy<__RsConn>,)*
+            #(#predicates,)*
         {
             type Bound = #bound_ty;
             type Extra = (#((#policies, #codecs, #pipelines),)*);
 
-            fn #bind(
+            fn bind_body(
                 __rs_body: __RsBody,
                 sources: (#((#policies, #codecs, #pipelines),)*),
             ) -> (Self::Bound, Self::Extra) {
@@ -736,10 +754,7 @@ impl NeutralArena {
 /// The capability bounds with the codec of a `Requester<Registry>` taken off, and that codec.
 fn without_response_codec(
     bounds: &Punctuated<syn::TypeParamBound, Token![+]>,
-) -> (
-    Punctuated<syn::TypeParamBound, Token![+]>,
-    Option<syn::Type>,
-) {
+) -> (Punctuated<syn::TypeParamBound, Token![+]>, Option<Type>) {
     let mut codec = None;
     let mut bounds = bounds.clone();
     for bound in &mut bounds {
@@ -834,7 +849,9 @@ fn probed_docs_expr(parts: &HandlerParts<'_>, reply: &ReplyPlan<'_>) -> TokenStr
     } else {
         let reply_entry = match reply {
             ReplyPlan::None => quote!(),
-            ReplyPlan::Reply { dest, ty, .. } => outgoing_entry(&ReplyPlan::channel(dest, ty), ty),
+            ReplyPlan::Reply { dest, ty, .. } => {
+                outgoing_entry(&ReplyPlan::channel(dest, ty), &quote!(#ty))
+            }
         };
         let slots = outs.iter().map(|out| {
             let marker = &out.marker;

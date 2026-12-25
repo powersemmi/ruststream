@@ -12,9 +12,6 @@ use std::sync::OnceLock;
 use opentelemetry::KeyValue;
 
 #[cfg(doc)]
-use crate::IncomingMessage;
-use crate::RetryDeclaration;
-#[cfg(doc)]
 use crate::context::Context;
 use crate::host::{HostDetach, PrepareKept};
 #[cfg(feature = "tokio")]
@@ -26,6 +23,7 @@ use crate::poll_diagnostics::PollSampler;
 use crate::redelivery::{RetryCopies, ScopeDelivery};
 #[cfg(feature = "testing")]
 use crate::testing::coordinator::TestHooks;
+use crate::{IncomingMessage, RetryDeclaration};
 
 /// Per-subscription publish context threaded into every delivery's [`Context`]: the
 /// broker-agnostic `retry_after` fallback of this registration and what the mount site declared
@@ -36,6 +34,8 @@ pub struct Delivery<C = ()> {
     /// What the mount site declared with `max_attempts(..)` and `dead_letter(..)`. Read only
     /// where the runtime is the one moving the delivery.
     pub(crate) declaration: RetryDeclaration,
+    /// Which count that cap reads, settled where the subscription opens.
+    pub(crate) attempts: AttemptCount,
     /// The runtime the app runs on, captured where the subscription opens, inside the app's
     /// startup: a handler reaches it through
     /// [`Context::main_runtime`](crate::context::Context::main_runtime) to send work there.
@@ -76,6 +76,7 @@ impl<C> Delivery<C> {
     ) -> Self {
         Self {
             declaration,
+            attempts: AttemptCount::Reported,
             #[cfg(feature = "tokio")]
             runtime: MainRuntime::try_current(),
             #[cfg(feature = "testing")]
@@ -99,6 +100,7 @@ impl<C> Delivery<C> {
     pub fn unscoped() -> Self {
         Self {
             declaration: RetryDeclaration::new(),
+            attempts: AttemptCount::Reported,
             #[cfg(feature = "tokio")]
             runtime: MainRuntime::try_current(),
             #[cfg(feature = "testing")]
@@ -112,6 +114,14 @@ impl<C> Delivery<C> {
             #[cfg(feature = "otel")]
             destination: OnceLock::new(),
             _context: PhantomData,
+        }
+    }
+
+    /// Records what the descriptor answered about its count: where it said its broker's is not
+    /// one, the retry header counts alone.
+    pub(crate) fn answered(&mut self, uncounted: Option<&'static str>) {
+        if uncounted.is_some() {
+            self.attempts = AttemptCount::Header;
         }
     }
 
@@ -139,6 +149,7 @@ impl<C> Delivery<C> {
     pub fn on_thread(&self) -> Self {
         Self {
             declaration: self.declaration.clone(),
+            attempts: self.attempts,
             #[cfg(feature = "tokio")]
             runtime: self.runtime.clone(),
             #[cfg(feature = "testing")]
@@ -171,6 +182,27 @@ impl<C> fmt::Debug for Delivery<C> {
         f.debug_struct("Delivery")
             .field("declaration", &self.declaration)
             .finish_non_exhaustive()
+    }
+}
+
+/// Which count of a delivery's attempts a cap reads. One source per subscription, so two counts
+/// of different things are never compared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AttemptCount {
+    /// The broker's where the delivery reports one, the retry header otherwise.
+    Reported,
+    /// The retry header alone: the subscription's mode keeps no count, whatever its deliveries
+    /// report.
+    Header,
+}
+
+impl AttemptCount {
+    /// The broker's count of this delivery, where a cap reads it.
+    pub(crate) fn of_broker<M: IncomingMessage>(self, msg: &M) -> Option<u64> {
+        match self {
+            Self::Reported => msg.redelivery_count(),
+            Self::Header => None,
+        }
     }
 }
 
@@ -300,7 +332,6 @@ impl<C, Host: HostDetach<Kept: PrepareKept<C>, Retry: RetryCopies<C>>> Lent<C>
 #[cfg(test)]
 #[cfg(ruststream_alloc)]
 mod tests {
-    use alloc::format;
     use core::future::ready;
 
     use ruststream_core::__alloc::bytes::BytesMut;
@@ -315,12 +346,6 @@ mod tests {
     use crate::handler::HandlerOutcome;
     use crate::testkit::{Shutdown, Tracked};
     use tokio_util::task::TaskTracker;
-
-    #[test]
-    fn the_delivery_debug_form_reports_its_declaration() {
-        let empty = format!("{:?}", Delivery::<()>::empty());
-        assert!(empty.contains("declaration"), "{empty}");
-    }
 
     /// A delivery whose size is its own: its `BULK` bytes are held inline, the way a broker's message
     /// holds its record, and it settles through a ready future that drops it, so what a dispatch

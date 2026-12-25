@@ -195,8 +195,8 @@ impl<B: Broker, Slot: ConnectSlot<B>> Debug for SharedConnection<B, Slot> {
 impl<B: Broker, Slot: ConnectSlot<B>> CloseAll for SharedConnection<B, Slot> {
     async fn close_all(self) {
         // The slot lets go first, so the app holds the one count. The harness keeps the connected
-        // form weakly and upgrades it only inside a synchronous call of its own, never across
-        // the app's poll.
+        // form weakly and upgrades it only inside a synchronous call of its own, or while a
+        // stand-in opens, which is over before any broker closes.
         #[cfg(ruststream_alloc)]
         {
             self.slot.empty();

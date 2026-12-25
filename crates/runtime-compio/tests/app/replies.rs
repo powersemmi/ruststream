@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use compio::runtime::Runtime;
-use ruststream::codec::JsonCodec;
+use ruststream::codec::{CborCodec, JsonCodec};
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemorySource};
 use ruststream::runtime::compio::{AppInfo, RustStream};
 use ruststream::runtime::{Outgoing as WireOut, PublishLayer, PublishNext, PublishPipeline};
@@ -93,18 +93,23 @@ fn a_labeled_broker_names_its_server_in_the_description() {
 fn a_scope_codec_decodes_what_the_scope_mounts() -> Result<(), Box<dyn Error>> {
     let app = RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker_codec(
         LocalMemoryBroker::<8>::new(),
-        JsonCodec,
+        CborCodec,
         |b| b.include(confirm).out_reply(LocalMemoryPublish),
     );
 
     Runtime::new()?.block_on(async {
         let tb = TestApp::start(app).await?;
         let orders = tb.broker::<LocalMemoryBroker<8>>();
-        orders.message(&Order { id: 8 }).publish().await?;
+        orders
+            .message(&Order { id: 8 })
+            .with_codec(CborCodec)
+            .publish()
+            .await?;
+        // The scope codec is the decoding one: the reply keeps the default codec.
         orders
             .published::<Confirmation>("confirmations")
             .assert_called_once()
-            .with(&Confirmation { id: 8 });
+            .with_raw(br#"{"id":8}"#);
         tb.shutdown().await?;
         Ok(())
     })

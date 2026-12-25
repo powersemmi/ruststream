@@ -23,7 +23,7 @@ use ruststream_core::MaybeSendSync;
 
 use futures::future::MaybeDone;
 use pin_project_lite::pin_project;
-use ruststream_core::{EncodeBuf, PayloadBuf, PlaceRoom, Places};
+use ruststream_core::{EncodeBuf, MaybeSend, PayloadBuf, PlaceRoom, Places};
 
 use crate::batch::{BatchHandler, TakenBatch};
 use crate::coop::Cooperative;
@@ -33,6 +33,7 @@ use crate::handler::Handler;
 use crate::host::{Detach, Halt, SendHost, ShutdownWait};
 use crate::lifecycle::BoxError;
 use crate::middleware::{BlanketLayer, Stack};
+use crate::publish::{OverPipeline, PublishIdentity, PublishPipeline};
 use crate::redelivery::ScopeDelivery;
 use crate::shared::{StateRef, SubscriptionName, handle_of};
 use crate::{BatchSubscriber, Broker, BuildContext, Connected, Subscriber};
@@ -117,7 +118,7 @@ pub trait RunRoutes<State> {
     note = "a runner that hosts the app in one task opens the `include(def)` of a single-message \
             or batch handler that replies or takes `Out` slots (not both at once)"
 )]
-pub trait OpenLayered<B: Broker, State> {
+pub trait OpenLayered<B: Broker, State, Pipe = PublishIdentity> {
     /// The opened registrations, each holding the layer stack it runs under.
     type Opened<Layers: BlanketLayer + Clone>: RunRoutes<State>;
 
@@ -131,6 +132,7 @@ pub trait OpenLayered<B: Broker, State> {
         connected: &Connected<B>,
         layers: &Layers,
         scope: &ScopeDelivery,
+        pipeline: &Pipe,
     ) -> impl Future<Output = Result<Self::Opened<Layers>, BoxError>>;
 }
 
@@ -168,7 +170,7 @@ impl<Sub, Body, Cx, Layers> OpenedRoute<Sub, Body, Cx, Layers> {
     }
 }
 
-impl<B: Broker, State> OpenLayered<B, State> for () {
+impl<B: Broker, State, Pipe> OpenLayered<B, State, Pipe> for () {
     type Opened<Layers: BlanketLayer + Clone> = ();
 
     fn open_layered<Layers: BlanketLayer + Clone>(
@@ -176,6 +178,7 @@ impl<B: Broker, State> OpenLayered<B, State> for () {
         _connected: &Connected<B>,
         _layers: &Layers,
         _scope: &ScopeDelivery,
+        _pipeline: &Pipe,
     ) -> impl Future<Output = Result<(), BoxError>> {
         ready(Ok(()))
     }
@@ -199,11 +202,11 @@ impl<State> RunRoutes<State> for () {
     }
 }
 
-impl<B, State, Head, Tail> OpenLayered<B, State> for (Head, Tail)
+impl<B, State, Pipe, Head, Tail> OpenLayered<B, State, Pipe> for (Head, Tail)
 where
     B: Broker,
-    Head: OpenLayered<B, State>,
-    Tail: OpenLayered<B, State>,
+    Head: OpenLayered<B, State, Pipe>,
+    Tail: OpenLayered<B, State, Pipe>,
 {
     type Opened<Layers: BlanketLayer + Clone> = (Head::Opened<Layers>, Tail::Opened<Layers>);
 
@@ -212,11 +215,18 @@ where
         connected: &Connected<B>,
         layers: &Layers,
         scope: &ScopeDelivery,
+        pipeline: &Pipe,
     ) -> Result<Self::Opened<Layers>, BoxError> {
         // The list is built head first and the router pushes onto the head, so the tail holds
         // the registrations made first: they subscribe first.
-        let tail = self.1.open_layered(connected, layers, scope).await?;
-        let head = self.0.open_layered(connected, layers, scope).await?;
+        let tail = self
+            .1
+            .open_layered(connected, layers, scope, pipeline)
+            .await?;
+        let head = self
+            .0
+            .open_layered(connected, layers, scope, pipeline)
+            .await?;
         Ok((head, tail))
     }
 }
@@ -339,10 +349,13 @@ impl<B, State, Routes, RouteCodec, RouteLayers, RoutePipe> OpenRoutes<B, State>
     for Router<B, Routes, RouteCodec, RouteLayers, RoutePipe>
 where
     B: Broker,
-    Routes: Balance<Tree: OpenLayered<B, State>>,
+    RoutePipe: OverPipeline,
+    Routes: Balance<Tree: OpenLayered<B, State, RoutePipe::Over<PublishIdentity>>>,
     RouteLayers: BlanketLayer + Clone,
 {
-    type Opened = <Routes::Tree as OpenLayered<B, State>>::Opened<RouteLayers>;
+    type Opened = <Routes::Tree as OpenLayered<B, State, RoutePipe::Over<PublishIdentity>>>::Opened<
+        RouteLayers,
+    >;
 
     fn open(
         self,
@@ -350,32 +363,48 @@ where
         scope: &ScopeDelivery,
     ) -> impl Future<Output = Result<Self::Opened, BoxError>> {
         let layers = self.layers;
+        let pipeline = self.pipeline.over(&PublishIdentity);
         let routes = self.routes.balance();
-        async move { routes.open_layered(connected, &layers, scope).await }
+        async move {
+            routes
+                .open_layered(connected, &layers, scope, &pipeline)
+                .await
+        }
     }
 }
 
 // A merged router is one registration of the router it was merged into: its own stack wraps its
-// handlers inside the stack of the router that holds it, as on the multi-thread runner.
-impl<B, State, Routes, RouteCodec, RouteLayers, RoutePipe> OpenLayered<B, State>
+// handlers inside the stack of the router that holds it, and its publish layers run ahead of that
+// router's, as on the multi-thread runner.
+impl<B, State, Outer, Routes, RouteCodec, RouteLayers, RoutePipe> OpenLayered<B, State, Outer>
     for Router<B, Routes, RouteCodec, RouteLayers, RoutePipe>
 where
     B: Broker,
-    Routes: Balance<Tree: OpenLayered<B, State>>,
+    Outer: PublishPipeline + Clone + MaybeSend + 'static,
+    RoutePipe: OverPipeline,
+    Routes: Balance<Tree: OpenLayered<B, State, RoutePipe::Over<Outer>>>,
     RouteLayers: BlanketLayer + Clone,
 {
     type Opened<Layers: BlanketLayer + Clone> =
-        <Routes::Tree as OpenLayered<B, State>>::Opened<Stack<RouteLayers, Layers>>;
+        <Routes::Tree as OpenLayered<B, State, RoutePipe::Over<Outer>>>::Opened<
+            Stack<RouteLayers, Layers>,
+        >;
 
     fn open_layered<Layers: BlanketLayer + Clone>(
         self,
         connected: &Connected<B>,
         layers: &Layers,
         scope: &ScopeDelivery,
+        pipeline: &Outer,
     ) -> impl Future<Output = Result<Self::Opened<Layers>, BoxError>> {
         let composed = Stack::new(self.layers, layers.clone());
+        let pipeline = self.pipeline.over(pipeline);
         let routes = self.routes.balance();
-        async move { routes.open_layered(connected, &composed, scope).await }
+        async move {
+            routes
+                .open_layered(connected, &composed, scope, &pipeline)
+                .await
+        }
     }
 }
 

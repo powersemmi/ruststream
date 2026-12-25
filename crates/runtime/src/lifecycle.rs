@@ -127,6 +127,11 @@ pub trait BrokerLifecycle: Send + Sync {
     #[cfg(feature = "testing")]
     fn broker_name(&self) -> &'static str;
 
+    /// The broker's [`ConnectedSlot`] as `dyn Any`, so the test harness can mount subscriptions of
+    /// the broker's own type against the form the app publishes into it.
+    #[cfg(feature = "testing")]
+    fn connected_slot(&self) -> &(dyn Any + Send + Sync);
+
     /// Connects through `transition`, the in-process transition registered for this broker's
     /// type, and publishes the connected form exactly as [`connect`](Self::connect) does, so the
     /// subscriptions and publishers resolve against it unchanged.
@@ -199,6 +204,11 @@ impl<B: SendBroker> BrokerLifecycle for BrokerCell<B> {
     #[cfg(feature = "testing")]
     fn broker_name(&self) -> &'static str {
         type_name::<B>()
+    }
+
+    #[cfg(feature = "testing")]
+    fn connected_slot(&self) -> &(dyn Any + Send + Sync) {
+        &self.slot
     }
 
     #[cfg(feature = "testing")]

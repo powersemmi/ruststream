@@ -1,0 +1,27 @@
+error[E0277]: a batch of this size does not fit the runtime's storage: `BatchSize<0>`
+  --> tests/ui_no_alloc/batch_of_nothing.rs:15:71
+   |
+15 |     EmbeddedApp::new().with_broker(bus, |b| b.include(on_jobs.batch::<0>()))
+   |                                                                       ^ the batch size is 0 or past BATCH_CAPACITY (16)
+   |
+   = help: the trait `FitsBatch` is not implemented for `BatchSize<0>`
+   = note: a build without `alloc` holds a batch in fixed storage; name a size from 1 to 16 in `.batch::<N>()`
+   = help: the following other types implement trait `FitsBatch`:
+             BatchSize<10>
+             BatchSize<11>
+             BatchSize<12>
+             BatchSize<13>
+             BatchSize<14>
+             BatchSize<15>
+             BatchSize<16>
+             BatchSize<1>
+           and $N others
+note: required by a bound in `batch`
+  --> $WORKSPACE/crates/runtime/src/settings.rs
+   |
+   | pub trait SubscriberSettings<Mk = AsDeclared>: IntoDeclared<Mk> {
+...
+   |     fn batch<const SIZE: usize>(
+...
+   |         BatchSize<SIZE>: FitsBatch,
+   |                          ^^^^^^^^^ required by this bound in `SubscriberSettings::batch`

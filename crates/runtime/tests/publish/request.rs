@@ -1336,15 +1336,25 @@ async fn a_response_is_settled_for_the_service() {
     }
 }
 
-/// A publisher with places of its own sends requests as the one it wraps does, and the values
-/// between the steps say what they are and no more.
-#[tokio::test]
+/// A publisher with places of its own sends requests as the one it wraps does, waiting as long as
+/// the call says, and the values between the steps say what they are and no more.
+#[tokio::test(start_paused = true)]
 async fn a_publisher_with_places_of_its_own_sends_requests() -> Result<(), Box<dyn Error>> {
     let pricing = MemoryBroker::new().requester().refusal_capacity::<1>();
     let request = QuoteRequest { id: 4 };
-    let sending = pricing.message(&request).request();
+    let sending = pricing
+        .message(&request)
+        .timeout(Duration::from_millis(70))
+        .request();
     assert_eq!(format!("{sending:?}"), "Request { .. }");
     let sent = sending.await?;
     assert_eq!(format!("{sent:?}"), "SentRequest { .. }");
+    let started = Instant::now();
+    let response = sent.response().await;
+    assert!(
+        matches!(response, Err(RequestError::TimedOut)),
+        "{response:?}"
+    );
+    assert_eq!(started.elapsed(), Duration::from_millis(70));
     Ok(())
 }

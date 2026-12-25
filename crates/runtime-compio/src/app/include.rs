@@ -11,7 +11,9 @@
 //! went nowhere.
 
 use crate::SendBroker;
-use crate::{BlanketLayer, Broker, Declared, IntoDeclared, PublishIdentity, PublishPipeline};
+use crate::{
+    BlanketLayer, Broker, Declared, IntoDeclared, OverPipeline, PublishIdentity, PublishPipeline,
+};
 use crate::{BodyFits, ChainHead, Identity, PoolFits, SplitHead};
 use crate::{MountChain, Poisoned, Router, RouterDef, RouterMount};
 
@@ -70,6 +72,7 @@ where
     Routes: SplitHead,
     Routes::Pre: ScopeRegistrations<B, Layers, State, Pipeline>,
     Routes::Rest: RouterDef<B, State, RP>,
+    RP: OverPipeline,
     RL: BlanketLayer + Clone + Send + Sync + 'static,
     Layers: BlanketLayer + Clone + Send + Sync + 'static,
     Pipeline: PublishPipeline + Clone + Send + 'static,
@@ -84,9 +87,9 @@ where
     ) {
         let (pre, routes) = self.split_head();
         pre.register(global, pipeline, sink, hooks);
-        // The chain's router carries the scope's own publish path, so the fallback here is never
-        // the one a registration takes.
-        RouterDef::mount(routes, global, pipeline, &PublishIdentity, sink);
+        // The chain's router was built on the scope's publish pipeline, so it is mounted over
+        // nothing: the app's layers run once.
+        RouterDef::<B, State, RP>::mount(routes, global, &PublishIdentity, sink);
     }
 }
 

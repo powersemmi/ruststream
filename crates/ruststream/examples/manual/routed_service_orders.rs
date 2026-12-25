@@ -9,7 +9,8 @@
 //! `Repository`, so the mount checks that state against the app's.
 //!
 //! ```text
-//! cargo run --example manual_routed_service_orders --no-default-features --features memory,json,tokio
+//! cargo run --example manual_routed_service_orders --no-default-features --features testing,memory,json,tokio
+//! cargo test --example manual_routed_service_orders --no-default-features --features testing,memory,json,tokio
 //! ```
 
 use std::collections::HashSet;
@@ -23,6 +24,7 @@ use tokio::task;
 
 /// An order placed by a customer, delivered on the `orders` channel.
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(test, derive(Serialize))]
 struct Order {
     id: u64,
     customer: String,
@@ -48,6 +50,8 @@ impl OutgoingDestination for Confirmation {
 enum ServiceError {
     #[error("repository is temporarily unavailable")]
     Unavailable,
+    #[error("order {0} asks for more items than one order may carry")]
+    OverLimit(u64),
 }
 
 impl ServiceError {
@@ -55,6 +59,9 @@ impl ServiceError {
         matches!(self, Self::Unavailable)
     }
 }
+
+/// The most items the store accepts in one order.
+const MAX_QUANTITY: u32 = 1_000;
 
 /// A stand-in persistence layer, opened once by the startup hook and shared with every handler as
 /// the application state.
@@ -72,8 +79,11 @@ impl Repository {
         Ok(Self::default())
     }
 
-    async fn record_order(&self, id: u64) -> Result<(), ServiceError> {
+    async fn record_order(&self, id: u64, quantity: u32) -> Result<(), ServiceError> {
         task::yield_now().await;
+        if quantity > MAX_QUANTITY {
+            return Err(ServiceError::OverLimit(id));
+        }
         if self.fail_next.fetch_xor(true, Ordering::Relaxed) {
             return Err(ServiceError::Unavailable);
         }
@@ -109,7 +119,7 @@ impl Handle<Order, Confirmation, (), (), Repository> for Confirm {
             item = %order.item,
             "confirming order"
         );
-        match repo.record_order(order.id).await {
+        match repo.record_order(order.id, order.quantity).await {
             Ok(()) => Ok(Confirmation {
                 order_id: order.id,
                 accepted: order.quantity > 0,
@@ -157,4 +167,45 @@ fn app() -> impl App {
 async fn main() -> Result<(), Box<dyn Error>> {
     app().run().await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+
+    use ruststream::memory::prelude::*;
+    use ruststream::testing::TestApp;
+
+    use super::{MAX_QUANTITY, Order, app};
+
+    // What `#[derive(Outgoing)]` writes: the test publishes the order as its producer would.
+    impl OutgoingDestination for Order {
+        type Form = CallerName;
+    }
+
+    impl MessageHeaders for Order {
+        type Contract = NoHeaders;
+    }
+
+    #[tokio::test]
+    async fn an_order_over_the_limit_is_dropped() -> Result<(), Box<dyn Error>> {
+        let tb = TestApp::start(app()).await?;
+        let broker = tb.broker::<MemoryBroker>();
+        broker
+            .message(&Order {
+                id: 7,
+                customer: "ada".to_owned(),
+                item: "widget".to_owned(),
+                quantity: MAX_QUANTITY + 1,
+            })
+            .to("orders")
+            .publish()
+            .await?;
+
+        broker
+            .subscriber("orders")
+            .assert_called_once()
+            .settled(HandlerOutcome::drop());
+        Ok(())
+    }
 }

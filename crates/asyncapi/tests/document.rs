@@ -78,14 +78,14 @@ fn message_components_merge_and_send_ids_stay_unique() {
         );
 
         // The second handler on the same subject brings the payload schema the first one
-        // lacked, plus a conflicting headers schema, plus its own outgoing channel.
+        // lacked, plus a conflicting headers schema, plus the same outgoing channel.
         let second = bus1.subscribe("shared");
         let mut second_meta = HandlerMetadata::typed::<u64>("shared")
             .with_payload_schema("{\"type\":\"integer\"}")
             .with_headers_schema("{\"title\":\"MetaB\"}");
         second_meta
             .outgoing
-            .push(OutgoingMessageMetadata::new("c2", "bytes"));
+            .push(OutgoingMessageMetadata::new("c1", "bytes"));
         b.handle(
             second,
             |_msg: &_, _ctx: &mut Context| ready(HandlerOutcome::ack()),
@@ -95,9 +95,10 @@ fn message_components_merge_and_send_ids_stay_unique() {
 
     let spec = build_spec(&app);
 
-    // One send operation per (subscription, channel): nothing silently overwritten.
+    // Both handlers publish from one subscription name to one channel: the second operation
+    // takes a suffix instead of overwriting the first.
     assert_eq!(spec.operations["send_shared_c1"].action, "send");
-    assert_eq!(spec.operations["send_shared_c2"].action, "send");
+    assert_eq!(spec.operations["send_shared_c1_2"].action, "send");
 
     // The shared component filled in the payload schema from the later contributor (so the
     // coverage gate reports no false gap) and kept the first headers schema on conflict.
@@ -1850,20 +1851,29 @@ mod publish_bindings {
         );
     }
 
-    /// A registration that names no retry publisher takes the broker's default, and that default
-    /// describes the dead-letter channel too: the copy carries the delivery's own bytes, so the
-    /// channel reports the media type the subscription decodes.
+    /// A registration that names no retry publisher takes the broker's default, and the
+    /// dead-letter channel is documented all the same: the copy carries the delivery's own bytes,
+    /// so its message reports the media type the subscription decodes.
     #[test]
-    fn the_default_retry_publisher_describes_the_dead_letter_channel() {
+    fn the_dead_letter_channel_of_the_default_retry_publisher_reports_the_decoded_media_type() {
         let app = RustStream::new(AppInfo::new("orders", "0.1.0"))
             .with_broker(MemoryBroker::new(), |b| {
                 b.include(reconcile).dead_letter("orders.dead")
             });
         let value = document(&app);
-        assert_eq!(value["channels"]["orders.dead"]["address"], "orders.dead");
 
-        // The description travels with the pairing, so the entry is filled whether the mount
-        // site named a publisher or took the broker's own.
+        assert_eq!(value["channels"]["orders.dead"]["address"], "orders.dead");
+        assert_eq!(
+            value["channels"]["orders.dead"]["messages"]["Request"]["$ref"],
+            "#/components/messages/Request",
+        );
+        assert_eq!(
+            value["components"]["messages"]["Request"]["contentType"],
+            "application/json",
+        );
+
+        // The component merges the receive side in, so the copy's own media type is read off
+        // what the mount site registered.
         let entry = app.handlers()[0]
             .outgoing
             .iter()
@@ -1984,4 +1994,51 @@ mod publish_bindings {
         );
         assert!(value["defaultContentType"].is_null());
     }
+}
+
+/// What a set of adapters decides about an order.
+trait Limits: Send + Sync + 'static {
+    const MOST: u32;
+}
+
+struct Strict;
+
+impl Limits for Strict {
+    const MOST: u32 = 1;
+}
+
+#[test]
+fn a_generic_handler_documents_its_input_and_headers() {
+    use ruststream::schemars::JsonSchema;
+    use ruststream::subscriber;
+    use serde::{Deserialize, Serialize};
+
+    #[derive(Serialize, Deserialize, JsonSchema)]
+    struct Parcel {
+        weight: u32,
+    }
+
+    #[derive(Serialize, Deserialize, JsonSchema)]
+    struct Route {
+        tenant: String,
+    }
+
+    /// Weighs a parcel.
+    #[subscriber("parcels")]
+    async fn weigh<P: Limits>(parcel: &Parcel, Headers(route): Headers<Route>) -> HandlerOutcome {
+        if parcel.weight > P::MOST || route.tenant.is_empty() {
+            return HandlerOutcome::drop();
+        }
+        HandlerOutcome::ack()
+    }
+
+    let app = RustStream::new(AppInfo::new("svc", "1.0.0"))
+        .with_broker(MemoryBroker::new(), |b| b.include(weigh::<Strict, _>));
+
+    let spec = build_spec(&app);
+    let message = &spec.components.messages["Parcel"];
+    let payload = message.payload.as_ref().expect("the input schema");
+    assert!(payload["properties"].get("weight").is_some());
+    let headers = message.headers.as_ref().expect("the headers schema");
+    assert!(headers["properties"].get("tenant").is_some());
 }

@@ -2,7 +2,8 @@
 //! of one message, and the delivery limit and dead-letter destination a broker applies itself.
 //!
 //! A registration retries a delivery in one of three ways, and the subscription descriptor's
-//! [`Copies`](ruststream_core::SubscriptionSource::Copies) says which. Each way has its check here:
+//! [`Copies`](ruststream_core::SubscriptionSource::Copies) says which. Each has its check here, and
+//! so does a broker's promise to count deliveries itself:
 //!
 //! * [`AddressedCopies`](ruststream_core::AddressedCopies): the runtime publishes a `retry_after` copy to the
 //!   address the descriptor reports. [`redelivery_address`] holds the broker to that address, and
@@ -17,6 +18,8 @@
 //!   declaration it cannot map.
 //! * [`NamedCopies`](ruststream_core::NamedCopies): the mount site names the destination, so the broker has
 //!   no address to answer for and nothing here to run.
+//! * [`Counted`](ruststream_core::Counted) over either of the first and the third: the broker counts
+//!   the deliveries of the subscription. [`counted()`] holds it to that count.
 //!
 //! # Examples
 //!
@@ -54,11 +57,15 @@ use tokio::time::{Instant, timeout, timeout_at};
 use super::harness::on_foreign_runtime;
 use super::helpers::unique_subject;
 use ruststream_core::{
-    AckError, BrokerMoves, Connected, ConnectedBroker, FromFramework, HeaderMap, OutgoingMessage,
-    Publisher, RedeliveryAddressed, RetryDeclaration, SendBroker, Settle, Subscriber,
-    SubscriptionSource,
+    AckError, BrokerMoves, Connected, ConnectedBroker, CopyPath, EnvelopeKind, FromFramework,
+    HeaderMap, OutgoingMessage, PayloadForm, Publisher, RedeliveryAddressed, RetryDeclaration,
+    SendBroker, Settle, Subscriber, SubscriptionSource,
 };
 use ruststream_runtime::RETRY_COUNT_HEADER;
+
+mod counted;
+
+pub use counted::counted;
 
 /// How long a delivery the check expects may take, live included.
 const ARRIVAL_TIMEOUT: Duration = Duration::from_secs(10);
@@ -86,9 +93,10 @@ const CONTROL: &[u8] = b"control";
 const COPY: &[u8] = b"copy";
 const POISON: &[u8] = b"poison";
 
-/// What a descriptor that addresses its own retry copies promises: a copy published to the
-/// address it reports reaches the subscription that reported it, once per group, with its
-/// headers.
+/// What a descriptor that addresses its own retry copies promises.
+///
+/// A copy published to the address it reports reaches the subscription that reported it, once per
+/// group, with its headers where the publisher's envelope has any.
 ///
 /// The runtime publishes a `retry_after` copy exactly like this, so an address that reaches
 /// nothing loses every delayed message. Only a descriptor declaring
@@ -112,13 +120,27 @@ const POISON: &[u8] = b"poison";
 ///   subscription everything;
 /// * arrive with both headers byte for byte.
 ///
+/// The check asks the publisher
+/// [`carries_headers`](ruststream_core::Publisher::carries_headers) for the reported address, as
+/// the runtime does. Where the answer is no, the copy goes as payload alone, has to arrive that
+/// way, and no delivery of it may carry a [`RETRY_COUNT_HEADER`]. A publisher whose envelope has
+/// no headers says so: with a [`Bare`](ruststream_core::Bare) payload form, which answers for
+/// every destination, or with `carries_headers` for the names it sends bare. A descriptor whose
+/// [`Copies`](SubscriptionSource::Copies) is [`Bare`](ruststream_core::Bare) reads the payload
+/// alone, so its deliveries owe no header whatever the publisher writes, and may not carry the
+/// count either.
+///
 /// The copy is then requeued twice with `nack(true)`. Each redelivery keeps both headers, and
 /// where the delivery reports a [`redelivery_count`](ruststream_core::IncomingMessage::redelivery_count), it
 /// continues the count the copy's header carries and grows by one on each redelivery: a broker
 /// that delays natively
 /// ([`supports_nack_after`](Settle::supports_nack_after)) counts the copy as a new
 /// message and answers `1`, and a broker that leaves the delay to the runtime answers one more
-/// than the header holds, so a cap never meets a count that restarts on a copy. `None` is the
+/// than the header holds, so a cap never meets a count that restarts on a copy (a copy sent or
+/// read as payload alone holds nothing and counts from one). A
+/// [`Counted`](ruststream_core::Counted) descriptor is not held to a count here: a mode it names
+/// uncounted may report one that starts over on a copy, which a cap never reads, and [`counted()`]
+/// checks the count of the others. `None` is the
 /// honest answer of a transport that counts nothing, and a requeue the transport reports as [`AckError::Unsupported`] ends the cycle.
 ///
 /// Run it with the broker's own descriptor, and again with the bare [`Name`](ruststream_core::Name) source
@@ -157,9 +179,11 @@ const POISON: &[u8] = b"poison";
 ///
 /// # Panics
 ///
-/// Panics with a descriptive message if the copy does not reach the subscription, reaches a group
-/// more than once, loses a header on any delivery, or the delivery count does not grow by one per
-/// requeue.
+/// Panics with a descriptive message if the publisher refuses the copy, declares a
+/// [`Bare`](ruststream_core::Bare) payload form and claims headers for a name, or if the copy does
+/// not reach the subscription, reaches a group more than once, loses a header (or gains a retry
+/// count where it was sent or is read without headers) on any delivery, or the delivery count does
+/// not grow by one per requeue.
 pub async fn redelivery_address<B, MkBroker, Src, MkSrc, Pub, MkPub>(
     make_broker: MkBroker,
     make_source: MkSrc,
@@ -196,9 +220,12 @@ pub async fn redelivery_address<B, MkBroker, Src, MkSrc, Pub, MkPub>(
     let mut second = source.subscribe(&connected).await.ok();
     let publisher = make_publisher(&connected);
 
+    let framed = copy_is_framed(&publisher, &[address.as_str(), &subject]);
     let mut headers = HeaderMap::new();
-    headers.insert(COPY_HEADER, COPY_HEADER_VALUE);
-    headers.insert(RETRY_COUNT_HEADER, FIRST_COPY_COUNT);
+    if framed {
+        headers.insert(COPY_HEADER, COPY_HEADER_VALUE);
+        headers.insert(RETRY_COUNT_HEADER, FIRST_COPY_COUNT);
+    }
     // Published from a runtime that stops before the copy is read, the way a handler on a
     // dedicated thread publishes a retry copy, and as the publisher's first use: the runtime pairs
     // a retry publisher per registration, and a handler thread may be the first to send on it.
@@ -217,10 +244,7 @@ pub async fn redelivery_address<B, MkBroker, Src, MkSrc, Pub, MkPub>(
     .await;
     // Failed here rather than on the other thread, so the check's own panic names the reason.
     if let Err(err) = sent {
-        panic!(
-            "redelivery_address: publishing the retry copy to the reported address {address} \
-             failed: {err}"
-        );
+        refused_copy(address.as_str(), framed, &err);
     }
     // Then the control message from the suite's runtime, through the same publisher: what the
     // first publish attached must not have died with the runtime that made it.
@@ -244,7 +268,8 @@ pub async fn redelivery_address<B, MkBroker, Src, MkSrc, Pub, MkPub>(
         first.stream().map(|item| (0_usize, item)),
         second,
     ));
-    let mut seen = Seen::default();
+    let reads_back = framed && <Src::Copies as CopyPath>::READS_HEADERS;
+    let mut seen = Seen::new(reads_back);
     let deadline = Instant::now() + ARRIVAL_TIMEOUT;
     while seen.control_total() == 0 || seen.copy_total() == 0 {
         let Ok(next) = timeout_at(deadline, readers.next()).await else {
@@ -272,7 +297,16 @@ pub async fn redelivery_address<B, MkBroker, Src, MkSrc, Pub, MkPub>(
         .held
         .take()
         .expect("the loop above stops only once a copy arrived");
-    count_across_requeues(copy, &mut readers).await;
+    let count = if <Src::Copies as CopyPath>::COUNTS {
+        // Only the descriptor's value says whether a cap reads its count, and this check is not
+        // told: `counted` asks it.
+        CopyCount::Unchecked
+    } else if reads_back {
+        CopyCount::ContinuesHeader
+    } else {
+        CopyCount::FromOne
+    };
+    count_across_requeues(copy, &mut readers, reads_back, count).await;
 
     let _closed = connected
         .shutdown()
@@ -280,25 +314,56 @@ pub async fn redelivery_address<B, MkBroker, Src, MkSrc, Pub, MkPub>(
         .expect("broker must shut down cleanly");
 }
 
+/// Whether the retry copy leaves with headers: the publisher's answer for the reported address,
+/// the first of `names`. A [`Bare`](ruststream_core::Bare) form is certain for every
+/// destination, so it may not claim headers for any of them.
+fn copy_is_framed<Pub: Publisher>(publisher: &Pub, names: &[&str]) -> bool {
+    if !<<Pub::Payload as PayloadForm>::Envelope as EnvelopeKind>::CARRIES_HEADERS
+        && let Some(name) = names.iter().find(|name| publisher.carries_headers(name))
+    {
+        panic!(
+            "redelivery_address: the publisher declares `type Payload = Bare<..>`, which is \
+             certain for every destination, yet carries_headers({name:?}) answers true; a \
+             publisher that picks the envelope by name declares `Lend` or `Take`"
+        );
+    }
+    publisher.carries_headers(names[0])
+}
+
+/// Fails the check for a copy the publisher refused.
+fn refused_copy(address: &str, framed: bool, err: &str) -> ! {
+    assert!(
+        framed,
+        "redelivery_address: publishing the retry copy to the reported address {address} as \
+         payload alone failed: {err}"
+    );
+    panic!(
+        "redelivery_address: publishing the retry copy to the reported address {address} \
+         failed: {err}; a publisher whose envelope has no headers declares \
+         `type Payload = Bare<..>`, or answers false from `carries_headers` for that name"
+    );
+}
+
 /// What the two subscriptions of [`redelivery_address`] received.
 struct Seen<M> {
+    /// Whether the copy was sent with headers and the subscription reads them.
+    reads_back: bool,
     control: [u32; 2],
     copies: [u32; 2],
     /// The first copy, kept unsettled for the requeue cycle.
     held: Option<(usize, M)>,
 }
 
-impl<M> Default for Seen<M> {
-    fn default() -> Self {
+impl<M: Settle> Seen<M> {
+    fn new(reads_back: bool) -> Self {
         Self {
+            reads_back,
             control: [0; 2],
             copies: [0; 2],
             held: None,
         }
     }
-}
 
-impl<M: Settle> Seen<M> {
     fn control_total(&self) -> u32 {
         self.control.iter().sum()
     }
@@ -327,7 +392,11 @@ impl<M: Settle> Seen<M> {
             "redelivery_address: a subscription received a message the check never published",
         );
         self.copies[reader] += 1;
-        assert_copy_headers(&msg, &format!("the copy published to {address}"));
+        assert_copy_headers(
+            &msg,
+            self.reads_back,
+            &format!("the copy published to {address}"),
+        );
         if self.held.is_none() {
             self.held = Some((reader, msg));
         } else {
@@ -357,10 +426,25 @@ impl<M: Settle> Seen<M> {
     }
 }
 
+/// What a reported delivery count of the copy is held to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CopyCount {
+    /// Nothing: the descriptor is counted, and the check of its count is [`counted()`].
+    Unchecked,
+    /// The count the copy's header carries goes on, unless the broker keeps delays itself.
+    ContinuesHeader,
+    /// The copy was sent or is read as payload alone, so it holds no count to continue.
+    FromOne,
+}
+
 /// Requeues `msg` [`REQUEUES`] times, reading each redelivery back from `readers`, and holds a
 /// reported delivery count to one more per delivery.
-async fn count_across_requeues<S, M, E>(mut msg: M, readers: &mut S)
-where
+async fn count_across_requeues<S, M, E>(
+    mut msg: M,
+    readers: &mut S,
+    reads_back: bool,
+    count: CopyCount,
+) where
     S: Stream<Item = (usize, Result<M, E>)> + Unpin,
     M: Settle,
     E: fmt::Debug,
@@ -369,12 +453,14 @@ where
     // is given is a new message to it. A broker that leaves the delay to the runtime is handed the
     // copies, and its count continues the one the copy's header carries; a count that restarts at
     // one would never reach a registration's `max_attempts`.
-    let first = if msg.supports_nack_after() {
-        1
-    } else {
+    let first = if count == CopyCount::ContinuesHeader && !msg.supports_nack_after() {
         1 + FIRST_COPY_RETRIES
+    } else {
+        1
     };
-    assert_count(&msg, first, "the copy's first delivery");
+    if count != CopyCount::Unchecked {
+        assert_count(&msg, first, "the copy's first delivery");
+    }
     for delivery in first + 1..=first + REQUEUES {
         match msg.nack(true).await {
             Ok(()) => {}
@@ -386,8 +472,10 @@ where
             ),
         }
         let again = next_copy(readers).await;
-        assert_copy_headers(&again, "the copy redelivered after nack(true)");
-        assert_count(&again, delivery, "a redelivery after nack(true)");
+        assert_copy_headers(&again, reads_back, "the copy redelivered after nack(true)");
+        if count != CopyCount::Unchecked {
+            assert_count(&again, delivery, "a redelivery after nack(true)");
+        }
         msg = again;
     }
     settle_ack(msg, "redelivery_address requeued copy").await;
@@ -434,8 +522,16 @@ where
 
 /// A delivery of the copy carries both headers it was published with. A requeue must keep them
 /// too: where a transport reports no delivery count, the retry count header is all the runtime
-/// counts attempts with.
-fn assert_copy_headers<M: Settle>(msg: &M, which: &str) {
+/// counts attempts with. A copy sent or read as payload alone must not come back with that count.
+fn assert_copy_headers<M: Settle>(msg: &M, reads_back: bool, which: &str) {
+    if !reads_back {
+        assert!(
+            msg.headers().get(RETRY_COUNT_HEADER).is_none(),
+            "redelivery_address: {which} was sent or is read as payload alone and came back with \
+             {RETRY_COUNT_HEADER}; an envelope without headers carries no count",
+        );
+        return;
+    }
     assert_eq!(
         msg.headers().get(COPY_HEADER),
         Some(COPY_HEADER_VALUE),

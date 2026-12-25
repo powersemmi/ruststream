@@ -549,6 +549,10 @@ pub trait KeptCopies {
     #[cfg(not(ruststream_alloc))]
     fn fan(&self) -> Option<&Self::Fan>;
 
+    /// Whether a copy sent to `destination` or, without one, to the subscription keeps its
+    /// headers.
+    fn keeps_headers(&self, destination: Option<&str>) -> bool;
+
     /// Takes a free record for one copy; `None` when every record holds one.
     fn take_record(&self) -> Option<usize>;
 
@@ -655,6 +659,10 @@ impl KeptCopies for NoKept {
 
     #[cfg(not(ruststream_alloc))]
     fn fan(&self) -> Option<&NoFan> {
+        match *self {}
+    }
+
+    fn keeps_headers(&self, _destination: Option<&str>) -> bool {
         match *self {}
     }
 

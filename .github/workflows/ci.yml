@@ -43,14 +43,51 @@ jobs:
       dist: ${{ steps.filter.outputs.dist }}
       templates: ${{ steps.filter.outputs.templates }}
       docs: ${{ steps.filter.outputs.docs }}
+      comments: ${{ steps.comments.outputs.only }}
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
+      # A push to a pull request is compared with the last commit of it that passed: what was
+      # checked there needs no second run. Until one has passed, with the base of the pull request.
+      - name: Find the last commit that passed
+        id: passed
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          sha=$(gh run list --workflow ci.yml --event pull_request --branch "$BRANCH" \
+            --status success --limit 1 --json headSha --jq '.[].headSha')
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      # Whether the push differs from that commit in comment lines of Rust sources alone. A comment
+      # can break the lints, the documentation, its examples, the compile-fail snapshots and a test
+      # that reads it back, so all of these run; the other toolchains and the scan stand aside.
+      - name: Look for changes outside comments
+        id: comments
+        if: steps.passed.outputs.sha != ''
+        env:
+          PASSED: ${{ steps.passed.outputs.sha }}
+        run: |
+          git fetch --quiet --depth=1 origin "$PASSED"
+          if git diff --quiet "$PASSED" HEAD -- scripts templates .github \
+            && git diff --quiet -I '^[[:space:]]*//' "$PASSED" HEAD -- crates checks '*.toml' \
+              Cargo.lock \
+            && ! git diff --quiet "$PASSED" HEAD -- crates checks; then
+            echo "only=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: dorny/paths-filter@v4
         id: filter
         with:
+          # Without a token the action compares with `base` through git, in a pull request too.
+          token: ""
+          base: ${{ steps.passed.outputs.sha }}
           filters: |
             rust:
               - 'crates/**'
@@ -219,9 +256,9 @@ jobs:
             -- -D warnings
           # The builds of the test legs and of the compile-fail snapshots, in the feature sets no
           # leg above has: the facade with its default features and with none, the suite without
-          # a codec and without the macros, the manual examples (`cargo test --example` builds an
-          # example as a test), the harness on the tokio runner alone, the local suites beside the
-          # embedded runner, and the CLI's compile-fail suite.
+          # a codec and without the macros, the manual examples, the harness on the
+          # tokio runner alone, the local suites beside the embedded runner, and the
+          # CLI's compile-fail suite.
           cargo clippy --locked -p ruststream --lib --bins --tests --examples -- -D warnings
           cargo clippy --locked --no-default-features --lib --tests -- -D warnings
           cargo clippy --locked --no-default-features --features macros,memory,testing,tokio \
@@ -230,8 +267,6 @@ jobs:
             --test suite -- -D warnings
           cargo clippy --locked --no-default-features --features testing,memory,json,tokio \
             --examples --test examples -- -D warnings
-          cargo clippy --locked --no-default-features --features testing,memory,json,tokio \
-            --example manual_app_running --profile test -- -D warnings
           cargo clippy --locked -p ruststream-testing --all-targets --features tokio,json \
             -- -D warnings
           cargo clippy --locked --no-default-features --features memory,testing,json,embassy \
@@ -305,10 +340,10 @@ jobs:
           cargo clippy --locked --no-default-features \
             --features embassy,memory,macros,testing,postcard \
             --test embedded_no_alloc_out --test embedded_no_alloc_out_retry \
-            --test embedded_no_alloc_batch --test embedded_no_alloc_batch_input \
+            --test embedded_no_alloc_publish_layers --test embedded_no_alloc_batch --test embedded_no_alloc_batch_input \
             --test embedded_no_alloc_batch_reply --test embedded_no_alloc_batch_out \
             --test embedded_no_alloc_batch_lanes --test embedded_no_alloc_batch_carried \
-            --test embedded_no_alloc_name --test embedded_no_alloc_requests --test doc_device --test doc_device_manual \
+            --test embedded_no_alloc_name --test embedded_no_alloc_requests --test embedded_no_alloc_stand_ins --test doc_device --test doc_device_manual \
             --test ui_no_alloc -- -D warnings
           cargo clippy --locked --no-default-features \
             --features embassy,memory,macros,testing,log --test embedded_diagnostics \
@@ -796,8 +831,6 @@ jobs:
             lane_traits_without_macros::
           cargo check --locked --no-default-features --features testing,memory,json,tokio --examples
           cargo test --locked --no-default-features --features testing,memory,json,tokio --test examples
-          cargo test --locked --no-default-features --features testing,memory,json,tokio \
-            --example manual_app_running
           # The local conformance suites against a broker whose types are never `Send`, through
           # the facade's `conformance` feature beside the embedded runner: without a heap and
           # with one.
@@ -839,6 +872,8 @@ jobs:
           cargo test --locked --no-default-features \
             --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_out_retry
           cargo test --locked --no-default-features \
+            --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_publish_layers
+          cargo test --locked --no-default-features \
             --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_batch
           cargo test --locked --no-default-features \
             --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_batch_input
@@ -856,6 +891,8 @@ jobs:
             --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_name
           cargo test --locked --no-default-features \
             --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_requests
+          cargo test --locked --no-default-features \
+            --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_stand_ins
           # The device service the embedded runtime page teaches, under the failing allocator.
           cargo test --locked --no-default-features \
             --features embassy,memory,macros,testing,postcard --test doc_device
@@ -919,10 +956,20 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --locked --workspace --all-features --no-deps
 
-      # The gate the later toolchains wait on: it succeeds only when every stable step did.
+      # The gate the later toolchains wait on: it succeeds only when every stable step did. After a
+      # change in comments alone they have the same code to build as the last time.
       - name: Stable passed
         id: stable
+        if: needs.changes.outputs.comments != 'true'
         run: echo "stable passed"
+
+      # What a doc example calls has to exist on the floor too.
+      - name: cargo test --doc (1.95, after a change in comments)
+        if: needs.changes.outputs.comments == 'true'
+        env:
+          RUSTUP_TOOLCHAIN: "1.95"
+          CARGO_TARGET_DIR: ${{ runner.temp }}/target-floor
+        run: cargo test --locked --workspace $EMBASSY_TESTS_EXCLUDE --all-features --no-fail-fast --doc
 
       # Advisory, not a gate: surfaces a lint added by the next clippy release six weeks
       # before it turns the build red.
@@ -1063,11 +1110,12 @@ jobs:
 
   codeql:
     name: CodeQL (${{ matrix.language }})
-    needs: lint
+    needs: [changes, lint]
     # After the lint job, and only when it passed. The scan lives here rather than in the
     # default setup, which cannot be ordered after anything. None of the three languages needs a
     # build: Rust and Python are extracted from source, and `actions` reads the workflows.
-    if: needs.lint.result == 'success'
+    # Comments give it nothing to scan.
+    if: needs.lint.result == 'success' && needs.changes.outputs.comments != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read

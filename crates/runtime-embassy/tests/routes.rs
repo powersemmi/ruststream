@@ -12,8 +12,10 @@
 // The scenarios drive brokers of their own that have no in-process mode. With `testing` on, the
 // embedded app asks every broker for one, so they build in the embassy-alone legs.
 #[cfg(not(feature = "testing"))]
-mod scenarios {
+mod support;
 
+#[cfg(not(feature = "testing"))]
+mod scenarios {
     use core::cell::{Cell, RefCell};
     use core::future::ready;
     use core::mem::take;
@@ -22,21 +24,18 @@ mod scenarios {
     use std::fmt;
     use std::sync::Mutex;
 
-    use embassy_executor::{Executor, Spawner};
-    use embassy_futures::yield_now;
+    use embassy_executor::Spawner;
+
     use ruststream::memory::local::{
         ConnectedLocalMemoryBroker, LocalMemoryBroker, LocalMemorySource, LocalMemorySubscriber,
     };
     use ruststream::runtime::{Control, EmbeddedApp, HandlerOutcome, IntoSource, Mounts, RunError};
     use ruststream::{
-        Broker, BrokerMoves, ConnectedBroker, Deserialized, FromFramework, OutgoingMessage,
-        Publisher, SubscriptionSource, subscriber,
+        Broker, BrokerMoves, ConnectedBroker, Deserialized, SubscriptionSource, subscriber,
     };
-    use ruststream_core::__alloc::bytes::BytesMut;
-    use static_cell::StaticCell;
 
-    /// Executor rounds a step yields: a round polls every task woken before it began.
-    const SETTLE_ROUNDS: usize = 8;
+    use crate::support::{passed, publish, run, settle};
+    use static_cell::StaticCell;
 
     /// The routes of each app.
     const ROUTES: usize = 32;
@@ -403,32 +402,6 @@ mod scenarios {
         stand.outcome.replace(Some(outcome));
     }
 
-    /// Lets every task the last step woke run until it parks again.
-    async fn settle() {
-        for _ in 0..SETTLE_ROUNDS {
-            yield_now().await;
-        }
-    }
-
-    /// Reports one passed check the way the test harness does.
-    fn passed(check: &str) {
-        println!("test {check} ... ok");
-    }
-
-    /// Publishes one byte to `subject` on `broker`.
-    async fn publish<const CAP: usize>(broker: &LocalMemoryBroker<CAP>, subject: &str) {
-        let connected = broker.clone().connect().await.expect("the broker connects");
-        connected
-            .publisher()
-            .send(
-                OutgoingMessage::produced(subject, BytesMut::from(&b"x"[..])),
-                None,
-                FromFramework::__VALUE,
-            )
-            .await
-            .expect("the broker takes the message");
-    }
-
     /// What each route of an app saw.
     fn seen(counters: &[AtomicU32; ROUTES]) -> Vec<u32> {
         counters
@@ -441,7 +414,7 @@ mod scenarios {
         spawner.spawn(one_scope::task(stand.bus.clone()).expect("the app task is free"));
         settle().await;
         for route in 0..ROUTES {
-            publish(&stand.bus, &format!("a/{route}")).await;
+            publish(&stand.bus, &format!("a/{route}"), b"x").await;
             settle().await;
         }
         one_scope::CONTROL.stop();
@@ -457,11 +430,11 @@ mod scenarios {
         );
         settle().await;
         for route in 0..ROUTES / 2 {
-            publish(&stand.bus, &format!("b/{route}")).await;
+            publish(&stand.bus, &format!("b/{route}"), b"x").await;
             settle().await;
         }
         for route in ROUTES / 2..ROUTES {
-            publish(&stand.radio, &format!("b/{route}")).await;
+            publish(&stand.radio, &format!("b/{route}"), b"x").await;
             settle().await;
         }
         two_brokers::CONTROL.stop();
@@ -576,7 +549,6 @@ mod scenarios {
 
     pub(super) fn main() {
         static STAND: StaticCell<Stand> = StaticCell::new();
-        static EXECUTOR: StaticCell<Executor> = StaticCell::new();
 
         let stand: &'static Stand = STAND.init(Stand {
             bus: Bus::new(),
@@ -587,7 +559,7 @@ mod scenarios {
             outcome: RefCell::new(None),
             done: Cell::new(false),
         });
-        EXECUTOR.init(Executor::new()).run_until(
+        run(
             |spawner: Spawner| {
                 spawner.spawn(drive(spawner, stand).expect("the driver task is free"));
             },

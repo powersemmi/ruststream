@@ -31,11 +31,14 @@ use crate::middleware::BlanketLayer;
 #[cfg(ruststream_alloc)]
 use crate::publish::{PublishIdentity, PublishPipeline};
 #[cfg(ruststream_alloc)]
+use crate::redelivery::DefaultCopies;
+#[cfg(ruststream_alloc)]
 use crate::redelivery::open_subscription;
 #[cfg(ruststream_alloc)]
 use crate::redelivery::{
     BoundRetry, CopyPathAddress, CopyPathPairing, RetrySetup, RetrySlot, ScopeDelivery,
 };
+use crate::redelivery::{CopiesThrough, CountSource, RetryParts};
 use crate::retry::RetryOpen;
 use crate::retry::{Absent, DestinationDeclared};
 use crate::{CopyPath, RetryDeclaration};
@@ -109,29 +112,27 @@ pub struct BatchRoute<S, H, Cx = (), Size = ()> {
 /// `setup` is what the mount chain declared about this registration's retries: the publisher a
 /// `.out(Retry, policy)` named, erased against the broker, and the cap and destination the
 /// declaration steps carried. A registration that named no publisher gets the broker's default
-/// here, from `RetryPipeline`, which is the publish path a retry copy travels - the same one the
-/// named policy would have travelled.
-pub(super) trait MountRoute<B: Broker, State, RetryPipeline> {
+/// here. Either way the copy travels `pipeline`, the one the registration's replies travel.
+pub(super) trait MountRoute<B: Broker, State> {
     /// The broker's typed per-delivery context this registration's handler reads, which is also
     /// what a transform on its retry position reads.
     type Context;
 
-    /// The copy path of the descriptor this registration mounts on, which pairs the broker's
-    /// default retry publisher where the mount site named none.
-    type Copies: CopyPathPairing<B, Self::Context, RetryPipeline>;
+    /// The plain copy path of the descriptor this registration mounts on, which pairs the
+    /// broker's default retry publisher where the mount site named none.
+    type Copies: CopyPathPairing<B, Self::Context>;
 
     fn mount_one<G, PP, Sink, Slot>(
         self,
         global: &G,
         pipeline: &PP,
-        retry_pipeline: &RetryPipeline,
         sink: &mut Sink,
         setup: RetrySetup<B, Self::Context, Slot>,
     ) where
         G: BlanketLayer + Clone + MaybeSendSync + 'static,
         PP: PublishPipeline + Clone + MaybeSend + 'static,
         Sink: MountSink<B, State>,
-        Slot: RetrySlot<B, Self::Context, Self::Copies, RetryPipeline>;
+        Slot: RetrySlot<B, Self::Context, Self::Copies>;
 }
 
 /// The subscription descriptor one registration mounts on, read off its route so the mount chain
@@ -147,6 +148,9 @@ pub trait RouteSubscription<B: Broker> {
 
     /// The broker's typed per-delivery context the registration's handler reads.
     type Context;
+
+    /// The descriptor the registration mounts on.
+    fn descriptor(&self) -> &Self::Source;
 }
 
 /// Every registration of this router says where its retry copies go.
@@ -167,22 +171,65 @@ pub trait RouteSubscription<B: Broker> {
 )]
 pub trait RetryDestinationsDeclared {}
 
-/// Implements it for the routes that carry no retry position of their own: their destination is
-/// the descriptor's business, and the runtime reports one that cannot answer at startup.
-macro_rules! impl_destination_declared {
+/// A registration that declares a cap or a dead letter has something that counts its deliveries.
+///
+/// `Via` is the publisher the mount site named for the retry copies, which a declaration under it
+/// is judged by. The route list asks it where it becomes a [`RouterDef`], so the whole chain is
+/// written by then. Machinery; never named directly.
+#[doc(hidden)]
+pub trait AttemptsCounted<B: Broker, Via> {
+    /// Why this value of the descriptor keeps no count, where it has such a mode; `None` on a
+    /// registration that declared neither, which is not asked.
+    fn uncounted(&self) -> Option<&'static str>;
+}
+
+/// Implements both for the routes that carry neither a retry position nor a declaration of their
+/// own: their destination is the descriptor's business, and the runtime reports one that cannot
+/// answer at startup.
+macro_rules! impl_plain_route {
     ($([$($extra:tt)*] $route:ty),+ $(,)?) => {$(
         impl<$($extra)*> $crate::router::RetryDestinationsDeclared for $route {}
+
+        impl<__Broker: $crate::Broker, __Via, $($extra)*>
+            $crate::router::AttemptsCounted<__Broker, __Via> for $route
+        {
+            fn uncounted(&self) -> Option<&'static str> {
+                None
+            }
+        }
     )+};
 }
 
-pub(super) use impl_destination_declared;
+pub(super) use impl_plain_route;
 
-impl_destination_declared!(
+impl_plain_route!(
     [S, H, Cx] SubscribeRoute<S, H, Cx>,
     [S, H, Cx, Size] BatchRoute<S, H, Cx, Size>,
     [S, H] HandleRoute<S, H>,
-    [Route, Dead] DeclaredRoute<Route, Dead>,
 );
+
+impl<Route, Dead> RetryDestinationsDeclared for DeclaredRoute<Route, Dead> {}
+
+impl<Route, Dead, B, Via> AttemptsCounted<B, Via> for DeclaredRoute<Route, Dead>
+where
+    B: Broker,
+    Route: AttemptsCounted<B, Via> + RouteSubscription<B>,
+    Route::Copies: CountSource<B, Via, Route::Source>,
+{
+    fn uncounted(&self) -> Option<&'static str> {
+        <Route::Copies as CountSource<B, Via, Route::Source>>::uncounted(self.route.descriptor())
+    }
+}
+
+impl<Route, B: Broker, Cx, Policy, Stack, Settled, Via> AttemptsCounted<B, Via>
+    for RetriedRoute<Route, B, Cx, RetryParts<Policy, Stack>, Settled>
+where
+    Route: AttemptsCounted<B, CopiesThrough<Policy>>,
+{
+    fn uncounted(&self) -> Option<&'static str> {
+        self.route.uncounted()
+    }
+}
 
 // The registration that bound the position answered when it was wired: see `AttachRetry`.
 impl<Route, B: Broker, Cx, Parts> RetryDestinationsDeclared
@@ -294,16 +341,19 @@ impl<B: Broker, Route: RouteSubscription<B>, Dead> RouteSubscription<B>
     type Source = Route::Source;
     type Copies = Route::Copies;
     type Context = Route::Context;
+
+    fn descriptor(&self) -> &Route::Source {
+        self.route.descriptor()
+    }
 }
 
 #[cfg(ruststream_alloc)]
 // The wrapped route mounts as it always does, with the declaration the mount site made: this is
 // the one place a declaration reaches the sink.
-impl<B, Route, State, RetryPipeline, Dead> MountRoute<B, State, RetryPipeline>
-    for DeclaredRoute<Route, Dead>
+impl<B, Route, State, Dead> MountRoute<B, State> for DeclaredRoute<Route, Dead>
 where
     B: Broker + 'static,
-    Route: MountRoute<B, State, RetryPipeline>,
+    Route: MountRoute<B, State>,
 {
     type Context = Route::Context;
     type Copies = Route::Copies;
@@ -312,19 +362,17 @@ where
         self,
         global: &G,
         pipeline: &PP,
-        retry_pipeline: &RetryPipeline,
         sink: &mut Sink,
         setup: RetrySetup<B, Route::Context, Slot>,
     ) where
         G: BlanketLayer + Clone + MaybeSendSync + 'static,
         PP: PublishPipeline + Clone + MaybeSend + 'static,
         Sink: MountSink<B, State>,
-        Slot: RetrySlot<B, Route::Context, Route::Copies, RetryPipeline>,
+        Slot: RetrySlot<B, Route::Context, Route::Copies>,
     {
         self.route.mount_one(
             global,
             pipeline,
-            retry_pipeline,
             sink,
             setup.with_declaration(self.declaration),
         );
@@ -362,11 +410,11 @@ impl<Route: RouteMetadata, B: Broker, Cx, Parts, Settled> RouteMetadata
 #[cfg(ruststream_alloc)]
 // The wrapped route mounts as it always does, with the pairing the mount site bound: this is the
 // one place a `Some` reaches the sink.
-impl<B, Route, State, RetryPipeline, Cx, Parts, Settled> MountRoute<B, State, RetryPipeline>
+impl<B, Route, State, Cx, Parts, Settled> MountRoute<B, State>
     for RetriedRoute<Route, B, Cx, Parts, Settled>
 where
     B: Broker + 'static,
-    Route: MountRoute<B, State, RetryPipeline, Context = Cx>,
+    Route: MountRoute<B, State, Context = Cx>,
     Parts: BoundRetry<B, Cx>,
 {
     type Context = Cx;
@@ -376,7 +424,6 @@ where
         self,
         global: &G,
         pipeline: &PP,
-        retry_pipeline: &RetryPipeline,
         sink: &mut Sink,
         setup: RetrySetup<B, Cx, Slot>,
     ) where
@@ -387,7 +434,6 @@ where
         self.route.mount_one(
             global,
             pipeline,
-            retry_pipeline,
             sink,
             setup.with_publisher(self.retry, self.destination, self.named_per_delivery),
         );
@@ -434,6 +480,10 @@ macro_rules! impl_route_subscription {
             type Source = $source;
             type Copies = <$source as SubscriptionSource<Connected<B>>>::Copies;
             type Context = $context;
+
+            fn descriptor(&self) -> &$source {
+                &self.source
+            }
         }
     )+};
 }
@@ -448,6 +498,10 @@ where
     type Source = S;
     type Copies = <S as SubscriptionSource<Connected<B>>>::Copies;
     type Context = Cx;
+
+    fn descriptor(&self) -> &S {
+        &self.source
+    }
 }
 
 /// One registration's `AsyncAPI` metadata, collected independently of the app state type (so
@@ -479,41 +533,39 @@ impl<S, H> RouteMeta for HandleRoute<S, H> {
 }
 
 #[cfg(ruststream_alloc)]
-impl<B, S, H, Cx, State, RetryPipeline> MountRoute<B, State, RetryPipeline>
-    for SubscribeRoute<S, H, Cx>
+impl<B, S, H, Cx, State> MountRoute<B, State> for SubscribeRoute<S, H, Cx>
 where
     B: Broker + 'static,
     S: SubscriptionSource<Connected<B>> + MaybeSend + 'static,
     S::Subscriber: MaybeSend + 'static,
-    S::Copies: CopyPathPairing<B, Cx, RetryPipeline> + CopyPathAddress<Connected<B>, S>,
+    <S::Copies as CopyPath>::Path: CopyPathPairing<B, Cx> + CopyPathAddress<Connected<B>, S>,
     SourceMessage<B, S>: Settle + 'static,
     Cx: BuildContext<SourceMessage<B, S>> + MaybeSendSync + 'static,
     State: MaybeSendSync + 'static,
     H: Handler<SourceMessage<B, S>, Cx, State> + 'static,
-    RetryPipeline: Clone,
 {
     type Context = Cx;
-    type Copies = S::Copies;
+    type Copies = <S::Copies as CopyPath>::Path;
 
     fn mount_one<G, PP, Sink, Slot>(
         self,
         global: &G,
-        _pipeline: &PP,
-        retry_pipeline: &RetryPipeline,
+        pipeline: &PP,
         sink: &mut Sink,
         setup: RetrySetup<B, Cx, Slot>,
     ) where
         G: BlanketLayer + Clone + MaybeSendSync + 'static,
         PP: PublishPipeline + Clone + MaybeSend + 'static,
         Sink: MountSink<B, State>,
-        Slot: RetrySlot<B, Cx, S::Copies, RetryPipeline>,
+        Slot: RetrySlot<B, Cx, <S::Copies as CopyPath>::Path>,
     {
         // The apply-and-push tail: the app's stack wraps through `BlanketLayer::apply`, whose
         // return type cannot be named, so this one step stays here rather than in a helper.
         let handler = global.apply::<SourceMessage<B, S>, Cx, State, H>(self.handler);
         let mut meta = self.meta;
-        let setup = setup.resolve::<S::Copies, _>(retry_pipeline, &mut meta);
+        let setup = setup.resolve::<<S::Copies as CopyPath>::Path>(&mut meta);
         let source = self.source;
+        let copies = pipeline.clone();
         // Applied here, at mount: the runner's own application below is the identity.
         sink.push_mounted(
             meta,
@@ -521,7 +573,8 @@ where
             self.workers,
             handler,
             async move |connected: Arc<Connected<B>>, scope: Arc<ScopeDelivery>, name: Arc<str>| {
-                open_subscription::<B, _, _, _>(source, connected.as_ref(), &scope, &name, setup)
+                let connected = connected.as_ref();
+                open_subscription::<B, _, _, _, _>(source, connected, &scope, &name, setup, copies)
                     .await
             },
         );
@@ -529,40 +582,38 @@ where
 }
 
 #[cfg(ruststream_alloc)]
-impl<B, S, H, Cx, Size, State, RetryPipeline> MountRoute<B, State, RetryPipeline>
-    for BatchRoute<S, H, Cx, Size>
+impl<B, S, H, Cx, Size, State> MountRoute<B, State> for BatchRoute<S, H, Cx, Size>
 where
     B: Broker + 'static,
     S: SubscriptionSource<Connected<B>> + MaybeSend + 'static,
     S::Subscriber: BatchSubscriber + MaybeSend + 'static,
-    S::Copies: CopyPathPairing<B, Cx, RetryPipeline> + CopyPathAddress<Connected<B>, S>,
+    <S::Copies as CopyPath>::Path: CopyPathPairing<B, Cx> + CopyPathAddress<Connected<B>, S>,
     SourceMessage<B, S>: Settle + 'static,
     Cx: crate::BuildBatchContext<SourceMessage<B, S>> + MaybeSendSync + 'static,
     State: MaybeSendSync + 'static,
     H: BatchHandler<SourceBatch<B, S>, Cx, State> + 'static,
-    RetryPipeline: Clone,
 {
     type Context = Cx;
-    type Copies = S::Copies;
+    type Copies = <S::Copies as CopyPath>::Path;
 
     fn mount_one<G, PP, Sink, Slot>(
         self,
         _global: &G,
-        _pipeline: &PP,
-        retry_pipeline: &RetryPipeline,
+        pipeline: &PP,
         sink: &mut Sink,
         setup: RetrySetup<B, Cx, Slot>,
     ) where
         G: BlanketLayer + Clone + MaybeSendSync + 'static,
         PP: PublishPipeline + Clone + MaybeSend + 'static,
         Sink: MountSink<B, State>,
-        Slot: RetrySlot<B, Cx, S::Copies, RetryPipeline>,
+        Slot: RetrySlot<B, Cx, <S::Copies as CopyPath>::Path>,
     {
         // Per-message layers cannot wrap a whole-batch handler, so neither the app-global stack
         // nor the router's own layers apply to batch registrations.
         let mut meta = self.meta;
-        let setup = setup.resolve::<S::Copies, _>(retry_pipeline, &mut meta);
+        let setup = setup.resolve::<<S::Copies as CopyPath>::Path>(&mut meta);
         let (source, handler) = (self.source, self.handler);
+        let copies = pipeline.clone();
         sink.push_batch_mounted::<_, _, _, _, Cx, _>(
             meta,
             self.policies,
@@ -570,7 +621,8 @@ where
             self.batch_size,
             handler,
             async move |connected: Arc<Connected<B>>, scope: Arc<ScopeDelivery>, name: Arc<str>| {
-                open_subscription::<B, _, _, _>(source, connected.as_ref(), &scope, &name, setup)
+                let connected = connected.as_ref();
+                open_subscription::<B, _, _, _, _>(source, connected, &scope, &name, setup, copies)
                     .await
             },
         );
@@ -578,7 +630,7 @@ where
 }
 
 #[cfg(ruststream_alloc)]
-impl<B, S, H, State, RetryPipeline> MountRoute<B, State, RetryPipeline> for HandleRoute<S, H>
+impl<B, S, H, State> MountRoute<B, State> for HandleRoute<S, H>
 where
     B: Broker + 'static,
     S: Subscriber + MaybeSend + 'static,
@@ -593,7 +645,6 @@ where
         self,
         global: &G,
         _pipeline: &PP,
-        _retry_pipeline: &RetryPipeline,
         sink: &mut Sink,
         _setup: RetrySetup<B, (), Slot>,
     ) where
@@ -618,22 +669,18 @@ where
 /// `RouterDef<B, State>` only for that `State`, while a state-agnostic router is generic over it, so it
 /// mounts on any app.
 ///
-/// `RetryPipeline` is the publish path a registration's retry copies travel: a router hands its
-/// own down to its registrations, and the parameter defaults to
-/// [`PublishIdentity`](crate::PublishIdentity), which is the path of a router built
-/// without publish middleware - so `RouterDef<B>` names what a builder function returns.
+/// A registration's retry copies and dead letters travel the publish pipeline its replies travel,
+/// which [`include_router`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.BrokerScope.html#method.include_router) gives at mount. No registration depends on `RetryPipeline`, which
+/// stays for signatures that name it: `RouterDef<B>`, with the parameter at its
+/// [`PublishIdentity`](crate::PublishIdentity) default, names what a builder function returns,
+/// with publish layers or without.
 pub trait RouterDef<B: Broker, State = (), RetryPipeline = PublishIdentity>:
     PoisonAt<Mode = Plain> + RetryDestinationsDeclared
 {
     /// Applies `global` to every registration and pushes it into `sink`. Called by `include_router`.
     #[doc(hidden)]
-    fn mount<G, PP, Sink>(
-        self,
-        global: &G,
-        pipeline: &PP,
-        retry_pipeline: &RetryPipeline,
-        sink: &mut Sink,
-    ) where
+    fn mount<G, PP, Sink>(self, global: &G, pipeline: &PP, sink: &mut Sink)
+    where
         G: BlanketLayer + Clone + MaybeSendSync + 'static,
         PP: PublishPipeline + Clone + MaybeSend + 'static,
         Sink: MountSink<B, State>;
@@ -652,13 +699,8 @@ pub trait RouterHandlers {
 
 #[cfg(ruststream_alloc)]
 impl<B: Broker + 'static, State, RetryPipeline> RouterDef<B, State, RetryPipeline> for () {
-    fn mount<G, PP, Sink>(
-        self,
-        _global: &G,
-        _pipeline: &PP,
-        _retry_pipeline: &RetryPipeline,
-        _sink: &mut Sink,
-    ) where
+    fn mount<G, PP, Sink>(self, _global: &G, _pipeline: &PP, _sink: &mut Sink)
+    where
         G: BlanketLayer + Clone + MaybeSendSync + 'static,
         PP: PublishPipeline + Clone + MaybeSend + 'static,
         Sink: MountSink<B, State>,
@@ -675,17 +717,11 @@ impl RouterHandlers for () {
 impl<B, Head, Tail, State, RetryPipeline> RouterDef<B, State, RetryPipeline> for (Head, Tail)
 where
     B: Broker + 'static,
-    Head: MountRoute<B, State, RetryPipeline> + RetryDestinationsDeclared,
+    Head: MountRoute<B, State> + RetryDestinationsDeclared + AttemptsCounted<B, DefaultCopies>,
     Tail: RouterDef<B, State, RetryPipeline>,
-    RetryPipeline: Clone,
 {
-    fn mount<G, PP, Sink>(
-        self,
-        global: &G,
-        pipeline: &PP,
-        retry_pipeline: &RetryPipeline,
-        sink: &mut Sink,
-    ) where
+    fn mount<G, PP, Sink>(self, global: &G, pipeline: &PP, sink: &mut Sink)
+    where
         G: BlanketLayer + Clone + MaybeSendSync + 'static,
         PP: PublishPipeline + Clone + MaybeSend + 'static,
         Sink: MountSink<B, State>,
@@ -693,13 +729,13 @@ where
         // Registrations are prepended, so the tail holds the earlier ones; mount it first to keep
         // registration order. A route's own retry publisher and declaration ride the route (see
         // `RetriedRoute` and `DeclaredRoute`), so the list has none of its own to hand down.
-        self.1.mount(global, pipeline, retry_pipeline, sink);
+        self.1.mount(global, pipeline, sink);
+        let uncounted = <Head as AttemptsCounted<B, DefaultCopies>>::uncounted(&self.0);
         self.0.mount_one(
             global,
             pipeline,
-            retry_pipeline,
             sink,
-            RetrySetup::default(),
+            RetrySetup::default().with_uncounted(uncounted),
         );
     }
 }

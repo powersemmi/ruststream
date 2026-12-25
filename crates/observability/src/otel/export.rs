@@ -437,6 +437,11 @@ enum Providers {
 /// provider. Batch handlers bypass the per-message layer, so the batch dispatch records
 /// `ruststream.batch.size` through the meter of the first integration the process starts.
 ///
+/// The publish layer records what it wraps: the [`Out`](ruststream_runtime::Out) slots of a router
+/// mounted with `include_router` are recorded when the router carries the layer too
+/// ([`Router::publish_layer`](ruststream_runtime::Router::publish_layer)), and a layer on both
+/// records that router's replies and retry copies twice.
+///
 /// | Instrument | Kind | What it measures |
 /// |---|---|---|
 /// | `messaging.client.consumed.messages` | counter | deliveries received |
@@ -611,7 +616,9 @@ impl Otel {
 
     /// A publish-side middleware recording the per-publish metrics (and stamping the queue-time
     /// header unless disabled); add it with
-    /// [`RustStream::publish_layer`](ruststream_runtime_tokio::RustStream::publish_layer). It
+    /// [`RustStream::publish_layer`](ruststream_runtime_tokio::RustStream::publish_layer), and
+    /// with [`Router::publish_layer`](ruststream_runtime::Router::publish_layer) to a router
+    /// whose `Out` slots it must see. It
     /// records once the integration has started and stamps the header from the first publish.
     #[must_use]
     pub fn publish_layer(&self) -> OtelPublishLayer {

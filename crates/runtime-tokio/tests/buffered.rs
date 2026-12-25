@@ -8,6 +8,7 @@ use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use futures::StreamExt;
+use tokio::time::Instant;
 
 use ruststream::Settle;
 use ruststream::memory::{LogMode, MemoryBroker, MemoryPosition, MemorySubscriber, Retention};
@@ -45,7 +46,7 @@ async fn buffered<Log: LogMode>(
 
 /// The size the stream is opened at is what closes a full batch, and it is the
 /// registration's own: the adapter has no size of its own to disagree with.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn the_batch_size_closes_a_full_batch() {
     let broker = MemoryBroker::new();
     let mut sub = buffered(&broker, Duration::from_secs(60)).await;
@@ -59,12 +60,15 @@ async fn the_batch_size_closes_a_full_batch() {
             .unwrap();
     }
 
-    // The wait bound is far away; only the size can close these batches.
+    // Paused time moves only when everything waits on a timer: a batch closed by the deadline
+    // would advance it by the whole wait bound.
+    let started = Instant::now();
     let mut stream = std::pin::pin!(sub.batches(batch(2)));
     let first = common::filled(&mut stream).await.unwrap().unwrap();
     assert_eq!(first.len(), 2);
     let second = common::filled(&mut stream).await.unwrap().unwrap();
     assert_eq!(second.len(), 2);
+    assert_eq!(started.elapsed(), Duration::ZERO);
     for msg in first.into_iter().chain(second) {
         msg.ack().await.unwrap();
     }

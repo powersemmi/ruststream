@@ -123,12 +123,13 @@ pub(crate) mod log_capture {
 
     use ruststream_core::diag::{Logger as _, TracingLogger};
     use tracing::field::{Field, Visit};
+    use tracing::span::{Attributes, Id};
     use tracing::subscriber::DefaultGuard;
     use tracing::{Event, Subscriber, subscriber};
     use tracing_subscriber::Layer;
     use tracing_subscriber::layer::{Context, SubscriberExt as _};
 
-    /// The captured events, each one a map from field name to its rendered value.
+    /// The captured events and opened spans, each one a map from field name to its rendered value.
     pub(crate) type Events = Arc<Mutex<Vec<HashMap<String, String>>>>;
 
     #[derive(Default)]
@@ -157,6 +158,15 @@ pub(crate) mod log_capture {
     struct Capture(Events);
 
     impl<S: Subscriber> Layer<S> for Capture {
+        // A span is kept as an event is, with its name in the `span` field.
+        fn on_new_span(&self, attrs: &Attributes<'_>, _id: &Id, _ctx: Context<'_, S>) {
+            let mut grab = FieldGrab::default();
+            attrs.record(&mut grab);
+            grab.0
+                .insert("span".to_owned(), attrs.metadata().name().to_owned());
+            self.0.lock().unwrap().push(grab.0);
+        }
+
         fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
             let mut grab = FieldGrab::default();
             event.record(&mut grab);

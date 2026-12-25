@@ -2,125 +2,23 @@
 //! defaulted by the publish policy and adjusted by builder steps, driven from hand-written
 //! [`Handle`] bodies.
 //!
-//! The broker half is identical on both paths - it is ordinary trait impls either way - and so
-//! are the steps: a body bounds the entry's wired value with the options type it needs and calls
-//! the step on the same builder every publish uses.
+//! The broker is the one in `support/priority_broker.rs`, shared with `publish/options.rs`: it is
+//! ordinary trait impls on either path, and so are the steps. A body bounds the entry's wired
+//! value with the options type it needs and calls the step on the same builder every publish uses.
 
 // A test drives the app on its own task; the app's cold path carries no Send.
 #![allow(clippy::future_not_send)]
 
 use std::future::ready;
 
-use ruststream::OutgoingMessage;
 use ruststream::codec::CborCodec;
 use ruststream::memory::prelude::*;
-use ruststream::memory::{ConnectedMemoryBroker, MemoryPublisher};
-use ruststream::runtime::{PublishBuilder, PublishSink};
 use ruststream::testing::TestApp;
-use ruststream::{FromFramework, PublishMessageError, PublishOutcome};
-use ruststream::{PairError, Take};
 use serde::{Deserialize, Serialize};
 
-/// The broker's per-message settings. Every field optional: what a call leaves unset keeps what
-/// the policy fixed. `Debug` and `PartialEq` are not part of the contract, they are what a test
-/// naming this type needs to assert on it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct PriorityOptions {
-    priority: Option<u8>,
-}
-
-/// The publish policy: pure declaration, and the place the defaults are configured.
-#[derive(Debug, Clone, Copy, Default)]
-struct PriorityPublish {
-    priority: u8,
-}
-
-impl PriorityPublish {
-    fn priority(mut self, priority: u8) -> Self {
-        self.priority = priority;
-        self
-    }
-}
-
-/// The live publisher: the connection, plus the defaults the policy carried.
-#[derive(Clone)]
-struct PriorityPublisher {
-    inner: MemoryPublisher,
-    default_priority: u8,
-}
-
-impl PublishPolicy<ConnectedMemoryBroker> for PriorityPublish {
-    type Live = PriorityPublisher;
-
-    async fn pair(self, connected: &ConnectedMemoryBroker) -> Result<Self::Live, PairError> {
-        Ok(PriorityPublisher {
-            inner: Publish.pair(connected).await?,
-            default_priority: self.priority,
-        })
-    }
-}
-
-impl Publisher for PriorityPublisher {
-    // Forwarded to the bus underneath, which keeps what it is handed.
-    type Payload = Take;
-    type Error = MemoryError;
-    type Options = PriorityOptions;
-
-    async fn send<'msg>(
-        &self,
-        msg: OutgoingMessage<'msg, BytesMut>,
-        options: Option<&Self::Options>,
-        by: FromFramework,
-    ) -> PublishOutcome<'msg, Self::Error, Take> {
-        let priority = options
-            .and_then(|options| options.priority)
-            .unwrap_or(self.default_priority);
-        // A real broker hands the resolved value to its client as the protocol field it is. The
-        // in-memory bus has no such field, so this one puts it where a test can read it back.
-        let mut headers = msg.headers().clone();
-        headers.insert("priority", priority.to_string());
-        let stamped = OutgoingMessage::new(msg.name(), msg.payload()).with_headers(headers);
-        self.inner
-            .send(stamped, None, by)
-            .await
-            .map_err(PublishMessageError::without_message)
-    }
-}
-
-impl TransactionalPublisher for PriorityPublisher {
-    async fn begin_transaction(&self) -> Result<(), Self::Error> {
-        self.inner.begin_transaction().await
-    }
-
-    async fn commit(&self) -> Result<(), Self::Error> {
-        self.inner.commit().await
-    }
-
-    async fn abort(&self) -> Result<(), Self::Error> {
-        self.inner.abort().await
-    }
-}
-
-/// The steps the broker puts in its prelude. The bound on the sink's options type is what keeps
-/// them off a builder over any other broker's publisher.
-trait PriorityPublishSteps {
-    /// Sends this one message at `priority`, whatever the mount site's default is.
-    #[must_use]
-    fn priority(self, priority: u8) -> Self;
-}
-
-impl<Sink, Body, Enc, Hdrs, Dest> PriorityPublishSteps
-    for PublishBuilder<Sink, Body, Enc, Hdrs, Dest>
-where
-    Sink: PublishSink<Options = PriorityOptions>,
-{
-    fn priority(mut self, priority: u8) -> Self {
-        self.options_mut()
-            .get_or_insert_with(PriorityOptions::default)
-            .priority = Some(priority);
-        self
-    }
-}
+use crate::priority_broker::{
+    PriorityOptions, PriorityPublish, PriorityPublishSteps, PriorityPublisher,
+};
 
 /// The input and the record, declaring no name so each call site names one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -316,7 +214,10 @@ async fn a_step_inside_a_transaction_scope_reaches_the_broker() {
     // the step the buffered message carried.
     tb.out::<Staged>()
         .assert_called_once()
-        .with_options(&PriorityOptions { priority: Some(5) });
+        .with_options(&PriorityOptions {
+            priority: Some(5),
+            ttl: None,
+        });
 }
 
 /// The steps are on the builder, so they are there on a bare publisher too - here the one a
@@ -483,86 +384,12 @@ async fn the_slot_view_reads_back_the_options_a_publish_carried() {
     // --8<-- [start:options_assert]
     tb.out::<Ledger>()
         .assert_called(2)
-        .with_options(&PriorityOptions { priority: Some(9) });
+        .with_options(&PriorityOptions {
+            priority: Some(9),
+            ttl: None,
+        });
     tb.out::<Notes>()
         .assert_called_once()
         .assert_options_default();
     // --8<-- [end:options_assert]
-}
-
-/// One delivery through `Record`: the slot view holds an unstepped publish followed by a stepped
-/// one, and the broker's log holds both.
-async fn one_delivery() -> TestApp<()> {
-    let app = RustStream::new(AppInfo::new("options-panics", "0.1.0")).with_broker(
-        MemoryBroker::new(),
-        |b| {
-            b.include(subscriber("options.in", Record).build())
-                .out(Ledger, PriorityPublish::default().priority(3))
-                .include(subscriber("options.note.in", Note).build())
-                .out(Notes, PriorityPublish::default().priority(3))
-        },
-    );
-    let tb = TestApp::start(app).await.expect("harness start");
-    tb.message(&Order { id: 7 })
-        .to("options.in")
-        .publish()
-        .await
-        .expect("publish");
-    tb.message(&Order { id: 7 })
-        .to("options.note.in")
-        .publish()
-        .await
-        .expect("publish");
-    tb
-}
-
-/// Another broker's options type, for the assertion that names the wrong one.
-#[derive(Debug, PartialEq, Eq)]
-struct TtlOptions {
-    ttl: Option<u8>,
-}
-
-/// The broker's view reads the options of a slot publish too: the harness records them where the
-/// runtime hands the message over, before the broker resolves them into its protocol.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_broker_view_reads_the_options_of_a_slot_publish() {
-    let tb = one_delivery().await;
-
-    tb.broker::<MemoryBroker>()
-        .published::<Order>("options.urgent")
-        .assert_called_once()
-        .with_options(&PriorityOptions { priority: Some(9) });
-}
-
-/// Naming another broker's options type is the same mistake, and the panic names the type that
-/// was actually recorded.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[should_panic(expected = "PriorityOptions`, not `")]
-async fn options_of_another_type_name_the_recorded_one() {
-    let tb = one_delivery().await;
-
-    tb.out::<Ledger>()
-        .assert_called(2)
-        .with_options(&TtlOptions { ttl: Some(9) });
-}
-
-/// Expecting a value where no step ran reads as a missing step, so the panic says the publish
-/// took the policy's defaults.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[should_panic(expected = "published with the policy's default options")]
-async fn expecting_options_on_an_unstepped_publish_says_so() {
-    let tb = one_delivery().await;
-
-    tb.out::<Notes>()
-        .assert_called_once()
-        .with_options(&PriorityOptions { priority: Some(9) });
-}
-
-/// The mirror mistake: a step did run, so the assertion that nothing was set names what it found.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[should_panic(expected = "published with per-message options set")]
-async fn defaults_asserted_on_a_stepped_publish_name_the_options() {
-    let tb = one_delivery().await;
-
-    tb.out::<Ledger>().assert_called(2).assert_options_default();
 }

@@ -10,7 +10,8 @@ use ruststream::memory::prelude::*;
 use ruststream::testing::TestApp;
 use serde::{Deserialize, Serialize};
 
-use super::error::{DownPublish, Job, Queue, RETRY_DELAY};
+use super::error::{Job, RETRY_DELAY, RefuseNamed};
+use crate::copied_queue::Queue;
 
 /// What the continuations raise.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Outgoing)]
@@ -70,11 +71,12 @@ async fn the_slot_record_sees_a_publish_from_a_then() {
 
 #[tokio::test(start_paused = true)]
 async fn the_slot_record_sees_a_publish_from_an_error() {
-    let app =
-        RustStream::new(AppInfo::new("outs", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+    let app = RustStream::new(AppInfo::new("outs", "0.1.0"))
+        .publish_layer(RefuseNamed(&["error-renamed"]))
+        .with_broker(MemoryBroker::new(), |b| {
             b.include(error_renamed)
                 .out(Alerts, Publish)
-                .out_retry(DownPublish)
+                .out_retry(Publish)
         });
     let tb = TestApp::start(app).await.expect("harness start");
     tb.broker::<MemoryBroker>()

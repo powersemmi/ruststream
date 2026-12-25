@@ -1,0 +1,23 @@
+error[E0277]: a descriptor that implements `RedeliveryAddressed` declares `Copies = AddressedCopies`, `Bare<AddressedCopies>` or `Counted<..>` over either, not `BrokerMoves`
+  --> tests/ui/retry_address_on_broker_moved_copies.rs:26:6
+   |
+26 | impl RedeliveryAddressed<ConnectedMemoryBroker> for Stream {
+   |      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `RedeliveryAddressed` is for a descriptor whose copies go back to one address it knows
+   |
+   = help: the trait `AddressesCopies` is not implemented for `BrokerMoves`
+   = note: declare `AddressedCopies`, or remove the `RedeliveryAddressed` impl where the descriptor reads many destinations or the broker moves the delivery itself
+help: the following other types implement trait `AddressesCopies`
+  --> $WORKSPACE/crates/core/src/subscription/retry.rs
+   |
+   | impl AddressesCopies for AddressedCopies {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `AddressedCopies`
+   | impl<Path: AddressesCopies + Countable> AddressesCopies for Counted<Path> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Counted<Path>`
+   | impl<Path: AddressesCopies + PlainCopies> AddressesCopies for Bare<Path> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Bare<Path>`
+note: required by a bound in `RedeliveryAddressed`
+  --> $WORKSPACE/crates/core/src/subscription.rs
+   |
+   | pub trait RedeliveryAddressed<C: ConnectedBroker>:
+   |     SubscriptionSource<C, Copies: AddressesCopies>
+   |                                   ^^^^^^^^^^^^^^^ required by this bound in `RedeliveryAddressed`

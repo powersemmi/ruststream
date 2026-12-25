@@ -787,7 +787,8 @@ pub enum MemoryError {
     /// # Examples
     ///
     /// ```
-    /// # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
+    /// # #[tokio::main(flavor = "current_thread")]
+    /// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// use ruststream::memory::{MemoryBroker, MemoryError, MemoryPattern, MemorySource};
     /// use ruststream::{Broker, SubscriptionSource};
     ///
@@ -809,7 +810,8 @@ pub enum MemoryError {
     /// # Examples
     ///
     /// ```
-    /// # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
+    /// # #[tokio::main(flavor = "current_thread")]
+    /// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// use ruststream::memory::{MemoryBroker, MemoryError, MemoryPattern, MemorySource};
     /// use ruststream::{Broker, SubscriptionSource};
     ///

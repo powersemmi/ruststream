@@ -304,10 +304,22 @@ would lose the mount site's codec).
 
 A published message passes two levels. A `PublishTransform` sits on one position, chained with
 `.transform(..)` after the `.out(..)` that named it; a `PublishLayer` sits on the application,
-added with `.publish_layer(..)` before `with_broker`, and wraps every publish a handler makes,
-replies and slots alike. A position's transforms run first, then the app-wide layers, then the
-send. A router's slots run their own transforms and not the app-wide chain, because its routes are
-typed before the app that mounts them.
+added with `.publish_layer(..)` before `with_broker`, or on one router, added with
+`Router::publish_layer` before its first `include`. The app's layers wrap replies, batch replies,
+retry copies, dead letters and the `Out` slots of handlers included in a broker scope. A
+`Serialized` reply goes to the broker as it is and runs no publish layer, neither the app's nor a
+router's. A router's
+layers wrap what the router publishes, slots included. A position's transforms run first,
+then the router's layers, then those of the router it is merged into, then the app's, then the
+send. The `Out` slots of a router mounted with `include_router` run that router's layers alone,
+because a slot is typed at `include`. The same layer on the app and on a router runs twice on that
+router's replies and copies. To run a publish layer once on every publish:
+
+- where no router has an `Out` slot, add it to the app alone;
+- otherwise add it to every router, mount each with its own `include_router` and every handler
+  through a router, and leave it off the app.
+
+A router merged into one that has the layer runs it twice on its replies and copies.
 
 Every impl of `PublishTransform<K, Options>` declares three things. What it **reads** is the
 position's kind: `ForReply<C>` hands it `PublishContext<'_, C>` (the delivery being answered - its

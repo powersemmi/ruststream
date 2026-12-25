@@ -2,6 +2,7 @@
 //! [`HandlerParts`], then one `impl Handle` plus the value-definition wiring is generated
 //! around the original function body ([`unified`]).
 
+mod generics;
 mod params;
 mod unified;
 
@@ -16,6 +17,7 @@ use crate::parse::{
     source_tokens, vec_element,
 };
 
+use generics::Generics;
 use params::{
     BodyDecl, OutParam, Shape, collect_extractors, ctx_extractor_key, from_headers_ty,
     is_context_param, message_param, split_outs, state_type, subst_elided_lifetime,
@@ -30,6 +32,8 @@ pub(crate) fn subscriber(args: &SubscriberArgs, func: &ItemFn) -> syn::Result<To
 struct HandlerParts<'a> {
     vis: &'a syn::Visibility,
     name: &'a Ident,
+    /// The handler's own type and const parameters.
+    generics: Generics<'a>,
     block: &'a syn::Block,
     pat: &'a Pat,
     input_ty: &'a Type,
@@ -415,6 +419,8 @@ fn handler_parts<'a>(args: &SubscriberArgs, func: &'a ItemFn) -> syn::Result<Han
     let state_ty = state_type(func);
 
     reject_batch_headers(shape, &extractors)?;
+    let generics = Generics::of(func);
+    generics.refuse_signature(input_ty, pair, &extractors, &outs)?;
 
     // The attribute's settings are the builder calls a user would write at the mount site, and
     // the settings state records which of them are no longer open there. `start_at` comes last:
@@ -436,6 +442,7 @@ fn handler_parts<'a>(args: &SubscriberArgs, func: &'a ItemFn) -> syn::Result<Han
     Ok(HandlerParts {
         vis: &func.vis,
         name: &func.sig.ident,
+        generics,
         block: &func.block,
         pat,
         input_ty,

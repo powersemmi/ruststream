@@ -24,15 +24,17 @@ use ruststream_runtime::testing::{
     Coordinator, InProcess, InProcessRun, PublishedAssertions, TestError, Within, harness_section,
 };
 use ruststream_runtime::{BoxError, OutSlot};
-use ruststream_runtime_embassy::{Control, EmbeddedApp, Health, Mounts, RunError};
+use ruststream_runtime_embassy::{Control, EmbeddedApp, Health, Mounts, RunError, StandInList};
 
 mod brokers;
 mod clock;
 mod handle;
+mod stand_ins;
 
 pub use brokers::TestBrokers;
 use clock::ClockLease;
 pub use handle::{BrokerHandle, InjectSink};
+pub use stand_ins::{BrokerStandIns, StandIns};
 
 /// How many times one step polls the app before it gives up on a reaction that keeps waking
 /// itself: a guard against a handler that requeues forever.
@@ -195,7 +197,128 @@ impl TestApp {
     ///
     /// See [`TestApp`].
     pub async fn start<M: Mounts + 'static>(app: EmbeddedApp<M>) -> Result<Self, TestError> {
-        Self::run(app, |state, _brokers| state).await
+        Self::run(app, StandInList::default(), |state, _brokers| state).await
+    }
+
+    /// [`start`](Self::start) with [stand-ins](StandIns): subscriptions the test mounts on the
+    /// app's brokers to respond in place of other services. The app is the production one,
+    /// unchanged.
+    ///
+    /// A stand-in opens before the app's own subscriptions, so it is there for the first message
+    /// the app sends, an `after_startup` hook's included.
+    ///
+    /// # Errors
+    ///
+    /// [`TestError::StandInBroker`] if a stand-in names a broker the app does not register exactly
+    /// once, before anything of the app starts; otherwise as [`start`](Self::start).
+    ///
+    /// # Panics
+    ///
+    /// As [`start`](Self::start).
+    ///
+    /// # Examples
+    ///
+    /// The service requests a quote at an address of its own, and the stand-in responds in place
+    /// of the pricing service.
+    ///
+    /// ```
+    /// # #[cfg(all(not(feature = "tokio"), feature = "json"))]
+    /// # mod demo {
+    /// use ruststream::memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemorySource};
+    /// use ruststream::runtime::{EmbeddedApp, HandlerOutcome, Mounts, Out};
+    /// use ruststream::testing::embedded::TestApp;
+    /// use ruststream::{OutSlot, Outgoing, Publisher, subscriber};
+    /// use serde::{Deserialize, Serialize};
+    ///
+    /// type Bus = LocalMemoryBroker<4>;
+    ///
+    /// #[derive(Serialize, Deserialize, Outgoing)]
+    /// #[outgoing(name = "orders")]
+    /// struct Order {
+    ///     id: u8,
+    /// }
+    ///
+    /// /// Where the quote is to be sent.
+    /// #[derive(Serialize)]
+    /// struct Address {
+    ///     #[serde(rename = "reply-to")]
+    ///     reply_to: &'static str,
+    /// }
+    ///
+    /// #[derive(Debug, PartialEq, Serialize, Deserialize, Outgoing)]
+    /// struct Quote {
+    ///     price: u16,
+    /// }
+    ///
+    /// #[derive(Serialize, Deserialize, Outgoing)]
+    /// #[outgoing(name = "quotes.request", headers = Address, response = Quote)]
+    /// struct QuoteRequest {
+    ///     id: u8,
+    /// }
+    ///
+    /// #[derive(OutSlot)]
+    /// #[publishes(QuoteRequest)]
+    /// struct Pricing;
+    ///
+    /// /// Requests a quote from the pricing service, sent back to the service's inbox.
+    /// #[subscriber(LocalMemorySource::new("orders"))]
+    /// async fn price(order: &Order, Out(pricing): Out<impl Publisher, Pricing>) -> HandlerOutcome {
+    ///     let address = Address { reply_to: "quotes.inbox" };
+    ///     let request = QuoteRequest { id: order.id };
+    ///     match pricing.message(&request).with_headers(&address).publish().await {
+    ///         Ok(()) => HandlerOutcome::ack(),
+    ///         Err(_) => HandlerOutcome::retry(),
+    ///     }
+    /// }
+    ///
+    /// #[subscriber(LocalMemorySource::new("quotes.inbox"))]
+    /// async fn on_quote(_quote: &Quote) -> HandlerOutcome {
+    ///     HandlerOutcome::ack()
+    /// }
+    ///
+    /// /// The app the device's task runs.
+    /// fn app(bus: Bus) -> EmbeddedApp<impl Mounts> {
+    ///     EmbeddedApp::new().with_broker(bus, |b| {
+    ///         b.include(price).out(Pricing, LocalMemoryPublish).include(on_quote)
+    ///     })
+    /// }
+    ///
+    /// pub async fn an_order_is_quoted() -> Result<(), Box<dyn std::error::Error>> {
+    ///     let tb = TestApp::with(app(Bus::new()), |stand_ins| {
+    ///         stand_ins
+    ///             .broker::<Bus>()
+    ///             .respond("quotes.request", |request: &QuoteRequest| Quote {
+    ///                 price: u16::from(request.id) * 10,
+    ///             });
+    ///     })
+    ///     .await?;
+    ///     tb.broker::<Bus>().message(&Order { id: 4 }).publish().await?;
+    ///
+    ///     tb.broker::<Bus>()
+    ///         .subscriber("quotes.inbox")
+    ///         .assert_called_once()
+    ///         .with(&Quote { price: 40 });
+    ///     tb.shutdown().await?;
+    ///     Ok(())
+    /// }
+    /// # }
+    /// # #[cfg(all(not(feature = "tokio"), feature = "json"))]
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// #     embassy_futures::block_on(demo::an_order_is_quoted())
+    /// # }
+    /// # #[cfg(not(all(not(feature = "tokio"), feature = "json")))]
+    /// # fn main() {}
+    /// ```
+    pub async fn with<M>(
+        app: EmbeddedApp<M>,
+        stand_ins: impl FnOnce(&mut StandIns<M::State>),
+    ) -> Result<Self, TestError>
+    where
+        M: Mounts + 'static,
+    {
+        let mut asked = StandIns::new();
+        stand_ins(&mut asked);
+        Self::run(app, asked.into_list(), |state, _brokers| state).await
     }
 
     /// Starts the device service's `app` in process with a `state` the test builds in place of
@@ -287,12 +410,17 @@ impl TestApp {
         M: Mounts + 'static,
         Build: FnOnce(&TestBrokers<'_>) -> M::State + 'static,
     {
-        Self::run(app, move |_app_state, brokers| build(brokers)).await
+        let build = move |_app_state, brokers: &TestBrokers<'_>| build(brokers);
+        Self::run(app, StandInList::default(), build).await
     }
 
     /// Runs `app` in process, its state the one `state` makes of the app's own once every broker
     /// is connected, and lets it start.
-    async fn run<M, Make>(app: EmbeddedApp<M>, state: Make) -> Result<Self, TestError>
+    async fn run<M, Make>(
+        app: EmbeddedApp<M>,
+        stand_ins: StandInList<M::State>,
+        state: Make,
+    ) -> Result<Self, TestError>
     where
         M: Mounts + 'static,
         Make: FnOnce(M::State, &TestBrokers<'_>) -> M::State + 'static,
@@ -300,13 +428,14 @@ impl TestApp {
         let clock = ClockLease::take();
         let record = Rc::new(InProcessRun::new(Coordinator::in_place(MAX_POLLS)));
         let control = Rc::new(Control::new());
+        let refusal = stand_ins.refusal();
         let run: AppRun = {
             let record = Rc::clone(&record);
             let control = Rc::clone(&control);
             Box::pin(async move {
                 let swap =
                     |own| harness_section(|| state(own, &TestBrokers::of(&record.brokers())));
-                app.run_in_process(&control, &record, swap).await
+                app.run_in_process(&control, &record, swap, stand_ins).await
             })
         };
         let tb = Self {
@@ -319,6 +448,12 @@ impl TestApp {
             clock,
         };
         tb.await_running().await?;
+        if let Some((broker, count)) = refusal.get() {
+            return Err(TestError::StandInBroker {
+                broker: broker.to_owned(),
+                count,
+            });
+        }
         match tb.ended.borrow_mut().take() {
             None | Some(Ok(())) => {}
             Some(Err(err)) => return Err(startup_error(err)),

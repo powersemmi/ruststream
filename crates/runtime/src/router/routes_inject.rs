@@ -20,6 +20,8 @@ use ruststream_core::{MaybeSend, MaybeSendSync};
 use crate::{BatchSubscriber, BuildBatchContext, BuildContext, Settle};
 use crate::{Broker, Connected, SubscriptionSource};
 
+#[cfg(ruststream_alloc)]
+use crate::CopyPath;
 use crate::Meta;
 #[cfg(ruststream_alloc)]
 use crate::batch::{BatchHandler, BatchLane, Injecting};
@@ -53,7 +55,7 @@ use super::mount_sink::MountSink;
 use super::routes::MountRoute;
 #[cfg(ruststream_alloc)]
 use super::routes::RouteMeta;
-use super::routes::{RouteMetadata, RouteSubscription, impl_destination_declared};
+use super::routes::{RouteMetadata, RouteSubscription, impl_plain_route};
 #[cfg(ruststream_alloc)]
 use super::{SourceBatch, SourceMessage};
 
@@ -151,7 +153,7 @@ impl_route_markers!(
     BatchInjectRoute<Source, Def, DecodeCodec, Extra, Size>,
 );
 
-impl_destination_declared!(
+impl_plain_route!(
     [Source, Def, DecodeCodec, Extra] InjectRoute<Source, Def, DecodeCodec, Extra>,
     [Source, Def, DecodeCodec, Extra, Size]
         BatchInjectRoute<Source, Def, DecodeCodec, Extra, Size>,
@@ -167,6 +169,10 @@ where
     type Source = Source;
     type Copies = <Source as SubscriptionSource<Connected<B>>>::Copies;
     type Context = Def::Context;
+
+    fn descriptor(&self) -> &Source {
+        &self.source
+    }
 }
 
 impl<B, Source, Def, DecodeCodec, Extra, Size> RouteSubscription<B>
@@ -179,17 +185,20 @@ where
     type Source = Source;
     type Copies = <Source as SubscriptionSource<Connected<B>>>::Copies;
     type Context = Def::Context;
+
+    fn descriptor(&self) -> &Source {
+        &self.source
+    }
 }
 
 #[cfg(ruststream_alloc)]
-impl<B, Source, Def, DecodeCodec, Extra, State, RetryPipeline> MountRoute<B, State, RetryPipeline>
+impl<B, Source, Def, DecodeCodec, Extra, State> MountRoute<B, State>
     for InjectRoute<Source, Def, DecodeCodec, Extra>
 where
     B: Broker + 'static,
     Source: SubscriptionSource<Connected<B>> + MaybeSend + 'static,
-    Source::Copies:
-        CopyPathPairing<B, Def::Context, RetryPipeline> + CopyPathAddress<Connected<B>, Source>,
-    RetryPipeline: Clone,
+    <Source::Copies as CopyPath>::Path:
+        CopyPathPairing<B, Def::Context> + CopyPathAddress<Connected<B>, Source>,
     Source::Subscriber: MaybeSendSync + 'static,
     SourceMessage<B, Source>: Settle + 'static,
     State: MaybeSendSync + 'static,
@@ -203,20 +212,19 @@ where
     Extra: MaybeSendSync + 'static,
 {
     type Context = Def::Context;
-    type Copies = Source::Copies;
+    type Copies = <Source::Copies as CopyPath>::Path;
 
     fn mount_one<G, PP, Sink, Slot>(
         self,
         global: &G,
-        _pipeline: &PP,
-        retry_pipeline: &RetryPipeline,
+        pipeline: &PP,
         sink: &mut Sink,
         setup: RetrySetup<B, Def::Context, Slot>,
     ) where
         G: BlanketLayer + Clone + MaybeSendSync + 'static,
         PP: PublishPipeline + Clone + MaybeSend + 'static,
         Sink: MountSink<B, State>,
-        Slot: RetrySlot<B, Def::Context, Source::Copies, RetryPipeline>,
+        Slot: RetrySlot<B, Def::Context, <Source::Copies as CopyPath>::Path>,
     {
         let Self {
             source,
@@ -231,19 +239,21 @@ where
         // borrows the layer it was applied through, so the runner applies `global` where it
         // spawns the loop.
         let global = global.clone();
-        let setup = setup.resolve::<Source::Copies, _>(retry_pipeline, &mut meta);
+        let setup = setup.resolve::<<Source::Copies as CopyPath>::Path>(&mut meta);
+        let copies = pipeline.clone();
         sink.push_workers(
             meta,
             policies,
             workers,
             global,
             async move |connected: Arc<Connected<B>>, scope: Arc<ScopeDelivery>, name: Arc<str>| {
-                let (subscriber, delivery, retry) = open_subscription::<B, _, Def::Context, _>(
+                let (subscriber, delivery, retry) = open_subscription::<B, _, Def::Context, _, _>(
                     source,
                     connected.as_ref(),
                     &scope,
                     &name,
                     setup,
+                    copies,
                 )
                 .await?;
                 let injections = Def::Injections::resolve(extra, connected.as_ref(), &subscriber)
@@ -262,14 +272,13 @@ where
 }
 
 #[cfg(ruststream_alloc)]
-impl<B, Source, Def, DecodeCodec, Extra, Size, State, RetryPipeline>
-    MountRoute<B, State, RetryPipeline> for BatchInjectRoute<Source, Def, DecodeCodec, Extra, Size>
+impl<B, Source, Def, DecodeCodec, Extra, Size, State> MountRoute<B, State>
+    for BatchInjectRoute<Source, Def, DecodeCodec, Extra, Size>
 where
     B: Broker + 'static,
     Source: SubscriptionSource<Connected<B>> + MaybeSend + 'static,
-    Source::Copies:
-        CopyPathPairing<B, Def::Context, RetryPipeline> + CopyPathAddress<Connected<B>, Source>,
-    RetryPipeline: Clone,
+    <Source::Copies as CopyPath>::Path:
+        CopyPathPairing<B, Def::Context> + CopyPathAddress<Connected<B>, Source>,
     Source::Subscriber: BatchSubscriber + MaybeSendSync + 'static,
     SourceMessage<B, Source>: Settle + 'static,
     State: MaybeSendSync + 'static,
@@ -283,20 +292,19 @@ where
     Extra: MaybeSendSync + 'static,
 {
     type Context = Def::Context;
-    type Copies = Source::Copies;
+    type Copies = <Source::Copies as CopyPath>::Path;
 
     fn mount_one<G, PP, Sink, Slot>(
         self,
         _global: &G,
-        _pipeline: &PP,
-        retry_pipeline: &RetryPipeline,
+        pipeline: &PP,
         sink: &mut Sink,
         setup: RetrySetup<B, Def::Context, Slot>,
     ) where
         G: BlanketLayer + Clone + MaybeSendSync + 'static,
         PP: PublishPipeline + Clone + MaybeSend + 'static,
         Sink: MountSink<B, State>,
-        Slot: RetrySlot<B, Def::Context, Source::Copies, RetryPipeline>,
+        Slot: RetrySlot<B, Def::Context, <Source::Copies as CopyPath>::Path>,
     {
         // Per-message layers cannot wrap a whole-batch handler, so no layer applies here.
         let Self {
@@ -310,19 +318,21 @@ where
             batch_size,
             ..
         } = self;
-        let setup = setup.resolve::<Source::Copies, _>(retry_pipeline, &mut meta);
+        let setup = setup.resolve::<<Source::Copies as CopyPath>::Path>(&mut meta);
+        let copies = pipeline.clone();
         sink.push_batch::<_, _, _, _, Def::Context, _>(
             meta,
             policies,
             workers,
             batch_size,
             async move |connected: Arc<Connected<B>>, scope: Arc<ScopeDelivery>, name: Arc<str>| {
-                let (subscriber, delivery, retry) = open_subscription::<B, _, Def::Context, _>(
+                let (subscriber, delivery, retry) = open_subscription::<B, _, Def::Context, _, _>(
                     source,
                     connected.as_ref(),
                     &scope,
                     &name,
                     setup,
+                    copies,
                 )
                 .await?;
                 let injections = Def::Injections::resolve(extra, connected.as_ref(), &subscriber)

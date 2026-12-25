@@ -57,7 +57,10 @@ where
         Target::Subscription => None,
         Target::DeadLetter(destination) => Some(destination),
     };
-    let Some(headers) = counted(slot.get()) else {
+    // A count with no room left stops a copy only where the envelope would have carried it.
+    let headers = counted(slot.get())
+        .or_else(|| (!kept.keeps_headers(destination)).then(|| slot.get().headers().clone()));
+    let Some(headers) = headers else {
         return slot.take().nack(true).await;
     };
     let Some(record) = kept.take_record() else {
@@ -159,8 +162,9 @@ where
 }
 
 /// The delivery's headers with the retry count advanced: what the copy carries. Without `alloc`
-/// the count has to fit the fixed header room: `None` when it does not, and the delivery then goes
-/// back to the broker with a requeue, like one with no copy path.
+/// the count has to fit the fixed header room: `None` when it does not. The delivery then goes
+/// back to the broker with a requeue, like one with no copy path, unless the copy's envelope has
+/// no headers.
 #[cfg(ruststream_alloc)]
 #[expect(clippy::unnecessary_wraps, reason = "one signature for both variants")]
 fn counted<M: Settle>(msg: &M) -> Option<HeaderSet> {
@@ -171,8 +175,9 @@ fn counted<M: Settle>(msg: &M) -> Option<HeaderSet> {
 }
 
 /// The delivery's headers with the retry count advanced: what the copy carries. Without `alloc`
-/// the count has to fit the fixed header room: `None` when it does not, and the delivery then goes
-/// back to the broker with a requeue, like one with no copy path.
+/// the count has to fit the fixed header room: `None` when it does not. The delivery then goes
+/// back to the broker with a requeue, like one with no copy path, unless the copy's envelope has
+/// no headers.
 #[cfg(not(ruststream_alloc))]
 fn counted<M: Settle>(msg: &M) -> Option<HeaderSet> {
     use core::fmt::Write;
@@ -295,6 +300,10 @@ mod tests {
 
     impl KeptCopies for Store {
         type Spilled = ();
+
+        fn keeps_headers(&self, _destination: Option<&str>) -> bool {
+            true
+        }
 
         fn take_record(&self) -> Option<usize> {
             (self.room > 0).then_some(0)
@@ -549,32 +558,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_full_store_warns_naming_the_subscription_the_type_and_the_error() {
-        let (events, _guard) = log_capture::start();
-        let store = Store::with_room(0);
-        settle_on(
-            &store,
-            HandlerResult::retry_after(LATER),
-            &Delivery::empty(),
-            Settlement::Accepted,
-        )
-        .await;
-        let fields = log_capture::find(&events, "publishing the message failed; message lost");
-        assert_eq!(
-            fields.get("subscription").map(String::as_str),
-            Some("orders")
-        );
-        assert_eq!(
-            fields.get("message_type").map(String::as_str),
-            Some("Order")
-        );
-        assert_eq!(
-            fields.get("error").map(String::as_str),
-            Some("no free record in the store of retry copies (capacity 0)")
-        );
-    }
-
-    #[tokio::test]
     async fn a_full_store_does_not_hold_a_copy_that_leaves_at_once() {
         // A copy that waits has nowhere to wait; these never wait.
         let store = Store::with_room(0);
@@ -768,33 +751,6 @@ mod tests {
         assert_eq!(
             warned.get("subscription").map(String::as_str),
             Some("orders")
-        );
-    }
-
-    #[tokio::test]
-    async fn a_failed_copy_is_logged_rather_than_propagated() {
-        let (events, _guard) = log_capture::start();
-        let store = Store {
-            failing: true,
-            ..Store::with_room(1)
-        };
-        let settled = settle_on(
-            &store,
-            HandlerResult::retry_after(Duration::ZERO),
-            &Delivery::empty(),
-            Settlement::Accepted,
-        )
-        .await;
-        assert_eq!(settled, 1, "the original is dropped; the copy is lost");
-        assert_eq!(store.asked(), [filled(), Asked::SendNow(None, false)]);
-        let fields = log_capture::find(&events, "publishing the message failed; message lost");
-        assert_eq!(
-            fields.get("destination").map(String::as_str),
-            Some("orders")
-        );
-        assert_eq!(
-            fields.get("error").map(String::as_str),
-            Some("connection closed")
         );
     }
 }

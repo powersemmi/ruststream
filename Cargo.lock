@@ -1913,7 +1913,7 @@ dependencies = [
 
 [[package]]
 name = "ruststream"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "allocation-counter",
  "anyhow",
@@ -1962,7 +1962,7 @@ dependencies = [
 
 [[package]]
 name = "ruststream-asyncapi"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "compio",
  "ruststream",
@@ -1978,7 +1978,7 @@ dependencies = [
 
 [[package]]
 name = "ruststream-cli"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -2002,7 +2002,7 @@ dependencies = [
 
 [[package]]
 name = "ruststream-conformance"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "bytes",
  "futures",
@@ -2023,7 +2023,7 @@ dependencies = [
 
 [[package]]
 name = "ruststream-core"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "bytes",
  "bytes-utils",
@@ -2051,7 +2051,7 @@ dependencies = [
 
 [[package]]
 name = "ruststream-macros"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2063,7 +2063,7 @@ dependencies = [
 
 [[package]]
 name = "ruststream-memory"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "allocation-counter",
  "assert_no_alloc",
@@ -2088,7 +2088,7 @@ dependencies = [
 
 [[package]]
 name = "ruststream-observability"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "allocation-counter",
  "arc-swap",
@@ -2113,7 +2113,7 @@ dependencies = [
 
 [[package]]
 name = "ruststream-runtime"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "allocation-counter",
  "assert_no_alloc",
@@ -2150,7 +2150,7 @@ dependencies = [
 
 [[package]]
 name = "ruststream-runtime-compio"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "allocation-counter",
  "bytes",
@@ -2172,7 +2172,7 @@ dependencies = [
 
 [[package]]
 name = "ruststream-runtime-embassy"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "allocation-counter",
  "assert_no_alloc",
@@ -2202,7 +2202,7 @@ dependencies = [
 
 [[package]]
 name = "ruststream-runtime-tokio"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "axum",
  "bytes",
@@ -2224,7 +2224,7 @@ dependencies = [
 
 [[package]]
 name = "ruststream-testing"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "assert_no_alloc",
  "compio",

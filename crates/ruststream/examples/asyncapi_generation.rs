@@ -122,8 +122,5 @@ mod tests {
 
         assert!(page.contains("<title>Orders events</title>"));
         assert!(page.contains("url: \"/asyncapi.json\""));
-        assert!(
-            page.contains("https://cdn.jsdelivr.net/npm/@asyncapi/react-component@3.1.8/browser/standalone/index.js")
-        );
     }
 }

@@ -9,12 +9,12 @@
 // The apps and their handlers are not `Send`: the harness polls them inside the test's future.
 #![allow(clippy::future_not_send)]
 
+use super::embedded_batch::{hold_if, publish_gated};
+
 use std::error::Error;
-use std::iter::once;
 use std::time::Duration;
 
 use embassy_futures::block_on;
-use embassy_time::{Duration as EmbassyDuration, Timer};
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemorySource};
 use ruststream::nonzero;
 use ruststream::runtime::{
@@ -52,9 +52,7 @@ const GATE: u8 = 0;
 /// Writes one entry per ask through the slot.
 #[subscriber(LocalMemorySource::new("asks"))]
 async fn on_asks(asks: &[Ask], Out(audit): Out<impl Publisher, Audit>) -> HandlerOutcome {
-    if asks.iter().any(|ask| ask.id == GATE) {
-        Timer::after(EmbassyDuration::from_secs(1)).await;
-    }
+    hold_if(asks.iter().any(|ask| ask.id == GATE)).await;
     for ask in asks {
         if audit
             .message(&Entry { id: ask.id })
@@ -108,14 +106,15 @@ fn audit_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
 fn a_batch_handler_publishes_through_its_slot_once_per_publish() -> Result<(), Box<dyn Error>> {
     block_on(async {
         let tb = TestApp::start(audit_app(Bus::new())).await?;
-        for id in once(GATE).chain([1, 2, 3]) {
+        publish_gated(&tb, GATE, [1, 2, 3], async |id| {
             tb.broker::<Bus>()
                 .message(&Ask { id })
                 .to("asks")
                 .publish()
                 .await?;
-        }
-        tb.advance(Duration::from_secs(1)).await?;
+            Ok(())
+        })
+        .await?;
 
         let entries = [
             Entry { id: GATE },

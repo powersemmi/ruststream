@@ -115,5 +115,149 @@ mod service {
     }
 }
 
+mod routed {
+    use std::error::Error;
+    use std::future::ready;
+
+    use ruststream::memory::prelude::*;
+    use ruststream::testing::TestApp;
+    use serde::{Deserialize, Serialize};
+
+    use super::{Order, Origin, Receipt};
+
+    #[derive(Debug, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+    struct Audit {
+        order_id: u64,
+    }
+
+    impl OutgoingDestination for Audit {
+        type Form = CallerName;
+    }
+
+    impl MessageHeaders for Audit {
+        type Contract = NoHeaders;
+    }
+
+    // --8<-- [start:router]
+    struct Trail;
+
+    impl OutSlot for Trail {
+        const NAME: &'static str = "Trail";
+        type Destination = Names;
+    }
+
+    impl PublishedThrough<Trail> for Audit {}
+
+    struct IssueReceipt;
+
+    impl Handle<Order, Receipt> for IssueReceipt {
+        fn handle(
+            &self,
+            order: &Order,
+            _outs: &(),
+            _ctx: &mut Context<'_>,
+        ) -> impl Future<Output = Result<Receipt, HandlerOutcome>> {
+            ready(Ok(Receipt { order_id: order.id }))
+        }
+    }
+
+    struct RecordCancellation;
+
+    impl<T> Handle<Order, (), Outs<(T,)>> for RecordCancellation
+    where
+        T: OutEntry<Trail, Wire: Publisher>,
+    {
+        async fn handle(
+            &self,
+            order: &Order,
+            outs: &Outs<(T,)>,
+            _ctx: &mut Context<'_>,
+        ) -> Result<(), HandlerOutcome> {
+            let audit = Audit { order_id: order.id };
+            if outs
+                .get(Trail)
+                .message(&audit)
+                .to("audit")
+                .publish()
+                .await
+                .is_err()
+            {
+                return Err(HandlerOutcome::retry());
+            }
+            Ok(())
+        }
+    }
+
+    /// Everything the orders module publishes passes through its layer.
+    fn orders() -> impl RouterDef<MemoryBroker> {
+        Router::new()
+            .publish_layer(Origin { service: "billing" })
+            .include(subscriber("orders", IssueReceipt).reply().build())
+            .include(subscriber("orders.cancelled", RecordCancellation).build())
+            .out(Trail, Publish)
+            .build()
+    }
+
+    fn payments() -> impl RouterDef<MemoryBroker> {
+        Router::new()
+            .publish_layer(Origin { service: "billing" })
+            .include(subscriber("payments", IssueReceipt).reply().build())
+            .build()
+    }
+
+    fn app() -> impl App {
+        RustStream::new(AppInfo::new("billing", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+            b.include_router(orders()).include_router(payments())
+        })
+    }
+    // --8<-- [end:router]
+
+    #[tokio::test]
+    async fn the_reply_and_the_slot_name_their_service() -> Result<(), Box<dyn Error>> {
+        let tb = TestApp::start(app()).await?;
+        let broker = tb.broker::<MemoryBroker>();
+        broker
+            .message(&Order { id: 7 })
+            .to("orders")
+            .publish()
+            .await?;
+        broker
+            .message(&Order { id: 8 })
+            .to("orders.cancelled")
+            .publish()
+            .await?;
+
+        broker
+            .published::<Receipt>("receipts")
+            .assert_called_once()
+            .with(&Receipt { order_id: 7 })
+            .with_header("origin", "billing");
+        tb.out::<Trail>()
+            .assert_called_once()
+            .with_header("origin", "billing")
+            .decoded_as::<Audit>()
+            .with(&Audit { order_id: 8 });
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_payment_receipt_names_its_service() -> Result<(), Box<dyn Error>> {
+        let tb = TestApp::start(app()).await?;
+        let broker = tb.broker::<MemoryBroker>();
+        broker
+            .message(&Order { id: 9 })
+            .to("payments")
+            .publish()
+            .await?;
+
+        broker
+            .published::<Receipt>("receipts")
+            .assert_called_once()
+            .with(&Receipt { order_id: 9 })
+            .with_header("origin", "billing");
+        Ok(())
+    }
+}
+
 // The scenarios are the tests above; the command in the header runs them.
 fn main() {}

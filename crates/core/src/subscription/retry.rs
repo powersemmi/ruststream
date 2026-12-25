@@ -2,17 +2,25 @@
 //! dead-letter destination of one registration.
 
 use super::NameText;
+use core::marker::PhantomData;
 use core::num::NonZeroU32;
+
+use crate::Bare;
 
 #[cfg(doc)]
 use super::{RedeliveryAddressed, SubscriptionSource};
 
 /// Who publishes the copies a subscription's retries are made of, and who names where they go.
 ///
-/// Every descriptor answers with [`SubscriptionSource::Copies`], and the answer is a closed set of
-/// three: [`AddressedCopies`] where this process publishes them and the descriptor knows the
+/// Every descriptor answers with [`SubscriptionSource::Copies`], and the answer is one of a closed
+/// set: [`AddressedCopies`] where this process publishes them and the descriptor knows the
 /// destination, [`NamedCopies`] where this process publishes them and the mount site names the
-/// destination, [`BrokerMoves`] where the server or the client library moves the delivery itself.
+/// destination, [`Bare`] over either of those two where the subscription reads the payload alone,
+/// [`Counted`] over any of these four where the broker also counts the deliveries, and
+/// [`BrokerMoves`] where the server or the client library moves the delivery itself. A count
+/// written on a copy is never read back through [`Bare`], so no publisher, the one
+/// `.out_retry(policy)` names included, gives such a subscription a count: `max_attempts(..)` and
+/// `dead_letter(..)` need [`Counted`] there.
 /// It decides three things at the mount site - whether `.out_retry(policy)` has a publisher to
 /// customise, whether the runtime pairs one of its own, and whether the registration owes a
 /// destination.
@@ -52,12 +60,25 @@ use super::{RedeliveryAddressed, SubscriptionSource};
 ///     }
 /// }
 /// ```
-pub trait CopyPath: copy_path::Sealed {}
+pub trait CopyPath: copy_path::Sealed {
+    /// The path with [`Bare`] and [`Counted`] taken off: everything about a retry copy except its
+    /// count is decided by this one.
+    #[doc(hidden)]
+    type Path: CopyPath;
+
+    /// Whether the broker counts the deliveries of the subscription itself.
+    #[doc(hidden)]
+    const COUNTS: bool;
+
+    /// Whether the deliveries of the subscription arrive with the headers written on a copy.
+    #[doc(hidden)]
+    const READS_HEADERS: bool;
+}
 
 pub(crate) mod copy_path {
     use crate::DeclareRetryError;
 
-    /// Keeps the set of copy paths at the three the runtime knows how to act on, and answers for
+    /// Keeps the set of copy paths to the ones the runtime knows how to act on, and answers for
     /// each of them what a registration mounted by a bare subscription name may declare on a
     /// broker that maps no declaration of its own.
     pub trait Sealed {
@@ -77,6 +98,18 @@ pub(crate) mod copy_path {
         /// The same: the mount site names where the copies go, and the runtime publishes them.
         fn declared_by_name(_broker: &'static str) -> Result<(), DeclareRetryError> {
             Ok(())
+        }
+    }
+
+    impl<Path: super::PlainCopies> Sealed for crate::Bare<Path> {
+        fn declared_by_name(broker: &'static str) -> Result<(), DeclareRetryError> {
+            Path::declared_by_name(broker)
+        }
+    }
+
+    impl<Path: super::Countable> Sealed for super::Counted<Path> {
+        fn declared_by_name(broker: &'static str) -> Result<(), DeclareRetryError> {
+            Path::declared_by_name(broker)
         }
     }
 
@@ -131,7 +164,11 @@ pub(crate) mod copy_path {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct AddressedCopies;
 
-impl CopyPath for AddressedCopies {}
+impl CopyPath for AddressedCopies {
+    type Path = Self;
+    const COUNTS: bool = false;
+    const READS_HEADERS: bool = true;
+}
 
 /// The copy path of a subscription whose retries this process publishes but cannot address: a
 /// wildcard subject, an MQTT filter, a Pulsar pattern, a list of topics.
@@ -176,7 +213,11 @@ impl CopyPath for AddressedCopies {}
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct NamedCopies;
 
-impl CopyPath for NamedCopies {}
+impl CopyPath for NamedCopies {
+    type Path = Self;
+    const COUNTS: bool = false;
+    const READS_HEADERS: bool = true;
+}
 
 /// The copy path of a subscription whose deliveries the broker moves itself.
 ///
@@ -238,7 +279,11 @@ impl CopyPath for NamedCopies {}
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct BrokerMoves;
 
-impl CopyPath for BrokerMoves {}
+impl CopyPath for BrokerMoves {
+    type Path = Self;
+    const COUNTS: bool = false;
+    const READS_HEADERS: bool = true;
+}
 
 /// What one registration declared about its retries: how many attempts a delivery gets, and
 /// where it goes when they run out.
@@ -378,7 +423,17 @@ impl RetryDeclaration {
     /// ```
     /// use std::borrow::Cow;
     ///
-    /// use ruststream::{BrokerMoves, RetryDeclaration, Subscribe, SubscriptionSource};
+    /// use ruststream::{BrokerMoves, ConnectedBroker, RetryDeclaration};
+    /// use ruststream::{Subscribe, SubscriptionSource};
+    ///
+    /// /// The broker crate's own channel call: declares a queue with its arguments.
+    /// trait DeclareQueue: ConnectedBroker {
+    ///     fn declare_queue(
+    ///         &self,
+    ///         name: &str,
+    ///         arguments: &[(&'static str, String)],
+    ///     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+    /// }
     ///
     /// /// A broker crate's queue: the server enforces the delivery limit and dead-letters the
     /// /// delivery that exhausts it.
@@ -388,7 +443,7 @@ impl RetryDeclaration {
     ///     arguments: Vec<(&'static str, String)>,
     /// }
     ///
-    /// impl<C: Subscribe> SubscriptionSource<C> for Queue {
+    /// impl<C: Subscribe + DeclareQueue> SubscriptionSource<C> for Queue {
     ///     type Subscriber = C::Subscriber;
     ///     type Copies = BrokerMoves;
     ///
@@ -397,6 +452,7 @@ impl RetryDeclaration {
     ///     }
     ///
     ///     async fn subscribe(self, connected: &C) -> Result<Self::Subscriber, C::Error> {
+    ///         connected.declare_queue(&self.name, &self.arguments).await?;
     ///         connected.subscribe(&self.name).await
     ///     }
     ///
@@ -421,7 +477,17 @@ impl RetryDeclaration {
     /// ```
     /// use std::borrow::Cow;
     ///
-    /// use ruststream::{BrokerMoves, RetryDeclaration, Subscribe, SubscriptionSource};
+    /// use ruststream::{BrokerMoves, ConnectedBroker, RetryDeclaration};
+    /// use ruststream::{Subscribe, SubscriptionSource};
+    ///
+    /// /// The broker crate's own channel call: declares a queue with its arguments.
+    /// trait DeclareQueue: ConnectedBroker {
+    ///     fn declare_queue(
+    ///         &self,
+    ///         name: &str,
+    ///         arguments: &[(&'static str, String)],
+    ///     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+    /// }
     ///
     /// /// A broker crate's queue: the server enforces the delivery limit and dead-letters the
     /// /// delivery that exhausts it.
@@ -431,7 +497,7 @@ impl RetryDeclaration {
     ///     arguments: Vec<(&'static str, String)>,
     /// }
     ///
-    /// impl<C: Subscribe> SubscriptionSource<C> for Queue {
+    /// impl<C: Subscribe + DeclareQueue> SubscriptionSource<C> for Queue {
     ///     type Subscriber = C::Subscriber;
     ///     type Copies = BrokerMoves;
     ///
@@ -440,6 +506,7 @@ impl RetryDeclaration {
     ///     }
     ///
     ///     async fn subscribe(self, connected: &C) -> Result<Self::Subscriber, C::Error> {
+    ///         connected.declare_queue(&self.name, &self.arguments).await?;
     ///         connected.subscribe(&self.name).await
     ///     }
     ///
@@ -472,7 +539,17 @@ impl RetryDeclaration {
     /// ```
     /// use std::borrow::Cow;
     ///
-    /// use ruststream::{BrokerMoves, RetryDeclaration, Subscribe, SubscriptionSource};
+    /// use ruststream::{BrokerMoves, ConnectedBroker, RetryDeclaration};
+    /// use ruststream::{Subscribe, SubscriptionSource};
+    ///
+    /// /// The broker crate's own channel call: declares a queue with its arguments.
+    /// trait DeclareQueue: ConnectedBroker {
+    ///     fn declare_queue(
+    ///         &self,
+    ///         name: &str,
+    ///         arguments: &[(&'static str, String)],
+    ///     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+    /// }
     ///
     /// /// A broker crate's queue: the server enforces the delivery limit and dead-letters the
     /// /// delivery that exhausts it.
@@ -482,7 +559,7 @@ impl RetryDeclaration {
     ///     arguments: Vec<(&'static str, String)>,
     /// }
     ///
-    /// impl<C: Subscribe> SubscriptionSource<C> for Queue {
+    /// impl<C: Subscribe + DeclareQueue> SubscriptionSource<C> for Queue {
     ///     type Subscriber = C::Subscriber;
     ///     type Copies = BrokerMoves;
     ///
@@ -491,6 +568,7 @@ impl RetryDeclaration {
     ///     }
     ///
     ///     async fn subscribe(self, connected: &C) -> Result<Self::Subscriber, C::Error> {
+    ///         connected.declare_queue(&self.name, &self.arguments).await?;
     ///         connected.subscribe(&self.name).await
     ///     }
     ///
@@ -513,5 +591,335 @@ impl RetryDeclaration {
     #[must_use]
     pub const fn declares_nothing(&self) -> bool {
         self.max_attempts.is_none() && self.dead_letter.is_none()
+    }
+}
+
+/// The copy paths [`Bare`] wraps: the two this process publishes on. Machinery.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`Bare<{Self}>` is not a copy path",
+    label = "`Bare` wraps a path this process publishes copies on",
+    note = "write `Bare<AddressedCopies>` or `Bare<NamedCopies>`; where the broker also counts the \
+            deliveries, write `Counted<Bare<..>>`"
+)]
+pub trait PlainCopies: CopyPath {}
+
+impl PlainCopies for AddressedCopies {}
+impl PlainCopies for NamedCopies {}
+
+/// The copy paths [`Counted`] wraps: the ones this process publishes on. Machinery.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`Counted<{Self}>` is not a copy path",
+    label = "`Counted` wraps a path this process publishes copies on",
+    note = "write `Counted<AddressedCopies>`, `Counted<NamedCopies>` or either of them over \
+            `Bare<..>`; a descriptor whose broker moves the delivery itself declares \
+            `Copies = BrokerMoves`"
+)]
+pub trait Countable: CopyPath {}
+
+impl Countable for AddressedCopies {}
+impl Countable for NamedCopies {}
+impl<Path: PlainCopies> Countable for Bare<Path> {}
+
+/// The copy path of `Path` where the broker also counts the deliveries of the subscription itself.
+///
+/// `Path` is [`AddressedCopies`] or [`NamedCopies`], or either of them under [`Bare`]: this process
+/// publishes the retry copies and the dead letter the way that path says. The promise is on top of
+/// it: the broker redelivers and reports the count through
+/// [`redelivery_count`](crate::IncomingMessage::redelivery_count), after an immediate retry and
+/// after a delayed one, so a `max_attempts(..)` cap holds with nothing on the message. The
+/// delivery therefore holds a delay itself
+/// ([`supports_nack_after`](crate::Settle::supports_nack_after)): a copy the runtime published
+/// would be counted from one. The conformance suite's `retry::counted` holds a broker to the
+/// promise.
+///
+/// A broker crate whose subscription reads the payload alone declares `Counted<Bare<..>>` to allow
+/// a cap over it: the broker's count is the only one such a subscription can have. A `Counted`
+/// descriptor implements [`CountsDeliveries`](crate::CountsDeliveries) beside it, which says which
+/// of its values keep no count; without it no cap and no dead letter mounts over the descriptor.
+///
+/// # Examples
+///
+/// ```
+/// use std::borrow::Cow;
+///
+/// use ruststream::{
+///     AddressedCopies, Counted, CountsDeliveries, RedeliveryAddress, RedeliveryAddressed,
+///     Subscribe, SubscriptionSource,
+/// };
+///
+/// /// Which entries of its group a subscription reads.
+/// #[derive(Debug, Clone, Copy)]
+/// enum ReadMode {
+///     /// Claims the entries nobody acknowledged, which the server counts.
+///     Pending,
+///     /// Reads new entries only.
+///     Fresh,
+/// }
+///
+/// /// A broker crate's stream descriptor.
+/// #[derive(Debug, Clone)]
+/// struct Entries {
+///     stream: Cow<'static, str>,
+///     mode: ReadMode,
+/// }
+///
+/// impl<C: Subscribe> SubscriptionSource<C> for Entries {
+///     type Subscriber = C::Subscriber;
+///     type Copies = Counted<AddressedCopies>;
+///
+///     fn name(&self) -> &str {
+///         &self.stream
+///     }
+///
+///     async fn subscribe(self, connected: &C) -> Result<Self::Subscriber, C::Error> {
+///         connected.subscribe(&self.stream).await
+///     }
+/// }
+///
+/// impl<C: Subscribe> CountsDeliveries<C> for Entries {
+///     fn uncounted(&self) -> Option<&'static str> {
+///         match self.mode {
+///             ReadMode::Pending => None,
+///             ReadMode::Fresh => Some("the `fresh` read mode hands an entry out once"),
+///         }
+///     }
+/// }
+///
+/// impl<C: Subscribe> RedeliveryAddressed<C> for Entries {
+///     async fn redelivery_address(&self, _connected: &C) -> Result<RedeliveryAddress, C::Error> {
+///         Ok(RedeliveryAddress::new(self.stream.clone()))
+///     }
+/// }
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct Counted<Path>(PhantomData<fn() -> Path>);
+
+impl<Path: Countable> CopyPath for Counted<Path> {
+    type Path = Path::Path;
+    const COUNTS: bool = true;
+    const READS_HEADERS: bool = Path::READS_HEADERS;
+}
+
+impl<Path: PlainCopies> CopyPath for Bare<Path> {
+    type Path = Path::Path;
+    const COUNTS: bool = false;
+    const READS_HEADERS: bool = false;
+}
+
+/// The copy paths whose descriptor knows the address of its copies: [`AddressedCopies`], and
+/// [`Bare`] or [`Counted`] over it.
+///
+/// [`RedeliveryAddressed`] requires one of them. A descriptor whose copy path is chosen by a type
+/// parameter bounds that parameter's associated type with this trait, and its
+/// `RedeliveryAddressed` impl then holds for every choice.
+///
+/// # Examples
+///
+/// ```
+/// use std::borrow::Cow;
+/// use std::marker::PhantomData;
+///
+/// use ruststream::{
+///     AddressedCopies, AddressesCopies, Bare, RedeliveryAddress, RedeliveryAddressed, Subscribe,
+///     SubscriptionSource,
+/// };
+///
+/// /// How a broker crate's queue reads its entries, chosen by the service.
+/// trait Envelope: Send + 'static {
+///     /// The copy path the envelope leaves the queue with.
+///     type Copies: AddressesCopies;
+/// }
+///
+/// /// Entries with headers.
+/// struct Framed;
+///
+/// impl Envelope for Framed {
+///     type Copies = AddressedCopies;
+/// }
+///
+/// /// Entries that are the payload alone.
+/// struct Raw;
+///
+/// impl Envelope for Raw {
+///     type Copies = Bare<AddressedCopies>;
+/// }
+///
+/// struct Queue<Env> {
+///     name: Cow<'static, str>,
+///     envelope: PhantomData<fn() -> Env>,
+/// }
+///
+/// impl<C: Subscribe, Env: Envelope> SubscriptionSource<C> for Queue<Env> {
+///     type Subscriber = C::Subscriber;
+///     type Copies = Env::Copies;
+///
+///     fn name(&self) -> &str {
+///         &self.name
+///     }
+///
+///     async fn subscribe(self, connected: &C) -> Result<Self::Subscriber, C::Error> {
+///         connected.subscribe(&self.name).await
+///     }
+/// }
+///
+/// impl<C: Subscribe, Env: Envelope> RedeliveryAddressed<C> for Queue<Env> {
+///     async fn redelivery_address(&self, _connected: &C) -> Result<RedeliveryAddress, C::Error> {
+///         Ok(RedeliveryAddress::new(self.name.clone()))
+///     }
+/// }
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "a descriptor that implements `RedeliveryAddressed` declares \
+               `Copies = AddressedCopies`, `Bare<AddressedCopies>` or `Counted<..>` over either, not \
+               `{Self}`",
+    label = "`RedeliveryAddressed` is for a descriptor whose copies go back to one address it \
+             knows",
+    note = "declare `AddressedCopies`, or remove the `RedeliveryAddressed` impl where the \
+            descriptor reads many destinations or the broker moves the delivery itself"
+)]
+pub trait AddressesCopies: CopyPath<Path = AddressedCopies> {}
+
+impl AddressesCopies for AddressedCopies {}
+impl<Path: AddressesCopies + Countable> AddressesCopies for Counted<Path> {}
+impl<Path: AddressesCopies + PlainCopies> AddressesCopies for Bare<Path> {}
+
+/// The copy paths a [`CountsDeliveries`](crate::CountsDeliveries) descriptor declares:
+/// [`Counted`] over any path.
+///
+/// A descriptor whose copy path is chosen by a type parameter bounds that parameter's associated
+/// type with this trait, and its `CountsDeliveries` impl then holds for every choice.
+///
+/// # Examples
+///
+/// ```
+/// use std::borrow::Cow;
+/// use std::marker::PhantomData;
+///
+/// use ruststream::{
+///     AddressedCopies, Bare, Counted, CountedPath, CountsDeliveries, Subscribe,
+///     SubscriptionSource,
+/// };
+///
+/// /// How a broker crate's stream reads its entries, chosen by the service.
+/// trait Envelope: Send + 'static {
+///     /// The copy path the envelope leaves the stream with.
+///     type Copies: CountedPath;
+/// }
+///
+/// /// Entries with headers.
+/// struct Framed;
+///
+/// impl Envelope for Framed {
+///     type Copies = Counted<AddressedCopies>;
+/// }
+///
+/// /// Entries that are the payload alone.
+/// struct Raw;
+///
+/// impl Envelope for Raw {
+///     type Copies = Counted<Bare<AddressedCopies>>;
+/// }
+///
+/// struct Stream<Env> {
+///     name: Cow<'static, str>,
+///     envelope: PhantomData<fn() -> Env>,
+/// }
+///
+/// impl<C: Subscribe, Env: Envelope> SubscriptionSource<C> for Stream<Env> {
+///     type Subscriber = C::Subscriber;
+///     type Copies = Env::Copies;
+///
+///     fn name(&self) -> &str {
+///         &self.name
+///     }
+///
+///     async fn subscribe(self, connected: &C) -> Result<Self::Subscriber, C::Error> {
+///         connected.subscribe(&self.name).await
+///     }
+/// }
+///
+/// impl<C: Subscribe, Env: Envelope> CountsDeliveries<C> for Stream<Env> {
+///     fn uncounted(&self) -> Option<&'static str> {
+///         None
+///     }
+/// }
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "`CountsDeliveries` is for a descriptor that declares `Copies = Counted<..>`, and \
+               this one declares `{Self}`",
+    label = "this copy path says the broker keeps no count",
+    note = "declare `Counted<..>` if the broker counts the deliveries, or remove the \
+            `CountsDeliveries` impl",
+    note = "a copy path chosen by a type parameter is bounded by `CountedPath`"
+)]
+pub trait CountedPath: CopyPath {}
+
+impl<Path: Countable> CountedPath for Counted<Path> {}
+
+#[cfg(test)]
+mod tests {
+    use super::copy_path::Sealed;
+    use super::{AddressedCopies, BrokerMoves, CopyPath, Counted, NamedCopies};
+    use crate::Bare;
+
+    #[test]
+    fn a_bare_path_reads_no_headers_and_is_declared_by_name_as_its_path_is() {
+        assert_eq!(
+            [
+                (
+                    Bare::<AddressedCopies>::COUNTS,
+                    Bare::<AddressedCopies>::READS_HEADERS
+                ),
+                (
+                    Bare::<NamedCopies>::COUNTS,
+                    Bare::<NamedCopies>::READS_HEADERS
+                ),
+                (
+                    Counted::<Bare<AddressedCopies>>::COUNTS,
+                    Counted::<Bare<AddressedCopies>>::READS_HEADERS,
+                ),
+                (
+                    Counted::<Bare<NamedCopies>>::COUNTS,
+                    Counted::<Bare<NamedCopies>>::READS_HEADERS,
+                ),
+            ],
+            [(false, false), (false, false), (true, false), (true, false)],
+        );
+        assert!(Bare::<AddressedCopies>::declared_by_name("queue").is_ok());
+        assert!(Bare::<NamedCopies>::declared_by_name("queue").is_ok());
+        assert!(Counted::<Bare<AddressedCopies>>::declared_by_name("queue").is_ok());
+        assert!(Counted::<Bare<NamedCopies>>::declared_by_name("queue").is_ok());
+    }
+
+    #[test]
+    fn a_path_without_bare_reads_headers() {
+        assert_eq!(
+            [
+                AddressedCopies::READS_HEADERS,
+                NamedCopies::READS_HEADERS,
+                BrokerMoves::READS_HEADERS,
+                Counted::<AddressedCopies>::READS_HEADERS,
+                Counted::<NamedCopies>::READS_HEADERS,
+            ],
+            [true; 5],
+        );
+    }
+
+    #[test]
+    fn a_counted_path_counts_and_is_declared_by_name_as_its_path_is() {
+        assert_eq!(
+            [
+                AddressedCopies::COUNTS,
+                NamedCopies::COUNTS,
+                BrokerMoves::COUNTS,
+                Counted::<AddressedCopies>::COUNTS,
+                Counted::<NamedCopies>::COUNTS,
+            ],
+            [false, false, false, true, true],
+        );
+        assert!(Counted::<AddressedCopies>::declared_by_name("queue").is_ok());
+        assert!(Counted::<NamedCopies>::declared_by_name("queue").is_ok());
     }
 }

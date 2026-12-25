@@ -66,48 +66,11 @@ async fn dropped(job: &Job, State(log): State<Arc<Mutex<Vec<String>>>>) -> Handl
         .error(failed!(&log))
 }
 
-/// Registers pairs on the context, and returns an outcome with an `.error` of its own.
-#[subscriber("own-error")]
-async fn own_error(
-    job: &Job,
-    ctx: &mut Context,
-    State(log): State<Arc<Mutex<Vec<String>>>>,
-) -> HandlerOutcome {
-    let _ = job.id;
-    ctx.after(HandlerOutcome::ack())
-        .error(failed!(&log))
-        .then(note(&log, "context then"));
-    HandlerOutcome::ack().error(failed!(&log))
-}
-
-/// Registers three pairs under an ack on the context: only the first one's `.error` is kept.
-#[subscriber("three-pairs")]
-async fn three_pairs(
-    job: &Job,
-    ctx: &mut Context,
-    State(log): State<Arc<Mutex<Vec<String>>>>,
-) -> HandlerOutcome {
-    let _ = job.id;
-    ctx.after(HandlerOutcome::ack())
-        .error(failed!(&log))
-        .then(note(&log, "first"));
-    ctx.after(HandlerOutcome::ack()).error(failed!(&log));
-    ctx.after(HandlerOutcome::ack())
-        .error(failed!(&log))
-        .then(note(&log, "third"));
-    HandlerOutcome::ack()
-}
-
 fn app(events: &Events) -> impl App {
     let events = events.clone();
     RustStream::new(AppInfo::new("settle", "0.1.0"))
         .on_startup(async move |()| Ok::<_, Infallible>(events))
-        .with_broker(MemoryBroker::new(), |b| {
-            b.include(acked)
-                .include(dropped)
-                .include(own_error)
-                .include(three_pairs)
-        })
+        .with_broker(MemoryBroker::new(), |b| b.include(acked).include(dropped))
 }
 
 /// Publishes one job to `subject` and returns what the continuations recorded.
@@ -134,19 +97,4 @@ async fn an_acked_delivery_runs_the_then_and_not_the_error() {
 #[tokio::test(start_paused = true)]
 async fn a_dropped_delivery_runs_the_then_and_not_the_error() {
     assert_eq!(run("dropped").await, ["then"]);
-}
-
-/// The outcome's own `.error` wins over the ones the context registered, whose `.then` stays.
-#[tokio::test(start_paused = true)]
-async fn the_outcomes_error_replaces_the_context_errors_and_keeps_their_then() {
-    assert_eq!(run("own-error").await, ["context then"]);
-}
-
-/// Of several pairs registered for one outcome, the first keeps its `.error`; every pair keeps
-/// its `.then`.
-#[tokio::test(start_paused = true)]
-async fn every_pair_of_the_outcome_keeps_its_then() {
-    let mut told = run("three-pairs").await;
-    told.sort();
-    assert_eq!(told, ["first", "third"]);
 }

@@ -185,6 +185,7 @@ mod tests {
 
     use super::{Order, PriorityOptions, Receipt, app};
 
+    // --8<-- [start:with-options]
     #[tokio::test]
     async fn an_express_order_ships_at_top_priority() -> Result<(), Box<dyn Error>> {
         let tb = TestApp::start(app()).await?;
@@ -205,7 +206,9 @@ mod tests {
             .with_options(&PriorityOptions { priority: Some(9) });
         Ok(())
     }
+    // --8<-- [end:with-options]
 
+    // --8<-- [start:assert-options-default]
     #[tokio::test]
     async fn a_standard_order_ships_at_the_policy_default() -> Result<(), Box<dyn Error>> {
         let tb = TestApp::start(app()).await?;
@@ -226,6 +229,7 @@ mod tests {
             .assert_options_default();
         Ok(())
     }
+    // --8<-- [end:assert-options-default]
 
     #[tokio::test]
     async fn a_receipt_leaves_at_the_priority_its_transform_sets() -> Result<(), Box<dyn Error>> {

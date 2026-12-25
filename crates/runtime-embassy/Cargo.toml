@@ -164,6 +164,18 @@ name = "input_forms"
 path = "tests/input/forms.rs"
 harness = false
 
+# Caps that nothing counts, refused at startup: a binary of its own, as above.
+[[test]]
+name = "refusal"
+path = "tests/refusal.rs"
+harness = false
+
+# Kept copies into envelopes without headers, on the mock clock: a binary of its own, as above.
+[[test]]
+name = "envelope"
+path = "tests/envelope.rs"
+harness = false
+
 [lints]
 workspace = true
 
@@ -178,4 +190,10 @@ harness = false
 # `just bench` beside the tokio scenarios.
 [[bench]]
 name = "embedded_idle"
+harness = false
+
+# Publish layers of a local router on the mock clock: a binary of its own, as above.
+[[test]]
+name = "publish_layers"
+path = "tests/publish_layers.rs"
 harness = false

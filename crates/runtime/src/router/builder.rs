@@ -12,7 +12,7 @@ use ruststream_core::{MaybeSend, MaybeSendSync, MaybeSync};
 
 use core::num::NonZeroU32;
 
-use crate::{Broker, Connected, PublishPolicy, Publisher, RetryDeclaration, Subscriber};
+use crate::{Broker, Connected, CopyPath, PublishPolicy, Publisher, RetryDeclaration, Subscriber};
 
 #[cfg(ruststream_alloc)]
 use crate::BrokerMoves;
@@ -22,8 +22,10 @@ use crate::handler::Handler;
 #[cfg(ruststream_alloc)]
 use crate::metadata::{HandlerMetadata, OutgoingKind, PublishDescription};
 use crate::middleware::{BlanketLayer, Identity, Layer, Stack};
+#[cfg(ruststream_alloc)]
+use crate::publish::OverPipeline;
 use crate::publish::{
-    FitsOffer, ForReply, NamesDestination, NarrowToUse, OutPipeline, PublishIdentity,
+    FitsOffer, ForReply, NamesDestination, NarrowToUse, PublishIdentity, PublishLayer,
     PublishPipeline, PublishTransform, Reads,
 };
 #[cfg(ruststream_alloc)]
@@ -37,12 +39,12 @@ use crate::slot::{NoReply, OutAttachment, SlotCodec};
 
 use super::MergedRouter;
 use super::builders::RouterWith;
-use super::local::{LayerFits, TakesWorkers};
+use super::local::{LayerFits, TakesPublishLayer, TakesWorkers};
 #[cfg(ruststream_alloc)]
 use super::mount_sink::MountSink;
 use super::routes::{
-    BatchRoute, DeclaredRoute, HandleRoute, RetriedRoute, RetryDestinationsDeclared, RouteMetadata,
-    RouteSubscription, SubscribeRoute,
+    AttemptsCounted, BatchRoute, DeclaredRoute, HandleRoute, RetriedRoute,
+    RetryDestinationsDeclared, RouteMetadata, RouteSubscription, SubscribeRoute,
 };
 #[cfg(ruststream_alloc)]
 use super::routes::{MountRoute, RouterDef};
@@ -59,12 +61,16 @@ mod mount;
 /// an opaque nested tuple, so a builder function returns `impl RouterDef<B>` instead of naming the
 /// type.
 ///
-/// The codec parameter `C` is the codec the `include` family decodes with. It starts as `()`, meaning the [`DefaultCodec`](crate::codec::DefaultCodec); switch it
-/// for the rest of the chain with [`with_codec`](Self::with_codec).
+/// The codec parameter `C` is the codec the `include` family decodes with. It starts as `()`,
+/// meaning the [`DefaultCodec`](crate::codec::DefaultCodec); switch it for the rest of the chain
+/// with [`with_codec`](Self::with_codec).
 ///
 /// The layer parameter `Layers` is the router's own middleware stack, grown with
 /// [`layer`](Self::layer). It wraps every handler in the router when the router is mounted, inside
 /// the app's global stack.
+///
+/// What the router publishes is wrapped by its own publish layers, added with
+/// [`publish_layer`](Self::publish_layer).
 ///
 /// # Examples
 ///
@@ -103,15 +109,15 @@ pub struct Router<B, Routes = (), C = (), Layers = Identity, Pipe = PublishIdent
     pub(super) routes: Routes,
     pub(super) codec: C,
     pub(super) layers: Layers,
-    /// The publish pipeline this chain's [`Out`](crate::Out) slots send through, under
-    /// each slot's own `.transform(..)` steps.
+    /// The publish layers of this chain. Its [`Out`](crate::Out) slots send through them alone,
+    /// under each slot's own `.transform(..)` steps. Its replies, retry copies and dead letters
+    /// run them ahead of the layers the router is mounted under.
     ///
     /// A slot's pipeline is part of the instantiated definition's type, so it is fixed when the
     /// slot binds - which is at `include`, before an app exists. A router built on its own
-    /// therefore carries [`PublishIdentity`] here and its slots publish with nothing in the way;
-    /// the chain a [`BrokerScope`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.BrokerScope.html) drives carries the app's own
-    /// pipeline, because there the app is already known. Replies are not affected either way:
-    /// their publisher pairs at startup, so they travel the app's pipeline on both surfaces.
+    /// therefore carries its own layers alone here ([`PublishIdentity`] when it has none); the
+    /// chain a [`BrokerScope`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.BrokerScope.html) drives carries the app's own
+    /// pipeline, because there the app is already known.
     pub(super) pipeline: Pipe,
     pub(super) _broker: PhantomData<fn() -> B>,
 }
@@ -167,6 +173,108 @@ impl<B: Broker + 'static, RouteCodec, RouteLayers, RoutePipe>
             _broker: PhantomData,
         }
     }
+
+    /// Adds a publish layer around what this router publishes: its replies, batch replies,
+    /// [`Out`](crate::Out) slots, retry copies and dead letters.
+    ///
+    /// The layer added last runs first, as with the app's
+    /// [`publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer).
+    /// It is declared before the router's first registration.
+    ///
+    /// On a reply, a retry copy and a dead letter, this router's layers run first, then those of
+    /// the router it is merged into, then the app's, then the send. An `Out` slot runs the layers
+    /// of its own router alone: it is closed at `include`, before the router is merged or mounted.
+    ///
+    /// So the app's layers stay off the `Out` slots of a router mounted with `include_router`,
+    /// and a layer those publishes need goes on the router. The same layer on the app and on a
+    /// router runs twice on that router's replies, retry copies and dead letters, and once on
+    /// its slots. To run a publish layer once on every publish:
+    ///
+    /// - where no router has an `Out` slot, add it to the app alone;
+    /// - otherwise add it to every router, mount each with its own `include_router` and every
+    ///   handler through a router, and leave it off the app.
+    ///
+    /// A router merged into one that has the layer runs it twice on its replies and copies.
+    ///
+    /// A router with publish layers has another type, so its function returns
+    /// `impl RouterDef<B>` rather than `Router<B, impl RouterDef<B>>`, and `include_router`
+    /// mounts it.
+    ///
+    /// A `Serialized` reply goes to the broker as it is and runs no publish layer, neither the
+    /// app's nor a router's. The publishes of a transaction a handler opens run no publish layer.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[cfg(feature = "json")]
+    /// # mod demo {
+    /// use std::error::Error;
+    ///
+    /// use ruststream::memory::prelude::*;
+    /// use ruststream::runtime::{Outgoing, PublishLayer, PublishNext, PublishPipeline};
+    /// use serde::{Deserialize, Serialize};
+    ///
+    /// /// Marks what leaves the orders module.
+    /// #[derive(Clone)]
+    /// struct FromOrders;
+    ///
+    /// impl PublishLayer for FromOrders {
+    ///     async fn on_publish<'a, N: PublishPipeline, P: Publisher>(
+    ///         &'a self,
+    ///         out: &'a mut Outgoing<'_>,
+    ///         next: PublishNext<'a, N, P>,
+    ///     ) -> Result<(), Box<dyn Error + Send + Sync>> {
+    ///         out.headers_mut().insert("x-module", "orders");
+    ///         next.run(out).await
+    ///     }
+    /// }
+    ///
+    /// #[derive(Deserialize)]
+    /// struct Order {
+    ///     id: u64,
+    /// }
+    ///
+    /// #[derive(Serialize, Outgoing)]
+    /// struct Receipt {
+    ///     id: u64,
+    /// }
+    ///
+    /// #[subscriber("orders", reply("receipts"))]
+    /// async fn confirm(order: &Order) -> Receipt {
+    ///     Receipt { id: order.id }
+    /// }
+    ///
+    /// fn orders() -> impl RouterDef<MemoryBroker> {
+    ///     Router::new()
+    ///         .publish_layer(FromOrders)
+    ///         .include(confirm)
+    ///         .build()
+    /// }
+    ///
+    /// fn app() -> RustStream {
+    ///     RustStream::new(AppInfo::new("orders", "0.1.0"))
+    ///         .with_broker(MemoryBroker::new(), |b| b.include_router(orders()))
+    /// }
+    /// # }
+    /// # fn main() {}
+    /// ```
+    #[must_use]
+    pub fn publish_layer<N>(
+        self,
+        layer: N,
+    ) -> Router<B, (), RouteCodec, RouteLayers, RoutePipe::Out>
+    where
+        N: PublishLayer + Clone + 'static,
+        RoutePipe: TakesPublishLayer<N>,
+    {
+        Router {
+            routes: self.routes,
+            codec: self.codec,
+            layers: self.layers,
+            pipeline: self.pipeline.with_layer(layer),
+            _broker: PhantomData,
+        }
+    }
 }
 
 impl<B: Broker + 'static, RouteCodec, RoutePipe> Router<B, (), RouteCodec, Identity, RoutePipe> {
@@ -208,6 +316,10 @@ impl<B: Broker + 'static, Routes, RouteCodec, RouteLayers, RoutePipe>
     ///
     /// The merged router's handlers stay wrapped by its own layers; this router's layers wrap
     /// around them as well once mounted (scopes nest).
+    ///
+    /// Publish layers nest the same way on the merged router's replies, retry copies and dead
+    /// letters: its own run first, then this router's. Its [`Out`](crate::Out) slots run its own
+    /// alone.
     ///
     /// # Examples
     ///
@@ -554,6 +666,9 @@ impl<B, Head, Tail, RouteCodec, RouteLayers, RoutePipe>
     /// See [`RouterWith::max_attempts`]: the declaration is the same on every form, and this is
     /// the call for a registration that was a finished route the moment `include` returned. It
     /// opens a mount chain, so `.dead_letter(..)`, `.out_retry(..)` and `.build()` follow it.
+    ///
+    /// A registration whose types rule out any count of its attempts does not compile. One where
+    /// only a value rules it out is refused at startup.
     #[allow(clippy::type_complexity)] // the chain's own state; an alias would hide the position
     pub fn max_attempts(
         self,
@@ -568,6 +683,9 @@ impl<B, Head, Tail, RouteCodec, RouteLayers, RoutePipe>
     /// Names where a delivery of the registration just added goes once its attempts run out.
     ///
     /// See [`RouterWith::dead_letter`].
+    ///
+    /// A registration whose types rule out any count of its attempts does not compile. One where
+    /// only a value rules it out is refused at startup.
     #[allow(clippy::type_complexity)] // the chain's own state; an alias would hide the position
     pub fn dead_letter(
         self,
@@ -621,10 +739,12 @@ type RetryLive<Policy, B> = <Policy as PublishPolicy<Connected<B>>>::Live;
 /// delivery being retried.
 type RetryCx<Head, B> = <Head as RouteSubscription<B>>::Context;
 
+/// The plain copy path of the registration's descriptor.
+type PlainPathOf<Head, B> = <<Head as RouteSubscription<B>>::Copies as CopyPath>::Path;
+
 /// What the position offers a transform on this registration: the naming right only where the
 /// descriptor addresses nothing and the mount site named nothing.
-type RetryOfferOf<Head, B, Dest> =
-    <<Head as RouteSubscription<B>>::Copies as RetryOffer<Dest>>::Offer;
+type RetryOfferOf<Head, B, Dest> = <PlainPathOf<Head, B> as RetryOffer<Dest>>::Offer;
 
 /// The most the mount site's transforms do to the destination, projected against the publisher
 /// they run over.
@@ -672,7 +792,7 @@ where
     // The descriptor decides whether there is a publisher of this process's to name at all: where
     // the broker moves the delivery itself, this is the bound that refuses the position and names
     // the descriptor.
-    <Head as RouteSubscription<B>>::Copies:
+    PlainPathOf<Head, B>:
         PublishesCopiesHere<<Head as RouteSubscription<B>>::Source> + RetryOffer<Dest>,
     // And whether the mount site still owes a destination: the offer is `Names` only where
     // nothing has declared one, and then a naming transform is what has to declare it. The answer
@@ -680,7 +800,7 @@ where
     RetryOfferOf<Head, B, Dest>: SettlesDestination<RetryUse<Transforms, Policy, B, Head>>,
     C: Clone,
     // A local chain's pipeline is not one: its registrations bind the position in `fold_retry`.
-    Pipe: Clone + PublishPipeline + OutPipeline<RetryWire<Transforms, Policy, B, Head>> + 'static,
+    Pipe: Clone + PublishPipeline + 'static,
     Enc: SlotCodec<C>,
     Policy: PublishPolicy<Connected<B>>,
     Transforms: RetryStackUse<RetryLive<Policy, B>, RetryCx<Head, B>>
@@ -707,7 +827,7 @@ where
                 Head,
                 B,
                 RetryCx<Head, B>,
-                RetryParts<RetryPolicy<Transforms, Policy, B, Head>, Transforms, Pipe>,
+                RetryParts<RetryPolicy<Transforms, Policy, B, Head>, Transforms>,
                 RetrySettled<Head, B, Dest, Transforms, Policy>,
             >,
             Tail,
@@ -741,7 +861,7 @@ where
             routes: (
                 RetriedRoute::new(
                     head,
-                    RetryParts::new(policy, transforms, self.pipeline.clone()),
+                    RetryParts::new(policy, transforms),
                     destination,
                     <RetryUse<Transforms, Policy, B, Head> as NamesDestination>::NAMES,
                 ),
@@ -835,6 +955,18 @@ impl<B: Broker, Routes: RetryDestinationsDeclared, C, Layers, Pipe> RetryDestina
 {
 }
 
+// And its own list is judged where the router itself becomes a `RouterDef`.
+impl<B, Routes, C, Layers, Pipe, Outer, Via> AttemptsCounted<Outer, Via>
+    for Router<B, Routes, C, Layers, Pipe>
+where
+    B: Broker,
+    Outer: Broker,
+{
+    fn uncounted(&self) -> Option<&'static str> {
+        None
+    }
+}
+
 /// Composes the mount-time global stack (outer) with a router's own layer stack (inner), owned
 /// so publishing mounts can carry the composition into their startup pairing closures.
 #[derive(Clone)]
@@ -858,8 +990,9 @@ impl<Outer: BlanketLayer, Inner: BlanketLayer> BlanketLayer for ComposedBlanket<
     }
 }
 
-// A router carries its own publish path, so the one it is mounted with plays no part: whatever
-// `RetryPipeline` the caller names, the registrations below take this router's.
+// A reply travels this router's publish layers and then the ones it is mounted under, so the
+// pipeline handed down is this router's laid over the caller's. Retry copies and dead letters
+// take the same one.
 #[cfg(ruststream_alloc)]
 impl<B, Routes, C, Layers, Pipe, State, RetryPipeline> RouterDef<B, State, RetryPipeline>
     for Router<B, Routes, C, Layers, Pipe>
@@ -867,14 +1000,10 @@ where
     B: Broker + 'static,
     Routes: RouterDef<B, State, Pipe>,
     Layers: BlanketLayer + Clone + MaybeSendSync + 'static,
+    Pipe: OverPipeline,
 {
-    fn mount<G, PP, Sink>(
-        self,
-        global: &G,
-        pipeline: &PP,
-        _retry_pipeline: &RetryPipeline,
-        sink: &mut Sink,
-    ) where
+    fn mount<G, PP, Sink>(self, global: &G, pipeline: &PP, sink: &mut Sink)
+    where
         G: BlanketLayer + Clone + MaybeSendSync + 'static,
         PP: PublishPipeline + Clone + MaybeSend + 'static,
         Sink: MountSink<B, State>,
@@ -883,9 +1012,8 @@ where
             outer: global.clone(),
             inner: self.layers,
         };
-        // The router's own publish path is what a retry copy travels, named or defaulted, so it
-        // travels down beside the app's.
-        self.routes.mount(&composed, pipeline, &self.pipeline, sink);
+        let replies = self.pipeline.over(pipeline);
+        self.routes.mount(&composed, &replies, sink);
     }
 }
 
@@ -901,12 +1029,12 @@ where
 
 // Lets a whole router be a single registration inside another router's list (`Router::merge`).
 #[cfg(ruststream_alloc)]
-impl<B, Routes, C, Layers, Pipe, State, RetryPipeline> MountRoute<B, State, RetryPipeline>
-    for Router<B, Routes, C, Layers, Pipe>
+impl<B, Routes, C, Layers, Pipe, State> MountRoute<B, State> for Router<B, Routes, C, Layers, Pipe>
 where
     B: Broker + 'static,
     Routes: RouterDef<B, State, Pipe>,
     Layers: BlanketLayer + Clone + MaybeSendSync + 'static,
+    Pipe: OverPipeline,
 {
     // A whole router is many registrations, each with its own context; nothing here reads one.
     type Context = ();
@@ -916,9 +1044,6 @@ where
         self,
         global: &G,
         pipeline: &PP,
-        // A merged router carries its own publish path down to its own registrations, so what
-        // reaches it here only travels on to the `RouterDef` impl, which ignores it in turn.
-        retry_pipeline: &RetryPipeline,
         sink: &mut Sink,
         // A whole router is many registrations, and a retry position or declaration belongs to
         // one, so neither binds here: `RetryOpen` is not implemented for a router.
@@ -928,7 +1053,7 @@ where
         PP: PublishPipeline + Clone + MaybeSend + 'static,
         Sink: MountSink<B, State>,
     {
-        RouterDef::<B, State, RetryPipeline>::mount(self, global, pipeline, retry_pipeline, sink);
+        RouterDef::<B, State>::mount(self, global, pipeline, sink);
     }
 }
 

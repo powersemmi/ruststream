@@ -256,7 +256,8 @@ destination takes the bare `.reply()`, exactly as the attribute's bare `reply` c
 The `Out` slot parameter becomes the `O` axis: `Outs<(E,)>` with one type parameter per marker,
 each bounded `E: OutEntry<Marker, Wire: Capability>`. The body states the marker and the broker
 capability it needs of the wired value, and nothing else: the codec the include site gave the slot
-and the publish path it composed (its `.transform(..)` steps over the app's own `publish_layer`)
+and the publish path it composed (its `.transform(..)` steps over the `publish_layer` chain of the
+router, or of the app for a slot included in a broker scope)
 stay behind the bound, which is what lets one body mount under any of them.
 
 ```rust

@@ -8,6 +8,8 @@ mod run;
 mod scope;
 mod service;
 mod teardown;
+#[cfg(feature = "testing")]
+mod testing;
 
 pub use app_trait::App;
 pub(crate) use health::HealthReport;
