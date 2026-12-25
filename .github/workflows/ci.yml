@@ -39,9 +39,9 @@ jobs:
       github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     outputs:
-      rust: ${{ steps.filter.outputs.rust == 'true' && steps.comments.outputs.only != 'true' }}
-      dist: ${{ steps.filter.outputs.dist == 'true' && steps.comments.outputs.only != 'true' }}
-      templates: ${{ steps.filter.outputs.templates == 'true' && steps.comments.outputs.only != 'true' }}
+      rust: ${{ steps.filter.outputs.rust }}
+      dist: ${{ steps.filter.outputs.dist }}
+      templates: ${{ steps.filter.outputs.templates }}
       docs: ${{ steps.filter.outputs.docs }}
       comments: ${{ steps.comments.outputs.only }}
     permissions:
@@ -65,8 +65,9 @@ jobs:
             --status success --limit 1 --json headSha --jq '.[].headSha')
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
-      # Whether the Rust sources differ from that commit in comment lines alone. The compile-fail
-      # cases do not count: a comment there moves the line numbers in their snapshots.
+      # Whether the push differs from that commit in comment lines of Rust sources alone. A comment
+      # can break the lints, the documentation, its examples, the compile-fail snapshots and a test
+      # that reads it back, so all of these run; the other toolchains and the scan stand aside.
       - name: Look for changes outside comments
         id: comments
         if: steps.passed.outputs.sha != ''
@@ -74,9 +75,9 @@ jobs:
           PASSED: ${{ steps.passed.outputs.sha }}
         run: |
           git fetch --quiet --depth=1 origin "$PASSED"
-          if git diff --quiet "$PASSED" HEAD -- 'crates/*/tests/ui*' 'checks/**/ui*' \
+          if git diff --quiet "$PASSED" HEAD -- scripts templates .github \
             && git diff --quiet -I '^[[:space:]]*//' "$PASSED" HEAD -- crates checks '*.toml' \
-              Cargo.lock .github/workflows/ci.yml \
+              Cargo.lock \
             && ! git diff --quiet "$PASSED" HEAD -- crates checks; then
             echo "only=true" >> "$GITHUB_OUTPUT"
           fi
@@ -951,10 +952,20 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --locked --workspace --all-features --no-deps
 
-      # The gate the later toolchains wait on: it succeeds only when every stable step did.
+      # The gate the later toolchains wait on: it succeeds only when every stable step did. After a
+      # change in comments alone they have the same code to build as the last time.
       - name: Stable passed
         id: stable
+        if: needs.changes.outputs.comments != 'true'
         run: echo "stable passed"
+
+      # What a doc example calls has to exist on the floor too.
+      - name: cargo test --doc (1.95, after a change in comments)
+        if: needs.changes.outputs.comments == 'true'
+        env:
+          RUSTUP_TOOLCHAIN: "1.95"
+          CARGO_TARGET_DIR: ${{ runner.temp }}/target-floor
+        run: cargo test --locked --workspace $EMBASSY_TESTS_EXCLUDE --all-features --no-fail-fast --doc
 
       # Advisory, not a gate: surfaces a lint added by the next clippy release six weeks
       # before it turns the build red.
@@ -1038,60 +1049,6 @@ jobs:
         if: always()
         run: rm -rf target/tests
 
-  # A change in comments alone: what it can break is the format, the lints that read doc comments,
-  # the links and the examples in them.
-  comments:
-    name: Comments and doc examples
-    needs: changes
-    if: ${{ needs.changes.outputs.comments == 'true' }}
-    runs-on: ubuntu-latest
-    env:
-      CARGO_BUILD_WARNINGS: deny
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          # The newest cache of the `rust` job, read only. Its key ends in a hash of its
-          # toolchains, more than this job installs, so the hash stays out of the lookup.
-          shared-key: rust
-          add-rust-environment-hash-key: false
-          save-if: false
-
-      - name: cargo fmt
-        run: |
-          cargo fmt --all -- --check
-          for manifest in checks/{embedded-broker,firmware-noalloc,no-std-probe,noalloc}/Cargo.toml; do
-            cargo fmt --manifest-path "$manifest" --all -- --check
-          done
-
-      - name: cargo clippy
-        run: |
-          cargo clippy --locked --workspace $EMBASSY_TESTS_EXCLUDE --lib --bins --tests --examples \
-            --all-features -- -D warnings
-          cargo clippy --locked -p ruststream-runtime-embassy --features alloc -- -D warnings
-
-      - name: cargo doc
-        env:
-          RUSTDOCFLAGS: -D warnings
-        run: cargo doc --locked --workspace --all-features --no-deps
-
-      - name: cargo test --doc
-        run: |
-          cargo test --locked --workspace $EMBASSY_TESTS_EXCLUDE --doc --all-features
-          cargo test --locked -p ruststream --doc --no-default-features
-          cargo test --locked -p ruststream-runtime-embassy --doc
-          cargo test --locked -p ruststream-memory --no-default-features --features embassy --doc
-          cargo test --locked -p ruststream-testing --features embassy,json --doc
-
   docs:
     name: Build site
     needs: [changes, lint]
@@ -1149,11 +1106,12 @@ jobs:
 
   codeql:
     name: CodeQL (${{ matrix.language }})
-    needs: lint
+    needs: [changes, lint]
     # After the lint job, and only when it passed. The scan lives here rather than in the
     # default setup, which cannot be ordered after anything. None of the three languages needs a
     # build: Rust and Python are extracted from source, and `actions` reads the workflows.
-    if: needs.lint.result == 'success'
+    # Comments give it nothing to scan.
+    if: needs.lint.result == 'success' && needs.changes.outputs.comments != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -1183,7 +1141,6 @@ jobs:
     # A draft skips it with the rest, and the run that marking it ready starts reports again.
     needs:
       - changes
-      - comments
       - rust
       - lint
       - docs
