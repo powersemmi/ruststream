@@ -408,7 +408,8 @@ impl<T: 'static> PublishedAssertions<T> {
     ///
     /// ```
     /// # #[cfg(feature = "json")]
-    /// # async fn demo() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    /// # #[tokio::main(flavor = "current_thread")]
+    /// # async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     /// use ruststream::memory::prelude::*;
     /// use ruststream::testing::TestApp;
     /// use serde::{Deserialize, Serialize};
@@ -452,6 +453,8 @@ impl<T: 'static> PublishedAssertions<T> {
     /// assert_eq!(confirmation.id, 7);
     /// # Ok(())
     /// # }
+    /// # #[cfg(not(feature = "json"))]
+    /// # fn main() {}
     /// ```
     pub fn on_publish<Hook>(self, hook: Hook)
     where

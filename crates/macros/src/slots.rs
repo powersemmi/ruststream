@@ -54,7 +54,8 @@ pub(crate) fn expand_out_slot(input: &DeriveInput) -> syn::Result<TokenStream2> 
 
 /// What the marker offers a transform, folded out of its `#[publishes(..)]` list: the list as
 /// types, nested right and closed with `()`, projected through `ListOffer`. A marker with no list
-/// promises nothing, because it admits every declared message, so it offers `Reads`.
+/// offers `Reads`: it lists no type whose destination could be left open, while folding the empty
+/// list would offer `Names`.
 fn slot_destination(dictionary: &[Type]) -> TokenStream2 {
     if dictionary.is_empty() {
         return quote!(::ruststream::runtime::Reads);

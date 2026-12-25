@@ -1,5 +1,6 @@
 //! The dispatch tests: each file is a module of it.
 
+mod after_settlement;
 mod batch_error;
 mod decode_error;
 mod error;

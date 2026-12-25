@@ -214,9 +214,9 @@ check: && check-firmware
         --features alloc,conformance,embassy,memory,testing -- -D warnings
     # The test builds of `just test` and of the compile-fail snapshots below, in the feature sets
     # no leg above has: the facade with its default features and with none, the suite without a
-    # codec and without the macros, the manual examples (`cargo test --example` builds an example
-    # as a test), the harness on the tokio runner alone, the local suites beside the embedded
-    # runner, and the CLI's compile-fail suite.
+    # codec and without the macros, the manual examples, the harness on the tokio runner
+    # alone, the local suites beside the embedded runner, and the CLI's compile-fail
+    # suite.
     cargo clippy -p ruststream --lib --bins --tests --examples -- -D warnings
     cargo clippy --no-default-features --lib --tests -- -D warnings
     cargo clippy --no-default-features --features macros,memory,testing,tokio --test suite \
@@ -224,8 +224,6 @@ check: && check-firmware
     cargo clippy --no-default-features --features memory,testing,tokio --test suite -- -D warnings
     cargo clippy --no-default-features --features testing,memory,json,tokio --examples \
         --test examples -- -D warnings
-    cargo clippy --no-default-features --features testing,memory,json,tokio \
-        --example manual_app_running --profile test -- -D warnings
     cargo clippy -p ruststream-testing --all-targets --features tokio,json -- -D warnings
     cargo clippy --no-default-features --features memory,testing,json,embassy --test local_family \
         -- -D warnings
@@ -418,7 +416,6 @@ test:
     # The manual examples teach the API with `macros` off; build and run them that way.
     cargo check --no-default-features --features testing,memory,json,tokio --examples
     cargo test --no-default-features --features testing,memory,json,tokio --test examples
-    cargo test --no-default-features --features testing,memory,json,tokio --example manual_app_running
     # Plain `cargo test`: every target needing a non-default feature has to gate itself. The
     # facade alone, since the crates behind it build their doc examples against the facade with
     # the features those examples name, which a workspace run would turn on for the facade too.

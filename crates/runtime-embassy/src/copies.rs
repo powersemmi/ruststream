@@ -1484,7 +1484,7 @@ mod fixed_tests {
     #[derive(Default)]
     struct Taking {
         sent: Cell<usize>,
-        last: RefCell<heapless::Vec<u8, 16>>,
+        last: RefCell<heapless::Vec<u8, PAYLOAD_CAPACITY>>,
         destination: RefCell<heapless::String<16>>,
     }
 
@@ -1506,7 +1506,8 @@ mod fixed_tests {
             self.sent.set(self.sent.get() + 1);
             let mut last = self.last.borrow_mut();
             last.clear();
-            let _ = last.extend_from_slice(&payload[..payload.len().min(16)]);
+            last.extend_from_slice(payload)
+                .expect("a copy that leaves is within the buffer");
             let mut named = self.destination.borrow_mut();
             named.clear();
             let _ = named.push_str(destination);
@@ -1761,9 +1762,12 @@ mod fixed_tests {
         let (hand, path) = (Hand::default(), Taking::default());
         let store = CopyStore::<_, 1, _>::on_clock(&path, diagnostic_name("jobs"), &hand);
         let delivered = Delivered(Headers::new());
+        // No two neighbours alike, so a shifted or repeated part shows.
+        let payload: [u8; PAYLOAD_CAPACITY] =
+            core::array::from_fn(|at| u8::try_from(at % 251).expect("below the modulus"));
         let spilled = PrepareKept::<()>::spill(
             &store,
-            &[7; PAYLOAD_CAPACITY],
+            &payload,
             Headers::new(),
             Some("jobs.dead"),
             &KeptDelivery {
@@ -1774,6 +1778,7 @@ mod fixed_tests {
         );
         embassy_futures::block_on(store.send_spilled(spilled, Some("jobs.dead"), None));
         assert_eq!(path.sent.get(), 1);
+        assert_eq!(path.last.borrow().as_slice(), payload.as_slice());
         assert_eq!(path.destination.borrow().as_str(), "jobs.dead");
     }
 }

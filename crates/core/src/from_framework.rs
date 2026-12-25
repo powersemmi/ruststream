@@ -18,7 +18,7 @@
 /// A layer that writes one line per message and leaves the rest to the publisher it wraps:
 ///
 /// ```
-/// use ruststream::{FromFramework, OutgoingFor, PublishOutcome, Publisher};
+/// use ruststream::{FromFramework, Headers, OutgoingFor, PublishOutcome, Publisher};
 ///
 /// #[derive(Clone)]
 /// struct Logged<P>(P);
@@ -36,6 +36,10 @@
 ///     ) -> PublishOutcome<'msg, Self::Error, Self::Payload> {
 ///         println!("to {}", msg.name());
 ///         self.0.send(msg, options, by).await
+///     }
+///
+///     fn base_headers(&self) -> Option<&Headers> {
+///         self.0.base_headers()
 ///     }
 /// }
 /// ```

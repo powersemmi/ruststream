@@ -10,14 +10,14 @@
 // The apps and their handlers are not `Send`: the harness polls them inside the test's future.
 #![allow(clippy::future_not_send)]
 
+use super::embedded_batch::{hold_if, publish_gated};
+
 use std::error::Error;
-use std::iter::once;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::Duration;
 
 use embassy_futures::block_on;
-use embassy_time::{Duration as EmbassyDuration, Timer};
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};
 use ruststream::nonzero;
 use ruststream::runtime::{EmbeddedApp, HandlerOutcome, MountSteps, Mounts, SubscriberSettings};
@@ -40,8 +40,9 @@ struct Reading {
 /// Adds the readings of a batch to the total.
 #[subscriber(LocalMemorySource::new("sum"))]
 async fn on_sum(readings: &[Reading], ctx: &mut Context<'_, (), Total>) -> HandlerOutcome {
-    if readings.iter().any(|reading| reading.celsius < 0) {
-        Timer::after(EmbassyDuration::from_secs(1)).await;
+    let gate = readings.iter().any(|reading| reading.celsius < 0);
+    hold_if(gate).await;
+    if gate {
         return HandlerOutcome::ack();
     }
     ctx.state().fetch_add(
@@ -54,9 +55,7 @@ async fn on_sum(readings: &[Reading], ctx: &mut Context<'_, (), Total>) -> Handl
 /// Asks a retry for every reading above a hundred degrees, and adds the others to the total.
 #[subscriber(LocalMemorySource::new("hot"))]
 async fn on_hot(readings: &[Reading], ctx: &mut Context<'_, (), Total>) -> Vec<HandlerOutcome> {
-    if readings.iter().any(|reading| reading.celsius < 0) {
-        Timer::after(EmbassyDuration::from_secs(1)).await;
-    }
+    hold_if(readings.iter().any(|reading| reading.celsius < 0)).await;
     readings
         .iter()
         .map(|reading| {
@@ -93,15 +92,15 @@ async fn start() -> Result<(TestApp, Total), Box<dyn Error>> {
 /// Publishes a gate to `to`, then `readings` behind it, and lets the gate open: the readings
 /// arrive as one batch.
 async fn publish_batch(tb: &TestApp, to: &str, readings: [i32; 3]) -> Result<(), Box<dyn Error>> {
-    for celsius in once(-1).chain(readings) {
+    publish_gated(tb, -1, readings, async |body| {
         tb.broker::<Bus>()
-            .message(&Reading { celsius })
+            .message(&Reading { celsius: body })
             .to(to)
             .publish()
             .await?;
-    }
-    tb.advance(Duration::from_secs(1)).await?;
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 #[test]

@@ -4,10 +4,6 @@ path = "src/bin/ruststream/main.rs"
 required-features = ["cli"]
 
 [[example]]
-name = "macro_app"
-required-features = ["macros", "memory", "tokio"]
-
-[[example]]
 name = "otel_propagation"
 required-features = ["testing", "macros", "memory", "json", "otel"]
 
@@ -24,7 +20,8 @@ test = true
 [[example]]
 name = "routed_service"
 path = "examples/routed_service/main.rs"
-required-features = ["macros", "memory", "json", "metrics", "asyncapi", "logging"]
+required-features = ["testing", "macros", "memory", "json", "metrics", "asyncapi", "logging"]
+test = true
 
 [[example]]
 name = "quickstart"
@@ -276,7 +273,7 @@ required-features = ["testing", "memory", "json", "logging"]
 [[example]]
 name = "manual_routed_service_orders"
 path = "examples/manual/routed_service_orders.rs"
-required-features = ["memory", "json", "tokio"]
+required-features = ["testing", "memory", "json", "tokio"]
 
 [[example]]
 name = "manual_otel_export"
@@ -674,15 +671,6 @@ path = "examples/manual/testing_published_payloads.rs"
 required-features = ["testing", "memory", "json"]
 
 [[example]]
-name = "testing_published_options"
-required-features = ["testing", "macros", "memory", "json"]
-
-[[example]]
-name = "manual_testing_published_options"
-path = "examples/manual/testing_published_options.rs"
-required-features = ["testing", "memory", "json"]
-
-[[example]]
 name = "testing_starting"
 required-features = ["testing", "macros", "memory", "json"]
 
@@ -768,13 +756,11 @@ required-features = ["testing", "memory", "json"]
 [[example]]
 name = "app_running"
 required-features = ["testing", "macros", "memory", "json"]
-test = true
 
 [[example]]
 name = "manual_app_running"
 path = "examples/manual/app_running.rs"
 required-features = ["testing", "memory", "json"]
-test = true
 
 [[example]]
 name = "app_state"

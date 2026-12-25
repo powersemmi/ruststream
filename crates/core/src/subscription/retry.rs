@@ -378,7 +378,17 @@ impl RetryDeclaration {
     /// ```
     /// use std::borrow::Cow;
     ///
-    /// use ruststream::{BrokerMoves, RetryDeclaration, Subscribe, SubscriptionSource};
+    /// use ruststream::{BrokerMoves, ConnectedBroker, RetryDeclaration};
+    /// use ruststream::{Subscribe, SubscriptionSource};
+    ///
+    /// /// The broker crate's own channel call: declares a queue with its arguments.
+    /// trait DeclareQueue: ConnectedBroker {
+    ///     fn declare_queue(
+    ///         &self,
+    ///         name: &str,
+    ///         arguments: &[(&'static str, String)],
+    ///     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+    /// }
     ///
     /// /// A broker crate's queue: the server enforces the delivery limit and dead-letters the
     /// /// delivery that exhausts it.
@@ -388,7 +398,7 @@ impl RetryDeclaration {
     ///     arguments: Vec<(&'static str, String)>,
     /// }
     ///
-    /// impl<C: Subscribe> SubscriptionSource<C> for Queue {
+    /// impl<C: Subscribe + DeclareQueue> SubscriptionSource<C> for Queue {
     ///     type Subscriber = C::Subscriber;
     ///     type Copies = BrokerMoves;
     ///
@@ -397,6 +407,7 @@ impl RetryDeclaration {
     ///     }
     ///
     ///     async fn subscribe(self, connected: &C) -> Result<Self::Subscriber, C::Error> {
+    ///         connected.declare_queue(&self.name, &self.arguments).await?;
     ///         connected.subscribe(&self.name).await
     ///     }
     ///
@@ -421,7 +432,17 @@ impl RetryDeclaration {
     /// ```
     /// use std::borrow::Cow;
     ///
-    /// use ruststream::{BrokerMoves, RetryDeclaration, Subscribe, SubscriptionSource};
+    /// use ruststream::{BrokerMoves, ConnectedBroker, RetryDeclaration};
+    /// use ruststream::{Subscribe, SubscriptionSource};
+    ///
+    /// /// The broker crate's own channel call: declares a queue with its arguments.
+    /// trait DeclareQueue: ConnectedBroker {
+    ///     fn declare_queue(
+    ///         &self,
+    ///         name: &str,
+    ///         arguments: &[(&'static str, String)],
+    ///     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+    /// }
     ///
     /// /// A broker crate's queue: the server enforces the delivery limit and dead-letters the
     /// /// delivery that exhausts it.
@@ -431,7 +452,7 @@ impl RetryDeclaration {
     ///     arguments: Vec<(&'static str, String)>,
     /// }
     ///
-    /// impl<C: Subscribe> SubscriptionSource<C> for Queue {
+    /// impl<C: Subscribe + DeclareQueue> SubscriptionSource<C> for Queue {
     ///     type Subscriber = C::Subscriber;
     ///     type Copies = BrokerMoves;
     ///
@@ -440,6 +461,7 @@ impl RetryDeclaration {
     ///     }
     ///
     ///     async fn subscribe(self, connected: &C) -> Result<Self::Subscriber, C::Error> {
+    ///         connected.declare_queue(&self.name, &self.arguments).await?;
     ///         connected.subscribe(&self.name).await
     ///     }
     ///
@@ -472,7 +494,17 @@ impl RetryDeclaration {
     /// ```
     /// use std::borrow::Cow;
     ///
-    /// use ruststream::{BrokerMoves, RetryDeclaration, Subscribe, SubscriptionSource};
+    /// use ruststream::{BrokerMoves, ConnectedBroker, RetryDeclaration};
+    /// use ruststream::{Subscribe, SubscriptionSource};
+    ///
+    /// /// The broker crate's own channel call: declares a queue with its arguments.
+    /// trait DeclareQueue: ConnectedBroker {
+    ///     fn declare_queue(
+    ///         &self,
+    ///         name: &str,
+    ///         arguments: &[(&'static str, String)],
+    ///     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+    /// }
     ///
     /// /// A broker crate's queue: the server enforces the delivery limit and dead-letters the
     /// /// delivery that exhausts it.
@@ -482,7 +514,7 @@ impl RetryDeclaration {
     ///     arguments: Vec<(&'static str, String)>,
     /// }
     ///
-    /// impl<C: Subscribe> SubscriptionSource<C> for Queue {
+    /// impl<C: Subscribe + DeclareQueue> SubscriptionSource<C> for Queue {
     ///     type Subscriber = C::Subscriber;
     ///     type Copies = BrokerMoves;
     ///
@@ -491,6 +523,7 @@ impl RetryDeclaration {
     ///     }
     ///
     ///     async fn subscribe(self, connected: &C) -> Result<Self::Subscriber, C::Error> {
+    ///         connected.declare_queue(&self.name, &self.arguments).await?;
     ///         connected.subscribe(&self.name).await
     ///     }
     ///

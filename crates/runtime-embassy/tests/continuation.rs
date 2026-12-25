@@ -1,30 +1,30 @@
 //! An `and_after` continuation on the embedded runner: it runs once the delivery is settled, and
 //! the runner keeps it in the one box the outcome made, not a second one around it.
 //!
-//! The driver task publishes on the local bus and counts the allocations of a delivery that
+//! The driver task sends a frame whose continuation reads how many deliveries were acked by the
+//! time it runs. It then publishes on the local bus and counts the allocations of a delivery that
 //! leaves a continuation against one that leaves none.
 
 // A thread-mode embassy task is never sent anywhere, and the app holds a bus that is not `Send`.
 #![allow(clippy::future_not_send)]
 
+mod support;
+
 use core::cell::Cell;
 use core::sync::atomic::{AtomicU32, Ordering};
 use std::alloc::System;
 
-use embassy_executor::{Executor, Spawner};
-use embassy_futures::yield_now;
+use embassy_executor::Spawner;
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};
 use ruststream::runtime::{EmbeddedApp, HandlerOutcome, Mounts};
-use ruststream::{Broker, Deserialized, FromFramework, OutgoingMessage, Publisher, subscriber};
-use ruststream_core::__alloc::bytes::BytesMut;
+use ruststream::{Deserialized, subscriber};
+use ruststream_runtime_embassy::frames::{Frame, FrameBroker, FrameSource, Frames, Settlements};
 use static_cell::StaticCell;
 use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
+use support::{passed, publish, run, settle};
 
 #[global_allocator]
 static ALLOCATOR: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
-
-/// Executor rounds a step yields: a round polls every task woken before it began.
-const SETTLE_ROUNDS: usize = 8;
 
 /// The board's bus: each subscription holds four messages.
 type Bus = LocalMemoryBroker<4>;
@@ -35,6 +35,9 @@ struct Job<'a>(&'a [u8]);
 
 /// What the continuations added up.
 static RAN: AtomicU32 = AtomicU32::new(0);
+
+/// The acked frames as the continuation of a frame found them when it ran.
+static ACKED_AT_RUN: AtomicU32 = AtomicU32::new(u32::MAX);
 
 /// Acks every job and leaves nothing behind.
 #[subscriber(LocalMemorySource::new("bus/plain"))]
@@ -52,49 +55,55 @@ async fn on_after(job: &Job<'_>) -> HandlerOutcome {
     })
 }
 
+/// Acks every frame and leaves a continuation that reads how many frames are acked.
+#[subscriber(FrameSource::new("frames"))]
+async fn on_frame(
+    _job: &Job<'_>,
+    ctx: &mut Context<'_, (), &'static Settlements>,
+) -> HandlerOutcome {
+    let settled = *ctx.state();
+    HandlerOutcome::ack().and_after(async move {
+        ACKED_AT_RUN.store(settled.acked(), Ordering::Relaxed);
+    })
+}
+
 #[ruststream::app(runtime = embassy)]
-fn app(bus: Bus) -> EmbeddedApp<impl Mounts> {
-    EmbeddedApp::new().with_broker(bus, |b| b.include(on_plain).include(on_after))
+fn app(
+    bus: Bus,
+    frames: &'static Frames,
+    settled: &'static Settlements,
+) -> EmbeddedApp<impl Mounts> {
+    EmbeddedApp::new()
+        .with_state(settled)
+        .with_broker(bus, |b| b.include(on_plain).include(on_after))
+        .with_broker(FrameBroker::new(frames, settled), |b| b.include(on_frame))
 }
 
 /// What the scenario keeps in statics.
 struct Stand {
     bus: Bus,
+    frames: Frames,
+    settled: Settlements,
     done: Cell<bool>,
-}
-
-/// Lets every task the last step woke run until it parks again.
-async fn settle() {
-    for _ in 0..SETTLE_ROUNDS {
-        yield_now().await;
-    }
-}
-
-/// Reports one passed check the way the test harness does.
-fn passed(check: &str) {
-    println!("test {check} ... ok");
 }
 
 /// Allocations one delivery makes on its way through the app, its publish excluded.
 async fn allocations_of(bus: &Bus, topic: &'static str, job: u8) -> usize {
-    let connected = bus.clone().connect().await.expect("the bus connects");
-    connected
-        .publisher()
-        .send(
-            OutgoingMessage::produced(topic, BytesMut::from(&[job][..])),
-            None,
-            FromFramework::__VALUE,
-        )
-        .await
-        .expect("the bus takes the message");
+    publish(bus, topic, &[job]).await;
     let delivery = Region::new(ALLOCATOR);
     settle().await;
     delivery.change().allocations
 }
 
 async fn check_continuations(spawner: Spawner, stand: &'static Stand) {
-    spawner.spawn(app::task(stand.bus.clone()).expect("the app task is free"));
+    let app = app::task(stand.bus.clone(), &stand.frames, &stand.settled);
+    spawner.spawn(app.expect("the app task is free"));
     settle().await;
+
+    let frame = Frame::new(&[1]).expect("one byte fits a frame");
+    stand.frames.try_send(frame).expect("the channel has room");
+    settle().await;
+    let acked_at_run = ACKED_AT_RUN.load(Ordering::Relaxed);
 
     // The first continuation sizes the host's lists; the ones measured come after it.
     allocations_of(&stand.bus, "bus/after", 1).await;
@@ -109,6 +118,10 @@ async fn check_continuations(spawner: Spawner, stand: &'static Stand) {
     settle().await;
 
     assert_eq!(ran, 5, "what the measured continuation added up");
+    assert_eq!(
+        acked_at_run, 1,
+        "frames acked when the continuation of the only frame ran"
+    );
     passed("a continuation runs once its delivery is settled");
     assert_eq!(
         after - plain,
@@ -126,13 +139,14 @@ async fn drive(spawner: Spawner, stand: &'static Stand) {
 
 fn main() {
     static STAND: StaticCell<Stand> = StaticCell::new();
-    static EXECUTOR: StaticCell<Executor> = StaticCell::new();
 
     let stand: &'static Stand = STAND.init(Stand {
         bus: Bus::new(),
+        frames: Frames::new(),
+        settled: Settlements::new(),
         done: Cell::new(false),
     });
-    EXECUTOR.init(Executor::new()).run_until(
+    run(
         |spawner: Spawner| {
             spawner.spawn(drive(spawner, stand).expect("the driver task is free"));
         },

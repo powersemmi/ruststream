@@ -9,13 +9,9 @@
 use core::str::from_utf8;
 use std::cell::Cell;
 use std::error::Error;
-use std::iter::once;
 use std::rc::Rc;
-use std::thread;
-use std::time::Duration;
 
 use assert_no_alloc::AllocDisabler;
-use futures::executor::block_on;
 use ruststream::codec::PostcardCodec;
 use ruststream::memory::local::{
     LocalMemoryBroker, LocalMemoryBus, LocalMemoryPublish, LocalMemorySource,
@@ -23,10 +19,16 @@ use ruststream::memory::local::{
 use ruststream::runtime::{
     EmbeddedApp, Failures, HandlerOutcome, MountSteps, Mounts, Outcomes, SubscriberSettings,
 };
+use ruststream::testing::InProcess;
 use ruststream::testing::Outcome;
 use ruststream::testing::embedded::TestApp;
 use ruststream::{Deserialized, Outgoing, Serialized, subscriber};
 use serde::{Deserialize, Serialize};
+
+#[path = "support/embedded_batch.rs"]
+mod embedded_batch;
+
+use embedded_batch::{hold_if, on_big_stack, publish_gated};
 
 /// Fails an allocation made while the harness polls the app.
 #[global_allocator]
@@ -37,10 +39,6 @@ type Bus = LocalMemoryBroker<4>;
 
 /// This test's bus.
 static BUS: LocalMemoryBus<4> = LocalMemoryBus::new();
-
-/// The stack a batch scenario with replies is held to: the build without optimisation lays every
-/// frame of the settling out in full.
-const STACK: usize = 8 * 1024 * 1024;
 
 /// An ask, decoded by the codec; `0` holds the handler for a second.
 #[derive(Deserialize)]
@@ -70,9 +68,7 @@ const GATE: u8 = 0;
 /// Holds the handler for a second of the mock clock on the gate, so the asks behind it make one
 /// batch.
 async fn hold_on_gate(asks: &[Ask]) {
-    if asks.iter().any(|ask| ask.id == GATE) {
-        embassy_time::Timer::after(embassy_time::Duration::from_secs(1)).await;
-    }
+    hold_if(asks.iter().any(|ask| ask.id == GATE)).await;
 }
 
 /// Answers every ask with its id.
@@ -141,6 +137,13 @@ async fn on_answers(answer: &Answer<'_>) -> HandlerOutcome {
     HandlerOutcome::ack()
 }
 
+/// Takes the long reports.
+#[subscriber(LocalMemorySource::new("long-reports"))]
+async fn on_long_reports(report: &Answer<'_>) -> HandlerOutcome {
+    let _ = report.0;
+    HandlerOutcome::ack()
+}
+
 /// Holds its answer for an hour of the mock clock, so the answers subscription stays full.
 #[subscriber(LocalMemorySource::new("answers"))]
 async fn on_answers_stuck(answer: &Answer<'_>) -> HandlerOutcome {
@@ -179,7 +182,8 @@ fn reports_app(bus: Wide) -> EmbeddedApp<impl Mounts<State = Lost>> {
     EmbeddedApp::new()
         .with_state(Lost::default())
         .with_broker(bus, |b| {
-            b.with_codec(PostcardCodec)
+            b.include(on_long_reports)
+                .with_codec(PostcardCodec)
                 .include(on_reports.batch::<3>())
                 .out_reply(LocalMemoryPublish)
                 .codec(PostcardCodec)
@@ -190,7 +194,8 @@ fn roomy_reports_app(bus: Wide) -> EmbeddedApp<impl Mounts<State = Lost>> {
     EmbeddedApp::new()
         .with_state(Lost::default())
         .with_broker(bus, |b| {
-            b.with_codec(PostcardCodec)
+            b.include(on_long_reports)
+                .with_codec(PostcardCodec)
                 .include(on_reports.batch::<3>())
                 .out_reply(LocalMemoryPublish)
                 .codec(PostcardCodec)
@@ -200,45 +205,20 @@ fn roomy_reports_app(bus: Wide) -> EmbeddedApp<impl Mounts<State = Lost>> {
 
 /// Publishes the gate to `to`, then `asks` behind it, and lets the gate open: the asks arrive as
 /// one batch.
-async fn publish_batch(
+async fn publish_batch<B: InProcess + 'static>(
     tb: &TestApp,
     to: &str,
     asks: [&'static [u8]; 3],
 ) -> Result<(), Box<dyn Error>> {
-    for ask in once(&[GATE][..]).chain(asks) {
-        tb.broker::<Bus>()
-            .message(&Sent(ask))
+    publish_gated(tb, &[GATE][..], asks, async |body| {
+        tb.broker::<B>()
+            .message(&Sent(body))
             .to(to)
             .publish()
             .await?;
-    }
-    tb.advance(Duration::from_secs(1)).await?;
-    Ok(())
-}
-
-/// Publishes the gate to `reports`, then `asks` behind it, on the wide bus.
-async fn publish_wide_batch(tb: &TestApp, asks: [&'static [u8]; 3]) -> Result<(), Box<dyn Error>> {
-    for ask in once(&[GATE][..]).chain(asks) {
-        tb.broker::<Wide>()
-            .message(&Sent(ask))
-            .to("reports")
-            .publish()
-            .await?;
-    }
-    tb.advance(Duration::from_secs(1)).await?;
-    Ok(())
-}
-
-/// Runs a scenario on a thread of the stack [`STACK`].
-fn on_big_stack(
-    scenario: impl AsyncFnOnce() -> Result<(), Box<dyn Error>> + Send + 'static,
-) -> Result<(), Box<dyn Error>> {
-    thread::Builder::new()
-        .stack_size(STACK)
-        .spawn(move || block_on(scenario()).map_err(|err| err.to_string()))?
-        .join()
-        .map_err(|_| "the batch scenario panicked")??;
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 #[test]
@@ -246,7 +226,7 @@ fn a_batch_answers_every_element_once_in_the_order_of_the_batch_without_allocati
 -> Result<(), Box<dyn Error>> {
     on_big_stack(async || {
         let tb = TestApp::start(reply_app(Bus::new(&BUS))).await?;
-        publish_batch(&tb, "asks", [&[1], &[2], &[3]]).await?;
+        publish_batch::<Bus>(&tb, "asks", [&[1], &[2], &[3]]).await?;
 
         let bus = tb.broker::<Bus>();
         let answers = bus.subscriber("answers").received_raw();
@@ -280,7 +260,7 @@ fn replies_the_bus_refuses_reach_the_error_continuation_without_allocation()
                 .publish()
                 .await?;
         }
-        publish_batch(&tb, "lossy", [&[1], &[2], &[3]]).await?;
+        publish_batch::<Bus>(&tb, "lossy", [&[1], &[2], &[3]]).await?;
 
         assert_eq!(
             lost.0.get(),
@@ -311,13 +291,16 @@ fn replies_past_the_default_encode_room_are_refused_and_told_to_the_error_contin
         let lost = Lost::default();
         let shared = lost.clone();
         let tb = TestApp::with_state(reports_app(Wide::new(&SHORT_BUS)), move |_| shared).await?;
-        publish_wide_batch(&tb, [&[1], &[2], &[3]]).await?;
+        publish_batch::<Wide>(&tb, "reports", [&[1], &[2], &[3]]).await?;
 
         assert_eq!(
             lost.0.get(),
             4,
             "the gate's reply and the three of the batch did not fit"
         );
+        tb.broker::<Wide>()
+            .subscriber("long-reports")
+            .assert_called(0);
         tb.shutdown().await?;
         Ok(())
     })
@@ -334,9 +317,19 @@ fn a_batch_mount_with_encode_capacity_encodes_replies_past_the_default_room()
         let shared = lost.clone();
         let tb =
             TestApp::with_state(roomy_reports_app(Wide::new(&ROOMY_BUS)), move |_| shared).await?;
-        publish_wide_batch(&tb, [&[1], &[2], &[3]]).await?;
+        publish_batch::<Wide>(&tb, "reports", [&[1], &[2], &[3]]).await?;
 
         assert_eq!(lost.0.get(), 0, "every reply fit");
+        let bus = tb.broker::<Wide>();
+        bus.subscriber("reports").assert_batch_sizes(&[1, 3]);
+        let reports = bus
+            .subscriber("long-reports")
+            .assert_called(4)
+            .received_raw();
+        assert!(
+            reports.iter().all(|report| report.len() > LONG.len()),
+            "each report arrives whole"
+        );
         tb.shutdown().await?;
         Ok(())
     })

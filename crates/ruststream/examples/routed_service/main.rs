@@ -15,11 +15,15 @@
 //!
 //! ```text
 //! # start the service (waits for ctrl-c; logs each delivery, dumps metrics on shutdown)
-//! cargo run --example routed_service --features macros,memory,json,metrics,asyncapi,logging -- run
+//! cargo run --example routed_service --features testing,macros,memory,json,metrics,asyncapi,logging \
+//!     -- run
 //!
 //! # generate the AsyncAPI document for its four channels
-//! cargo run --example routed_service --features macros,memory,json,metrics,asyncapi,logging \
+//! cargo run --example routed_service --features testing,macros,memory,json,metrics,asyncapi,logging \
 //!     -- asyncapi gen --yaml
+//!
+//! # run its tests
+//! cargo test --example routed_service --features testing,macros,memory,json,metrics,asyncapi,logging
 //! ```
 
 mod domain;
@@ -78,4 +82,42 @@ fn app() -> impl App {
             b.include_router(routes::orders(&metrics))
                 .include_router(routes::payments(&metrics))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+
+    use ruststream::memory::prelude::*;
+    use ruststream::testing::TestApp;
+
+    use crate::app;
+    use crate::domain::{MAX_QUANTITY, Order};
+
+    // The test publishes the order as its producer would, naming the channel at the call.
+    impl OutgoingDestination for Order {
+        type Form = CallerName;
+    }
+
+    #[tokio::test]
+    async fn an_order_over_the_limit_is_dropped() -> Result<(), Box<dyn Error>> {
+        let tb = TestApp::start(app()).await?;
+        let broker = tb.broker::<MemoryBroker>();
+        broker
+            .message(&Order {
+                id: 7,
+                customer: "ada".to_owned(),
+                item: "widget".to_owned(),
+                quantity: MAX_QUANTITY + 1,
+            })
+            .to("orders")
+            .publish()
+            .await?;
+
+        broker
+            .subscriber("orders")
+            .assert_called_once()
+            .settled(HandlerOutcome::drop());
+        Ok(())
+    }
 }

@@ -9,12 +9,9 @@
 //! cargo run --example testing --features testing,macros,memory,json
 //! ```
 
-use std::convert::Infallible;
 use std::error;
 
-use ruststream::memory::MemoryPublisher;
 use ruststream::memory::prelude::*;
-use ruststream::runtime::Identity;
 use ruststream::testing::TestApp;
 use serde::{Deserialize, Serialize};
 
@@ -25,43 +22,21 @@ struct Order {
 }
 
 #[derive(Outgoing, Serialize, Deserialize, PartialEq, Debug)]
+#[outgoing(name = "receipts")]
 struct Receipt {
     order_id: u64,
 }
 
-/// The application state: a publisher the handler uses to emit receipts.
-struct AppState {
-    receipts: MemoryPublisher,
+/// Replies to every order with its receipt.
+#[subscriber("orders", reply)]
+async fn handle_order(order: &Order) -> Receipt {
+    Receipt { order_id: order.id }
 }
 
-/// Validates an order and publishes a receipt for it.
-#[subscriber("orders")]
-async fn handle_order(
-    order: &Order,
-    ctx: &mut ruststream::runtime::Context<'_, (), AppState>,
-) -> HandlerOutcome {
-    let receipt = Receipt { order_id: order.id };
-    if ctx
-        .state()
-        .receipts
-        .message(&receipt)
-        .to("receipts")
-        .publish()
-        .await
-        .is_err()
-    {
-        return HandlerOutcome::retry();
-    }
-    HandlerOutcome::ack()
-}
-
-/// Builds the service: one broker, the order handler, and a receipts publisher in state.
-fn service() -> RustStream<Identity, AppState> {
-    let broker = MemoryBroker::new();
-    let receipts = broker.publisher();
+/// Builds the service: one broker and the order handler.
+fn service() -> impl App {
     RustStream::new(AppInfo::new("orders", "0.1.0"))
-        .on_startup(async move |()| Ok::<_, Infallible>(AppState { receipts }))
-        .with_broker(broker, |b| b.include(handle_order))
+        .with_broker(MemoryBroker::new(), |b| b.include(handle_order))
 }
 // --8<-- [end:app]
 
@@ -84,13 +59,13 @@ async fn main() -> Result<(), Box<dyn error::Error>> {
         .with(&Order { id: 42 })
         .settled(HandlerOutcome::ack());
 
-    // It published the matching receipt downstream.
+    // The reply went out as the matching receipt.
     tb.broker::<MemoryBroker>()
         .published::<Receipt>("receipts")
         .assert_called_once()
         .with(&Receipt { order_id: 42 });
 
-    println!("ok: handler validated, acked, and published a receipt");
+    println!("ok: the handler acked and replied with a receipt");
     Ok(())
 }
 // --8<-- [end:test]

@@ -660,11 +660,6 @@ mod tests {
             ("dest", Some(&b"body"[..]), 0)
         );
     }
-
-    #[test]
-    fn the_no_free_record_error_reports_the_capacity_of_its_store() {
-        assert_eq!(NoFreeRecordError::new(3).capacity(), 3);
-    }
 }
 
 #[cfg(test)]

@@ -172,26 +172,36 @@ async fn a_hook_on_an_out_slot_counts_its_publishes() -> Result<(), Box<dyn Erro
     Ok(())
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+// One thread, so the replayed batch is handled no earlier than the settle below, after the hook
+// is registered.
+#[tokio::test]
 async fn a_batch_calls_the_hook_once_per_batch() -> Result<(), Box<dyn Error>> {
-    let tb = TestApp::start(app()).await?;
-    let batches = Arc::new(AtomicUsize::new(0));
-    let seen = Arc::clone(&batches);
-    tb.broker::<MemoryBroker>()
+    // Retained before the service subscribes, so the lines arrive as one batch.
+    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(8)));
+    let publisher = broker.publisher();
+    for id in [1, 2, 3] {
+        publisher.message(&Line { id }).publish().await?;
+    }
+    let app = RustStream::new(AppInfo::new("bulk", "0.1.0")).with_broker(broker, |b| {
+        b.include(
+            take_bulk
+                .batch(nonzero!(8))
+                .start_at(MemoryPosition::start()),
+        )
+    });
+    let tb = TestApp::start(app).await?;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&calls);
+    tb.broker::<MemoryBroker<Retaining>>()
         .subscriber("bulk")
         .on_call(async move |bulk| {
-            let n = seen.fetch_add(1, Ordering::SeqCst) + 1;
-            bulk.assert_batch_sizes(&vec![1; n]);
+            seen.fetch_add(1, Ordering::SeqCst);
+            bulk.assert_batch_sizes(&[3]);
         });
 
-    for id in [1, 2] {
-        tb.broker::<MemoryBroker>()
-            .message(&Line { id })
-            .publish()
-            .await?;
-    }
+    tb.settle().await?;
 
-    assert_eq!(batches.load(Ordering::SeqCst), 2);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
     Ok(())
 }
 

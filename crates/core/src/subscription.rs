@@ -347,7 +347,7 @@ pub trait SubscriptionSource<C: ConnectedBroker> {
     ///
     /// ```
     /// # #[cfg(feature = "asyncapi")]
-    /// # fn demo() -> Result<(), ruststream::asyncapi::BindingError> {
+    /// # fn main() -> Result<(), ruststream::asyncapi::BindingError> {
     /// use ruststream::asyncapi::{Binding, Bindings};
     /// use ruststream::memory::MemoryBroker;
     /// use ruststream::{Connected, SubscriptionSource};
@@ -382,6 +382,8 @@ pub trait SubscriptionSource<C: ConnectedBroker> {
     /// # assert!(!queue.channel_bindings().is_empty());
     /// # Ok(())
     /// # }
+    /// # #[cfg(not(feature = "asyncapi"))]
+    /// # fn main() {}
     /// ```
     fn channel_bindings(&self) -> Bindings {
         Bindings::new()
@@ -399,7 +401,7 @@ pub trait SubscriptionSource<C: ConnectedBroker> {
     ///
     /// ```
     /// # #[cfg(feature = "asyncapi")]
-    /// # fn demo() -> Result<(), ruststream::asyncapi::BindingError> {
+    /// # fn main() -> Result<(), ruststream::asyncapi::BindingError> {
     /// use ruststream::asyncapi::{Binding, Bindings};
     /// use serde::Serialize;
     ///
@@ -421,6 +423,8 @@ pub trait SubscriptionSource<C: ConnectedBroker> {
     /// # assert!(!NatsQueue { group: "workers".into() }.operation_bindings().is_empty());
     /// # Ok(())
     /// # }
+    /// # #[cfg(not(feature = "asyncapi"))]
+    /// # fn main() {}
     /// ```
     fn operation_bindings(&self) -> Bindings {
         Bindings::new()
@@ -437,7 +441,7 @@ pub trait SubscriptionSource<C: ConnectedBroker> {
     ///
     /// ```
     /// # #[cfg(feature = "asyncapi")]
-    /// # fn demo() -> Result<(), ruststream::asyncapi::BindingError> {
+    /// # fn main() -> Result<(), ruststream::asyncapi::BindingError> {
     /// use ruststream::asyncapi::{Binding, Bindings};
     /// use serde::Serialize;
     ///
@@ -460,6 +464,8 @@ pub trait SubscriptionSource<C: ConnectedBroker> {
     /// # assert!(!KafkaTopic.message_bindings().is_empty());
     /// # Ok(())
     /// # }
+    /// # #[cfg(not(feature = "asyncapi"))]
+    /// # fn main() {}
     /// ```
     fn message_bindings(&self) -> Bindings {
         Bindings::new()
@@ -488,7 +494,8 @@ pub trait SubscriptionSource<C: ConnectedBroker> {
 /// # Examples
 ///
 /// ```
-/// # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
+/// # #[tokio::main(flavor = "current_thread")]
+/// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// use ruststream::memory::{MemoryBroker, MemorySource};
 /// use ruststream::{Broker, RedeliveryAddress, RedeliveryAddressed};
 ///

@@ -143,6 +143,12 @@ pub async fn every_order_is_confirmed_as_it_arrives() -> Result<(), Box<dyn Erro
     Ok(())
 }
 # }
+# #[cfg(all(feature = "testing", feature = "memory", feature = "macros", feature = "json"))]
+# #[tokio::main(flavor = "current_thread")]
+# async fn main() -> Result<(), Box<dyn std::error::Error>> {
+#     demo::every_order_is_confirmed_as_it_arrives().await
+# }
+# #[cfg(not(all(feature = "testing", feature = "memory", feature = "macros", feature = "json")))]
 # fn main() {}
 ```
 

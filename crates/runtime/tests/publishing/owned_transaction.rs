@@ -1,6 +1,5 @@
-//! Integration tests for the owned transaction kind: every `OwnedTransactions::transaction`
-//! call opens an independent client buffer that commits atomically or is discarded, without
-//! touching its sibling transactions or the handle's direct publishes.
+//! Integration tests for the typed publish over the owned transaction kind: the buffer holds
+//! what was published into it until the commit.
 
 use std::convert::Infallible;
 use std::pin::pin;
@@ -8,10 +7,7 @@ use std::pin::pin;
 use futures::{FutureExt, Stream, StreamExt};
 use ruststream::Settle;
 use ruststream::memory::{MemoryBroker, MemoryMessage};
-use ruststream::{
-    FromFramework, IncomingMessage, OutgoingMessage, OwnedTransactions, Publisher, Subscriber,
-    Transaction,
-};
+use ruststream::{IncomingMessage, Subscriber};
 
 /// Drains the next already-enqueued delivery (acking it), or `None` when the queue is empty.
 /// Memory fanout is synchronous, so absence here proves nothing was published.
@@ -27,118 +23,6 @@ where
     let payload = msg.payload().to_vec();
     msg.ack().await.expect("ack failed");
     Some(payload)
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn concurrent_transactions_commit_independently_and_atomically() {
-    let broker = MemoryBroker::new();
-    let mut subscriber = broker.subscribe("orders");
-    let publisher = broker.publisher();
-
-    let mut first = publisher.transaction().await.expect("first transaction");
-    let mut second = publisher.transaction().await.expect("second transaction");
-
-    first
-        .send(
-            OutgoingMessage::new("orders", b"first-a".as_slice()),
-            None,
-            FromFramework::__VALUE,
-        )
-        .await
-        .expect("publish into first failed");
-    second
-        .send(
-            OutgoingMessage::new("orders", b"second-a".as_slice()),
-            None,
-            FromFramework::__VALUE,
-        )
-        .await
-        .expect("publish into second failed");
-    first
-        .send(
-            OutgoingMessage::new("orders", b"first-b".as_slice()),
-            None,
-            FromFramework::__VALUE,
-        )
-        .await
-        .expect("publish into first failed");
-
-    // The handle stays direct while both transactions are open.
-    publisher
-        .send(
-            OutgoingMessage::new("orders", b"direct".as_slice()),
-            None,
-            FromFramework::__VALUE,
-        )
-        .await
-        .expect("direct publish failed");
-
-    let mut stream = pin!(subscriber.stream());
-    assert_eq!(
-        drain_next(&mut stream).await.as_deref(),
-        Some(b"direct".as_slice())
-    );
-    assert_eq!(
-        drain_next(&mut stream).await,
-        None,
-        "buffered publishes became visible before commit"
-    );
-
-    // Settling one transaction publishes exactly its buffer, leaving the sibling untouched.
-    second.commit().await.expect("second commit failed");
-    assert_eq!(
-        drain_next(&mut stream).await.as_deref(),
-        Some(b"second-a".as_slice())
-    );
-    assert_eq!(
-        drain_next(&mut stream).await,
-        None,
-        "the sibling transaction leaked into the commit"
-    );
-
-    first.commit().await.expect("first commit failed");
-    for expected in [b"first-a".as_slice(), b"first-b".as_slice()] {
-        assert_eq!(drain_next(&mut stream).await.as_deref(), Some(expected));
-    }
-    assert_eq!(drain_next(&mut stream).await, None);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn abort_discards_the_owned_buffer() {
-    let broker = MemoryBroker::new();
-    let mut subscriber = broker.subscribe("orders");
-    let publisher = broker.publisher();
-
-    let mut txn = publisher.transaction().await.expect("transaction failed");
-    txn.send(
-        OutgoingMessage::new("orders", b"gone".as_slice()),
-        None,
-        FromFramework::__VALUE,
-    )
-    .await
-    .expect("publish into the transaction failed");
-    txn.abort().await.expect("abort failed");
-
-    let mut stream = pin!(subscriber.stream());
-    assert_eq!(
-        drain_next(&mut stream).await,
-        None,
-        "aborted publish became visible"
-    );
-
-    // The handle is unaffected by the settled transaction.
-    publisher
-        .send(
-            OutgoingMessage::new("orders", b"kept".as_slice()),
-            None,
-            FromFramework::__VALUE,
-        )
-        .await
-        .expect("direct publish failed");
-    assert_eq!(
-        drain_next(&mut stream).await.as_deref(),
-        Some(b"kept".as_slice())
-    );
 }
 
 /// The typed sugar (`PublishExt::owned_transaction`) over the same owned kind; the default codec

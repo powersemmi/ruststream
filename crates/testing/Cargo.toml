@@ -107,6 +107,8 @@ embassy-futures.workspace = true
 # The runtime a compio test runs its `TestApp` on.
 compio.workspace = true
 futures-core.workspace = true
+# The big-stack runner of the shared batch gate.
+futures = { version = "0.3", features = ["executor"] }
 schemars = "1"
 thiserror = "2"
 

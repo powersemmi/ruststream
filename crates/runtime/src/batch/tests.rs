@@ -65,25 +65,73 @@ async fn per_element_outcomes_settle_individually() {
     assert!(futures::poll!(stream.next()).is_pending());
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+/// What happened to a batch's deliveries and continuations, in order.
+type SettleLog = Arc<Mutex<Vec<String>>>;
+
+/// A delivery that records its settlement. It yields first, so a task already spawned on a
+/// single-threaded runtime runs before the settlement is recorded.
+struct LoggedMessage {
+    payload: &'static str,
+    log: SettleLog,
+}
+
+impl LoggedMessage {
+    fn batch(payloads: &[&'static str], log: &SettleLog) -> Vec<Self> {
+        payloads
+            .iter()
+            .map(|&payload| Self {
+                payload,
+                log: Arc::clone(log),
+            })
+            .collect()
+    }
+
+    async fn settled(self, how: &str) -> Result<(), AckError> {
+        task::yield_now().await;
+        let entry = format!("{how} {}", self.payload);
+        self.log.lock().expect("log mutex poisoned").push(entry);
+        Ok(())
+    }
+}
+
+impl IncomingMessage for LoggedMessage {
+    fn payload(&self) -> &[u8] {
+        self.payload.as_bytes()
+    }
+
+    fn headers(&self) -> &HeaderSet {
+        static EMPTY: OnceLock<HeaderSet> = OnceLock::new();
+        EMPTY.get_or_init(HeaderSet::new)
+    }
+}
+
+impl Settle for LoggedMessage {
+    fn ack(self) -> impl Future<Output = Result<(), AckError>> {
+        self.settled("ack")
+    }
+
+    fn nack(self, requeue: bool) -> impl Future<Output = Result<(), AckError>> {
+        self.settled(if requeue { "requeue" } else { "drop" })
+    }
+}
+
+// The current-thread runtime, so the order of the log is the order the adapter chose.
+#[tokio::test]
 async fn per_element_continuations_run_after_settle() {
-    use tokio::sync::Notify;
-
-    let broker = MemoryBroker::new();
-    let mut sub = broker.subscribe("after-batch");
-    publish_numbers(&broker, "after-batch", &[0, 1]).await;
-
     // Element 0 acks with a continuation; element 1 retries with no continuation.
-    let ran = Arc::new(Notify::new());
-    let signal = Arc::clone(&ran);
+    let log = SettleLog::default();
+    let continued = Arc::clone(&log);
     let handler = typed_batch(JsonCodec, move |batch: &[u32], _ctx: &mut Context| {
-        let signal = Arc::clone(&signal);
         let outcomes: Vec<HandlerOutcome> = batch
             .iter()
             .map(|n| {
                 if *n == 0 {
-                    let signal = Arc::clone(&signal);
-                    HandlerOutcome::ack().and_after(async move { signal.notify_one() })
+                    let log = Arc::clone(&continued);
+                    HandlerOutcome::ack().and_after(async move {
+                        log.lock()
+                            .expect("log mutex poisoned")
+                            .push("continuation".to_owned());
+                    })
                 } else {
                     HandlerOutcome::retry()
                 }
@@ -98,21 +146,19 @@ async fn per_element_continuations_run_after_settle() {
     let host = Tracked(tasks.clone());
     let headers = HeaderSet::new();
     let mut ctx = Context::new("after-batch", &headers, &state, (), &delivery);
-    let batch = pull_batch(&mut sub).await;
+    let batch = LoggedMessage::batch(&["0", "1"], &log);
     handled(&handler, batch, &mut Vec::new(), &mut ctx, &host).await;
-
-    // The continuation for element 0 runs on the tracked set after settling.
-    ran.notified().await;
     tasks.close();
     tasks.wait().await;
 
-    // Element 1 (no continuation) retried and comes back; element 0 is gone.
-    let redelivered = pull_batch(&mut sub).await;
-    let payloads: Vec<&[u8]> = redelivered.iter().map(IncomingMessage::payload).collect();
-    assert_eq!(payloads, [b"1"]);
-    for msg in redelivered {
-        Settle::ack(msg).await.unwrap();
-    }
+    let log = log.lock().expect("log mutex poisoned").clone();
+    let at = |entry: &str| {
+        log.iter()
+            .position(|logged| logged == entry)
+            .unwrap_or_else(|| panic!("{entry} is missing from {log:?}"))
+    };
+    assert!(at("ack 0") < at("continuation"), "{log:?}");
+    assert!(log.iter().any(|logged| logged == "requeue 1"), "{log:?}");
 }
 
 #[tokio::test]
@@ -564,8 +610,11 @@ impl Input for Frame<'_> {
     type Axis = SoloDeserialized<Frame<'static>>;
 }
 
+/// The payloads each call of a batch handler was lent, one entry per call.
+type Calls = Arc<Mutex<Vec<Vec<Vec<u8>>>>>;
+
 /// A batch handler over self-constructed payload views, for the adapter below.
-struct Frames(Arc<Mutex<Vec<Vec<u8>>>>);
+struct Frames(Calls);
 
 impl<'p> SliceHandler<Frame<'p>> for Frames {
     fn handle_slice(
@@ -576,38 +625,33 @@ impl<'p> SliceHandler<Frame<'p>> for Frames {
         self.0
             .lock()
             .expect("frames mutex poisoned")
-            .extend(batch.iter().map(|frame| frame.0.to_vec()));
+            .push(batch.iter().map(|frame| frame.0.to_vec()).collect());
         ready(BatchResult::Uniform(HandlerOutcome::ack()))
     }
 }
 
 #[tokio::test]
 async fn a_deserialized_batch_lends_the_payloads_and_settles_the_deliveries() {
-    let broker = MemoryBroker::new();
-    let mut sub = broker.subscribe("raw-batch");
-    publish_payloads(&broker, "raw-batch", &[b"one", b"two"]).await;
-
-    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen = Calls::default();
     let handler = DeserializedBatch::<_, Frame<'static>, _>::over(Frames(Arc::clone(&seen)));
     assert!(format!("{handler:?}").contains("DeserializedBatch"));
 
+    let log = SettleLog::default();
     let state = ();
     let delivery = Delivery::empty();
     let host = Tracked(TaskTracker::new());
     let headers = HeaderSet::new();
     let mut ctx = Context::new("raw-batch", &headers, &state, (), &delivery);
-    let batch = pull_batch(&mut sub).await;
+    let batch = LoggedMessage::batch(&["one", "two"], &log);
     handled(&handler, batch, &mut (), &mut ctx, &host).await;
 
-    assert_eq!(
-        seen.lock().unwrap().as_slice(),
-        [b"one".to_vec(), b"two".to_vec()],
-    );
+    assert_eq!(*seen.lock().unwrap(), [[b"one".to_vec(), b"two".to_vec()]]);
+    assert_eq!(*log.lock().unwrap(), ["ack one", "ack two"]);
 }
 
 #[tokio::test]
 async fn an_empty_deserialized_batch_reaches_no_handler() {
-    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen = Calls::default();
     let handler = DeserializedBatch::<_, Frame<'static>, _>::over(Frames(Arc::clone(&seen)));
 
     let state = ();
@@ -624,7 +668,7 @@ async fn an_empty_deserialized_batch_reaches_no_handler() {
     )
     .await;
 
-    assert_eq!(*seen.lock().unwrap(), Vec::<Vec<u8>>::new());
+    assert_eq!(*seen.lock().unwrap(), Vec::<Vec<Vec<u8>>>::new());
 }
 
 /// An element whose construction fails is settled by the decode policy and never reaches the
@@ -635,7 +679,7 @@ async fn a_failed_construction_is_settled_and_the_rest_reach_the_batch() {
     let mut sub = broker.subscribe("raw-batch");
     publish_payloads(&broker, "raw-batch", &[b"one", b"", b"two"]).await;
 
-    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen = Calls::default();
     let handler = DeserializedBatch::<_, Frame<'static>, _>::over(Frames(Arc::clone(&seen)))
         .with_decode(FailurePolicy::Drop);
 
@@ -647,10 +691,7 @@ async fn a_failed_construction_is_settled_and_the_rest_reach_the_batch() {
     let batch = pull_batch(&mut sub).await;
     handled(&handler, batch, &mut (), &mut ctx, &host).await;
 
-    assert_eq!(
-        seen.lock().unwrap().as_slice(),
-        [b"one".to_vec(), b"two".to_vec()],
-    );
+    assert_eq!(*seen.lock().unwrap(), [[b"one".to_vec(), b"two".to_vec()]]);
 }
 
 /// A delivery with no native delayed redelivery: `supports_nack_after` stays at the trait default

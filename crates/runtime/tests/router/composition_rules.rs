@@ -9,6 +9,8 @@
 
 use crate::common;
 
+use std::convert::Infallible;
+use std::sync::Arc;
 use std::time::Duration;
 
 use common::{Order, Receipt};
@@ -16,10 +18,18 @@ use futures::future::join_all;
 use ruststream::Buffered;
 use ruststream::memory::prelude::*;
 use ruststream::testing::TestApp;
+use tokio::sync::Barrier;
+use tokio::time;
 
-/// Each batch's replies go out in one transaction; the pool runs the batches concurrently.
+/// A pool that ran its batches one at a time parks on the barrier forever; the deadline turns
+/// that into a failed assertion.
+const OVERLAP_DEADLINE: Duration = Duration::from_secs(5);
+
+/// Passes the barrier only with two batches in flight at once; the replies of each batch go out
+/// in a transaction.
 #[subscriber("tx-in", reply("tx-out"), workers(2))]
-async fn tx_confirm(orders: &[Order]) -> Vec<Receipt> {
+async fn tx_confirm(orders: &[Order], ctx: &mut Context<'_, (), Arc<Barrier>>) -> Vec<Receipt> {
+    ctx.state().wait().await;
     orders.iter().map(|o| Receipt { id: o.id }).collect()
 }
 
@@ -35,26 +45,32 @@ fn sorted_ids(receipts: &[Receipt]) -> Vec<u32> {
     ids
 }
 
-/// Transactional reply publishing composes with a batch pool: every delivered order is
-/// confirmed exactly through its own batch's transaction, with batches in flight concurrently.
+/// Transactional reply publishing composes with a batch pool: batches are in flight
+/// concurrently, and every delivered order's reply is committed exactly once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn transactional_replies_compose_with_a_batch_pool() {
-    let app = RustStream::new(AppInfo::new("tx", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-        b.include(tx_confirm.batch(nonzero!(4)))
-            .out(Reply, TransactionalPublish)
-            .transactional()
-    });
+    let app = RustStream::new(AppInfo::new("tx", "0.1.0"))
+        .on_startup(async move |()| Ok::<_, Infallible>(Arc::new(Barrier::new(2))))
+        .with_broker(MemoryBroker::new(), |b| {
+            b.include(tx_confirm.batch(nonzero!(1)))
+                .out(Reply, TransactionalPublish)
+                .transactional()
+        });
     let tb = TestApp::start(app).await.expect("startup failed");
 
     // Four orders, each published once; expect one committed receipt per handled order.
     let input = orders(4);
-    for result in join_all(
-        input
-            .iter()
-            .map(|order| tb.message(order).to("tx-in").publish()),
+    let published = time::timeout(
+        OVERLAP_DEADLINE,
+        join_all(
+            input
+                .iter()
+                .map(|order| tb.message(order).to("tx-in").publish()),
+        ),
     )
     .await
-    {
+    .expect("two batches are in flight at once");
+    for result in published {
         result.expect("publish");
     }
 
@@ -123,18 +139,12 @@ async fn pooled_relay(o: &Order) -> Receipt {
     Receipt { id: o.id }
 }
 
-#[subscriber("pub-out")]
-async fn pooled_check(_r: &Receipt) -> HandlerOutcome {
-    HandlerOutcome::ack()
-}
-
 /// A publishing handler composes with a worker pool: every delivery's reply arrives; reply
 /// order across deliveries is not promised (the pool processes them concurrently).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn publishing_replies_compose_with_a_worker_pool() {
-    let app = RustStream::new(AppInfo::new("pub", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-        b.include(pooled_relay).include(pooled_check)
-    });
+    let app = RustStream::new(AppInfo::new("pub", "0.1.0"))
+        .with_broker(MemoryBroker::new(), |b| b.include(pooled_relay));
     let tb = TestApp::start(app).await.expect("startup failed");
 
     let input = orders(4);
@@ -148,7 +158,10 @@ async fn publishing_replies_compose_with_a_worker_pool() {
         result.expect("publish");
     }
 
-    let replied: Vec<Receipt> = tb.broker::<MemoryBroker>().subscriber("pub-out").received();
+    let replied: Vec<Receipt> = tb
+        .broker::<MemoryBroker>()
+        .published::<Receipt>("pub-out")
+        .decoded();
     assert_eq!(
         sorted_ids(&replied),
         [1, 2, 3, 4],

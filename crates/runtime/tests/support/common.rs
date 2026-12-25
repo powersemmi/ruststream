@@ -12,13 +12,10 @@
 use std::future::poll_fn;
 use std::pin::Pin;
 use std::task::{Context, Poll, ready};
-use std::time::Duration;
 
 use ruststream::memory::ConnectedMemoryBroker;
 use ruststream::memory::LogMode;
-use ruststream::memory::Retention;
-use ruststream::memory::{MemoryBroker, MemoryPublisher, Retaining};
-use ruststream::testing;
+use ruststream::memory::MemoryBroker;
 use serde::{Deserialize, Serialize};
 
 /// The message the suites drive when the payload is not what they are asserting on: one field,
@@ -56,12 +53,6 @@ pub(crate) struct Receipt {
 #[allow(dead_code)]
 pub(crate) struct Event {
     pub(crate) id: u64,
-}
-
-/// An [`Event`] encoded for the wire.
-#[allow(dead_code)]
-pub(crate) fn payload(id: u64) -> Vec<u8> {
-    serde_json::to_vec(&Event { id }).expect("an event serializes")
 }
 
 /// Bytes published as themselves: the named wire a suite injects an arbitrary payload through.
@@ -118,36 +109,6 @@ pub(crate) async fn connected<Log: LogMode>(
     ruststream::Broker::connect(broker.clone())
         .await
         .expect("memory connect is infallible")
-}
-
-/// A fresh memory broker with the two handles a suite drives it through: one to publish input,
-/// one to read the publish log. The broker itself is returned to be moved into the app.
-///
-/// Reading a publish log back means the broker has to keep one, so this is the retaining form;
-/// the window is wider than anything these suites publish.
-#[allow(dead_code)]
-pub(crate) async fn observed_memory() -> (
-    MemoryBroker<Retaining>,
-    MemoryPublisher,
-    ConnectedMemoryBroker<Retaining>,
-) {
-    let broker = MemoryBroker::retaining(Retention::Messages(ruststream::nonzero!(64)));
-    let ingress = broker.publisher();
-    let observer = connected(&broker).await;
-    (broker, ingress, observer)
-}
-
-/// Asserts that exactly one [`Event`] carrying `id` was published to `name`.
-#[allow(dead_code)]
-pub(crate) async fn expect_id<Log: LogMode>(
-    observer: &ConnectedMemoryBroker<Log>,
-    name: &str,
-    id: u64,
-) {
-    let seen = testing::expect_published(observer, name, 1, Duration::from_secs(2)).await;
-    assert_eq!(seen.len(), 1, "expected one publish on {name}");
-    let event: Event = serde_json::from_slice(seen[0].payload()).expect("decodes");
-    assert_eq!(event.id, id, "the event published on {name}");
 }
 
 /// The next batch a stream fills a fresh slot with, or `None` where the subscription ended: the

@@ -6,6 +6,7 @@
 // The tokio harness's futures are not `Send`; the test drives them on its own thread.
 #![allow(clippy::future_not_send)]
 #![cfg(all(
+    feature = "json",
     feature = "macros",
     feature = "memory",
     feature = "testing",
@@ -13,16 +14,16 @@
     feature = "tokio"
 ))]
 
+use std::error::Error;
 use std::future::ready;
 use std::sync::atomic::Ordering;
 
 use log::LevelFilter;
-use ruststream::PublishOutcome;
-use ruststream::diagnostics::{LogLogger, TracingLogger};
+use ruststream::diagnostics::{LogLogger, TracingLogger, warn};
 use ruststream::memory::prelude::*;
-use ruststream::memory::{ConnectedMemoryBroker, MemoryPublisher};
+use ruststream::runtime::{Outgoing, PublishLayer, PublishNext, PublishPipeline};
 use ruststream::testing::TestApp;
-use ruststream::{FromFramework, OutgoingMessage, PairError, Take};
+use serde::Serialize;
 use tracing::Level;
 use tracing::subscriber::set_default;
 
@@ -34,53 +35,30 @@ use logger_capture::{RECORDS, Traced, rank, take_records};
 struct Job<'a>(&'a [u8]);
 
 /// The job's answer.
-#[derive(Outgoing, Serialized)]
+#[derive(Outgoing, Serialize)]
 struct Answer(Vec<u8>);
 
 /// A job for the app, as its bytes.
 #[derive(Outgoing, Serialized)]
 struct Work(Vec<u8>);
 
-/// Answers every job; the answer's publisher refuses it.
+/// Answers every job; the app refuses the answer.
 #[subscriber("jobs", reply("answers"))]
 async fn on_job(job: &Job<'_>) -> Answer {
     Answer(job.0.to_vec())
 }
 
-/// A reply policy whose publisher fails every publish, so the answer is lost.
-struct Refusing;
-
+/// Fails every publish of the app, so the answer is lost on its way out.
 #[derive(Clone)]
-struct Refuser {
-    inner: MemoryPublisher,
-}
+struct Refuses;
 
-impl Publisher for Refuser {
-    type Payload = Take;
-    type Error = MemoryError;
-    type Options = ();
-
-    fn send<'msg>(
-        &self,
-        msg: OutgoingMessage<'msg, BytesMut>,
-        options: Option<&Self::Options>,
-        _by: FromFramework,
-    ) -> impl Future<Output = PublishOutcome<'msg, MemoryError, Take>> {
-        let _ = (&self.inner, options, msg);
-        ready(Err(MemoryError::ShutDown.into()))
-    }
-}
-
-impl PublishPolicy<ConnectedMemoryBroker> for Refusing {
-    type Live = Refuser;
-
-    fn pair(
-        self,
-        connected: &ConnectedMemoryBroker,
-    ) -> impl Future<Output = Result<Refuser, PairError>> {
-        ready(Ok(Refuser {
-            inner: connected.publisher(),
-        }))
+impl PublishLayer for Refuses {
+    fn on_publish<'a, N: PublishPipeline, P: Publisher>(
+        &'a self,
+        _out: &'a mut Outgoing<'_>,
+        _next: PublishNext<'a, N, P>,
+    ) -> impl Future<Output = Result<(), Box<dyn Error + Send + Sync>>> {
+        ready(Err("the broker is down".into()))
     }
 }
 
@@ -104,9 +82,11 @@ async fn lose_a_reply(choice: Choice) {
         Choice::Tracing => setup.logger(TracingLogger),
         Choice::Log => setup.logger(LogLogger),
     };
-    let app = setup.with_broker(MemoryBroker::new(), |b| {
-        b.include(on_job).out_reply(Refusing)
-    });
+    let app = setup
+        .publish_layer(Refuses)
+        .with_broker(MemoryBroker::new(), |b| {
+            b.include(on_job).out_reply(Publish)
+        });
     let tb = TestApp::start(app).await.expect("start");
     tb.broker::<MemoryBroker>()
         .message(&Work(b"x".to_vec()))
@@ -190,4 +170,19 @@ async fn the_framework_reports_only_through_the_logger_the_app_selected() {
     log::set_max_level(LevelFilter::Warn);
     lose_a_reply(Choice::Log).await;
     assert_lost_reply(&take_records());
+
+    // A broker crate's own warning goes to the same logger, with its target and fields.
+    let code = 7;
+    warn!(target: "ruststream::broker", code = code, "a read of the connection failed");
+    let records = take_records();
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert!(
+        records[0].starts_with("WARN ruststream::broker:"),
+        "{records:?}"
+    );
+    assert!(
+        records[0].contains("a read of the connection failed"),
+        "{records:?}"
+    );
+    assert!(records[0].contains("code=7"), "{records:?}");
 }

@@ -11,7 +11,6 @@ use std::cell::Cell;
 use std::error::Error;
 use std::iter::once;
 use std::rc::Rc;
-use std::thread;
 use std::time::Duration;
 
 use assert_no_alloc::AllocDisabler;
@@ -33,6 +32,11 @@ use ruststream::testing::embedded::TestApp;
 use ruststream::{
     BufferFull, Deserialized, EncodeBuf, Outgoing, PayloadBuf, Serialized, subscriber,
 };
+
+#[path = "support/embedded_batch.rs"]
+mod embedded_batch;
+
+use embedded_batch::{hold_if, on_stack, publish_gated};
 
 /// Fails an allocation made while the harness polls the app.
 #[global_allocator]
@@ -322,28 +326,19 @@ const BATCH_STACK: usize = if cfg!(target_arch = "x86_64") { 2 } else { 4 } * 10
 
 #[test]
 fn a_batch_makes_no_allocation_of_the_framework() -> Result<(), Box<dyn Error>> {
-    let scenario = thread::Builder::new().stack_size(BATCH_STACK).spawn(|| {
-        block_on(async {
-            let scenario = async {
-                let tb = TestApp::start(batch_app(Bus::new(&BUS))).await?;
-                for _ in 0..3 {
-                    tb.broker::<Bus>()
-                        .message(&Batched(b"job"))
-                        .publish()
-                        .await?;
-                }
+    on_stack(BATCH_STACK, async || {
+        let tb = TestApp::start(batch_app(Bus::new(&BUS))).await?;
+        for _ in 0..3 {
+            tb.broker::<Bus>()
+                .message(&Batched(b"job"))
+                .publish()
+                .await?;
+        }
 
-                tb.broker::<Bus>().subscriber("batched").assert_called(3);
-                tb.shutdown().await?;
-                Ok::<(), Box<dyn Error>>(())
-            };
-            scenario.await.map_err(|err| err.to_string())
-        })
-    })?;
-    scenario
-        .join()
-        .map_err(|_| "the batch scenario panicked")??;
-    Ok(())
+        tb.broker::<Bus>().subscriber("batched").assert_called(3);
+        tb.shutdown().await?;
+        Ok(())
+    })
 }
 
 /// A bus whose messages carry up to 512 bytes.
@@ -381,10 +376,14 @@ impl ReplyShape for Large {
 #[outgoing(name = "poll")]
 struct Poll(&'static [u8]);
 
-/// Answers every poll with the readings.
+/// Answers every poll with the readings, and counts the replies it loses.
 #[subscriber(LocalMemorySource::new("poll"), reply)]
-async fn on_poll(poll: &Job<'_>) -> Large {
+async fn on_poll(poll: &Job<'_>, ctx: &mut Context<'_, (), Counter>) -> Large {
     let _ = poll.0;
+    let lost = ctx.state().clone();
+    if let Ok(after) = ctx.after(HandlerOutcome::ack()) {
+        after.error(async move |_failures: &Failures| lost.0.set(lost.0.get() + 1));
+    }
     Large
 }
 
@@ -395,33 +394,40 @@ async fn on_readings(readings: &Job<'_>) -> HandlerOutcome {
     HandlerOutcome::ack()
 }
 
-fn roomy_app(bus: Wide) -> EmbeddedApp<impl Mounts> {
-    EmbeddedApp::new().with_broker(bus, |b| {
-        b.include(on_readings)
-            .include(on_poll)
-            .out_reply(LocalMemoryPublish)
-            .encode_capacity::<512>()
-    })
+fn roomy_app(bus: Wide) -> EmbeddedApp<impl Mounts<State = Counter>> {
+    EmbeddedApp::new()
+        .with_state(Counter::default())
+        .with_broker(bus, |b| {
+            b.include(on_readings)
+                .include(on_poll)
+                .out_reply(LocalMemoryPublish)
+                .encode_capacity::<512>()
+        })
 }
 
-fn default_app(bus: Wide) -> EmbeddedApp<impl Mounts> {
-    EmbeddedApp::new().with_broker(bus, |b| {
-        b.include(on_readings)
-            .include(on_poll)
-            .out_reply(LocalMemoryPublish)
-    })
+fn default_app(bus: Wide) -> EmbeddedApp<impl Mounts<State = Counter>> {
+    EmbeddedApp::new()
+        .with_state(Counter::default())
+        .with_broker(bus, |b| {
+            b.include(on_readings)
+                .include(on_poll)
+                .out_reply(LocalMemoryPublish)
+        })
 }
 
 #[test]
 fn a_mount_with_room_for_four_hundred_bytes_encodes_a_reply_of_that_size()
 -> Result<(), Box<dyn Error>> {
     block_on(async {
-        let tb = TestApp::start(roomy_app(Wide::new(&WIDE_BUS))).await?;
+        let lost = Counter::default();
+        let shared = lost.clone();
+        let tb = TestApp::with_state(roomy_app(Wide::new(&WIDE_BUS)), move |_| shared).await?;
         tb.broker::<Wide>().message(&Poll(b"?")).publish().await?;
 
         tb.broker::<Wide>()
             .subscriber("readings")
             .assert_called_once();
+        assert_eq!(lost.0.get(), 0, "the reply fits");
         tb.shutdown().await?;
         Ok(())
     })
@@ -431,10 +437,19 @@ fn a_mount_with_room_for_four_hundred_bytes_encodes_a_reply_of_that_size()
 fn a_mount_at_the_default_room_refuses_a_reply_of_four_hundred_bytes() -> Result<(), Box<dyn Error>>
 {
     block_on(async {
-        let tb = TestApp::start(default_app(Wide::new(&WIDE_BUS))).await?;
+        let lost = Counter::default();
+        let shared = lost.clone();
+        let tb = TestApp::with_state(default_app(Wide::new(&WIDE_BUS)), move |_| shared).await?;
         tb.broker::<Wide>().message(&Poll(b"?")).publish().await?;
 
-        tb.broker::<Wide>().subscriber("readings").assert_called(0);
+        let bus = tb.broker::<Wide>();
+        bus.subscriber("poll").assert_called_once();
+        bus.subscriber("readings").assert_called(0);
+        assert_eq!(
+            lost.0.get(),
+            1,
+            "the refusal reaches the error continuation"
+        );
         tb.shutdown().await?;
         Ok(())
     })
@@ -615,24 +630,10 @@ struct Posted(&'static [u8]);
 /// on top of the batch's frames, which the build without optimisation lays out in full.
 const STORE_STACK: usize = 4 * BATCH_STACK;
 
-/// Runs a batch scenario on a thread of the stack [`STORE_STACK`] gives it.
-fn on_batch_stack(
-    scenario: impl AsyncFnOnce() -> Result<(), Box<dyn Error>> + Send + 'static,
-) -> Result<(), Box<dyn Error>> {
-    thread::Builder::new()
-        .stack_size(STORE_STACK)
-        .spawn(move || block_on(scenario()).map_err(|err| err.to_string()))?
-        .join()
-        .map_err(|_| "the batch scenario panicked")??;
-    Ok(())
-}
-
 /// Holds the handler for a second of the clock on a `gate` job, so the jobs behind it make one
 /// batch.
 async fn hold_on_gate(jobs: &[Job<'_>]) {
-    if jobs.iter().any(|job| job.0 == b"gate") {
-        embassy_time::Timer::after(embassy_time::Duration::from_secs(1)).await;
-    }
+    hold_if(jobs.iter().any(|job| job.0 == b"gate")).await;
 }
 
 /// Asks one retry for the whole batch.
@@ -777,15 +778,15 @@ async fn publish_batch(
     to: &str,
     jobs: [&'static [u8]; 3],
 ) -> Result<(), Box<dyn Error>> {
-    for job in once(&b"gate"[..]).chain(jobs) {
+    publish_gated(tb, &b"gate"[..], jobs, async |body| {
         tb.broker::<Bus>()
-            .message(&Posted(job))
+            .message(&Posted(body))
             .to(to)
             .publish()
             .await?;
-    }
-    tb.advance(Duration::from_secs(1)).await?;
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 /// Starts `app` with a counter the test keeps a handle to.
@@ -800,7 +801,7 @@ async fn start_batch_app<Built: Mounts<State = Counter> + 'static>(
 
 #[test]
 fn a_whole_batch_retry_makes_no_allocation_of_the_framework() -> Result<(), Box<dyn Error>> {
-    on_batch_stack(async || {
+    on_stack(STORE_STACK, async || {
         let (tb, _counter) = start_batch_app(whole_app).await?;
         publish_batch(&tb, "bwhole", [b"a", b"b", b"c"]).await?;
         tb.advance(LATER).await?;
@@ -816,7 +817,7 @@ fn a_whole_batch_retry_makes_no_allocation_of_the_framework() -> Result<(), Box<
 #[test]
 fn elements_with_mixed_outcomes_make_no_allocation_of_the_framework() -> Result<(), Box<dyn Error>>
 {
-    on_batch_stack(async || {
+    on_stack(STORE_STACK, async || {
         let (tb, _counter) = start_batch_app(each_app).await?;
         publish_batch(&tb, "beach", [b"a", b"ok", b"c"]).await?;
         tb.advance(LATER).await?;
@@ -837,7 +838,7 @@ fn elements_with_mixed_outcomes_make_no_allocation_of_the_framework() -> Result<
 #[test]
 fn a_full_store_reaches_the_error_continuation_of_a_batch_element_without_allocation()
 -> Result<(), Box<dyn Error>> {
-    on_batch_stack(async || {
+    on_stack(STORE_STACK, async || {
         let (tb, lost) = start_batch_app(lossy_app).await?;
         publish_batch(&tb, "blossy", [b"a", b"b", b"c"]).await?;
         publish_batch(&tb, "blossy", [b"d", b"ok", b"e"]).await?;
@@ -851,7 +852,7 @@ fn a_full_store_reaches_the_error_continuation_of_a_batch_element_without_alloca
 #[test]
 fn the_element_that_reaches_the_cap_goes_to_the_dead_letter_without_allocation()
 -> Result<(), Box<dyn Error>> {
-    on_batch_stack(async || {
+    on_stack(STORE_STACK, async || {
         let (tb, _counter) = start_batch_app(dead_letter_app).await?;
         tb.broker::<Bus>()
             .message(&Posted(b"a"))
@@ -871,7 +872,17 @@ fn the_element_that_reaches_the_cap_goes_to_the_dead_letter_without_allocation()
 
         let bus = tb.broker::<Bus>();
         bus.subscriber("bdead").assert_batch_sizes(&[1, 1, 2]);
-        bus.subscriber("bdeadletter").assert_called_once();
+        let dead: Vec<Vec<u8>> = bus
+            .subscriber("bdeadletter")
+            .received_raw()
+            .iter()
+            .map(|one| one.to_vec())
+            .collect();
+        assert_eq!(
+            dead,
+            [b"a".to_vec()],
+            "the twice-tried job, not a fresh one"
+        );
         tb.shutdown().await?;
         Ok(())
     })
@@ -880,7 +891,7 @@ fn the_element_that_reaches_the_cap_goes_to_the_dead_letter_without_allocation()
 #[test]
 fn the_continuations_of_a_batch_make_no_allocation_of_the_framework() -> Result<(), Box<dyn Error>>
 {
-    on_batch_stack(async || {
+    on_stack(STORE_STACK, async || {
         let (tb, ran) = start_batch_app(then_app).await?;
         publish_batch(&tb, "bthen", [b"a", b"b", b"c"]).await?;
         assert_eq!(ran.0.get(), 1, "one continuation for the whole batch");
@@ -987,7 +998,7 @@ async fn publish_jobs(tb: &TestApp, jobs: &[&'static [u8]]) -> Result<(), Box<dy
 #[test]
 fn a_uniform_error_reads_every_failed_copy_of_the_batch_once_after_the_last_copy_is_reported()
 -> Result<(), Box<dyn Error>> {
-    on_batch_stack(async || {
+    on_stack(STORE_STACK, async || {
         let (tb, tally) = start_fan_app().await?;
         // Two records go to the first batch's copies, so of the next three jobs one waits for its
         // delay and two find no record.
@@ -1019,7 +1030,7 @@ fn a_uniform_error_reads_every_failed_copy_of_the_batch_once_after_the_last_copy
 #[test]
 fn a_uniform_batch_where_every_copy_failed_calls_the_error_and_not_the_follow_up()
 -> Result<(), Box<dyn Error>> {
-    on_batch_stack(async || {
+    on_stack(STORE_STACK, async || {
         let (tb, tally) = start_fan_app().await?;
         publish_jobs(&tb, &[b"1", b"2", b"3"]).await?;
         publish_jobs(&tb, &[b"4", b"5", b"6"]).await?;
@@ -1034,7 +1045,7 @@ fn a_uniform_batch_where_every_copy_failed_calls_the_error_and_not_the_follow_up
 #[test]
 fn a_second_uniform_error_waits_for_the_first_and_reads_only_its_own_failures()
 -> Result<(), Box<dyn Error>> {
-    on_batch_stack(async || {
+    on_stack(STORE_STACK, async || {
         let (tb, tally) = start_fan_app().await?;
         publish_jobs(&tb, &[b"1", b"2"]).await?;
         publish_jobs(&tb, &[b"3", b"4", b"5"]).await?;

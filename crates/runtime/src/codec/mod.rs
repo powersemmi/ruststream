@@ -262,7 +262,7 @@ impl ciborium_io::Write for BufWriter<'_> {
 /// # #[cfg(feature = "json")]
 /// # mod demo {
 /// use ruststream::BytesMut;
-/// use ruststream::codec::{Codec, CodecError};
+/// use ruststream::codec::{Codec, CodecError, JsonCodec};
 /// use ruststream::memory::prelude::*;
 /// use serde::de::DeserializeOwned;
 /// use serde::{Deserialize, Serialize};
@@ -273,20 +273,22 @@ impl ciborium_io::Write for BufWriter<'_> {
 ///
 /// impl Codec for OrdersJson {
 ///     const CONTENT_TYPE: &'static str = "application/vnd.orders.v1+json";
-///     type Frame<'a> = ();
+///     type Frame<'a> = <JsonCodec as Codec>::Frame<'a>;
 ///
-///     fn frame<'a>(&'a self, _payload: &'a [u8]) -> Result<Self::Frame<'a>, CodecError> {
-///         Ok(())
+///     fn frame<'a>(&'a self, payload: &'a [u8]) -> Result<Self::Frame<'a>, CodecError> {
+///         JsonCodec.frame(payload)
 ///     }
 ///
 ///     fn encode<T: Serialize>(&self, value: &T) -> Result<BytesMut, CodecError> {
-///         let bytes =
-///             serde_json::to_vec(value).map_err(|error| CodecError::Encode(Box::new(error)))?;
-///         Ok(BytesMut::from(bytes.as_slice()))
+///         JsonCodec.encode(value)
+///     }
+///
+///     fn encode_into<T: Serialize>(&self, value: &T, buf: &mut BytesMut) -> Result<(), CodecError> {
+///         JsonCodec.encode_into(value, buf)
 ///     }
 ///
 ///     fn decode<T: DeserializeOwned>(&self, bytes: &[u8]) -> Result<T, CodecError> {
-///         serde_json::from_slice(bytes).map_err(|error| CodecError::Decode(Box::new(error)))
+///         JsonCodec.decode(bytes)
 ///     }
 /// }
 ///
@@ -414,7 +416,7 @@ pub trait Codec: Send + Sync + Clone {
     /// # #[cfg(feature = "json")]
     /// # mod demo {
     /// use ruststream::BytesMut;
-    /// use ruststream::codec::{Codec, CodecError};
+    /// use ruststream::codec::{Codec, CodecError, JsonCodec};
     /// use ruststream::memory::prelude::*;
     /// use serde::de::DeserializeOwned;
     /// use serde::{Deserialize, Serialize};
@@ -426,20 +428,22 @@ pub trait Codec: Send + Sync + Clone {
     ///
     /// impl Codec for OrdersJson {
     ///     const CONTENT_TYPE: &'static str = "application/vnd.orders.v1+json";
-    ///     type Frame<'a> = ();
+    ///     type Frame<'a> = <JsonCodec as Codec>::Frame<'a>;
     ///
-    ///     fn frame<'a>(&'a self, _payload: &'a [u8]) -> Result<Self::Frame<'a>, CodecError> {
-    ///         Ok(())
+    ///     fn frame<'a>(&'a self, payload: &'a [u8]) -> Result<Self::Frame<'a>, CodecError> {
+    ///         JsonCodec.frame(payload)
     ///     }
     ///
     ///     fn encode<T: Serialize>(&self, value: &T) -> Result<BytesMut, CodecError> {
-    ///         let bytes = serde_json::to_vec(value)
-    ///             .map_err(|error| CodecError::Encode(Box::new(error)))?;
-    ///         Ok(BytesMut::from(bytes.as_slice()))
+    ///         JsonCodec.encode(value)
+    ///     }
+    ///
+    ///     fn encode_into<T: Serialize>(&self, value: &T, buf: &mut BytesMut) -> Result<(), CodecError> {
+    ///         JsonCodec.encode_into(value, buf)
     ///     }
     ///
     ///     fn decode<T: DeserializeOwned>(&self, bytes: &[u8]) -> Result<T, CodecError> {
-    ///         serde_json::from_slice(bytes).map_err(|error| CodecError::Decode(Box::new(error)))
+    ///         JsonCodec.decode(bytes)
     ///     }
     /// }
     ///

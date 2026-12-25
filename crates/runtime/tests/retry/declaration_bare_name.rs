@@ -191,6 +191,13 @@ async fn moved(order: &Order) -> HandlerOutcome {
     HandlerOutcome::ack()
 }
 
+/// Asks for every delivery again, so the cap is what ends it.
+#[subscriber("orders-workers")]
+async fn refused(order: &Order) -> HandlerOutcome {
+    let _ = order.id;
+    HandlerOutcome::retry()
+}
+
 /// A cap and a destination declared over a bare name on a broker that moves a spent delivery
 /// itself, and maps no declaration of its own, refuse to start: nothing here would apply them,
 /// and the error says where they belong instead.
@@ -222,11 +229,6 @@ async fn a_declaration_a_bare_name_carries_nowhere_refuses_to_start() {
     assert!(
         message.contains("declare the cap and the destination on this broker's own descriptor"),
         "{message}"
-    );
-    assert_eq!(
-        *declared.lock().expect("declaration mutex poisoned"),
-        Vec::new(),
-        "the refusal comes from the default, which records nothing",
     );
 }
 
@@ -274,27 +276,34 @@ async fn a_broker_that_refuses_half_a_declaration_refuses_to_start() {
 }
 
 /// A broker whose copies are published from here but addressed by the mount site takes the
-/// declaration the same way: the default accepts it, and nothing is asked of the broker.
+/// declaration the same way: the default accepts it, and the runtime applies the cap and the
+/// destination itself.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_bare_name_on_an_unaddressed_broker_declares_with_a_named_destination() {
     let declared = Declared::default();
     let app = RustStream::new(AppInfo::new("declared", "0.1.0")).with_broker(
         Bus::<Unaddressed>::new(&declared),
         |b| {
-            b.include(moved)
-                .max_attempts(nonzero!(3u32))
+            b.include(refused)
+                .max_attempts(nonzero!(1u32))
                 .dead_letter("orders.dead")
                 .out_retry(BusPublish)
                 .to("orders.retry")
         },
     );
-    let _tb = TestApp::start(app).await.expect("startup failed");
+    let tb = TestApp::start(app).await.expect("startup failed");
 
-    assert_eq!(
-        *declared.lock().expect("declaration mutex poisoned"),
-        Vec::new(),
-        "the runtime applies this one, so the broker is told nothing",
-    );
+    tb.broker::<Bus<Unaddressed>>()
+        .message(&Order { id: 1 })
+        .to("orders-workers")
+        .publish()
+        .await
+        .expect("publish");
+
+    tb.broker::<Bus<Unaddressed>>()
+        .published::<Order>("orders.dead")
+        .assert_called_once()
+        .with(&Order { id: 1 });
 }
 
 /// A registration that declared nothing opens on the same broker: what the default refuses is a

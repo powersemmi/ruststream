@@ -98,11 +98,31 @@ impl Codec for Versioned {
     }
 
     fn decode<T: DeserializeOwned>(&self, bytes: &[u8]) -> Result<T, CodecError> {
-        JsonCodec.decode(bytes.get(1..).unwrap_or_default())
+        match bytes {
+            [1, json @ ..] => JsonCodec.decode(json),
+            _ => Err(CodecError::Decode("unknown format version".into())),
+        }
     }
 }
 
-mod decoded {
+mod versioned_frames {
+    use ruststream::codec::{Codec, CodecError};
+
+    use super::{Invoice, Versioned};
+
+    #[test]
+    fn a_frame_without_the_known_version_is_refused() {
+        for frame in [&b"\x02{\"order_id\":7}"[..], b"{\"order_id\":7}", b""] {
+            let decoded = Versioned.decode::<Invoice>(frame);
+            assert!(
+                matches!(decoded, Err(CodecError::Decode(_))),
+                "{frame:?} decoded to {decoded:?}"
+            );
+        }
+    }
+}
+
+mod replies {
     use std::error::Error;
     use std::future::ready;
 
@@ -179,6 +199,29 @@ mod decoded {
         Ok(())
     }
     // --8<-- [end:decoded]
+
+    // --8<-- [start:with]
+    #[tokio::test]
+    async fn the_receipt_names_the_order() -> Result<(), Box<dyn Error>> {
+        let tb = TestApp::start(app()).await?;
+        let broker = tb.broker::<MemoryBroker>();
+        for queue in ["orders", "legacy-orders"] {
+            broker
+                .message(&Order { id: 7, seats: 1 })
+                .to(queue)
+                .publish()
+                .await?;
+        }
+
+        broker
+            .published::<Receipt>("receipts")
+            .with(&Receipt { order_id: 7 });
+        broker
+            .published::<Invoice>("invoices")
+            .with_codec(&Versioned, &Invoice { order_id: 7 });
+        Ok(())
+    }
+    // --8<-- [end:with]
 }
 
 mod decoded_as {
@@ -260,80 +303,6 @@ mod decoded_as {
         Ok(())
     }
     // --8<-- [end:decoded-as]
-}
-
-mod with {
-    use std::error::Error;
-    use std::future::ready;
-
-    use ruststream::memory::prelude::*;
-    use ruststream::testing::TestApp;
-
-    use super::{Invoice, Order, Receipt, Versioned};
-
-    struct IssueReceipt;
-
-    impl Handle<Order, Receipt> for IssueReceipt {
-        fn handle(
-            &self,
-            order: &Order,
-            _outs: &(),
-            _ctx: &mut Context<'_>,
-        ) -> impl Future<Output = Result<Receipt, HandlerOutcome>> {
-            ready(Ok(Receipt { order_id: order.id }))
-        }
-    }
-
-    struct IssueInvoice;
-
-    impl Handle<Order, Invoice> for IssueInvoice {
-        fn handle(
-            &self,
-            order: &Order,
-            _outs: &(),
-            _ctx: &mut Context<'_>,
-        ) -> impl Future<Output = Result<Invoice, HandlerOutcome>> {
-            ready(Ok(Invoice { order_id: order.id }))
-        }
-    }
-
-    fn app() -> impl App {
-        RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-            b.include(subscriber("orders", IssueReceipt).reply().build())
-                .out_reply(Publish)
-                .include(
-                    subscriber("legacy-orders", IssueInvoice)
-                        .reply()
-                        .to("invoices")
-                        .build(),
-                )
-                .out_reply(Publish)
-                .codec(Versioned)
-        })
-    }
-
-    // --8<-- [start:with]
-    #[tokio::test]
-    async fn the_receipt_names_the_order() -> Result<(), Box<dyn Error>> {
-        let tb = TestApp::start(app()).await?;
-        let broker = tb.broker::<MemoryBroker>();
-        for queue in ["orders", "legacy-orders"] {
-            broker
-                .message(&Order { id: 7, seats: 1 })
-                .to(queue)
-                .publish()
-                .await?;
-        }
-
-        broker
-            .published::<Receipt>("receipts")
-            .with(&Receipt { order_id: 7 });
-        broker
-            .published::<Invoice>("invoices")
-            .with_codec(&Versioned, &Invoice { order_id: 7 });
-        Ok(())
-    }
-    // --8<-- [end:with]
 }
 
 mod with_raw {

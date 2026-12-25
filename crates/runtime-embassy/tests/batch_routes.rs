@@ -8,26 +8,23 @@
 // The scenario drives a broker that has no in-process mode. With `testing` on, the embedded app
 // asks every broker for one, so it builds in the embassy-alone legs.
 #[cfg(not(feature = "testing"))]
+mod support;
+
+#[cfg(not(feature = "testing"))]
 mod scenarios {
     use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use core::time::Duration;
 
-    use embassy_executor::{Executor, Spawner};
-    use embassy_futures::yield_now;
+    use embassy_executor::Spawner;
+
     use ruststream::memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemorySource};
     use ruststream::runtime::{
         EmbeddedApp, Failures, HandlerOutcome, MountSteps, Mounts, Out, SubscriberSettings,
     };
-    use ruststream::{
-        Broker, Deserialized, FromFramework, OutSlot, Outgoing, OutgoingMessage, Publisher,
-        Serialized, nonzero, subscriber,
-    };
-    use ruststream_core::__alloc::bytes::BytesMut;
-    use serde::{Deserialize, Serialize};
-    use static_cell::StaticCell;
+    use ruststream::{Deserialized, OutSlot, Outgoing, Publisher, Serialized, nonzero, subscriber};
 
-    /// Executor rounds a step yields: a round polls every task woken before it began.
-    const SETTLE_ROUNDS: usize = 8;
+    use crate::support::{publish, run, settle};
+    use serde::{Deserialize, Serialize};
 
     /// The board's bus: each subscription holds four messages.
     type Bus = LocalMemoryBroker<4>;
@@ -198,30 +195,13 @@ mod scenarios {
         })
     }
 
-    /// Lets every task the last step woke run until it parks again.
-    async fn settle() {
-        for _ in 0..SETTLE_ROUNDS {
-            yield_now().await;
-        }
-    }
-
-    /// Publishes one byte to `subject` on `broker`.
-    async fn publish(broker: &Bus, subject: &str) {
-        let connected = broker.clone().connect().await.expect("the broker connects");
-        let body = if ["decoded", "replied", "guarded", "audited"].contains(&subject) {
-            &br#"{"celsius":1}"#[..]
+    /// The bytes `subject` takes: a reading where the route decodes one.
+    fn body_for(subject: &str) -> &'static [u8] {
+        if ["decoded", "replied", "guarded", "audited"].contains(&subject) {
+            br#"{"celsius":1}"#
         } else {
-            &b"x"[..]
-        };
-        connected
-            .publisher()
-            .send(
-                OutgoingMessage::produced(subject, BytesMut::from(body)),
-                None,
-                FromFramework::__VALUE,
-            )
-            .await
-            .expect("the broker takes the message");
+            b"x"
+        }
     }
 
     #[embassy_executor::task]
@@ -232,7 +212,7 @@ mod scenarios {
             "uniform", "each", "retried", "errored", "capped", "then", "decoded", "replied",
             "guarded", "audited",
         ] {
-            publish(&bus, subject).await;
+            publish(&bus, subject, body_for(subject)).await;
         }
         settle().await;
         batch_app::CONTROL.stop();
@@ -294,9 +274,8 @@ mod scenarios {
     static DONE: AtomicBool = AtomicBool::new(false);
 
     pub(super) fn main() {
-        static EXECUTOR: StaticCell<Executor> = StaticCell::new();
         let bus = Bus::new();
-        EXECUTOR.init(Executor::new()).run_until(
+        run(
             |spawner: Spawner| {
                 spawner.spawn(drive(spawner, bus).expect("the driver task is free"));
             },

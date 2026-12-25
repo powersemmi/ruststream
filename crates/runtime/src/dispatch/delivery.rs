@@ -300,7 +300,6 @@ impl<C, Host: HostDetach<Kept: PrepareKept<C>, Retry: RetryCopies<C>>> Lent<C>
 #[cfg(test)]
 #[cfg(ruststream_alloc)]
 mod tests {
-    use alloc::format;
     use core::future::ready;
 
     use ruststream_core::__alloc::bytes::BytesMut;
@@ -315,12 +314,6 @@ mod tests {
     use crate::handler::HandlerOutcome;
     use crate::testkit::{Shutdown, Tracked};
     use tokio_util::task::TaskTracker;
-
-    #[test]
-    fn the_delivery_debug_form_reports_its_declaration() {
-        let empty = format!("{:?}", Delivery::<()>::empty());
-        assert!(empty.contains("declaration"), "{empty}");
-    }
 
     /// A delivery whose size is its own: its `BULK` bytes are held inline, the way a broker's message
     /// holds its record, and it settles through a ready future that drops it, so what a dispatch

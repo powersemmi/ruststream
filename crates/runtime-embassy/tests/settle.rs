@@ -8,26 +8,23 @@
 // A thread-mode embassy task is never sent anywhere, and the app holds a bus that is not `Send`.
 #![allow(clippy::future_not_send)]
 
+mod support;
+
 use core::cell::Cell;
 use core::pin::pin;
 use core::sync::atomic::{AtomicU32, Ordering};
 use core::time::Duration;
 
-use embassy_executor::{Executor, Spawner};
-use embassy_futures::yield_now;
+use embassy_executor::Spawner;
 use futures::{FutureExt, StreamExt};
 use ruststream::IncomingMessage;
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};
 use ruststream::runtime::{EmbeddedApp, HandlerOutcome, MountSteps, Mounts, RETRY_COUNT_HEADER};
 use ruststream::{
-    Broker, Deserialized, FromFramework, Outgoing, OutgoingMessage, Publisher, Serialized,
-    Subscriber, SubscriptionSource, subscriber,
+    Broker, Deserialized, Outgoing, Serialized, Subscriber, SubscriptionSource, subscriber,
 };
-use ruststream_core::__alloc::bytes::BytesMut;
 use static_cell::StaticCell;
-
-/// Executor rounds a step yields: a round polls every task woken before it began.
-const SETTLE_ROUNDS: usize = 8;
+use support::{passed, publish, run, settle};
 
 /// The delay the no-room handler asks its retry for.
 const LATER: Duration = Duration::from_secs(5);
@@ -127,31 +124,6 @@ struct Stand {
     done: Cell<bool>,
 }
 
-/// Lets every task the last step woke run until it parks again.
-async fn settle() {
-    for _ in 0..SETTLE_ROUNDS {
-        yield_now().await;
-    }
-}
-
-/// Reports one passed check the way the test harness does.
-fn passed(check: &str) {
-    println!("test {check} ... ok");
-}
-
-async fn publish(bus: &Bus, subject: &'static str, payload: &[u8]) {
-    let connected = bus.clone().connect().await.expect("the bus connects");
-    connected
-        .publisher()
-        .send(
-            OutgoingMessage::produced(subject, BytesMut::from(payload)),
-            None,
-            FromFramework::__VALUE,
-        )
-        .await
-        .expect("the bus takes the message");
-}
-
 /// The payload of the next message `subscriber` holds, if it holds one now.
 fn next_payload<Sub: Subscriber>(subscriber: &mut Sub) -> Option<Vec<u8>> {
     pin!(subscriber.stream())
@@ -227,13 +199,12 @@ async fn drive(spawner: Spawner, stand: &'static Stand) {
 
 fn main() {
     static STAND: StaticCell<Stand> = StaticCell::new();
-    static EXECUTOR: StaticCell<Executor> = StaticCell::new();
 
     let stand: &'static Stand = STAND.init(Stand {
         bus: Bus::new(),
         done: Cell::new(false),
     });
-    EXECUTOR.init(Executor::new()).run_until(
+    run(
         |spawner: Spawner| {
             spawner.spawn(drive(spawner, stand).expect("the driver task is free"));
         },

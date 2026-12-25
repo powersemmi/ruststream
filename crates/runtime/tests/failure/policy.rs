@@ -305,22 +305,36 @@ async fn publishing_decode_failure_is_dropped_and_continues() {
     );
 }
 
+/// An element that does not decode is rejected on its own: the valid elements of the same batch
+/// reach the handler, in publish order, and the run goes on.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn batch_decode_failure_drops_the_bad_element() {
-    let app = RustStream::new(AppInfo::new("bd", "0.1.0"))
-        .with_broker(MemoryBroker::new(), |b| b.include(bd.batch(nonzero!(64))));
+    // A retaining bus replays what it holds, so the subscription's first batch carries all three.
+    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(8)));
+    let publisher = broker.publisher();
+    for frame in [br#"{"id":1}"#.as_slice(), b"not json", br#"{"id":2}"#] {
+        publisher
+            .message(&Wire::of(frame))
+            .to("bd")
+            .publish()
+            .await
+            .expect("publish");
+    }
+    let app = RustStream::new(AppInfo::new("bd", "0.1.0")).with_broker(broker, |b| {
+        b.include(bd.batch(nonzero!(64)).start_at(MemoryPosition::start()))
+    });
     let tb = TestApp::start(app).await.expect("startup failed");
+    tb.settle().await.expect("the replayed batch settles");
 
-    drive_good_bad_good(&tb, "bd").await;
-
-    // The rejected element is settled by the policy and never becomes part of a batch, so the
-    // handler saw exactly the two decodable orders.
-    let seen: Vec<Order> = tb.broker::<MemoryBroker>().subscriber("bd").received();
-    assert_eq!(seen.iter().map(|o| o.id).collect::<Vec<_>>(), [1, 2]);
-    tb.broker::<MemoryBroker>()
-        .subscriber("bd")
-        .assert_called(2)
-        .settled(HandlerOutcome::ack());
+    let handle = tb.broker::<MemoryBroker<Retaining>>();
+    let subscriber = handle.subscriber("bd");
+    let batches: Vec<Vec<u32>> = subscriber
+        .batches::<Order>()
+        .iter()
+        .map(|batch| batch.iter().map(|order| order.id).collect())
+        .collect();
+    assert_eq!(batches, [[1, 2]]);
+    subscriber.settled(HandlerOutcome::ack());
     tb.assert_running();
     let result = tb.shutdown().await;
     assert!(
@@ -331,22 +345,36 @@ async fn batch_decode_failure_drops_the_bad_element() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn batch_publishing_decode_failure_is_dropped() {
-    let router = Router::<MemoryBroker>::new()
-        .include(bpd.batch(nonzero!(64)))
+    // A retaining bus replays what it holds, so the subscription's first batch carries all three.
+    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(8)));
+    let publisher = broker.publisher();
+    for frame in [br#"{"id":1}"#.as_slice(), b"not json", br#"{"id":2}"#] {
+        publisher
+            .message(&Wire::of(frame))
+            .to("bpd")
+            .publish()
+            .await
+            .expect("publish");
+    }
+    let router = Router::<MemoryBroker<Retaining>>::new()
+        .include(bpd.batch(nonzero!(64)).start_at(MemoryPosition::start()))
         .out(Reply, Publish)
         .build();
     let app = RustStream::new(AppInfo::new("bpd", "0.1.0"))
-        .with_broker(MemoryBroker::new(), |b| b.include_router(router));
+        .with_broker(broker, |b| b.include_router(router));
     let tb = TestApp::start(app).await.expect("startup failed");
+    tb.settle().await.expect("the replayed batch settles");
 
-    drive_good_bad_good(&tb, "bpd").await;
-
-    let seen: Vec<Order> = tb.broker::<MemoryBroker>().subscriber("bpd").received();
-    assert_eq!(seen.iter().map(|o| o.id).collect::<Vec<_>>(), [1, 2]);
+    let handle = tb.broker::<MemoryBroker<Retaining>>();
+    let batches: Vec<Vec<u32>> = handle
+        .subscriber("bpd")
+        .batches::<Order>()
+        .iter()
+        .map(|batch| batch.iter().map(|order| order.id).collect())
+        .collect();
+    assert_eq!(batches, [[1, 2]]);
     assert_eq!(
-        tb.broker::<MemoryBroker>()
-            .published::<Acked>("bpd.out")
-            .decoded(),
+        handle.published::<Acked>("bpd.out").decoded(),
         vec![Acked(1), Acked(2)],
     );
     tb.assert_running();

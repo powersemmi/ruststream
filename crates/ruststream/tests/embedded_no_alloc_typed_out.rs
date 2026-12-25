@@ -14,7 +14,6 @@
 #![cfg(not(ruststream_alloc))]
 
 use std::error::Error;
-use std::thread;
 
 use assert_no_alloc::AllocDisabler;
 use futures::executor::block_on;
@@ -26,6 +25,11 @@ use ruststream::runtime::{EmbeddedApp, HandlerOutcome, Mounts, Out, SubscriberSe
 use ruststream::testing::embedded::TestApp;
 use ruststream::{OutSlot, Outgoing, Publisher, subscriber};
 use serde::{Deserialize, Serialize};
+
+#[path = "support/embedded_batch.rs"]
+mod embedded_batch;
+
+use embedded_batch::on_big_stack;
 
 /// Fails an allocation made while the harness polls the app.
 #[global_allocator]
@@ -39,10 +43,6 @@ static SINGLE_BUS: LocalMemoryBus<4> = LocalMemoryBus::new();
 
 /// The bus of the batch scenario.
 static BATCH_BUS: LocalMemoryBus<4> = LocalMemoryBus::new();
-
-/// The stack a batch scenario is held to: the build without optimisation lays every frame of the
-/// settling out in full.
-const STACK: usize = 8 * 1024 * 1024;
 
 /// An ask, encoded and decoded by the build's default codec.
 #[derive(Serialize, Deserialize, Outgoing)]
@@ -159,18 +159,6 @@ fn batch_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
             .codec(Named)
             .out(Ledger, LocalMemoryPublish)
     })
-}
-
-/// Runs a scenario on a thread of the stack [`STACK`].
-fn on_big_stack(
-    scenario: impl AsyncFnOnce() -> Result<(), Box<dyn Error>> + Send + 'static,
-) -> Result<(), Box<dyn Error>> {
-    thread::Builder::new()
-        .stack_size(STACK)
-        .spawn(move || block_on(scenario()).map_err(|err| err.to_string()))?
-        .join()
-        .map_err(|_| "the batch scenario panicked")??;
-    Ok(())
 }
 
 #[test]

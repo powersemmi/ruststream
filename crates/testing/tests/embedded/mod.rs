@@ -1,5 +1,11 @@
 //! The `embedded` tests: each file is a module of it.
 
+// The gate that forms a batch, shared with the facade's embedded suites.
+// The device `TestApp` is not `Send`: the harness polls the app inside the test's future.
+#[allow(clippy::future_not_send)]
+#[path = "../../../ruststream/tests/support/embedded_batch.rs"]
+mod embedded_batch;
+
 mod app;
 mod batch_carried;
 mod batch_continuation;
@@ -19,7 +25,6 @@ mod dead_letter;
 mod encode_capacity;
 mod error;
 mod error_local;
-mod error_out;
 mod error_reply;
 mod input;
 mod manual;

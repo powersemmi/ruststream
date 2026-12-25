@@ -6,4 +6,5 @@ mod outs_manual;
 mod reply_destination;
 mod reply_message_pair;
 mod reply_wiring;
+mod shard_router;
 mod slot_capabilities;

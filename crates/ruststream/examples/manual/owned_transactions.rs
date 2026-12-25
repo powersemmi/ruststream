@@ -107,21 +107,19 @@ where
         if audit.message(&Audited { id }).publish().await.is_err() {
             return Err(HandlerOutcome::retry());
         }
-        if transfer.amount == 0 {
-            // Nothing to book: the entries go, the audit record stays.
-            if entries.abort().await.is_err() || audit.commit().await.is_err() {
-                return Err(HandlerOutcome::retry());
-            }
-            return Ok(());
-        }
         let amount = transfer.amount;
         let debit = entries.message(&Debit { id, amount }).publish().await;
         let credit = entries.message(&Credit { id, amount }).publish().await;
-        if debit.is_err()
-            || credit.is_err()
-            || entries.commit().await.is_err()
-            || audit.commit().await.is_err()
-        {
+        if debit.is_err() || credit.is_err() {
+            return Err(HandlerOutcome::retry());
+        }
+        // A zero transfer books nothing: the entries go, the audit record stays.
+        let booked = if amount == 0 {
+            entries.abort().await
+        } else {
+            entries.commit().await
+        };
+        if booked.is_err() || audit.commit().await.is_err() {
             return Err(HandlerOutcome::retry());
         }
         Ok(())

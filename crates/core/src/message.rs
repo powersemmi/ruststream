@@ -242,7 +242,7 @@ impl<'a, Payload> OutgoingMessage<'a, Payload> {
     /// # Examples
     ///
     /// ```
-    /// use ruststream::{BytesMut, FromFramework, OutgoingMessage, Publisher, Take, PublishOutcome, PublishMessageError};
+    /// use ruststream::{BytesMut, FromFramework, Headers, OutgoingMessage, Publisher, Take, PublishOutcome, PublishMessageError};
     ///
     /// /// A publisher that files every message under the tenant's namespace. The buffer the
     /// /// publish handed over moves across as it is, never downgraded to a borrow.
@@ -271,6 +271,10 @@ impl<'a, Payload> OutgoingMessage<'a, Payload> {
     ///             .send(renamed, options, by)
     ///             .await
     ///             .map_err(PublishMessageError::without_message)
+    ///     }
+    ///
+    ///     fn base_headers(&self) -> Option<&Headers> {
+    ///         self.inner.base_headers()
     ///     }
     /// }
     /// ```
@@ -338,7 +342,8 @@ impl<'a, Payload> OutgoingMessage<'a, Payload> {
     ///
     /// ```
     /// use ruststream::{
-    ///     FromFramework, OutgoingMessage, PublishMessageError, PublishOutcome, Publisher, Take,
+    ///     FromFramework, Headers, OutgoingMessage, PublishMessageError, PublishOutcome, Publisher,
+    ///     Take,
     /// };
     /// use ruststream::BytesMut;
     /// use serde::Serialize;
@@ -350,7 +355,7 @@ impl<'a, Payload> OutgoingMessage<'a, Payload> {
     ///     shard: u32,
     /// }
     ///
-    /// /// A layer that says where a message comes from, and drops the headers of the caller.
+    /// /// A layer that says where a message comes from, on top of the headers it was given.
     /// #[derive(Clone)]
     /// struct Stamped<P>(P);
     ///
@@ -366,12 +371,17 @@ impl<'a, Payload> OutgoingMessage<'a, Payload> {
     ///         by: FromFramework,
     ///     ) -> PublishOutcome<'msg, Self::Error, Take> {
     ///         let origin = Origin { service: "orders", shard: 3 };
-    ///         let (name, payload, _) = msg.into_parts();
+    ///         let (name, payload, headers) = msg.into_parts();
     ///         let stamped = OutgoingMessage::produced(name, payload)
+    ///             .with_headers(headers)
     ///             .with_typed_headers(&origin)
     ///             .expect("a flat struct is a header contract");
     ///         let sent = self.0.send(stamped, options, by).await;
     ///         sent.map_err(PublishMessageError::without_message)
+    ///     }
+    ///
+    ///     fn base_headers(&self) -> Option<&Headers> {
+    ///         self.0.base_headers()
     ///     }
     /// }
     /// ```
@@ -578,8 +588,8 @@ impl<'a> OutgoingMessage<'a, BytesMut> {
     ///
     /// ```
     /// use ruststream::{
-    ///     BytesMut, FromFramework, OutgoingMessage, PublishMessageError, PublishOutcome, Publisher,
-    ///     Take,
+    ///     BytesMut, FromFramework, Headers, OutgoingMessage, PublishMessageError, PublishOutcome,
+    ///     Publisher, Take,
     /// };
     ///
     /// /// A layer that puts the length in front of every payload: it writes a buffer of its own,
@@ -606,6 +616,10 @@ impl<'a> OutgoingMessage<'a, BytesMut> {
     ///             .send(OutgoingMessage::produced(name, buf).with_headers(headers), options, by)
     ///             .await
     ///             .map_err(PublishMessageError::without_message)
+    ///     }
+    ///
+    ///     fn base_headers(&self) -> Option<&Headers> {
+    ///         self.0.base_headers()
     ///     }
     /// }
     /// ```

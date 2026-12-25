@@ -45,7 +45,7 @@ use crate::publish::{
     ForReply, OutPipeline, PublishContext, PublishTransform, PublishTransformIdentity,
 };
 use crate::publish_failure::Refusal;
-#[cfg(test)]
+#[cfg(all(test, ruststream_alloc))]
 use crate::shared::subscription_name;
 use crate::shared::{SubscriptionName, subscription_name_of};
 use crate::{
@@ -103,7 +103,7 @@ pub struct RetryRoute<Retry> {
 impl<Retry> RetryRoute<Retry> {
     /// A route publishing through `publisher` to `destination`, for the subscription of the
     /// same name. For tests.
-    #[cfg(test)]
+    #[cfg(all(test, ruststream_alloc))]
     pub(crate) fn to(publisher: Retry, destination: &str) -> Self {
         Self {
             publisher,
@@ -1070,16 +1070,4 @@ where
 #[must_use]
 pub fn open_mounted_subscriber<Cx>(scope: &ScopeDelivery, subscription: &str) -> Delivery<Cx> {
     Delivery::for_subscription(scope, subscription, RetryDeclaration::new())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::RetryRoute;
-
-    #[test]
-    fn a_retry_route_keeps_its_destination_and_the_subscription_name() {
-        let route = RetryRoute::to((), "orders");
-        assert_eq!(&*route.subscription, "orders");
-        assert_eq!(route.destination.as_deref(), Some("orders"));
-    }
 }

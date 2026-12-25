@@ -9,10 +9,10 @@
 // The apps and their handlers are not `Send`: the harness polls them inside the test's future.
 #![allow(clippy::future_not_send)]
 
+use super::embedded_batch::{hold_if, publish_gated};
+
 use std::error::Error;
-use std::iter::once;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use embassy_futures::block_on;
 use embassy_time::{Duration as EmbassyDuration, Timer};
@@ -56,9 +56,7 @@ impl Lost {
 /// Holds the handler for a second of the mock clock on the gate, so the asks behind it make one
 /// batch.
 async fn hold_on_gate(asks: &[Ask]) {
-    if asks.iter().any(|ask| ask.id == GATE) {
-        Timer::after(EmbassyDuration::from_secs(1)).await;
-    }
+    hold_if(asks.iter().any(|ask| ask.id == GATE)).await;
 }
 
 /// Answers every ask with its id.
@@ -127,15 +125,15 @@ const GATE: u8 = 0;
 /// Publishes the gate to `to`, then `asks` behind it, and lets the gate open: the asks arrive as
 /// one batch.
 async fn publish_batch(tb: &TestApp, to: &str, asks: [u8; 3]) -> Result<(), Box<dyn Error>> {
-    for id in once(GATE).chain(asks) {
+    publish_gated(tb, GATE, asks, async |body| {
         tb.broker::<Bus>()
-            .message(&Ask { id })
+            .message(&Ask { id: body })
             .to(to)
             .publish()
             .await?;
-    }
-    tb.advance(Duration::from_secs(1)).await?;
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 #[test]

@@ -248,13 +248,17 @@ impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
     ///
     /// # Examples
     ///
-    /// ```no_run
+    /// ```
+    /// # #[cfg(not(feature = "json"))]
+    /// # fn main() {}
     /// # #[cfg(feature = "json")]
-    /// # fn build() {
+    /// # #[tokio::main(flavor = "current_thread")]
+    /// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// use ruststream::memory::MemoryBroker;
-    /// use ruststream::runtime::{HandlerOutcome, Router, RouterDef};
+    /// use ruststream::runtime::{AppInfo, HandlerOutcome, Router, RouterDef, RustStream};
     /// use ruststream::{nonzero, subscriber};
-    /// # #[derive(serde::Deserialize)]
+    /// use ruststream::testing::TestApp;
+    /// # #[derive(ruststream::Outgoing, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
     /// # struct Order { id: u64 }
     ///
     /// #[subscriber("orders")]
@@ -270,6 +274,23 @@ impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
     ///         .dead_letter("orders.dead")
     ///         .build()
     /// }
+    ///
+    /// let app = RustStream::new(AppInfo::new("billing", "0.1.0"))
+    ///     .with_broker(MemoryBroker::new(), |b| b.include_router(routes()));
+    /// let tb = TestApp::start(app).await?;
+    /// let order = Order { id: 7 };
+    /// let broker = tb.broker::<MemoryBroker>();
+    /// broker.message(&order).to("orders").publish().await?;
+    /// tb.settle().await?;
+    ///
+    /// // Five attempts in all, then the dead-letter destination.
+    /// tb.broker::<MemoryBroker>()
+    ///     .subscriber("orders")
+    ///     .assert_called(5);
+    /// tb.broker::<MemoryBroker>()
+    ///     .published::<Order>("orders.dead")
+    ///     .assert_called_once();
+    /// # Ok(())
     /// # }
     /// ```
     #[allow(clippy::type_complexity)] // the chain's own state; an alias would hide the position
@@ -302,27 +323,47 @@ impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
     ///
     /// # Examples
     ///
-    /// ```no_run
+    /// ```
+    /// # #[cfg(not(feature = "json"))]
+    /// # fn main() {}
     /// # #[cfg(feature = "json")]
-    /// # fn build() {
+    /// # #[tokio::main(flavor = "current_thread")]
+    /// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// use ruststream::memory::MemoryBroker;
-    /// use ruststream::runtime::{HandlerOutcome, Router, RouterDef};
-    /// use ruststream::subscriber;
-    /// # #[derive(serde::Deserialize)]
+    /// use ruststream::runtime::{AppInfo, HandlerOutcome, Router, RouterDef, RustStream};
+    /// use ruststream::{nonzero, subscriber};
+    /// use ruststream::testing::TestApp;
+    /// # #[derive(ruststream::Outgoing, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
     /// # struct Order { id: u64 }
     ///
     /// #[subscriber("orders")]
     /// async fn reconcile(order: &Order) -> HandlerOutcome {
+    ///     // The ledger cannot be reached yet, so a later delivery may find it. The cap ends the
+    ///     // attempts, and the order goes to the dead-letter destination.
     ///     let _ = order.id;
-    ///     HandlerOutcome::ack()
+    ///     HandlerOutcome::retry()
     /// }
     ///
     /// fn routes() -> impl RouterDef<MemoryBroker> {
     ///     Router::<MemoryBroker>::new()
     ///         .include(reconcile)
+    ///         .max_attempts(nonzero!(3u32))
     ///         .dead_letter("orders.dead")
     ///         .build()
     /// }
+    ///
+    /// let app = RustStream::new(AppInfo::new("billing", "0.1.0"))
+    ///     .with_broker(MemoryBroker::new(), |b| b.include_router(routes()));
+    /// let tb = TestApp::start(app).await?;
+    /// let order = Order { id: 7 };
+    /// let broker = tb.broker::<MemoryBroker>();
+    /// broker.message(&order).to("orders").publish().await?;
+    /// tb.settle().await?;
+    ///
+    /// tb.broker::<MemoryBroker>()
+    ///     .published::<Order>("orders.dead")
+    ///     .assert_called_once();
+    /// # Ok(())
     /// # }
     /// ```
     #[allow(clippy::type_complexity)] // the chain's own state; an alias would hide the position

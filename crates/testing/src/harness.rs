@@ -67,7 +67,8 @@ const DEFAULT_SETTLE_DEADLINE: Duration = Duration::from_secs(10);
 ///
 /// ```
 /// # #[cfg(feature = "json")]
-/// # async fn demo() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+/// # #[tokio::main(flavor = "current_thread")]
+/// # async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 /// use ruststream::memory::MemoryBroker;
 /// use ruststream::runtime::{AppInfo, HandlerOutcome, RustStream};
 /// use ruststream::testing::TestApp;
@@ -101,6 +102,8 @@ const DEFAULT_SETTLE_DEADLINE: Duration = Duration::from_secs(10);
 ///     .settled(HandlerOutcome::ack());
 /// # Ok(())
 /// # }
+/// # #[cfg(not(feature = "json"))]
+/// # fn main() {}
 /// ```
 pub struct TestApp<State> {
     entries: Vec<BrokerEntry>,

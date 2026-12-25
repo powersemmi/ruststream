@@ -14,7 +14,8 @@ use ruststream::memory::{
 use ruststream::prelude::*;
 use ruststream::testing::TestApp;
 
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema, Outgoing)]
+#[outgoing(headers = Cursor)]
 struct Order {
     id: u64,
 }
@@ -62,47 +63,43 @@ async fn replay_digest(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_replying_batch_repositions_through_the_batch_context() {
-    let app = RustStream::new(AppInfo::new("replay", "0.1.0")).with_broker(
-        MemoryBroker::retaining(Retention::Messages(nonzero!(32))),
-        |b| b.include(replay_digest.batch(nonzero!(8))),
-    );
+    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(32)));
+    let publisher = broker.publisher();
+    // The orders sit at log positions 0, 1 and 2 before the subscription opens, so the replay
+    // hands the body all three. The first one asks to resume at position 2.
+    for (id, resume_at) in [(1, Some(2)), (2, None), (3, None)] {
+        publisher
+            .message(&Order { id })
+            .with_headers(&Cursor { resume_at })
+            .to("replay.orders")
+            .publish()
+            .await
+            .expect("publish");
+    }
+    let app = RustStream::new(AppInfo::new("replay", "0.1.0")).with_broker(broker, |b| {
+        b.include(
+            replay_digest
+                .batch(nonzero!(8))
+                .start_at(MemoryPosition::start()),
+        )
+    });
     let tb = TestApp::start(app).await.expect("harness start");
+    tb.settle().await.expect("the replay settles");
 
-    // The first order lands at log position 0 and asks the consumer to resume at position 1,
-    // the slot the next publish takes: the reposition is real, and it neither loses nor
-    // duplicates anything.
-    tb.broker::<MemoryBroker<Retaining>>()
-        .publish_with_headers(
-            "replay.orders",
-            &Order { id: 1 },
-            &Cursor { resume_at: Some(1) },
-        )
-        .await
-        .expect("publish");
-    tb.broker::<MemoryBroker<Retaining>>()
-        .publish_with_headers(
-            "replay.orders",
-            &Order { id: 2 },
-            &Cursor { resume_at: None },
-        )
-        .await
-        .expect("publish");
-    tb.settle().await.expect("settle");
-
-    // A failed reposition would settle the batch as a retry, so the acks are what say the handle
-    // the batch context carries was live.
+    // The third order is read again after the seek, so it is answered twice. A failed reposition
+    // would settle the batch as a retry.
     tb.broker::<MemoryBroker<Retaining>>()
         .subscriber("replay.orders")
-        .assert_called(2)
+        .assert_batch_sizes(&[3, 1])
         .settled(HandlerOutcome::ack());
-    let published = tb
+    let digests = tb
         .broker::<MemoryBroker<Retaining>>()
         .published::<Digest>("replay.digests");
-    let ids: Vec<u64> = published.decoded().iter().map(|reply| reply.id).collect();
+    let ids: Vec<u64> = digests.decoded().iter().map(|reply| reply.id).collect();
     assert_eq!(
         ids,
-        [1, 2],
-        "the subscription must resume at the named position, answering each order once",
+        [1, 2, 3, 3],
+        "the subscription must resume at the named position",
     );
 
     tb.shutdown().await.expect("graceful shutdown");

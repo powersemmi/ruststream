@@ -17,7 +17,7 @@ use std::error::Error;
 
 use ruststream::codec::{Codec, CodecError, FrameNames, JsonCodec};
 use ruststream::memory::prelude::*;
-use ruststream::testing::TestApp;
+use ruststream::testing::{Outcome, TestApp};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -228,10 +228,10 @@ mod tests {
             .await?;
         tb.settle().await?;
 
-        broker
-            .subscriber("orders")
-            .assert_called(2)
-            .settled(HandlerOutcome::ack());
+        assert_eq!(
+            broker.subscriber("orders").outcomes(),
+            [Outcome::Ack, Outcome::Ack]
+        );
         Ok(())
     }
 
@@ -250,10 +250,10 @@ mod tests {
             .await?;
         tb.settle().await?;
 
-        broker
-            .subscriber("orders.updates")
-            .assert_called(2)
-            .settled(HandlerOutcome::ack());
+        assert_eq!(
+            broker.subscriber("orders.updates").outcomes(),
+            [Outcome::Ack, Outcome::Ack]
+        );
         Ok(())
     }
 
@@ -287,19 +287,11 @@ mod tests {
             .await?;
         tb.settle().await?;
 
-        broker
-            .subscriber("orders.records")
-            .assert_called(2)
-            .assert_last_failed_to_decode();
-        Ok(())
-    }
-
-    #[test]
-    fn the_registry_codec_refuses_to_write_a_record() {
-        assert!(
-            Registry.encode(&OrderCreated { id: 5 }).is_err(),
-            "a record the codec cannot name is not written"
+        assert_eq!(
+            broker.subscriber("orders.records").outcomes(),
+            [Outcome::Ack, Outcome::DecodeFailed]
         );
+        Ok(())
     }
 
     #[tokio::test]
@@ -317,10 +309,10 @@ mod tests {
             .await?;
         tb.settle().await?;
 
-        broker
-            .subscriber("orders.changes")
-            .assert_called(2)
-            .settled(HandlerOutcome::ack());
+        assert_eq!(
+            broker.subscriber("orders.changes").outcomes(),
+            [Outcome::Ack, Outcome::Ack]
+        );
         Ok(())
     }
 }

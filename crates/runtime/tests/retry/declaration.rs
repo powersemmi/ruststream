@@ -12,8 +12,9 @@
 // A test drives the app on its own task; the app's cold path carries no Send.
 #![allow(clippy::future_not_send)]
 
-use super::shape::{Filter, ShapedSubscriber, ToOriginalTopic};
+use super::shape::{Filter, ToOriginalTopic};
 use crate::common;
+use crate::copied_queue::Queue;
 
 use std::convert::Infallible;
 use std::future::ready;
@@ -58,47 +59,6 @@ struct Retried {
     retries: u64,
 }
 
-/// A subscription of a broker whose deliveries this process publishes copies of: one name, and a
-/// transport that neither counts its deliveries nor holds one back for a delay.
-#[derive(Debug, Clone)]
-struct Queue {
-    name: &'static str,
-}
-
-impl<C: Subscribe> SubscriptionSource<C> for Queue
-where
-    C::Subscriber: Subscriber,
-{
-    type Subscriber = ShapedSubscriber<C::Subscriber>;
-    type Copies = AddressedCopies;
-
-    fn name(&self) -> &str {
-        self.name
-    }
-
-    async fn subscribe(self, connected: &C) -> Result<Self::Subscriber, C::Error> {
-        Ok(ShapedSubscriber(connected.subscribe(self.name).await?))
-    }
-}
-
-impl<C: Subscribe> RedeliveryAddressed<C> for Queue
-where
-    C::Subscriber: Subscriber,
-{
-    // One subject is both ends of the bus, so no lookup stands between the descriptor and the
-    // answer.
-    fn redelivery_address(
-        &self,
-        _connected: &C,
-    ) -> impl Future<Output = Result<RedeliveryAddress, C::Error>> {
-        ready(Ok(RedeliveryAddress::new(self.name)))
-    }
-}
-
-/// The header a [`CountedQueue`] delivery reports its broker-side delivery count from, so a test
-/// can hand a delivery the count a real transport would have given it.
-const DELIVERY_COUNT: &str = "x-delivery-count";
-
 /// The same count as a header contract, for the harness publish that plants it.
 #[derive(Debug, Serialize)]
 struct Delivered {
@@ -106,88 +66,8 @@ struct Delivered {
     count: u64,
 }
 
-/// A subscription of a broker that counts its own deliveries but cannot hold one back for a delay:
-/// the runtime still publishes the copies, and the cap reads the broker's count.
-#[derive(Debug, Clone)]
-struct CountedQueue {
-    name: &'static str,
-}
-
-impl<C: Subscribe> SubscriptionSource<C> for CountedQueue
-where
-    C::Subscriber: Subscriber,
-{
-    type Subscriber = CountedSubscriber<C::Subscriber>;
-    type Copies = AddressedCopies;
-
-    fn name(&self) -> &str {
-        self.name
-    }
-
-    async fn subscribe(self, connected: &C) -> Result<Self::Subscriber, C::Error> {
-        Ok(CountedSubscriber(connected.subscribe(self.name).await?))
-    }
-}
-
-impl<C: Subscribe> RedeliveryAddressed<C> for CountedQueue
-where
-    C::Subscriber: Subscriber,
-{
-    // One subject is both ends of the bus, so no lookup stands between the descriptor and the
-    // answer.
-    fn redelivery_address(
-        &self,
-        _connected: &C,
-    ) -> impl Future<Output = Result<RedeliveryAddress, C::Error>> {
-        ready(Ok(RedeliveryAddress::new(self.name)))
-    }
-}
-
-/// The broker's subscriber, with its deliveries reporting the count planted in their headers.
-struct CountedSubscriber<S>(S);
-
-impl<S: Subscriber> Subscriber for CountedSubscriber<S> {
-    type Message = CountedMessage<S::Message>;
-    type Error = S::Error;
-
-    fn stream(&mut self) -> impl Stream<Item = Result<Self::Message, Self::Error>> + Send + '_ {
-        self.0.stream().map(|item| item.map(CountedMessage))
-    }
-}
-
-/// A delivery that reports the broker's own count and keeps the default, unsupported delayed
-/// redelivery.
-struct CountedMessage<M>(M);
-
-impl<M: IncomingMessage> IncomingMessage for CountedMessage<M> {
-    fn payload(&self) -> &[u8] {
-        self.0.payload()
-    }
-
-    fn headers(&self) -> &HeaderMap {
-        self.0.headers()
-    }
-
-    fn redelivery_count(&self) -> Option<u64> {
-        self.0
-            .headers()
-            .get_str(DELIVERY_COUNT)
-            .and_then(|value| value.parse().ok())
-    }
-}
-
-impl<M: Settle> Settle for CountedMessage<M> {
-    async fn ack(self) -> Result<(), AckError> {
-        self.0.ack().await
-    }
-
-    async fn nack(self, requeue: bool) -> Result<(), AckError> {
-        self.0.nack(requeue).await
-    }
-}
-
 /// Never settles successfully, on a subscription whose broker counts its own deliveries.
-#[subscriber(CountedQueue { name: "shipments" })]
+#[subscriber(Queue { name: "shipments" })]
 async fn never_ready_counted(order: &Order) -> HandlerOutcome {
     let _ = order.id;
     HandlerOutcome::retry_after(RETRY_DELAY)

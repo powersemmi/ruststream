@@ -39,11 +39,11 @@ use crate::{EncodeBuf, PayloadBuf};
 /// ```
 /// use std::io;
 ///
-/// use ruststream::{FromFramework, Lend, OutgoingMessage, Publisher, PublishOutcome, PublishMessageError};
+/// use ruststream::{FromFramework, Headers, Lend, OutgoingMessage, Publisher, PublishOutcome, PublishMessageError};
 /// # #[derive(Clone)]
 /// # struct Socket;
 /// # impl Socket {
-/// #     async fn send_frame(&self, _name: &str, _payload: &[u8]) -> io::Result<()> {
+/// #     async fn send_frame(&self, _name: &str, _headers: &Headers, _payload: &[u8]) -> io::Result<()> {
 /// #         Ok(())
 /// #     }
 /// # }
@@ -65,7 +65,10 @@ use crate::{EncodeBuf, PayloadBuf};
 ///         _options: Option<&()>,
 ///         _by: FromFramework,
 ///     ) -> PublishOutcome<'msg, io::Error, Lend> {
-///         let sent = self.socket.send_frame(msg.name(), msg.payload()).await;
+///         let sent = self
+///             .socket
+///             .send_frame(msg.name(), msg.headers(), msg.payload())
+///             .await;
 ///         // The frame was copied, so the refused message goes back as it came.
 ///         sent.map_err(|err| PublishMessageError::with_message(err, msg))
 ///     }
@@ -276,11 +279,11 @@ pub trait PayloadEncode {
 /// ```
 /// use std::io;
 ///
-/// use ruststream::{FromFramework, Lend, OutgoingMessage, Publisher, PublishOutcome, PublishMessageError};
+/// use ruststream::{FromFramework, Headers, Lend, OutgoingMessage, Publisher, PublishOutcome, PublishMessageError};
 /// # #[derive(Clone)]
 /// # struct Connection;
 /// # impl Connection {
-/// #     async fn write(&self, _subject: &str, _payload: &[u8]) -> io::Result<()> {
+/// #     async fn write(&self, _subject: &str, _headers: &Headers, _payload: &[u8]) -> io::Result<()> {
 /// #         Ok(())
 /// #     }
 /// # }
@@ -303,7 +306,10 @@ pub trait PayloadEncode {
 ///         _options: Option<&()>,
 ///         _by: FromFramework,
 ///     ) -> PublishOutcome<'msg, io::Error, Lend> {
-///         let written = self.connection.write(msg.name(), msg.payload()).await;
+///         let written = self
+///             .connection
+///             .write(msg.name(), msg.headers(), msg.payload())
+///             .await;
 ///         // The client only read the bytes, so the refused message goes back as it came.
 ///         written.map_err(|err| PublishMessageError::with_message(err, msg))
 ///     }
@@ -335,11 +341,11 @@ pub struct Capped<const BYTES: usize>;
 /// ```
 /// use std::io;
 ///
-/// use ruststream::{Bytes, BytesMut, FromFramework, OutgoingMessage, Publisher, Take, PublishOutcome, PublishMessageError};
+/// use ruststream::{Bytes, BytesMut, FromFramework, Headers, OutgoingMessage, Publisher, Take, PublishOutcome, PublishMessageError};
 /// # #[derive(Clone)]
 /// # struct Producer;
 /// # impl Producer {
-/// #     async fn send(&self, _topic: &str, _payload: Bytes) -> io::Result<()> {
+/// #     async fn send(&self, _topic: &str, _payload: Bytes, _headers: Headers) -> io::Result<()> {
 /// #         Ok(())
 /// #     }
 /// # }
@@ -362,9 +368,9 @@ pub struct Capped<const BYTES: usize>;
 ///         _options: Option<&()>,
 ///         _by: FromFramework,
 ///     ) -> PublishOutcome<'msg, io::Error, Take> {
-///         let topic = msg.name();
+///         let (topic, payload, headers) = msg.into_parts();
 ///         self.producer
-///             .send(topic, msg.into_payload().freeze())
+///             .send(topic, payload.freeze(), headers)
 ///             .await
 ///             // The client consumed the buffer, so the refusal has no message to return.
 ///             .map_err(PublishMessageError::new)
@@ -444,12 +450,20 @@ pub type PublishOutcome<'msg, Error, Form> =
 /// ```
 /// use std::io;
 ///
-/// use ruststream::{BytesMut, FromFramework, OutgoingMessage, PublishMessageError, PublishOutcome, Publisher, Take};
+/// use ruststream::{
+///     BytesMut, FromFramework, Headers, OutgoingMessage, PublishMessageError, PublishOutcome,
+///     Publisher, Take,
+/// };
 /// # #[derive(Clone)]
 /// # struct Producer;
 /// # impl Producer {
 /// #     // A client that gives the buffer back when its queue is full.
-/// #     async fn try_send(&self, _topic: &str, payload: BytesMut) -> Result<(), (io::Error, BytesMut)> {
+/// #     async fn try_send(
+/// #         &self,
+/// #         _topic: &str,
+/// #         payload: BytesMut,
+/// #         _headers: &Headers,
+/// #     ) -> Result<(), (io::Error, BytesMut)> {
 /// #         Err((io::Error::other("queue full"), payload))
 /// #     }
 /// # }
@@ -471,7 +485,7 @@ pub type PublishOutcome<'msg, Error, Form> =
 ///         _by: FromFramework,
 ///     ) -> PublishOutcome<'msg, io::Error, Take> {
 ///         let (name, payload, headers) = msg.into_parts();
-///         match self.producer.try_send(name, payload).await {
+///         match self.producer.try_send(name, payload, &headers).await {
 ///             Ok(()) => Ok(()),
 ///             Err((error, payload)) => {
 ///                 let unsent = OutgoingMessage::with_payload(name, payload).with_headers(headers);
@@ -909,12 +923,18 @@ pub trait Publisher: MaybeSendSync + Clone {
     /// use std::io;
     ///
     /// use ruststream::{
-    ///     FromFramework, Lend, OutgoingMessage, PublishMessageError, PublishOutcome, Publisher,
+    ///     FromFramework, Headers, Lend, OutgoingMessage, PublishMessageError, PublishOutcome,
+    ///     Publisher,
     /// };
     /// # #[derive(Clone)]
     /// # struct Socket;
     /// # impl Socket {
-    /// #     async fn write(&self, _subject: &str, _payload: &[u8]) -> io::Result<()> {
+    /// #     async fn write(
+    /// #         &self,
+    /// #         _subject: &str,
+    /// #         _headers: &Headers,
+    /// #         _payload: &[u8],
+    /// #     ) -> io::Result<()> {
     /// #         Err(io::Error::other("connection reset"))
     /// #     }
     /// # }
@@ -935,7 +955,10 @@ pub trait Publisher: MaybeSendSync + Clone {
     ///         _options: Option<&()>,
     ///         _by: FromFramework,
     ///     ) -> PublishOutcome<'msg, io::Error, Lend> {
-    ///         let written = self.socket.write(msg.name(), msg.payload()).await;
+    ///         let written = self
+    ///             .socket
+    ///             .write(msg.name(), msg.headers(), msg.payload())
+    ///             .await;
     ///         // The socket only read the bytes, so the refused message goes back whole.
     ///         written.map_err(|error| PublishMessageError::with_message(error, msg))
     ///     }
@@ -1153,8 +1176,10 @@ pub trait PublishPolicy<C: ConnectedBroker> {
     ///
     /// ```
     /// # #[cfg(feature = "asyncapi")]
-    /// # fn demo() -> Result<(), ruststream::asyncapi::BindingError> {
+    /// # fn main() -> Result<(), ruststream::asyncapi::BindingError> {
     /// use ruststream::asyncapi::{Binding, Bindings};
+    /// use ruststream::memory::{ConnectedMemoryBroker, MemoryPublish, MemoryPublisher};
+    /// use ruststream::{PairError, PublishPolicy};
     /// use serde::Serialize;
     ///
     /// #[derive(Serialize)]
@@ -1163,20 +1188,26 @@ pub trait PublishPolicy<C: ConnectedBroker> {
     /// }
     ///
     /// # struct SnsPublish;
-    /// # impl SnsPublish {
-    /// fn channel_bindings(&self, channel: &str) -> Bindings {
-    ///     let body = SnsChannel { name: channel.to_owned() };
-    ///     // A binding that fails to build is a binding the document goes without: a broker
-    ///     // never holds up a service over a description of itself.
-    ///     match Binding::new("sns", "0.1.0", &body) {
-    ///         Ok(binding) => Bindings::new().with(binding),
-    ///         Err(_) => Bindings::new(),
+    /// impl PublishPolicy<ConnectedMemoryBroker> for SnsPublish {
+    /// #     type Live = MemoryPublisher;
+    /// #     async fn pair(self, connected: &ConnectedMemoryBroker) -> Result<MemoryPublisher, PairError> {
+    /// #         MemoryPublish.pair(connected).await
+    /// #     }
+    ///     fn channel_bindings(&self, channel: &str) -> Bindings {
+    ///         let body = SnsChannel { name: channel.to_owned() };
+    ///         // A binding that fails to build is a binding the document goes without: a broker
+    ///         // never holds up a service over a description of itself.
+    ///         match Binding::new("sns", "0.1.0", &body) {
+    ///             Ok(binding) => Bindings::new().with(binding),
+    ///             Err(_) => Bindings::new(),
+    ///         }
     ///     }
     /// }
-    /// # }
     /// # assert!(!SnsPublish.channel_bindings("orders").is_empty());
     /// # Ok(())
     /// # }
+    /// # #[cfg(not(feature = "asyncapi"))]
+    /// # fn main() {}
     /// ```
     fn channel_bindings(&self, channel: &str) -> Bindings {
         let _ = channel;
@@ -1199,8 +1230,10 @@ pub trait PublishPolicy<C: ConnectedBroker> {
     ///
     /// ```
     /// # #[cfg(feature = "asyncapi")]
-    /// # fn demo() -> Result<(), ruststream::asyncapi::BindingError> {
+    /// # fn main() -> Result<(), ruststream::asyncapi::BindingError> {
     /// use ruststream::asyncapi::{Binding, Bindings};
+    /// use ruststream::memory::{ConnectedMemoryBroker, MemoryPublish, MemoryPublisher};
+    /// use ruststream::{PairError, PublishPolicy};
     /// use serde::Serialize;
     ///
     /// #[derive(Serialize)]
@@ -1214,18 +1247,24 @@ pub trait PublishPolicy<C: ConnectedBroker> {
     /// }
     ///
     /// # struct SqsPublish;
-    /// # impl SqsPublish {
-    /// fn operation_bindings(&self, channel: &str) -> Bindings {
-    ///     let body = SqsOperation { queues: vec![SqsQueue { name: channel.to_owned() }] };
-    ///     match Binding::new("sqs", "0.3.0", &body) {
-    ///         Ok(binding) => Bindings::new().with(binding),
-    ///         Err(_) => Bindings::new(),
+    /// impl PublishPolicy<ConnectedMemoryBroker> for SqsPublish {
+    /// #     type Live = MemoryPublisher;
+    /// #     async fn pair(self, connected: &ConnectedMemoryBroker) -> Result<MemoryPublisher, PairError> {
+    /// #         MemoryPublish.pair(connected).await
+    /// #     }
+    ///     fn operation_bindings(&self, channel: &str) -> Bindings {
+    ///         let body = SqsOperation { queues: vec![SqsQueue { name: channel.to_owned() }] };
+    ///         match Binding::new("sqs", "0.3.0", &body) {
+    ///             Ok(binding) => Bindings::new().with(binding),
+    ///             Err(_) => Bindings::new(),
+    ///         }
     ///     }
     /// }
-    /// # }
     /// # assert!(!SqsPublish.operation_bindings("orders").is_empty());
     /// # Ok(())
     /// # }
+    /// # #[cfg(not(feature = "asyncapi"))]
+    /// # fn main() {}
     /// ```
     fn operation_bindings(&self, channel: &str) -> Bindings {
         let _ = channel;
@@ -1244,8 +1283,10 @@ pub trait PublishPolicy<C: ConnectedBroker> {
     ///
     /// ```
     /// # #[cfg(feature = "asyncapi")]
-    /// # fn demo() -> Result<(), ruststream::asyncapi::BindingError> {
+    /// # fn main() -> Result<(), ruststream::asyncapi::BindingError> {
     /// use ruststream::asyncapi::{Binding, Bindings};
+    /// use ruststream::memory::{ConnectedMemoryBroker, MemoryPublish, MemoryPublisher};
+    /// use ruststream::{PairError, PublishPolicy};
     /// use serde::Serialize;
     ///
     /// #[derive(Serialize)]
@@ -1255,18 +1296,24 @@ pub trait PublishPolicy<C: ConnectedBroker> {
     /// }
     ///
     /// # struct PubSubPublish;
-    /// # impl PubSubPublish {
-    /// fn message_bindings(&self, _channel: &str) -> Bindings {
-    ///     let body = GooglePubSubMessage { ordering_key: "tenant" };
-    ///     match Binding::new("googlepubsub", "0.2.0", &body) {
-    ///         Ok(binding) => Bindings::new().with(binding),
-    ///         Err(_) => Bindings::new(),
+    /// impl PublishPolicy<ConnectedMemoryBroker> for PubSubPublish {
+    /// #     type Live = MemoryPublisher;
+    /// #     async fn pair(self, connected: &ConnectedMemoryBroker) -> Result<MemoryPublisher, PairError> {
+    /// #         MemoryPublish.pair(connected).await
+    /// #     }
+    ///     fn message_bindings(&self, _channel: &str) -> Bindings {
+    ///         let body = GooglePubSubMessage { ordering_key: "tenant" };
+    ///         match Binding::new("googlepubsub", "0.2.0", &body) {
+    ///             Ok(binding) => Bindings::new().with(binding),
+    ///             Err(_) => Bindings::new(),
+    ///         }
     ///     }
     /// }
-    /// # }
     /// # assert!(!PubSubPublish.message_bindings("orders").is_empty());
     /// # Ok(())
     /// # }
+    /// # #[cfg(not(feature = "asyncapi"))]
+    /// # fn main() {}
     /// ```
     fn message_bindings(&self, channel: &str) -> Bindings {
         let _ = channel;
@@ -1299,15 +1346,25 @@ pub trait PublishPolicy<C: ConnectedBroker> {
     ///
     /// ```
     /// # #[cfg(feature = "asyncapi")]
-    /// # {
+    /// # fn main() {
+    /// use ruststream::memory::{ConnectedMemoryBroker, MemoryPublish, MemoryPublisher};
+    /// use ruststream::{PairError, PublishPolicy};
+    ///
     /// # struct NatsPublish;
-    /// # impl NatsPublish {
-    /// /// NATS replies go to the inbox a request names in its `reply-to` header.
-    /// fn reply_address_location(&self) -> Option<&'static str> {
-    ///     Some("$message.header#/reply-to")
+    /// impl PublishPolicy<ConnectedMemoryBroker> for NatsPublish {
+    /// #     type Live = MemoryPublisher;
+    /// #     async fn pair(self, connected: &ConnectedMemoryBroker) -> Result<MemoryPublisher, PairError> {
+    /// #         MemoryPublish.pair(connected).await
+    /// #     }
+    ///     /// NATS replies go to the inbox a request names in its `reply-to` header.
+    ///     fn reply_address_location(&self) -> Option<&'static str> {
+    ///         Some("$message.header#/reply-to")
+    ///     }
     /// }
+    /// # assert_eq!(NatsPublish.reply_address_location(), Some("$message.header#/reply-to"));
     /// # }
-    /// # }
+    /// # #[cfg(not(feature = "asyncapi"))]
+    /// # fn main() {}
     /// ```
     fn reply_address_location(&self) -> Option<&'static str> {
         None

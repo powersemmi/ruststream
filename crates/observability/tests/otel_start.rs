@@ -49,11 +49,12 @@ fn service() -> impl App {
 
 #[test]
 fn a_real_otlp_exporter_starts_inside_the_runtime() -> Result<(), Box<dyn Error>> {
+    let app = service();
     Builder::new_multi_thread()
         .enable_all()
         .build()?
         .block_on(async move {
-            let tb = TestApp::start(service()).await?;
+            let tb = TestApp::start(app).await?;
             tb.message(&Order { id: 1 })
                 .to("otel.start")
                 .publish()

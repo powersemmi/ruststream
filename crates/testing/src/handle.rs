@@ -196,7 +196,8 @@ impl<'a> BrokerHandle<'a> {
     ///
     /// ```
     /// # #[cfg(feature = "json")]
-    /// # async fn demo() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    /// # #[tokio::main(flavor = "current_thread")]
+    /// # async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     /// use ruststream::memory::MemoryBroker;
     /// use ruststream::runtime::{AppInfo, HandlerOutcome, RustStream};
     /// use ruststream::testing::TestApp;
@@ -228,6 +229,8 @@ impl<'a> BrokerHandle<'a> {
     ///     .assert_called_once();
     /// # Ok(())
     /// # }
+    /// # #[cfg(not(feature = "json"))]
+    /// # fn main() {}
     /// ```
     pub fn message<'v, T>(
         &self,

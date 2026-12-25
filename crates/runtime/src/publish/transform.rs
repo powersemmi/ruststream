@@ -401,18 +401,20 @@ impl<Rhs: DestinationUse> Either<Rhs> for Names {
 /// A destination the delivery already carries travels as the delivery's own buffer:
 /// [`HeaderMap::get_shared`](crate::HeaderMap::get_shared) hands the header value over as a
 /// counted handle, <code>[Str](crate::Str)::try_from</code> checks it is UTF-8, and `set_name`
-/// takes the result. Answering where the request asked therefore costs a reference count, not a copy of the
-/// address.
+/// takes the result. Sending a reply to an address the delivery names therefore costs a reference
+/// count, not a copy of the address. A reply to a requester needs no transform of your own:
+/// [`ToRequester`](crate::ToRequester) sends it to the request's `reply-to` with its
+/// `correlation-id`.
 ///
 /// ```
 /// use ruststream::Str;
 /// use ruststream::runtime::{ForReply, Names, Outgoing, PublishContext, PublishTransform};
 ///
-/// /// Answers where the request asked to be answered.
+/// /// Sends the reply to the queue of reports the delivery asks for in `report-to`.
 /// #[derive(Clone)]
-/// struct ReplyTo;
+/// struct ReportTo;
 ///
-/// impl<C, Options> PublishTransform<ForReply<C>, Options> for ReplyTo {
+/// impl<C, Options> PublishTransform<ForReply<C>, Options> for ReportTo {
 ///     type Destination = Names;
 ///
 ///     fn apply(
@@ -421,7 +423,7 @@ impl<Rhs: DestinationUse> Either<Rhs> for Names {
 ///         _options: &mut Option<Options>,
 ///         cx: &PublishContext<'_, C>,
 ///     ) {
-///         if let Some(to) = cx.headers().get_shared("reply-to")
+///         if let Some(to) = cx.headers().get_shared("report-to")
 ///             && let Ok(to) = Str::try_from(to)
 ///         {
 ///             out.set_name(to);

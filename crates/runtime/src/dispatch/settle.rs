@@ -868,18 +868,14 @@ mod tests {
     use crate::Settle;
     use crate::handler::Continuation;
     use alloc::borrow::ToOwned;
-    use core::future::ready;
     use core::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
-    use ruststream_core::PublishOutcome;
-    use std::io;
 
     use futures::{StreamExt, poll};
-    use tokio::sync::mpsc;
     use tokio::task;
     use tokio::time;
     use tokio_util::task::TaskTracker;
 
-    use super::super::fixtures::{PlainMessage, RejectingPublisher, Settlement};
+    use super::super::fixtures::{PlainMessage, Settlement};
     // Named one by one rather than globbed: the module is written over the contract traits,
     // and these tests drive the deliveries through the traits a broker implements.
     use super::{
@@ -890,34 +886,12 @@ mod tests {
     use crate::IncomingMessage;
     use crate::host::Detach;
     use crate::testkit::{Tracked, copying};
-    use crate::{FromFramework, Lend, Publisher, Subscriber};
+    use crate::{FromFramework, Publisher, Subscriber};
     use ruststream::memory::MemoryBroker;
 
     /// The per-delivery context of a registration that reads none: what a test delivery's transforms
     /// would see.
     fn unit_cx<M>(_msg: &M) {}
-
-    /// A reading publisher that reports the address the payload reached it at, for the assertion the
-    /// benchmarks cannot make: the in-memory broker redelivers natively, so no measured scenario
-    /// reaches the deferred copy at all.
-    #[derive(Clone)]
-    struct FormReportingPublisher(mpsc::UnboundedSender<usize>);
-
-    impl Publisher for FormReportingPublisher {
-        type Payload = Lend;
-        type Error = io::Error;
-        type Options = ();
-
-        fn send<'msg>(
-            &self,
-            msg: OutgoingMessage<'msg, &'msg [u8]>,
-            _options: Option<&Self::Options>,
-            _by: FromFramework,
-        ) -> impl Future<Output = PublishOutcome<'msg, Self::Error, Lend>> {
-            let _ = self.0.send(msg.into_payload().as_ptr() as usize);
-            ready(Ok(()))
-        }
-    }
 
     fn plain(name_headers: &[(&str, &str)], settled: &Arc<AtomicU8>) -> PlainMessage {
         plain_on(name_headers, settled, Settlement::Accepted)
@@ -941,100 +915,6 @@ mod tests {
             settled: Arc::clone(settled),
             settlement,
         }
-    }
-
-    #[tokio::test]
-    async fn a_failed_acknowledgement_is_logged_rather_than_propagated() {
-        // Settlement is best-effort: a broker that rejects the ack must not take the loop down.
-        let settled = Arc::new(AtomicU8::new(0));
-        settle_outcome(
-            &mut Slot::new(plain_on(&[], &settled, Settlement::Rejected)),
-            HandlerResult::Ack,
-            "orders",
-            &Delivery::empty(),
-            &Tracked(TaskTracker::new()),
-            unit_cx,
-        )
-        .await;
-        settle_outcome(
-            &mut Slot::new(plain_on(&[], &settled, Settlement::Rejected)),
-            HandlerResult::drop(),
-            "orders",
-            &Delivery::empty(),
-            &Tracked(TaskTracker::new()),
-            unit_cx,
-        )
-        .await;
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_failed_deferred_republish_is_logged_rather_than_propagated() {
-        let rejecting = RejectingPublisher::default();
-        let attempts = Arc::clone(&rejecting.attempts);
-        let delivery = Delivery::empty();
-        let host = copying(Tracked(TaskTracker::new()), rejecting, "orders");
-        let settled = Arc::new(AtomicU8::new(0));
-        settle_nack_after(
-            &mut Slot::new(plain(&[], &settled)),
-            "orders",
-            Duration::from_secs(1),
-            &mut None,
-            &delivery,
-            &host,
-            unit_cx,
-        )
-        .await
-        .unwrap();
-
-        // The original is already dropped, so the failed republish loses the message; the point
-        // is that the deferred task reports it instead of panicking the runtime.
-        assert_eq!(settled.load(Ordering::SeqCst), 1);
-        // The paused clock jumps to the copy's timer once nothing else can run.
-        host.host.0.close();
-        host.host.0.wait().await;
-        assert_eq!(
-            attempts.load(Ordering::SeqCst),
-            1,
-            "the deferred republish ran and was refused"
-        );
-    }
-
-    /// The bytes of a deferred copy are the dispatch's own - it read them off the delivery before
-    /// settling it - and a publisher that reads the payload is lent them: a broker that keeps owned
-    /// bytes copies once here, on a path that runs only after a delivery has failed, instead of the
-    /// runtime converting a buffer on every retry.
-    #[tokio::test(start_paused = true)]
-    async fn the_deferred_copy_lends_the_buffer_the_dispatch_holds() {
-        let (reported, mut arrived) = mpsc::unbounded_channel();
-        let delivery = Delivery::empty();
-        let host = copying(
-            Tracked(TaskTracker::new()),
-            FormReportingPublisher(reported),
-            "orders",
-        );
-
-        let settled = Arc::new(AtomicU8::new(0));
-        let delivered = plain(&[], &settled);
-        let delivered_at = delivered.payload().as_ptr() as usize;
-        settle_nack_after(
-            &mut Slot::new(delivered),
-            "orders",
-            Duration::from_secs(30),
-            &mut None,
-            &delivery,
-            &host,
-            unit_cx,
-        )
-        .await
-        .unwrap();
-
-        time::advance(Duration::from_secs(30)).await;
-
-        let at = arrived.recv().await.expect("the copy is published");
-        assert_ne!(
-            at, delivered_at,
-            "and what it lends is the dispatch's own buffer, read off the delivery before it settled",
-        );
     }
 
     /// The deferred copy goes to the address the subscription's source reported, which is not the

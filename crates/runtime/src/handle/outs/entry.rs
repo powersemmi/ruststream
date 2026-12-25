@@ -290,9 +290,12 @@ impl<M: OutSlot, W: TransactionalPublisher, E: MaybeSendSync, Pipe: MaybeSendSyn
     ///     let Ok(scope) = journal.begin().await else {
     ///         return HandlerOutcome::retry();
     ///     };
-    ///     if scope.message(&Settled { id: order.id }).publish().await.is_err()
-    ///         || scope.commit().await.is_err()
-    ///     {
+    ///     if scope.message(&Settled { id: order.id }).publish().await.is_err() {
+    ///         // Dropped, the scope would leave the transaction open on the broker.
+    ///         let _ = scope.abort().await;
+    ///         return HandlerOutcome::retry();
+    ///     }
+    ///     if scope.commit().await.is_err() {
     ///         return HandlerOutcome::retry();
     ///     }
     ///     HandlerOutcome::ack()
@@ -627,6 +630,7 @@ where
 /// # impl PublishedThrough<Audit> for Event {}
 /// # struct Journal;
 /// # impl OutSlot for Journal { const NAME: &'static str = "Journal"; type Destination = Reads; }
+/// # impl PublishedThrough<Journal> for Event {}
 ///
 /// struct Route;
 ///
@@ -641,8 +645,18 @@ where
 ///         outs: &Outs<(A, J)>,
 ///         _ctx: &mut Context<'_>,
 ///     ) -> Result<(), HandlerOutcome> {
-///         let scope = outs.get(Journal).begin().await;
-///         let _ = scope.is_ok();
+///         let Ok(scope) = outs.get(Journal).begin().await else {
+///             return Err(HandlerOutcome::retry());
+///         };
+///         let event = Event { id: order.id };
+///         if scope.message(&event).to("journal").publish().await.is_err() {
+///             // Dropped, the scope would leave the transaction open on the broker.
+///             let _ = scope.abort().await;
+///             return Err(HandlerOutcome::retry());
+///         }
+///         if scope.commit().await.is_err() {
+///             return Err(HandlerOutcome::retry());
+///         }
 ///         if outs
 ///             .get(Audit)
 ///             .message(&Event { id: order.id })

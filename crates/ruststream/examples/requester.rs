@@ -176,9 +176,10 @@ async fn quote_price(request: &QuoteRequest) -> Quote {
 fn app() -> impl App {
     RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
         // The broker's request policy: its live publisher sends requests.
-        b.include(price)
+        b.include_router(other_requests())
+            .include(price)
             .out(Pricing, Request)
-            // The reply goes to the address the request names.
+            // Each reply goes to the address its request names.
             .include(quote_price)
             .out_reply(Publish)
             .transform(ToRequester)
@@ -186,20 +187,17 @@ fn app() -> impl App {
 }
 // --8<-- [end:app]
 
-/// The app with every handler of this file.
-fn full_app() -> impl App {
-    RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-        b.include(price_later)
-            .out(Pricing, Request)
-            .include(reserve)
-            .out(Pricing, Request)
-            .include(quote_price)
-            .out_reply(Publish)
-            .transform(ToRequester)
-            .include(check_stock)
-            .out_reply(Publish)
-            .transform(ToRequester)
-    })
+/// The other requesters of this file, and the stock service that responds to one of them.
+fn other_requests() -> impl RouterDef<MemoryBroker> {
+    Router::new()
+        .include(price_later)
+        .out(Pricing, Request)
+        .include(reserve)
+        .out(Pricing, Request)
+        .include(check_stock)
+        .out_reply(Publish)
+        .transform(ToRequester)
+        .build()
 }
 
 // The scenarios are the tests below; the command in the header runs them.
@@ -212,7 +210,7 @@ mod tests {
     use ruststream::memory::prelude::*;
     use ruststream::testing::TestApp;
 
-    use super::{Order, Priced, Waiting, app, full_app};
+    use super::{Order, Priced, Waiting, app};
 
     #[tokio::test]
     async fn an_order_is_priced_by_the_quote_service() -> Result<(), Box<dyn Error>> {
@@ -237,7 +235,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_handler_works_on_while_the_request_is_out() -> Result<(), Box<dyn Error>> {
-        let tb = TestApp::start(full_app()).await?;
+        let tb = TestApp::start(app()).await?;
         let broker = tb.broker::<MemoryBroker>();
         broker
             .message(&Order { id: 4 })
@@ -258,7 +256,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_order_nothing_is_left_for_is_dropped() -> Result<(), Box<dyn Error>> {
-        let tb = TestApp::start(full_app()).await?;
+        let tb = TestApp::start(app()).await?;
         let broker = tb.broker::<MemoryBroker>();
         broker
             .message(&Order { id: 4 })

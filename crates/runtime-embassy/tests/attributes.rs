@@ -10,13 +10,15 @@
 // `Send` on purpose.
 #![allow(clippy::future_not_send)]
 
+mod support;
+
 use core::cell::Cell;
 use core::num::NonZeroUsize;
 use core::pin::pin;
 use core::sync::atomic::{AtomicU32, Ordering};
 use std::rc::Rc;
 
-use embassy_executor::{Executor, SpawnError, Spawner};
+use embassy_executor::{SpawnError, Spawner};
 use embassy_futures::yield_now;
 use futures::{FutureExt, StreamExt};
 use ruststream::IncomingMessage;
@@ -28,15 +30,12 @@ use ruststream::runtime::{
     EmbeddedApp, HandlerOutcome, Health, Message, Mounts, Out, SubscriberSettings,
 };
 use ruststream::{
-    Broker, Deserialized, FromFramework, OutSlot, Outgoing, OutgoingMessage, Publisher, Serialized,
-    Subscriber, SubscriptionSource, subscriber,
+    Broker, Deserialized, OutSlot, Outgoing, Publisher, Serialized, Subscriber, SubscriptionSource,
+    subscriber,
 };
-use ruststream_core::__alloc::bytes::BytesMut;
 use serde::Serialize;
 use static_cell::StaticCell;
-
-/// Executor rounds a step yields: a round polls every task woken before it began.
-const SETTLE_ROUNDS: usize = 8;
+use support::{passed, publish, run, settle};
 
 /// The board's bus: each subscription holds four messages.
 type Bus = LocalMemoryBroker<4>;
@@ -174,31 +173,6 @@ fn app(bus: Bus) -> EmbeddedApp<impl Mounts> {
 struct Stand {
     bus: Bus,
     done: Cell<bool>,
-}
-
-/// Lets every task the last step woke run until it parks again.
-async fn settle() {
-    for _ in 0..SETTLE_ROUNDS {
-        yield_now().await;
-    }
-}
-
-/// Reports one passed check the way the test harness does.
-fn passed(check: &str) {
-    println!("test {check} ... ok");
-}
-
-async fn publish(bus: &Bus, subject: &'static str, payload: &[u8]) {
-    let connected = bus.clone().connect().await.expect("the bus connects");
-    connected
-        .publisher()
-        .send(
-            OutgoingMessage::produced(subject, BytesMut::from(payload)),
-            None,
-            FromFramework::__VALUE,
-        )
-        .await
-        .expect("the bus takes the message");
 }
 
 /// A subscription the scenario reads what the app published from.
@@ -350,13 +324,12 @@ async fn drive(spawner: Spawner, stand: &'static Stand) {
 
 fn main() {
     static STAND: StaticCell<Stand> = StaticCell::new();
-    static EXECUTOR: StaticCell<Executor> = StaticCell::new();
 
     let stand: &'static Stand = STAND.init(Stand {
         bus: Bus::new(),
         done: Cell::new(false),
     });
-    EXECUTOR.init(Executor::new()).run_until(
+    run(
         |spawner: Spawner| {
             spawner.spawn(drive(spawner, stand).expect("the driver task is free"));
         },

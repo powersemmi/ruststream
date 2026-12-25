@@ -24,6 +24,33 @@ async fn forward(event: &Event, Out(out): Out<impl Publisher>) -> HandlerOutcome
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_event_is_sent_to_the_destination_it_computes() {
+    let app = RustStream::new(AppInfo::new("egress", "0.1.0"))
+        .with_broker(MemoryBroker::new(), |b| {
+            b.include(forward).out(DefaultSlot, Publish)
+        });
+    let tb = TestApp::start(app).await.expect("harness start");
+
+    for id in [4, 5] {
+        tb.message(&Event { id })
+            .to("out.in")
+            .publish()
+            .await
+            .expect("publish");
+    }
+
+    let broker = tb.broker::<MemoryBroker>();
+    broker
+        .published::<Event>("out.even")
+        .assert_called_once()
+        .with(&Event { id: 4 });
+    broker
+        .published::<Event>("out.odd")
+        .assert_called_once()
+        .with(&Event { id: 5 });
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn decode_failures_are_recorded_for_out_handlers() {
     let app = RustStream::new(AppInfo::new("egress", "0.1.0"))
         .with_broker(MemoryBroker::new(), |b| {
@@ -67,21 +94,31 @@ async fn forward_batch(events: &[Event], Out(out): Out<impl Publisher>) -> Handl
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_batch_handler_composes_with_an_out_parameter() {
-    let app =
-        RustStream::new(AppInfo::new("out-batch", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-            b.include(forward_batch.batch(nonzero!(8)))
-                .out(DefaultSlot, Publish)
-        });
-    let tb = TestApp::start(app).await.expect("harness start");
-
-    for id in [4u64, 5u64] {
-        tb.message(&Event { id })
+    // Both events are in the log before the subscription opens, so one batch carries them.
+    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(8)));
+    let publisher = broker.publisher();
+    for id in [4u64, 5] {
+        publisher
+            .message(&Event { id })
             .to("out.batch")
             .publish()
             .await
             .expect("publish");
     }
+    let app = RustStream::new(AppInfo::new("out-batch", "0.1.0")).with_broker(broker, |b| {
+        b.include(
+            forward_batch
+                .batch(nonzero!(8))
+                .start_at(MemoryPosition::start()),
+        )
+        .out(DefaultSlot, Publish)
+    });
+    let tb = TestApp::start(app).await.expect("harness start");
+    tb.settle().await.expect("the replayed batch settles");
 
+    tb.broker::<MemoryBroker<Retaining>>()
+        .subscriber("out.batch")
+        .assert_batch_sizes(&[2]);
     let forwarded = tb.out::<DefaultSlot>().assert_called(2);
     assert_eq!(
         forwarded.decoded_as::<Event>().decoded(),

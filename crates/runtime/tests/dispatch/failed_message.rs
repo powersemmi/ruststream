@@ -20,7 +20,8 @@ use ruststream_core::{FromFramework, PublishMessageError, PublishOutcome};
 use ruststream_runtime::{Failed, Outgoing, PublishContext};
 use serde::{Deserialize, Serialize};
 
-use super::error::{Job, Queue, RETRY_DELAY};
+use super::error::{Job, RETRY_DELAY};
+use crate::copied_queue::Queue;
 
 /// A publisher whose broker is down and that stamps the message it hands back, as a client that
 /// adds its own header before it fails does.

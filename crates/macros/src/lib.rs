@@ -353,15 +353,23 @@ pub fn app(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// [`Outgoing`](derive.Outgoing.html) instead - only that derive makes the type a declared
 /// message set (see `OutMessages` in the core crate) the third `Out` argument can name.
 ///
-/// ```ignore
+/// ```
+/// use ruststream::MessageInfo;
+/// use serde::Serialize;
+///
 /// /// An order placed by a customer.
 /// #[derive(MessageInfo)]
 /// struct Order { id: u32 }
-/// // Order::NAME == "Order", Order::DESCRIPTION == Some("An order placed by a customer.")
 ///
-/// #[derive(Message, Serialize)]
+/// #[derive(Serialize)]
+/// struct ChunkMeta { index: u32 }
+///
+/// #[derive(MessageInfo, Serialize)]
 /// #[message(headers(ChunkMeta))]
 /// struct ChunkDone { output_key: String }
+///
+/// assert_eq!(Order::NAME, "Order");
+/// assert_eq!(Order::DESCRIPTION, Some("An order placed by a customer."));
 /// ```
 #[proc_macro_derive(MessageInfo, attributes(message))]
 pub fn derive_message(item: TokenStream) -> TokenStream {
@@ -452,15 +460,36 @@ pub fn derive_from_ref(item: TokenStream) -> TokenStream {
 /// [`NAME`](../ruststream/runtime/trait.OutSlot.html#associatedconstant.NAME) is the struct's
 /// identifier, used by startup errors and test assertions.
 ///
-/// The optional `#[publishes(Type, ..)]` attribute lists the message types the slot may
-/// publish, which is what the generated document reports for a handler leaving its `Out`
-/// parameter unrestricted. The list is enforced, not only documented: publishing a type it does
-/// not name is a compile error (see `PublishedThrough` in the core crate), so the document cannot
-/// fall behind what handlers send. Each listed type declares its own destination with
-/// `#[derive(Outgoing)]`; listing one type twice is an error.
+/// The `#[publishes(Type, ..)]` attribute lists the message types the slot may publish, which is
+/// also what the generated document reports for a handler leaving its `Out` parameter
+/// unrestricted. The list is enforced, not only documented: publishing a type it does not name is a
+/// compile error (see `ruststream::runtime::PublishedThrough`), so the document cannot fall behind
+/// what handlers send. A marker without the attribute lists nothing, so the derive lets no message
+/// through it. Each listed type declares its own destination with `#[derive(Outgoing)]`; listing
+/// one type twice is an error.
 ///
-/// ```ignore
+/// ```
+/// use ruststream::memory::MemoryPublish;
+/// use ruststream::memory::prelude::*;
+/// use ruststream::{Deserialized, OutSlot, Outgoing, Serialized};
+/// use serde::Serialize;
+///
+/// #[derive(Deserialized)]
+/// struct Chunk<'a>(&'a [u8]);
+///
+/// #[derive(Outgoing, Serialized)]
+/// struct Frame(Vec<u8>);
+///
+/// #[derive(Outgoing, Serialize)]
+/// #[outgoing(name = "chunks.done")]
+/// struct ChunkDone { bytes: usize }
+///
+/// #[derive(Outgoing, Serialize)]
+/// #[outgoing(name = "chunks.progress")]
+/// struct Progress { percent: u8 }
+///
 /// #[derive(OutSlot)]
+/// #[publishes(Frame)]
 /// struct Encoded;
 ///
 /// #[derive(OutSlot)]
@@ -468,10 +497,29 @@ pub fn derive_from_ref(item: TokenStream) -> TokenStream {
 /// struct Events;
 ///
 /// #[subscriber("chunks")]
-/// async fn transcode(chunk: &[u8], Out(out): Out<impl Publisher, Encoded>) -> HandlerOutcome {
-///     /* ... */
+/// async fn transcode(
+///     chunk: &Chunk<'_>,
+///     Out(encoded): Out<impl Publisher, Encoded>,
+///     Out(events): Out<impl Publisher, Events>,
+/// ) -> HandlerOutcome {
+///     let frame = Frame(chunk.0.to_ascii_uppercase());
+///     let done = ChunkDone { bytes: frame.0.len() };
+///     if events.message(&Progress { percent: 50 }).publish().await.is_err()
+///         || encoded.message(&frame).to("chunks.encoded").publish().await.is_err()
+///         || events.message(&done).publish().await.is_err()
+///     {
+///         return HandlerOutcome::retry();
+///     }
+///     HandlerOutcome::ack()
 /// }
-/// // include site: b.include(transcode).out(Encoded, KafkaPublish::default());
+///
+/// fn app() -> RustStream {
+///     RustStream::new(AppInfo::new("transcoder", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+///         b.include(transcode)
+///             .out(Encoded, MemoryPublish)
+///             .out(Events, MemoryPublish)
+///     })
+/// }
 /// ```
 #[proc_macro_derive(OutSlot, attributes(publishes))]
 pub fn derive_out_slot(item: TokenStream) -> TokenStream {

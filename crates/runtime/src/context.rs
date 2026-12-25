@@ -634,8 +634,13 @@ impl<'a, C, S> Context<'a, C, S> {
     /// # Examples
     ///
     /// ```
-    /// use ruststream::runtime::{Context, HandlerOutcome};
-    /// use ruststream::{Field, FieldMut, IncomingMessage};
+    /// use ruststream::runtime::{Context, Handler, HandlerOutcome, Layer};
+    /// use ruststream::{Field, FieldMut};
+    /// # use ruststream::prelude::*;
+    /// # #[derive(serde::Deserialize)]
+    /// # struct Order {
+    /// #     id: u64,
+    /// # }
     ///
     /// /// A broker's per-delivery context, with a slot for the authenticated user.
     /// #[derive(Default)]
@@ -664,21 +669,46 @@ impl<'a, C, S> Context<'a, C, S> {
     /// # fn verify_token(_token: &str) -> Option<u64> {
     /// #     None
     /// # }
-    /// /// Verifies the delivery's bearer token and records whose it is, for every later stage
-    /// /// that reads `User`.
-    /// async fn authenticate<M: IncomingMessage>(
-    ///     _msg: &M,
-    ///     ctx: &mut Context<'_, Scratch>,
-    /// ) -> HandlerOutcome {
-    ///     let Some(user) = ctx
-    ///         .headers()
-    ///         .get_str("authorization")
-    ///         .and_then(|value| value.strip_prefix("Bearer "))
-    ///         .and_then(verify_token)
-    ///     else {
+    /// /// Verifies the delivery's bearer token and records whose it is before the handler runs.
+    /// struct Authenticate;
+    ///
+    /// struct Authenticated<H>(H);
+    ///
+    /// impl<H> Layer<H> for Authenticate {
+    ///     type Handler = Authenticated<H>;
+    ///
+    ///     fn layer(&self, inner: H) -> Authenticated<H> {
+    ///         Authenticated(inner)
+    ///     }
+    /// }
+    ///
+    /// impl<M, S, H> Handler<M, Scratch, S> for Authenticated<H>
+    /// where
+    ///     M: Send + Sync,
+    ///     S: Send + Sync,
+    ///     H: Handler<M, Scratch, S>,
+    /// {
+    ///     async fn handle(&self, msg: &M, ctx: &mut Context<'_, Scratch, S>) -> HandlerOutcome {
+    ///         let Some(user) = ctx
+    ///             .headers()
+    ///             .get_str("authorization")
+    ///             .and_then(|value| value.strip_prefix("Bearer "))
+    ///             .and_then(verify_token)
+    ///         else {
+    ///             return HandlerOutcome::drop();
+    ///         };
+    ///         ctx.set(User, user);
+    ///         self.0.handle(msg, ctx).await
+    ///     }
+    /// }
+    ///
+    /// /// Reads the user the layer recorded.
+    /// #[subscriber("orders")]
+    /// async fn accept(order: &Order, ctx: &mut Context<'_, Scratch>) -> HandlerOutcome {
+    ///     let Some(user) = ctx.context(User) else {
     ///         return HandlerOutcome::drop();
     ///     };
-    ///     ctx.set(User, user);
+    ///     println!("user {user} placed order {}", order.id);
     ///     HandlerOutcome::ack()
     /// }
     /// ```
