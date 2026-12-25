@@ -10,7 +10,7 @@ use core::{fmt, future::ready, marker::PhantomData};
 use crate::{ConnectedBroker, DeclareRetryError, Seekable, Seeker, Subscribe};
 
 use super::{
-    AddressedCopies, RedeliveryAddress, RedeliveryAddressed, RetryDeclaration, SubscriptionSource,
+    AddressesCopies, RedeliveryAddress, RedeliveryAddressed, RetryDeclaration, SubscriptionSource,
 };
 
 /// The default [`SubscriptionSource`]: subscribe by name string via the [`Subscribe`] capability.
@@ -231,7 +231,7 @@ impl<C: Subscribe> SubscriptionSource<C> for Name {
 /// and no lookup stands between the descriptor and the answer.
 // The name is a `&'static str` without `alloc`, where cloning it is a copy of the reference.
 #[cfg_attr(not(feature = "alloc"), allow(noop_method_call, clippy::clone_on_copy))]
-impl<C: Subscribe<Copies = AddressedCopies>> RedeliveryAddressed<C> for Name {
+impl<C: Subscribe<Copies: AddressesCopies>> RedeliveryAddressed<C> for Name {
     fn redelivery_address(
         &self,
         _connected: &C,
@@ -430,6 +430,10 @@ where
         self.inner.declare_retry_on(connected, declaration)
     }
 
+    fn uncounted(&self) -> Option<&'static str> {
+        self.inner.uncounted()
+    }
+
     async fn subscribe(self, connected: &C) -> Result<Self::Subscriber, C::Error> {
         let subscriber = self.inner.subscribe(connected).await?;
         // Sought before the subscriber leaves this call: per the `Seeker::seek` contract the
@@ -443,7 +447,7 @@ where
 /// A start position changes where the subscription opens, not where a publish reaches it.
 impl<C, S, P> RedeliveryAddressed<C> for StartAt<S, P>
 where
-    Self: SubscriptionSource<C, Copies = AddressedCopies>,
+    Self: SubscriptionSource<C, Copies = S::Copies>,
     C: ConnectedBroker,
     S: RedeliveryAddressed<C>,
 {

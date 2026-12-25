@@ -49,9 +49,10 @@ use crate::publish_failure::Refusal;
 use crate::shared::subscription_name;
 use crate::shared::{SubscriptionName, subscription_name_of};
 use crate::{
-    AddressedCopies, Broker, BrokerMoves, Connected, ConnectedBroker, DeclareRetryError,
-    DefaultPublish, NamedCopies, OutgoingMessage, PairError, PayloadForm, PublishPolicy, Publisher,
-    RedeliveryAddress, RedeliveryAddressed, RetryDeclaration, SubscriptionSource,
+    AddressedCopies, Bare, Broker, BrokerMoves, Connected, ConnectedBroker, Counted,
+    DeclareRetryError, DefaultPublish, NamedCopies, OutgoingMessage, PairError, PayloadForm,
+    PublishPolicy, Publisher, RedeliveryAddress, RedeliveryAddressed, RetryDeclaration,
+    SubscriptionSource,
 };
 
 #[cfg(feature = "testing")]
@@ -279,6 +280,9 @@ pub trait PublishesCopiesHere<Source> {}
 
 impl<Source> PublishesCopiesHere<Source> for AddressedCopies {}
 impl<Source> PublishesCopiesHere<Source> for NamedCopies {}
+impl<Source> PublishesCopiesHere<Source> for Counted<AddressedCopies> {}
+impl<Source> PublishesCopiesHere<Source> for Counted<NamedCopies> {}
+impl<Source> PublishesCopiesHere<Source> for Bare<AddressedCopies> {}
 
 /// Whether this registration knows where its retry copies go.
 ///
@@ -298,6 +302,8 @@ impl<Source> PublishesCopiesHere<Source> for NamedCopies {}
 pub trait CopiesAddressed<Source> {}
 
 impl<Source> CopiesAddressed<Source> for AddressedCopies {}
+impl<Source> CopiesAddressed<Source> for Counted<AddressedCopies> {}
+impl<Source> CopiesAddressed<Source> for Bare<AddressedCopies> {}
 impl<Source> CopiesAddressed<Source> for BrokerMoves {}
 
 /// The retry publisher a descriptor's copy path owes every registration mounted on it.
@@ -325,7 +331,7 @@ pub trait CopyPathPairing<B: Broker, Cx, Pipeline> {
 
 /// Implements the default pairing for the copy paths this process publishes on.
 macro_rules! impl_default_pairing {
-    ($($path:ident),+ $(,)?) => {$(
+    ($($path:ty),+ $(,)?) => {$(
         impl<B, Cx, Pipeline> CopyPathPairing<B, Cx, Pipeline> for $path
         where
             B: Broker + 'static,
@@ -348,7 +354,13 @@ macro_rules! impl_default_pairing {
     )+};
 }
 
-impl_default_pairing!(AddressedCopies, NamedCopies);
+impl_default_pairing!(
+    AddressedCopies,
+    NamedCopies,
+    Counted<AddressedCopies>,
+    Counted<NamedCopies>,
+    Bare<AddressedCopies>,
+);
 
 impl<B: Broker + 'static, Cx, Pipeline> CopyPathPairing<B, Cx, Pipeline> for BrokerMoves {
     type Pairing = NoPairing;
@@ -361,8 +373,8 @@ impl<B: Broker + 'static, Cx, Pipeline> CopyPathPairing<B, Cx, Pipeline> for Bro
 /// Where a copy that goes back to the subscription itself is published, read off the descriptor's
 /// copy path at startup.
 ///
-/// [`AddressedCopies`] answers from the descriptor, which is why the copy path requires
-/// [`RedeliveryAddressed`]; the other two answer nothing, and the mount site is what named the
+/// An addressed copy path answers from the descriptor, which is why it requires
+/// [`RedeliveryAddressed`]; the others answer nothing, and the mount site is what named the
 /// destination. Machinery; never named directly.
 #[doc(hidden)]
 pub trait CopyPathAddress<C: ConnectedBroker, Source> {
@@ -373,22 +385,33 @@ pub trait CopyPathAddress<C: ConnectedBroker, Source> {
     ) -> impl Future<Output = Result<Option<RedeliveryAddress>, C::Error>>;
 }
 
-impl<C, Source> CopyPathAddress<C, Source> for AddressedCopies
-where
-    C: ConnectedBroker,
-    Source: RedeliveryAddressed<C> + MaybeSync,
-{
-    async fn address(
-        source: &Source,
-        connected: &C,
-    ) -> Result<Option<RedeliveryAddress>, C::Error> {
-        source.redelivery_address(connected).await.map(Some)
-    }
+/// Implements the half that asks the descriptor, for the copy paths that address their copies.
+macro_rules! impl_descriptor_address {
+    ($($path:ty),+ $(,)?) => {$(
+        impl<C, Source> CopyPathAddress<C, Source> for $path
+        where
+            C: ConnectedBroker,
+            Source: RedeliveryAddressed<C> + MaybeSync,
+        {
+            async fn address(
+                source: &Source,
+                connected: &C,
+            ) -> Result<Option<RedeliveryAddress>, C::Error> {
+                source.redelivery_address(connected).await.map(Some)
+            }
+        }
+    )+};
 }
+
+impl_descriptor_address!(
+    AddressedCopies,
+    Counted<AddressedCopies>,
+    Bare<AddressedCopies>,
+);
 
 /// Implements the "nothing to ask" half for the copy paths that name no address of their own.
 macro_rules! impl_no_address {
-    ($($path:ident),+ $(,)?) => {$(
+    ($($path:ty),+ $(,)?) => {$(
         impl<C: ConnectedBroker, Source> CopyPathAddress<C, Source> for $path {
             fn address(
                 _source: &Source,
@@ -400,7 +423,7 @@ macro_rules! impl_no_address {
     )+};
 }
 
-impl_no_address!(NamedCopies, BrokerMoves);
+impl_no_address!(NamedCopies, Counted<NamedCopies>, BrokerMoves);
 
 /// What one registration hands the runtime about its retries: the publisher a copy leaves
 /// through, where the copies go, and what the mount site declared.

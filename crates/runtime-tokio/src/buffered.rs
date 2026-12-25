@@ -24,9 +24,8 @@ use futures::Stream;
 use tokio::time::{self, Instant, Sleep};
 
 use crate::{
-    AddressedCopies, BatchStream, BatchSubscriber, ConnectedBroker, DeclareRetryError,
-    RedeliveryAddress, RedeliveryAddressed, RetryDeclaration, Seekable, Subscriber,
-    SubscriptionSource,
+    BatchStream, BatchSubscriber, ConnectedBroker, DeclareRetryError, RedeliveryAddress,
+    RedeliveryAddressed, RetryDeclaration, Seekable, Subscriber, SubscriptionSource,
 };
 
 const DEFAULT_MAX_WAIT: Duration = Duration::from_millis(10);
@@ -155,6 +154,10 @@ where
         self.source.declare_retry_on(connected, declaration)
     }
 
+    fn uncounted(&self) -> Option<&'static str> {
+        self.source.uncounted()
+    }
+
     async fn subscribe(self, connected: &C) -> Result<Self::Subscriber, C::Error> {
         Ok(BufferedSubscriber {
             inner: self.source.subscribe(connected).await?,
@@ -166,7 +169,7 @@ where
 /// Batching happens on the client, so a retry copy goes where the wrapped source says it does.
 impl<C, S> RedeliveryAddressed<C> for Buffered<S>
 where
-    Self: SubscriptionSource<C, Copies = AddressedCopies>,
+    Self: SubscriptionSource<C, Copies = S::Copies>,
     C: ConnectedBroker,
     S: RedeliveryAddressed<C> + Send + Sync,
     S::Subscriber: Send,

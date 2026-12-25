@@ -427,6 +427,10 @@ impl<M: OutSlot, W: Publisher, E: Clone + MaybeSendSync, Pipe: OutPipeline<W>, B
     fn base_headers(&self) -> Option<&HeaderSet> {
         self.wired.base_headers()
     }
+
+    fn carries_headers(&self, destination: &str) -> bool {
+        self.wired.carries_headers(destination)
+    }
 }
 
 impl<M: OutSlot, W: Publisher, E: Clone + MaybeSendSync, Pipe: OutPipeline<W>, Body> KeepsPlaces

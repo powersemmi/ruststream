@@ -1,6 +1,7 @@
 //! The publish tests: each file is a module of it.
 
 mod builder;
+mod carries_headers;
 mod context;
 mod coverage;
 mod options;

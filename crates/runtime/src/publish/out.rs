@@ -214,6 +214,10 @@ impl<P: Publisher> Publisher for NamedDestinationSend<P> {
     fn base_headers(&self) -> Option<&HeaderSet> {
         self.0.base_headers()
     }
+
+    fn carries_headers(&self, destination: &str) -> bool {
+        self.0.carries_headers(destination)
+    }
 }
 
 /// The publish path of one [`Out`](crate::Out) slot, as the entry sends through it.

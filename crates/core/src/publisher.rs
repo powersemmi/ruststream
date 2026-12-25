@@ -4,6 +4,7 @@
 use alloc::boxed::Box;
 use core::error::Error as StdError;
 use core::fmt;
+use core::marker::PhantomData;
 
 #[cfg(feature = "alloc")]
 use bytes::Bytes;
@@ -88,6 +89,10 @@ pub trait PayloadForm: sealed::Sealed {
     /// without `alloc` fixes at [`PAYLOAD_CAPACITY`](crate::PAYLOAD_CAPACITY).
     #[doc(hidden)]
     type Room;
+
+    /// The envelope a message in this form travels in: [`Headered`] for [`Lend`] and [`Take`],
+    /// [`PayloadOnly`] for [`Bare`].
+    type Envelope: EnvelopeKind;
 
     /// The payload as this form carries it: `&'a [u8]` for [`Lend`], [`BytesMut`](crate::BytesMut) for [`Take`].
     ///
@@ -380,6 +385,134 @@ pub struct Capped<const BYTES: usize>;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Take;
 
+/// What the envelope of a message holds besides its payload: headers ([`Headered`]) or nothing
+/// ([`PayloadOnly`]).
+///
+/// A publisher names it through its [`Publisher::Payload`] form. Sealed.
+pub trait EnvelopeKind: sealed::Kind {
+    /// Whether the envelope has room for headers.
+    #[doc(hidden)]
+    const CARRIES_HEADERS: bool;
+}
+
+/// The envelope with headers beside the payload, what [`Lend`] and [`Take`] travel in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct Headered;
+
+/// The envelope that is the payload and nothing else, what [`Bare`] travels in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct PayloadOnly;
+
+impl EnvelopeKind for Headered {
+    const CARRIES_HEADERS: bool = true;
+}
+
+impl EnvelopeKind for PayloadOnly {
+    const CARRIES_HEADERS: bool = false;
+}
+
+/// The forms a [`Bare`] envelope travels as: [`Lend`] and [`Take`]. Machinery.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`Bare<{Self}>` is not a payload form",
+    note = "write `Bare<Lend>` or `Bare<Take>`"
+)]
+pub trait WireForm: PayloadForm + sealed::Wired {}
+
+impl WireForm for Lend {}
+impl WireForm for Take {}
+
+/// The declaration that an envelope has no headers: nothing travels beside the payload.
+///
+/// It has two uses. A publisher names it as its [`Publisher::Payload`], over the form the payload
+/// travels in ([`Lend`] or [`Take`]). A subscription names it as its
+/// [`SubscriptionSource::Copies`](crate::SubscriptionSource::Copies), over
+/// [`AddressedCopies`](crate::AddressedCopies): the subscription's own destination keeps no
+/// headers, while everything else works as with `AddressedCopies`.
+///
+/// For a retry it means that the copy of a delivery leaves as its payload alone, and
+/// `max_attempts` / `dead_letter` need a subscription that counts its deliveries
+/// ([`Counted`](crate::Counted)).
+///
+/// # Examples
+///
+/// ```
+/// use std::io;
+///
+/// use ruststream::{Bare, BytesMut, FromFramework, OutgoingMessage, Publisher, PublishMessageError, PublishOutcome, Take};
+/// # #[derive(Clone)]
+/// # struct Client;
+/// # impl Client {
+/// #     async fn push(&self, _queue: &str, _entry: Vec<u8>) -> io::Result<()> {
+/// #         Ok(())
+/// #     }
+/// # }
+///
+/// /// A queue whose entries are the payload itself.
+/// #[derive(Clone)]
+/// struct Queue {
+///     client: Client,
+/// }
+///
+/// impl Publisher for Queue {
+///     type Payload = Bare<Take>;
+///     type Error = io::Error;
+///     type Options = ();
+///
+///     async fn send<'msg>(
+///         &self,
+///         msg: OutgoingMessage<'msg, BytesMut>,
+///         _options: Option<&()>,
+///         _by: FromFramework,
+///     ) -> PublishOutcome<'msg, io::Error, Bare<Take>> {
+///         let (name, payload, _headers) = msg.into_parts();
+///         self.client
+///             .push(name, payload.into())
+///             .await
+///             // The client consumed the buffer, so the refusal has no message to return.
+///             .map_err(PublishMessageError::new)
+///     }
+/// }
+/// ```
+///
+/// A list descriptor whose entries are the payload alone:
+///
+/// ```
+/// use std::borrow::Cow;
+///
+/// use ruststream::{
+///     AddressedCopies, Bare, RedeliveryAddress, RedeliveryAddressed, Subscribe,
+///     SubscriptionSource,
+/// };
+///
+/// /// A broker crate's list descriptor: a copy of a delivery is pushed back onto the list.
+/// #[derive(Debug, Clone)]
+/// struct List {
+///     key: Cow<'static, str>,
+/// }
+///
+/// impl<C: Subscribe> SubscriptionSource<C> for List {
+///     type Subscriber = C::Subscriber;
+///     type Copies = Bare<AddressedCopies>;
+///
+///     fn name(&self) -> &str {
+///         &self.key
+///     }
+///
+///     async fn subscribe(self, connected: &C) -> Result<Self::Subscriber, C::Error> {
+///         connected.subscribe(&self.key).await
+///     }
+/// }
+///
+/// impl<C: Subscribe> RedeliveryAddressed<C> for List {
+///     async fn redelivery_address(&self, _connected: &C) -> Result<RedeliveryAddress, C::Error> {
+///         Ok(RedeliveryAddress::new(self.key.clone()))
+///     }
+/// }
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct Bare<Wire>(PhantomData<fn() -> Wire>);
+
 /// The message a publisher of form `Form` is handed: [`OutgoingMessage`] over that form's
 /// payload.
 ///
@@ -624,6 +757,19 @@ mod sealed {
 
     impl Sealed for super::Lend {}
     impl Sealed for super::Take {}
+    impl<Wire: super::WireForm> Sealed for super::Bare<Wire> {}
+
+    /// Seals [`EnvelopeKind`](super::EnvelopeKind).
+    pub trait Kind {}
+
+    impl Kind for super::Headered {}
+    impl Kind for super::PayloadOnly {}
+
+    /// Seals [`WireForm`](super::WireForm).
+    pub trait Wired {}
+
+    impl Wired for super::Lend {}
+    impl Wired for super::Take {}
 }
 
 /// A producer that sends messages into the broker.
@@ -1068,6 +1214,17 @@ pub trait Publisher: MaybeSendSync + Clone {
     /// ```
     fn base_headers(&self) -> Option<&Headers> {
         None
+    }
+
+    /// Whether what this publisher sends to `destination` keeps headers.
+    ///
+    /// The default is the answer of the [`Payload`](Self::Payload) form. A broker whose one
+    /// publisher picks the envelope by the destination's name overrides it.
+    /// The runtime asks when a subscription opens and for each retry copy or dead letter it
+    /// publishes, so the answer is one the publisher already holds.
+    fn carries_headers(&self, destination: &str) -> bool {
+        let _ = destination;
+        <<Self::Payload as PayloadForm>::Envelope as EnvelopeKind>::CARRIES_HEADERS
     }
 }
 

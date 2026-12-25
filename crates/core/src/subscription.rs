@@ -62,8 +62,10 @@ pub(crate) const fn static_text(name: &NameText) -> Option<&'static str> {
     Some(*name)
 }
 
+#[doc(hidden)]
+pub use retry::AddressesCopies;
 pub(crate) use retry::copy_path;
-pub use retry::{AddressedCopies, BrokerMoves, CopyPath, NamedCopies, RetryDeclaration};
+pub use retry::{AddressedCopies, BrokerMoves, CopyPath, Counted, NamedCopies, RetryDeclaration};
 pub use sources::{FromName, Name, StartAt, Unnamed};
 
 /// A description of one subscription, resolved against a connected broker at startup.
@@ -133,7 +135,8 @@ pub trait SubscriptionSource<C: ConnectedBroker> {
     type Subscriber: Subscriber;
 
     /// Who publishes the copies this subscription's retries are made of, and who names where
-    /// they go: [`AddressedCopies`], [`NamedCopies`] or [`BrokerMoves`].
+    /// they go: [`AddressedCopies`], [`NamedCopies`], [`Counted`] over either,
+    /// [`Bare<AddressedCopies>`](crate::Bare), or [`BrokerMoves`].
     ///
     /// Answer [`AddressedCopies`] where one subscription reads one destination this process can
     /// publish to, and implement [`RedeliveryAddressed`] beside it - the copy path requires it.
@@ -143,7 +146,11 @@ pub trait SubscriptionSource<C: ConnectedBroker> {
     /// with `x-delivery-limit` and an `x-dead-letter-exchange`, a Pub/Sub dead-letter policy,
     /// an SQS redrive policy, a Pulsar `DeadLetterPolicy`); that makes `.out_retry(..)` a
     /// compile error at every mount site of this descriptor, because there is no publisher of
-    /// this process's to customise.
+    /// this process's to customise. Answer [`Counted`] over the first two where the broker also
+    /// counts the deliveries of the subscription itself. Answer
+    /// [`Bare<AddressedCopies>`](crate::Bare) where the subscription's own destination keeps no
+    /// headers: a copy that returns there has nothing to count on, whatever the broker's default
+    /// publisher is.
     type Copies: CopyPath;
 
     /// The name (subject / channel) this subscription binds to.
@@ -323,6 +330,33 @@ pub trait SubscriptionSource<C: ConnectedBroker> {
         Ok(())
     }
 
+    /// Why this value of the descriptor keeps no count of its deliveries, although
+    /// [`Copies`](Self::Copies) is [`Counted`]; `None` where what `Copies` says holds.
+    ///
+    /// Only a descriptor whose type has modes, some of which keep no count, answers. The text
+    /// names the mode and why, in words an operator reads in a startup error. A descriptor that
+    /// wraps another forwards the answer.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ruststream::{ConnectedBroker, SubscriptionSource};
+    ///
+    /// fn counted<C, S>(source: &S) -> Result<(), String>
+    /// where
+    ///     C: ConnectedBroker,
+    ///     S: SubscriptionSource<C>,
+    /// {
+    ///     match source.uncounted() {
+    ///         Some(why) => Err(format!("`{}` keeps no delivery count: {why}", source.name())),
+    ///         None => Ok(()),
+    ///     }
+    /// }
+    /// ```
+    fn uncounted(&self) -> Option<&'static str> {
+        None
+    }
+
     #[cfg(feature = "asyncapi")]
     #[must_use]
     /// What this subscription adds to its channel in the generated `AsyncAPI` document.
@@ -474,7 +508,8 @@ pub trait SubscriptionSource<C: ConnectedBroker> {
 
 /// A subscription descriptor that knows where a publish reaches it again.
 ///
-/// The other half of [`AddressedCopies`]: a descriptor declaring that copy path implements
+/// The other half of [`AddressedCopies`]: a descriptor declaring that copy path, or
+/// [`Counted`] over it, implements
 /// this too, so the destination of a retry copy is a property of the descriptor's type
 /// rather than an answer the runtime has to check at startup. A descriptor that cannot name
 /// one destination declares [`NamedCopies`] instead and the mount site names it.
@@ -519,7 +554,7 @@ pub trait SubscriptionSource<C: ConnectedBroker> {
                     one"
 )]
 pub trait RedeliveryAddressed<C: ConnectedBroker>:
-    SubscriptionSource<C, Copies = AddressedCopies>
+    SubscriptionSource<C, Copies: AddressesCopies>
 {
     /// Where a publish reaches this subscription again.
     ///

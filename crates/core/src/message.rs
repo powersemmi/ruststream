@@ -696,6 +696,9 @@ pub trait IncomingMessage {
     /// broker's own redeliveries rather than only the copies this process published. The first
     /// delivery of a message answers `1`.
     ///
+    /// A subscription that declares [`Counted`](crate::Counted) copies promises this count after
+    /// an immediate retry and after a delayed one.
+    ///
     /// Where the transport counts, this count is the only one a cap reads: the framework's
     /// header is never mixed in, and a copy your crate republishes starts the transport's count
     /// afresh. A delay or a requeue the count does not grow on is the broker's behaviour to

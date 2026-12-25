@@ -23,9 +23,9 @@ use crate::publish::{
 };
 use crate::publish_failure::Refusal;
 use crate::{
-    AddressedCopies, Broker, BrokerMoves, Connected, DefaultPublish, HeaderSet, NamedCopies,
-    Outgoing, OutgoingMessage, PublishPolicy, Publisher, Reads, RedeliveryAddressed, Settle,
-    SubscriptionSource,
+    AddressedCopies, AddressesCopies, Bare, Broker, BrokerMoves, Connected, Counted,
+    DefaultPublish, HeaderSet, NamedCopies, Outgoing, OutgoingMessage, PublishPolicy, Publisher,
+    Reads, RedeliveryAddressed, Settle, SubscriptionSource,
 };
 
 /// Where a kept copy leaves: the publisher and the address that reaches the subscription
@@ -425,8 +425,12 @@ const fn kept_named(name: NameText) -> KeptName {
 type DefaultLive<B> =
     <<Connected<B> as DefaultPublish>::Policy as PublishPolicy<Connected<B>>>::Live;
 
-impl<B, Source> KeptAddress<B, Source> for AddressedCopies
+// Without `do_not_recommend` a path with no address is reported as the missing `AddressesCopies`,
+// and the message of `KeptAddress` about `.retry_capacity` is lost.
+#[diagnostic::do_not_recommend]
+impl<B, Source, Path> KeptAddress<B, Source> for Path
 where
+    Path: AddressesCopies,
     B: Broker,
     Source: RedeliveryAddressed<Connected<B>>,
     Connected<B>: DefaultPublish,
@@ -543,41 +547,63 @@ pub trait SlotAddress<B: Broker, Source> {
     ) -> impl Future<Output = Result<KeptName, BoxError>>;
 }
 
-impl<B, Source> SlotAddress<B, Source> for AddressedCopies
-where
-    B: Broker,
-    Source: RedeliveryAddressed<Connected<B>>,
-{
-    async fn address(source: &Source, connected: &Connected<B>) -> Result<KeptName, BoxError> {
-        let address = source
-            .redelivery_address(connected)
-            .await
-            .map_err(|err| startup_failure("redelivery address", source.name(), err))?;
-        Ok(kept_address(address))
-    }
+/// Implements [`SlotAddress`] for the copy paths whose descriptor addresses the copies.
+macro_rules! impl_descriptor_slot_address {
+    ($($path:ty),+ $(,)?) => {$(
+        impl<B, Source> SlotAddress<B, Source> for $path
+        where
+            B: Broker,
+            Source: RedeliveryAddressed<Connected<B>>,
+        {
+            async fn address(
+                source: &Source,
+                connected: &Connected<B>,
+            ) -> Result<KeptName, BoxError> {
+                let address = source
+                    .redelivery_address(connected)
+                    .await
+                    .map_err(|err| startup_failure("redelivery address", source.name(), err))?;
+                Ok(kept_address(address))
+            }
+        }
+    )+};
 }
 
-// The chain admits a registration on such a descriptor only with a destination named, so this is
-// reached by none; it answers the way the multi-thread runner's startup refusal does.
-impl<B, Source> SlotAddress<B, Source> for NamedCopies
-where
-    B: Broker,
-    Source: SubscriptionSource<Connected<B>>,
-{
-    fn address(
-        source: &Source,
-        _connected: &Connected<B>,
-    ) -> impl Future<Output = Result<KeptName, BoxError>> {
-        ready(Err(startup_failure(
-            "retry destination",
-            source.name(),
-            RetryDestinationError {
-                subscription: diagnostic_name(source.name()),
-                source_type: type_name::<Source>(),
-            },
-        )))
-    }
+impl_descriptor_slot_address!(
+    AddressedCopies,
+    Counted<AddressedCopies>,
+    Bare<AddressedCopies>,
+);
+
+/// Implements [`SlotAddress`] for the copy paths whose destination only the mount site names.
+///
+/// The chain admits a registration on such a descriptor only with a destination named, so this is
+/// reached by none; it answers the way the multi-thread runner's startup refusal does.
+macro_rules! impl_no_slot_address {
+    ($($path:ty),+ $(,)?) => {$(
+        impl<B, Source> SlotAddress<B, Source> for $path
+        where
+            B: Broker,
+            Source: SubscriptionSource<Connected<B>>,
+        {
+            fn address(
+                source: &Source,
+                _connected: &Connected<B>,
+            ) -> impl Future<Output = Result<KeptName, BoxError>> {
+                ready(Err(startup_failure(
+                    "retry destination",
+                    source.name(),
+                    RetryDestinationError {
+                        subscription: diagnostic_name(source.name()),
+                        source_type: type_name::<Source>(),
+                    },
+                )))
+            }
+        }
+    )+};
 }
+
+impl_no_slot_address!(NamedCopies, Counted<NamedCopies>);
 
 #[cfg(test)]
 #[cfg(ruststream_alloc)]

@@ -19,9 +19,9 @@ use super::{
 use crate::helpers::unique_subject;
 use crate::lifecycle::shutdown_within;
 use ruststream_core::{
-    AckError, AddressedCopies, BatchSlot, BatchSubscriber, BrokerMoves, Carries, CarriesBatch,
-    Connected, FromFramework, NamedCopies, OutgoingMessage, Publisher, SendBroker, Settle,
-    Subscriber, SubscriptionSource,
+    AckError, AddressedCopies, Bare, BatchSlot, BatchSubscriber, BrokerMoves, Carries,
+    CarriesBatch, Connected, Counted, FromFramework, NamedCopies, OutgoingMessage, Publisher,
+    SendBroker, Settle, Subscriber, SubscriptionSource,
 };
 
 /// How many rounds the batch suite gives the broker to put two waiting values in one batch.
@@ -42,17 +42,24 @@ pub trait CopyPathCheck {
     fn copy_check<Check>(check: Check) -> Option<Check>;
 }
 
-impl CopyPathCheck for AddressedCopies {
-    fn copy_check<Check>(check: Check) -> Option<Check> {
-        Some(check)
-    }
+/// Implements [`CopyPathCheck`] for the copy paths this process publishes on.
+macro_rules! impl_copy_checked {
+    ($($path:ty),+ $(,)?) => {$(
+        impl CopyPathCheck for $path {
+            fn copy_check<Check>(check: Check) -> Option<Check> {
+                Some(check)
+            }
+        }
+    )+};
 }
 
-impl CopyPathCheck for NamedCopies {
-    fn copy_check<Check>(check: Check) -> Option<Check> {
-        Some(check)
-    }
-}
+impl_copy_checked!(
+    AddressedCopies,
+    NamedCopies,
+    Counted<AddressedCopies>,
+    Counted<NamedCopies>,
+    Bare<AddressedCopies>,
+);
 
 impl CopyPathCheck for BrokerMoves {
     fn copy_check<Check>(_check: Check) -> Option<Check> {
