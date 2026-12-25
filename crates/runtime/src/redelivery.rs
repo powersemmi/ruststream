@@ -32,9 +32,11 @@ use ruststream_core::{MaybeSend, MaybeSendSync, MaybeSync, Places};
 use ruststream_core::diag::info;
 use thiserror::Error;
 
+#[cfg(ruststream_alloc)]
+use crate::CopyPath;
 use crate::Meta;
 use crate::copied::{CopiedName, NoRoom, diagnostic_name, form_of, lay_over};
-use crate::dispatch::{Delivery, RETRY_COUNT_HEADER};
+use crate::dispatch::Delivery;
 use crate::lifecycle::BoxError;
 #[cfg(ruststream_alloc)]
 use crate::metadata::PublishDescription;
@@ -51,17 +53,25 @@ use crate::publish_failure::Refusal;
 use crate::shared::subscription_name;
 use crate::shared::{SubscriptionName, subscription_name_of};
 use crate::{
-    AddressedCopies, Bare, Broker, BrokerMoves, Connected, ConnectedBroker, Counted,
-    DeclareRetryError, DefaultPublish, HeaderSet, NamedCopies, OutgoingMessage, PairError,
-    PayloadForm, PublishPolicy, Publisher, RedeliveryAddress, RedeliveryAddressed,
-    RetryDeclaration, SubscriptionSource,
+    AddressedCopies, Broker, BrokerMoves, Connected, ConnectedBroker, DeclareRetryError,
+    DefaultPublish, EnvelopeKind, NamedCopies, OutgoingMessage, PairError, PayloadForm,
+    PublishPolicy, Publisher, RedeliveryAddress, RedeliveryAddressed, RetryDeclaration,
+    SubscriptionSource,
 };
 
 #[cfg(feature = "testing")]
 use crate::testing::coordinator::{Origin, TestHooks, paired, publishing_to};
 
+mod counted;
 mod kept;
 
+#[cfg(ruststream_alloc)]
+pub(crate) use counted::counted_by_broker;
+pub(crate) use counted::headers_of_copy;
+pub(crate) use counted::require_count;
+pub use counted::{
+    CopiesThrough, CopyEnvelope, CountSource, DefaultCopies, KeepsCount, ReadsCount,
+};
 pub use kept::{
     AddressedCopy, AppliesDeclaration, CopyPublisher, DeclaredOn, KeepCopies, KeptAddress,
     KeptTransforms, LocalRetrySlot, NoCopies, NoCopyPath, PairCopies, PairSlot, PrepareCopy,
@@ -101,6 +111,9 @@ pub struct RetryRoute<Retry> {
     /// The name of the type the handler receives, which a lost copy's diagnostic calls its
     /// message.
     pub(crate) input: &'static str,
+    /// Whether a transform names each copy and only the copy's headers can carry its count to a
+    /// declared cap or dead letter. Startup cannot ask about such a name, so each copy is asked.
+    pub(crate) count_rides_each_name: bool,
 }
 
 impl<Retry> RetryRoute<Retry> {
@@ -113,6 +126,7 @@ impl<Retry> RetryRoute<Retry> {
             destination: Some(subscription_name(destination).expect("the name fits")),
             subscription: subscription_name(destination).expect("the name fits"),
             input: "message",
+            count_rides_each_name: false,
         }
     }
 }
@@ -134,6 +148,10 @@ pub trait RetryCopies<Cx>: MaybeSendSync + 'static {
         cx: &'a PublishContext<'a, Cx>,
         places: Places<'p>,
     ) -> impl Future<Output = Result<(), Refusal<'p>>> + MaybeSend + 'a;
+
+    /// Whether a copy sent to `destination` keeps its headers. `None` is a destination a
+    /// transform names per delivery, so only the publisher's payload form can answer.
+    fn keeps_headers(&self, destination: Option<&str>) -> bool;
 }
 
 /// Who chooses the name one copy leaves under. Machinery; never named directly.
@@ -142,6 +160,8 @@ pub trait RetryCopies<Cx>: MaybeSendSync + 'static {
 pub enum CopyName {
     /// A copy back to the subscription, which a transform on the position may name.
     Transformable,
+    /// The same, where a declared cap or dead letter counts the copy by its headers alone.
+    CountedByHeaders,
     /// A dead letter, whose name the registration declared.
     Declared,
 }
@@ -165,6 +185,10 @@ impl<Cx> RetryCopies<Cx> for NoRetry {
         _places: Places<'p>,
     ) -> impl Future<Output = Result<(), Refusal<'p>>> + MaybeSend + 'a {
         async move { match *self {} }
+    }
+
+    fn keeps_headers(&self, _destination: Option<&str>) -> bool {
+        match *self {}
     }
 }
 
@@ -226,6 +250,17 @@ where
         if naming == CopyName::Declared {
             out.set_name(name);
         }
+        // A copy the cap cannot count is still the message, so it goes all the same.
+        if naming == CopyName::CountedByHeaders && !self.live.carries_headers(out.name()) {
+            warn!(
+                target: "ruststream::dispatch",
+                subscription = %cx.name(),
+                destination = %out.name(),
+                "this destination takes no headers, so the retry count is lost: the copy is sent, \
+                 and `max_attempts` / `dead_letter` may never apply to it; name a destination \
+                 that takes headers, or remove the declaration",
+            );
+        }
         // Asked here because only now are the name and the headers final. Taken out and put
         // back: the name is borrowed from the same message.
         let mut written = mem::take(out.headers_mut());
@@ -246,32 +281,13 @@ where
         refused
             .map_err(|refusal| Refusal::from_sink(refusal.reclaiming::<Live::Payload>(&mut kept)))
     }
-}
 
-/// Fits the headers of one copy to the envelope it leaves in. Where `publisher` keeps no headers
-/// at `destination` the copy is the payload alone: sent with them it would be refused, after the
-/// original was already dropped. The retry count going is expected; anything else is warned about.
-pub(crate) fn headers_of_copy<Live: Publisher>(
-    publisher: &Live,
-    headers: &mut HeaderSet,
-    subscription: &str,
-    destination: &str,
-) {
-    if publisher.carries_headers(destination) {
-        return;
+    fn keeps_headers(&self, destination: Option<&str>) -> bool {
+        destination.map_or(
+            <<Live::Payload as PayloadForm>::Envelope as EnvelopeKind>::CARRIES_HEADERS,
+            |destination| self.live.carries_headers(destination),
+        )
     }
-    if headers
-        .iter()
-        .any(|(name, _)| !name.eq_ignore_ascii_case(RETRY_COUNT_HEADER))
-    {
-        warn!(
-            target: "ruststream::dispatch",
-            subscription = %subscription,
-            destination = %destination,
-            "the envelope of this destination has no headers; the delivery's headers stay behind",
-        );
-    }
-    *headers = HeaderSet::new();
 }
 
 /// The retry publisher of a registration that named neither a transform nor a middleware: what a
@@ -313,9 +329,6 @@ pub trait PublishesCopiesHere<Source> {}
 
 impl<Source> PublishesCopiesHere<Source> for AddressedCopies {}
 impl<Source> PublishesCopiesHere<Source> for NamedCopies {}
-impl<Source> PublishesCopiesHere<Source> for Counted<AddressedCopies> {}
-impl<Source> PublishesCopiesHere<Source> for Counted<NamedCopies> {}
-impl<Source> PublishesCopiesHere<Source> for Bare<AddressedCopies> {}
 
 /// Whether this registration knows where its retry copies go.
 ///
@@ -335,8 +348,6 @@ impl<Source> PublishesCopiesHere<Source> for Bare<AddressedCopies> {}
 pub trait CopiesAddressed<Source> {}
 
 impl<Source> CopiesAddressed<Source> for AddressedCopies {}
-impl<Source> CopiesAddressed<Source> for Counted<AddressedCopies> {}
-impl<Source> CopiesAddressed<Source> for Bare<AddressedCopies> {}
 impl<Source> CopiesAddressed<Source> for BrokerMoves {}
 
 /// The retry publisher a descriptor's copy path owes every registration mounted on it.
@@ -364,7 +375,7 @@ pub trait CopyPathPairing<B: Broker, Cx, Pipeline> {
 
 /// Implements the default pairing for the copy paths this process publishes on.
 macro_rules! impl_default_pairing {
-    ($($path:ty),+ $(,)?) => {$(
+    ($($path:ident),+ $(,)?) => {$(
         impl<B, Cx, Pipeline> CopyPathPairing<B, Cx, Pipeline> for $path
         where
             B: Broker + 'static,
@@ -387,13 +398,7 @@ macro_rules! impl_default_pairing {
     )+};
 }
 
-impl_default_pairing!(
-    AddressedCopies,
-    NamedCopies,
-    Counted<AddressedCopies>,
-    Counted<NamedCopies>,
-    Bare<AddressedCopies>,
-);
+impl_default_pairing!(AddressedCopies, NamedCopies);
 
 impl<B: Broker + 'static, Cx, Pipeline> CopyPathPairing<B, Cx, Pipeline> for BrokerMoves {
     type Pairing = NoPairing;
@@ -406,8 +411,8 @@ impl<B: Broker + 'static, Cx, Pipeline> CopyPathPairing<B, Cx, Pipeline> for Bro
 /// Where a copy that goes back to the subscription itself is published, read off the descriptor's
 /// copy path at startup.
 ///
-/// An addressed copy path answers from the descriptor, which is why it requires
-/// [`RedeliveryAddressed`]; the others answer nothing, and the mount site is what named the
+/// [`AddressedCopies`] answers from the descriptor, which is why the copy path requires
+/// [`RedeliveryAddressed`]; the other two answer nothing, and the mount site is what named the
 /// destination. Machinery; never named directly.
 #[doc(hidden)]
 pub trait CopyPathAddress<C: ConnectedBroker, Source> {
@@ -418,33 +423,22 @@ pub trait CopyPathAddress<C: ConnectedBroker, Source> {
     ) -> impl Future<Output = Result<Option<RedeliveryAddress>, C::Error>>;
 }
 
-/// Implements the half that asks the descriptor, for the copy paths that address their copies.
-macro_rules! impl_descriptor_address {
-    ($($path:ty),+ $(,)?) => {$(
-        impl<C, Source> CopyPathAddress<C, Source> for $path
-        where
-            C: ConnectedBroker,
-            Source: RedeliveryAddressed<C> + MaybeSync,
-        {
-            async fn address(
-                source: &Source,
-                connected: &C,
-            ) -> Result<Option<RedeliveryAddress>, C::Error> {
-                source.redelivery_address(connected).await.map(Some)
-            }
-        }
-    )+};
+impl<C, Source> CopyPathAddress<C, Source> for AddressedCopies
+where
+    C: ConnectedBroker,
+    Source: RedeliveryAddressed<C> + MaybeSync,
+{
+    async fn address(
+        source: &Source,
+        connected: &C,
+    ) -> Result<Option<RedeliveryAddress>, C::Error> {
+        source.redelivery_address(connected).await.map(Some)
+    }
 }
-
-impl_descriptor_address!(
-    AddressedCopies,
-    Counted<AddressedCopies>,
-    Bare<AddressedCopies>,
-);
 
 /// Implements the "nothing to ask" half for the copy paths that name no address of their own.
 macro_rules! impl_no_address {
-    ($($path:ty),+ $(,)?) => {$(
+    ($($path:ident),+ $(,)?) => {$(
         impl<C: ConnectedBroker, Source> CopyPathAddress<C, Source> for $path {
             fn address(
                 _source: &Source,
@@ -456,7 +450,7 @@ macro_rules! impl_no_address {
     )+};
 }
 
-impl_no_address!(NamedCopies, Counted<NamedCopies>, BrokerMoves);
+impl_no_address!(NamedCopies, BrokerMoves);
 
 /// What one registration hands the runtime about its retries: the publisher a copy leaves
 /// through, where the copies go, and what the mount site declared.
@@ -480,6 +474,9 @@ pub struct RetrySetup<B: Broker, Cx, Slot = UnnamedRetry> {
     /// subscription owes none of its own.
     named_per_delivery: bool,
     declaration: RetryDeclaration,
+    /// The descriptor's answer to which of its modes count, read where the route list mounts;
+    /// `None` on a registration that declared nothing, which is not asked.
+    uncounted: Option<&'static str>,
     /// The name of the type the handler receives, read off the metadata when the slot resolves.
     input: &'static str,
     _registration: PhantomData<fn() -> (B, Cx)>,
@@ -502,6 +499,7 @@ impl<B: Broker, Cx> Default for RetrySetup<B, Cx> {
             destination: None,
             named_per_delivery: false,
             declaration: RetryDeclaration::new(),
+            uncounted: None,
             input: "message",
             _registration: PhantomData,
         }
@@ -573,6 +571,7 @@ impl<B: Broker + 'static, Cx, Slot> RetrySetup<B, Cx, Slot> {
             destination,
             named_per_delivery,
             declaration: self.declaration,
+            uncounted: self.uncounted,
             input: self.input,
             _registration: PhantomData,
         }
@@ -582,6 +581,13 @@ impl<B: Broker + 'static, Cx, Slot> RetrySetup<B, Cx, Slot> {
     #[cfg(ruststream_alloc)]
     pub(crate) fn with_declaration(mut self, declaration: RetryDeclaration) -> Self {
         self.declaration = declaration;
+        self
+    }
+
+    /// Records what the descriptor answered about its count.
+    #[cfg(ruststream_alloc)]
+    pub(crate) fn with_uncounted(mut self, uncounted: Option<&'static str>) -> Self {
+        self.uncounted = uncounted;
         self
     }
 
@@ -608,6 +614,7 @@ impl<B: Broker + 'static, Cx, Slot> RetrySetup<B, Cx, Slot> {
             destination: self.destination,
             named_per_delivery: self.named_per_delivery,
             declaration: self.declaration,
+            uncounted: self.uncounted,
             input: meta.input_type,
             _registration: PhantomData,
         }
@@ -938,8 +945,9 @@ pub(crate) fn startup_failure(
 ///
 /// # Errors
 ///
-/// Returns the broker's error when the address lookup or the subscription fails, and
-/// [`RetryPairError`] when the bound retry policy fails to pair.
+/// Returns the broker's error when the address lookup or the subscription fails,
+/// [`RetryPairError`] when the bound retry policy fails to pair, and [`UncountedRetryError`](counted::UncountedRetryError)
+/// when the registration declared a cap or a dead letter that nothing counts.
 pub(crate) async fn open_subscription<B, Source, Cx, Pairing>(
     source: Source,
     connected: &Connected<B>,
@@ -952,13 +960,14 @@ where
     Cx: MaybeSendSync + 'static,
     Pairing: BoundRetry<B, Cx>,
     Source: SubscriptionSource<Connected<B>>,
-    Source::Copies: CopyPathAddress<Connected<B>, Source>,
+    <Source::Copies as CopyPath>::Path: CopyPathAddress<Connected<B>, Source>,
 {
     let RetrySetup {
         publisher,
         destination,
         named_per_delivery,
         declaration,
+        uncounted,
         input,
         ..
     } = setup;
@@ -982,9 +991,10 @@ where
         Some(publisher) => {
             let destination = match destination {
                 Some(named) => Some(Arc::from(named.as_ref())),
-                None => <Source::Copies as CopyPathAddress<Connected<B>, Source>>::address(
-                    &source, connected,
-                )
+                None => <<Source::Copies as CopyPath>::Path as CopyPathAddress<
+                    Connected<B>,
+                    Source,
+                >>::address(&source, connected)
                 .await
                 .map_err(BoxError::from)?
                 .map(|address| Arc::from(address.as_str())),
@@ -1004,21 +1014,31 @@ where
                 destination,
                 subscription: Arc::from(subscription),
                 input,
+                count_rides_each_name: named_per_delivery
+                    && !declaration.declares_nothing()
+                    && !counted_by_broker::<Source::Copies>(uncounted),
             })
         }
         None => None,
     };
     announce(subscription, &declaration, retry.is_some());
-    let subscriber = source
-        .declare_retry(&declaration)
-        .subscribe(connected)
-        .await
-        .map_err(BoxError::from)?;
-    Ok((
-        subscriber,
-        Delivery::for_subscription(scope, subscription, declaration),
-        retry,
-    ))
+    let source = source.declare_retry(&declaration);
+    let subscriber = source.subscribe(connected).await.map_err(BoxError::from)?;
+    // The publisher is asked only now: a broker may learn the envelope of a name by
+    // subscribing.
+    if let Some(route) = &retry {
+        let destination = route.destination.as_deref().filter(|_| !named_per_delivery);
+        require_count::<Source::Copies>(
+            subscription,
+            &declaration,
+            uncounted,
+            destination,
+            route.publisher.keeps_headers(destination),
+        )?;
+    }
+    let mut delivery = Delivery::for_subscription(scope, subscription, declaration);
+    delivery.answered(uncounted);
+    Ok((subscriber, delivery, retry))
 }
 
 /// What opening a registration's subscription yields: the subscriber, the context its deliveries

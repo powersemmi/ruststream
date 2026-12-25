@@ -139,11 +139,10 @@ pub use schema::{
 #[doc(hidden)]
 pub use send::{IfSend, MaybeSend, MaybeSendSync, MaybeSync};
 pub use subscriber::{ReadyHint, Subscriber};
-#[doc(hidden)]
-pub use subscription::AddressesCopies;
 pub use subscription::{
-    AddressedCopies, BrokerMoves, CopyPath, Counted, FromName, Name, NameText, NamedCopies,
-    RedeliveryAddress, RedeliveryAddressed, RetryDeclaration, StartAt, SubscriptionSource, Unnamed,
+    AddressedCopies, AddressesCopies, BrokerMoves, CopyPath, Counted, CountedPath,
+    CountsDeliveries, FromName, Name, NameText, NamedCopies, RedeliveryAddress,
+    RedeliveryAddressed, RetryDeclaration, StartAt, SubscriptionSource, Unnamed,
 };
 pub use typed_headers::{DeserializeHeadersError, SerializeHeadersError};
 

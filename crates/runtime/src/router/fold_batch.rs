@@ -27,15 +27,15 @@ use crate::input::InputKind;
 use crate::lifecycle::BoxError;
 use crate::middleware::BlanketLayer;
 use crate::redelivery::{
-    AppliesDeclaration, DeclaredOn, NoCopies, PairCopies, PrepareCopy, ScopeDelivery, Undeclared,
-    open_local_subscription,
+    AppliesDeclaration, DeclaredOn, DefaultCopies, NoCopies, PairCopies, PrepareCopy,
+    ScopeDelivery, Undeclared, open_local_subscription,
 };
 use crate::shared::{StateRef, SubscriptionName, borrowed};
 use crate::{BatchSubscriber, Broker, Connected, RetryDeclaration, SubscriptionSource};
 
 use super::fold::{OpenLayered, RunRoutes, RunsBatches};
-use super::fold_plan::{Dispatched, UnboundRetry};
-use super::routes::{BatchRoute, DeclaredRoute};
+use super::fold_plan::{Dispatched, UnboundRetry, require_kept_count};
+use super::routes::{AttemptsCounted, BatchRoute, DeclaredRoute};
 use super::routes_inject::BatchInjectRoute;
 use super::routes_publish::BatchPublishingRoute;
 
@@ -406,6 +406,7 @@ macro_rules! open_batch_plain {
             State: MaybeSendSync + 'static,
             $route: OpenBatchRoute<B, State>,
             NoCopies: AppliesDeclaration<<$route as OpenBatchRoute<B, State>>::Declaration>,
+            $route: AttemptsCounted<B, DefaultCopies>,
         {
             type Opened<Layers: BlanketLayer + Clone> = super::fold::OpenedBatchRoute<
                 <$route as OpenBatchRoute<B, State>>::Sub,
@@ -448,7 +449,10 @@ macro_rules! open_batch_dispatched {
         where
             B: Broker,
             State: MaybeSendSync + 'static,
-            $route: OpenBatchRoute<B, State> + UnboundRetry,
+            $route: OpenBatchRoute<B, State>
+                + UnboundRetry
+                + AttemptsCounted<B, DefaultCopies>,
+            <$route as OpenBatchRoute<B, State>>::Source: SubscriptionSource<Connected<B>>,
             Plan: OneTaskBatchDispatch<
                 Copies: PairCopies<B, <$route as OpenBatchRoute<B, State>>::Source>
                     + AppliesDeclaration<<$route as OpenBatchRoute<B, State>>::Declaration>,
@@ -478,10 +482,19 @@ macro_rules! open_batch_dispatched {
                     <$route as OpenBatchRoute<B, State>>::Source,
                 >>::pair(route.source(), connected)
                 .await?;
+                let uncounted = <$route as AttemptsCounted<B, DefaultCopies>>::uncounted(&route);
+                let mut route = route
+                    .open_route(connected, scope, RetryDeclaration::new())
+                    .await?;
+                route.delivery.answered(uncounted);
+                require_kept_count::<
+                    <<$route as OpenBatchRoute<B, State>>::Source as SubscriptionSource<
+                        Connected<B>,
+                    >>::Copies,
+                    _,
+                >(&route.name, &route.delivery.declaration, uncounted, path.as_ref())?;
                 Ok(OpenedBatchDispatch {
-                    route: route
-                        .open_route(connected, scope, RetryDeclaration::new())
-                        .await?,
+                    route,
                     plan,
                     path,
                 })

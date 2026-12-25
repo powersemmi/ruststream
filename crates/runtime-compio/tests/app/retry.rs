@@ -66,9 +66,10 @@ fn a_cap_nothing_counts_is_refused_at_startup() -> Result<(), Box<dyn Error>> {
         .expect_err("nothing counts the attempts");
 
     let text = error.to_string();
-    let why = "`max_attempts(3)` cannot be applied, because nothing counts the attempts: a retry \
-               copy to `bare.later` arrives without headers, and the subscription does not count \
-               its deliveries";
+    let why = "`max_attempts(3)` cannot be applied: nothing counts the attempts. The broker's \
+               count: this subscription does not declare that the broker counts its deliveries. \
+               The retry header: a retry copy to `bare.later` is sent without headers. Name a \
+               publisher that writes headers with `.out_retry(policy)` after the declaration";
     assert!(text.contains(why), "{text}");
     Ok(())
 }

@@ -129,7 +129,7 @@ This site holds the entry pages. How each topic is done lives in the module over
 
 ## Broker authors
 
-- [Writing a broker](https://docs.rs/ruststream/latest/ruststream/trait.Broker.html): the `Broker` trait is the route through the contract a broker crate implements, step by step: its dependencies, the lazy-startup ladder, subscriptions, deliveries, publishing, batches, capabilities, bindings, the prelude and mount steps, the in-process mode, the conformance suites and the zero-cost floor
+- [Writing a broker](https://docs.rs/ruststream/latest/ruststream/trait.Broker.html): the `Broker` trait is the route through the contract a broker crate implements, step by step: its dependencies, the lazy-startup ladder, subscriptions with where their retry copies and attempt counts come from, deliveries, publishing with or without headers, batches, capabilities, bindings, the prelude and mount steps, the in-process mode, the conformance suites and the zero-cost floor
 - [Brokers whose types are not Send](https://docs.rs/ruststream/latest/ruststream/trait.Broker.html#brokers-whose-types-are-not-send): the lifecycle traits without `Send`, and the per-message traits whose `Send` bound follows the runtime, for a broker over an `Rc` or `RefCell` client
 - [Conformance](https://docs.rs/ruststream/latest/ruststream/conformance/index.html): the suites that check a broker against the contract, in process and against a server, and the author checklist
 - [Templates](https://docs.rs/ruststream/latest/ruststream/runtime/cli/index.html#templates-a-broker-crate-ships): the `cargo generate` template a broker crate ships

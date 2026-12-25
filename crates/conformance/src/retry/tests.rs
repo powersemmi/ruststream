@@ -29,6 +29,7 @@ use ruststream_runtime::RETRY_COUNT_HEADER;
 
 mod bare_envelope;
 mod broker_moves;
+mod counted;
 
 // The factories stay closures throughout: their bounds are higher-ranked, which a method path
 // does not satisfy.

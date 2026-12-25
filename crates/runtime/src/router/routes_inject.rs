@@ -20,6 +20,8 @@ use ruststream_core::{MaybeSend, MaybeSendSync};
 use crate::{BatchSubscriber, BuildBatchContext, BuildContext, Settle};
 use crate::{Broker, Connected, SubscriptionSource};
 
+#[cfg(ruststream_alloc)]
+use crate::CopyPath;
 use crate::Meta;
 #[cfg(ruststream_alloc)]
 use crate::batch::{BatchHandler, BatchLane, Injecting};
@@ -53,7 +55,7 @@ use super::mount_sink::MountSink;
 use super::routes::MountRoute;
 #[cfg(ruststream_alloc)]
 use super::routes::RouteMeta;
-use super::routes::{RouteMetadata, RouteSubscription, impl_destination_declared};
+use super::routes::{RouteMetadata, RouteSubscription, impl_plain_route};
 #[cfg(ruststream_alloc)]
 use super::{SourceBatch, SourceMessage};
 
@@ -151,7 +153,7 @@ impl_route_markers!(
     BatchInjectRoute<Source, Def, DecodeCodec, Extra, Size>,
 );
 
-impl_destination_declared!(
+impl_plain_route!(
     [Source, Def, DecodeCodec, Extra] InjectRoute<Source, Def, DecodeCodec, Extra>,
     [Source, Def, DecodeCodec, Extra, Size]
         BatchInjectRoute<Source, Def, DecodeCodec, Extra, Size>,
@@ -167,6 +169,10 @@ where
     type Source = Source;
     type Copies = <Source as SubscriptionSource<Connected<B>>>::Copies;
     type Context = Def::Context;
+
+    fn descriptor(&self) -> &Source {
+        &self.source
+    }
 }
 
 impl<B, Source, Def, DecodeCodec, Extra, Size> RouteSubscription<B>
@@ -179,6 +185,10 @@ where
     type Source = Source;
     type Copies = <Source as SubscriptionSource<Connected<B>>>::Copies;
     type Context = Def::Context;
+
+    fn descriptor(&self) -> &Source {
+        &self.source
+    }
 }
 
 #[cfg(ruststream_alloc)]
@@ -187,7 +197,7 @@ impl<B, Source, Def, DecodeCodec, Extra, State, RetryPipeline> MountRoute<B, Sta
 where
     B: Broker + 'static,
     Source: SubscriptionSource<Connected<B>> + MaybeSend + 'static,
-    Source::Copies:
+    <Source::Copies as CopyPath>::Path:
         CopyPathPairing<B, Def::Context, RetryPipeline> + CopyPathAddress<Connected<B>, Source>,
     RetryPipeline: Clone,
     Source::Subscriber: MaybeSendSync + 'static,
@@ -203,7 +213,7 @@ where
     Extra: MaybeSendSync + 'static,
 {
     type Context = Def::Context;
-    type Copies = Source::Copies;
+    type Copies = <Source::Copies as CopyPath>::Path;
 
     fn mount_one<G, PP, Sink, Slot>(
         self,
@@ -216,7 +226,7 @@ where
         G: BlanketLayer + Clone + MaybeSendSync + 'static,
         PP: PublishPipeline + Clone + MaybeSend + 'static,
         Sink: MountSink<B, State>,
-        Slot: RetrySlot<B, Def::Context, Source::Copies, RetryPipeline>,
+        Slot: RetrySlot<B, Def::Context, <Source::Copies as CopyPath>::Path, RetryPipeline>,
     {
         let Self {
             source,
@@ -231,7 +241,8 @@ where
         // borrows the layer it was applied through, so the runner applies `global` where it
         // spawns the loop.
         let global = global.clone();
-        let setup = setup.resolve::<Source::Copies, _>(retry_pipeline, &mut meta);
+        let setup =
+            setup.resolve::<<Source::Copies as CopyPath>::Path, _>(retry_pipeline, &mut meta);
         sink.push_workers(
             meta,
             policies,
@@ -267,7 +278,7 @@ impl<B, Source, Def, DecodeCodec, Extra, Size, State, RetryPipeline>
 where
     B: Broker + 'static,
     Source: SubscriptionSource<Connected<B>> + MaybeSend + 'static,
-    Source::Copies:
+    <Source::Copies as CopyPath>::Path:
         CopyPathPairing<B, Def::Context, RetryPipeline> + CopyPathAddress<Connected<B>, Source>,
     RetryPipeline: Clone,
     Source::Subscriber: BatchSubscriber + MaybeSendSync + 'static,
@@ -283,7 +294,7 @@ where
     Extra: MaybeSendSync + 'static,
 {
     type Context = Def::Context;
-    type Copies = Source::Copies;
+    type Copies = <Source::Copies as CopyPath>::Path;
 
     fn mount_one<G, PP, Sink, Slot>(
         self,
@@ -296,7 +307,7 @@ where
         G: BlanketLayer + Clone + MaybeSendSync + 'static,
         PP: PublishPipeline + Clone + MaybeSend + 'static,
         Sink: MountSink<B, State>,
-        Slot: RetrySlot<B, Def::Context, Source::Copies, RetryPipeline>,
+        Slot: RetrySlot<B, Def::Context, <Source::Copies as CopyPath>::Path, RetryPipeline>,
     {
         // Per-message layers cannot wrap a whole-batch handler, so no layer applies here.
         let Self {
@@ -310,7 +321,8 @@ where
             batch_size,
             ..
         } = self;
-        let setup = setup.resolve::<Source::Copies, _>(retry_pipeline, &mut meta);
+        let setup =
+            setup.resolve::<<Source::Copies as CopyPath>::Path, _>(retry_pipeline, &mut meta);
         sink.push_batch::<_, _, _, _, Def::Context, _>(
             meta,
             policies,

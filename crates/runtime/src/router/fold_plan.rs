@@ -24,20 +24,24 @@ use crate::input::{InputKind, Materialize};
 use crate::lifecycle::BoxError;
 use crate::middleware::BlanketLayer;
 use crate::redelivery::{
-    AppliesDeclaration, DeclaredOn, NoCopies, PairCopies, PrepareCopy, RetryCopies, Undeclared,
+    AppliesDeclaration, CopyPublisher, DeclaredOn, DefaultCopies, NoCopies, PairCopies,
+    PrepareCopy, RetryCopies, Undeclared,
 };
-use crate::redelivery::{ScopeDelivery, open_local_subscription};
+use crate::redelivery::{ScopeDelivery, open_local_subscription, require_count, startup_failure};
 use crate::shared::{StateRef, SubscriptionName, handle_of};
 use crate::typed::Typed;
 use crate::{
-    Broker, BuildContext, Connected, RetryDeclaration, Settle, Subscriber, SubscriptionSource,
+    Broker, BuildContext, Connected, CopyPath, RetryDeclaration, Settle, Subscriber,
+    SubscriptionSource,
 };
 use ruststream_core::PayloadBuf;
 
 use super::builder::Router;
 use super::fold::{OpenLayered, OpenedRoute, RunRoutes};
 use super::local::LocalPipeline;
-use super::routes::{BatchRoute, DeclaredRoute, RetryDestinationsDeclared, SubscribeRoute};
+use super::routes::{
+    AttemptsCounted, BatchRoute, DeclaredRoute, RetryDestinationsDeclared, SubscribeRoute,
+};
 use super::routes_inject::{BatchInjectRoute, InjectRoute};
 use super::routes_publish::{BatchPublishingRoute, PublishingRoute, RawReplyRoute};
 
@@ -425,6 +429,7 @@ macro_rules! open_plain {
             <<$route as OpenOneTaskRoute<B, State>>::Sub as Subscriber>::Message: 'static,
             <$route as OpenOneTaskRoute<B, State>>::Body: 'static,
             NoCopies: AppliesDeclaration<<$route as OpenOneTaskRoute<B, State>>::Declaration>,
+            $route: AttemptsCounted<B, DefaultCopies>,
         {
             type Opened<Layers: BlanketLayer + Clone> = OpenedRoute<
                 <$route as OpenOneTaskRoute<B, State>>::Sub,
@@ -536,6 +541,33 @@ where
     }
 }
 
+/// Refuses a registration that declared a cap or a dead letter which nothing counts, where its
+/// copies wait in the mount's store. Asked once the subscription is open: a broker may learn the
+/// envelope of a name by subscribing.
+///
+/// # Errors
+///
+/// Neither the broker nor a header on the copy counts the deliveries.
+pub(super) fn require_kept_count<Copies: CopyPath, Path: CopyPublisher>(
+    subscription: &str,
+    declaration: &RetryDeclaration,
+    uncounted: Option<&'static str>,
+    path: Option<&Path>,
+) -> Result<(), BoxError> {
+    let Some(path) = path else {
+        return Ok(());
+    };
+    let destination = path.address();
+    require_count::<Copies>(
+        subscription,
+        declaration,
+        uncounted,
+        Some(destination),
+        path.keeps_headers(destination),
+    )
+    .map_err(|err| startup_failure("retry count", subscription, err))
+}
+
 // One impl per route type, not one over every route: a retried route is opened by its own impl
 // in `fold_retry`, and with a single impl that matches the compiler reports the bound that
 // route fails (a transform that names the destination, a missing store) instead of "not a route
@@ -546,7 +578,10 @@ macro_rules! open_dispatched {
         where
             B: Broker,
             State: MaybeSendSync + 'static,
-            $route: OpenOneTaskRoute<B, State> + UnboundRetry,
+            $route: OpenOneTaskRoute<B, State>
+                + UnboundRetry
+                + AttemptsCounted<B, DefaultCopies>,
+            <$route as OpenOneTaskRoute<B, State>>::Source: SubscriptionSource<Connected<B>>,
             <<$route as OpenOneTaskRoute<B, State>>::Sub as Subscriber>::Message: 'static,
             <$route as OpenOneTaskRoute<B, State>>::Body: 'static,
             Plan: OneTaskDispatch<
@@ -579,10 +614,19 @@ macro_rules! open_dispatched {
                     <$route as OpenOneTaskRoute<B, State>>::Source,
                 >>::pair(route.source(), connected)
                 .await?;
+                let uncounted = <$route as AttemptsCounted<B, DefaultCopies>>::uncounted(&route);
+                let mut route = route
+                    .open_route(connected, scope, RetryDeclaration::new())
+                    .await?;
+                route.delivery.answered(uncounted);
+                require_kept_count::<
+                    <<$route as OpenOneTaskRoute<B, State>>::Source as SubscriptionSource<
+                        Connected<B>,
+                    >>::Copies,
+                    _,
+                >(&route.name, &route.delivery.declaration, uncounted, path.as_ref())?;
                 Ok(OpenedDispatch {
-                    route: route
-                        .open_route(connected, scope, RetryDeclaration::new())
-                        .await?,
+                    route,
                     layers: layers.clone(),
                     plan,
                     path,

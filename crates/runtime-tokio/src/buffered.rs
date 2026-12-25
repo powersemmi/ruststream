@@ -24,8 +24,9 @@ use futures::Stream;
 use tokio::time::{self, Instant, Sleep};
 
 use crate::{
-    BatchStream, BatchSubscriber, ConnectedBroker, DeclareRetryError, RedeliveryAddress,
-    RedeliveryAddressed, RetryDeclaration, Seekable, Subscriber, SubscriptionSource,
+    BatchStream, BatchSubscriber, ConnectedBroker, CountedPath, CountsDeliveries,
+    DeclareRetryError, RedeliveryAddress, RedeliveryAddressed, RetryDeclaration, Seekable,
+    Subscriber, SubscriptionSource,
 };
 
 const DEFAULT_MAX_WAIT: Duration = Duration::from_millis(10);
@@ -154,15 +155,25 @@ where
         self.source.declare_retry_on(connected, declaration)
     }
 
-    fn uncounted(&self) -> Option<&'static str> {
-        self.source.uncounted()
-    }
-
     async fn subscribe(self, connected: &C) -> Result<Self::Subscriber, C::Error> {
         Ok(BufferedSubscriber {
             inner: self.source.subscribe(connected).await?,
             max_wait: self.max_wait,
         })
+    }
+}
+
+/// Batching happens on the client, so the wrapped source answers whether its deliveries are
+/// counted.
+impl<C, S> CountsDeliveries<C> for Buffered<S>
+where
+    Self: SubscriptionSource<C, Copies: CountedPath>,
+    C: ConnectedBroker,
+    S: CountsDeliveries<C> + Send + Sync,
+    S::Subscriber: Send,
+{
+    fn uncounted(&self) -> Option<&'static str> {
+        self.source.uncounted()
     }
 }
 

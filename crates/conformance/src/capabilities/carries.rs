@@ -19,9 +19,9 @@ use super::{
 use crate::helpers::unique_subject;
 use crate::lifecycle::shutdown_within;
 use ruststream_core::{
-    AckError, AddressedCopies, Bare, BatchSlot, BatchSubscriber, BrokerMoves, Carries,
-    CarriesBatch, Connected, Counted, FromFramework, NamedCopies, OutgoingMessage, Publisher,
-    SendBroker, Settle, Subscriber, SubscriptionSource,
+    AckError, AddressedCopies, BatchSlot, BatchSubscriber, BrokerMoves, Carries, CarriesBatch,
+    Connected, CopyPath, FromFramework, NamedCopies, OutgoingMessage, Publisher, SendBroker,
+    Settle, Subscriber, SubscriptionSource,
 };
 
 /// How many rounds the batch suite gives the broker to put two waiting values in one batch.
@@ -42,24 +42,17 @@ pub trait CopyPathCheck {
     fn copy_check<Check>(check: Check) -> Option<Check>;
 }
 
-/// Implements [`CopyPathCheck`] for the copy paths this process publishes on.
-macro_rules! impl_copy_checked {
-    ($($path:ty),+ $(,)?) => {$(
-        impl CopyPathCheck for $path {
-            fn copy_check<Check>(check: Check) -> Option<Check> {
-                Some(check)
-            }
-        }
-    )+};
+impl CopyPathCheck for AddressedCopies {
+    fn copy_check<Check>(check: Check) -> Option<Check> {
+        Some(check)
+    }
 }
 
-impl_copy_checked!(
-    AddressedCopies,
-    NamedCopies,
-    Counted<AddressedCopies>,
-    Counted<NamedCopies>,
-    Bare<AddressedCopies>,
-);
+impl CopyPathCheck for NamedCopies {
+    fn copy_check<Check>(check: Check) -> Option<Check> {
+        Some(check)
+    }
+}
 
 impl CopyPathCheck for BrokerMoves {
     fn copy_check<Check>(_check: Check) -> Option<Check> {
@@ -201,7 +194,7 @@ pub async fn carries<
     MkBroker: Fn() -> B,
     Src: SubscriptionSource<Connected<B>> + Send,
     Src::Subscriber: Send,
-    Src::Copies: CopyPathCheck,
+    <Src::Copies as CopyPath>::Path: CopyPathCheck,
     SubscriberMessage<Src::Subscriber>: Carries<Value>,
     MkSrc: Fn(&str) -> Src,
     Pub: Publisher,
@@ -259,7 +252,7 @@ pub async fn carries<
         &subject,
         &values[0],
     );
-    if let Some(copy) = <Src::Copies as CopyPathCheck>::copy_check(copy) {
+    if let Some(copy) = <<Src::Copies as CopyPath>::Path as CopyPathCheck>::copy_check(copy) {
         copy.await;
     }
 
@@ -458,7 +451,7 @@ pub async fn carries_batch<
     MkBroker: Fn() -> B,
     Src: SubscriptionSource<Connected<B>> + Send,
     Src::Subscriber: BatchSubscriber + Send,
-    Src::Copies: CopyPathCheck,
+    <Src::Copies as CopyPath>::Path: CopyPathCheck,
     <Src::Subscriber as BatchSubscriber>::Batch: CarriesBatch<Value>,
     MkSrc: Fn(&str) -> Src,
     Pub: Publisher,
@@ -529,7 +522,7 @@ pub async fn carries_batch<
         &subject,
         &values[0],
     );
-    if let Some(copy) = <Src::Copies as CopyPathCheck>::copy_check(copy) {
+    if let Some(copy) = <<Src::Copies as CopyPath>::Path as CopyPathCheck>::copy_check(copy) {
         copy.await;
     }
     values_go_before_deliveries_without_one(
@@ -662,14 +655,18 @@ async fn a_batch_copy_lends_the_value<
     }
 }
 
-/// Publishes a copy of `msg` to `subject` the way the runtime does: its payload and its headers.
+/// Publishes a copy of `msg` to `subject` the way the runtime does: its payload and its headers, or
+/// the payload alone where the publisher keeps no headers there.
 async fn publish_copy<Pub: Publisher, M: Settle>(
     publisher: &Pub,
     subject: &str,
     msg: &M,
     label: &str,
 ) {
-    let copy = OutgoingMessage::new(subject, msg.payload()).with_headers(msg.headers().clone());
+    let mut copy = OutgoingMessage::new(subject, msg.payload());
+    if publisher.carries_headers(subject) {
+        copy = copy.with_headers(msg.headers().clone());
+    }
     within(
         publisher.send(copy, None, FromFramework::__VALUE),
         &format!("{label}: publishing a copy"),

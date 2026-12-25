@@ -50,7 +50,7 @@ cap](../components/subscribers/retry-cap.md) and no dead letter declared is the 
 requeue. Under a declaration, a broker that counts its redeliveries still requeues, and the count is
 the broker's. On a broker that counts nothing, the runtime publishes a copy to the subscription's
 [retry address](../components/subscribers/retry-destination.md) instead and drops the original. The
-copy carries its attempt count in a header.
+copy carries its attempt count in a header where the destination takes headers.
 
 A delayed [`retry_after`](../components/subscribers/messages/retry-after.md) waits on the broker's
 own delayed redelivery where it has one. Elsewhere the runtime publishes the copy after the delay,
@@ -59,5 +59,10 @@ with or without a declaration.
 A declared cap is checked before either retry. At the cap, a delivery with a declared dead letter is
 copied there, and one without is rejected. A broker that moves a spent delivery itself receives the
 declaration at startup and applies it on its own.
+
+Elsewhere a cap or a dead letter needs [a source of the
+count](../components/subscribers/retry-cap.md#a-source-of-the-count): the broker's own, or a header
+on the copy that the subscription reads back. A registration with neither does not compile, or the
+service refuses to start. A copy sent where no headers are written is the payload alone.
 
 A settlement that the broker refuses is logged, and the loop moves on.

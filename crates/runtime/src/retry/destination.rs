@@ -20,7 +20,7 @@ use crate::publish::{
 };
 
 use super::StepOpen;
-use crate::{AddressedCopies, Bare, BrokerMoves, Counted, NamedCopies};
+use crate::{AddressedCopies, BrokerMoves, NamedCopies};
 
 /// A registration whose retry copies have no destination of their own yet. Machinery; never named
 /// directly.
@@ -48,33 +48,20 @@ pub trait RetryOffer<Dest> {
 /// Implements [`RetryOffer`] for the copy paths that carry a destination of their own: nothing is
 /// offered, because the descriptor already declared one (or publishes nothing at all).
 macro_rules! impl_declared_offer {
-    ($($path:ty),+ $(,)?) => {$(
+    ($($path:ident),+ $(,)?) => {$(
         impl<Dest> RetryOffer<Dest> for $path {
             type Offer = Reads;
         }
     )+};
 }
 
-impl_declared_offer!(
-    AddressedCopies,
-    Counted<AddressedCopies>,
-    Bare<AddressedCopies>,
-    BrokerMoves,
-);
+impl_declared_offer!(AddressedCopies, BrokerMoves);
 
 impl RetryOffer<OpenDestination> for NamedCopies {
     type Offer = Names;
 }
 
-impl RetryOffer<OpenDestination> for Counted<NamedCopies> {
-    type Offer = Names;
-}
-
 impl RetryOffer<FixedDestination> for NamedCopies {
-    type Offer = Reads;
-}
-
-impl RetryOffer<FixedDestination> for Counted<NamedCopies> {
     type Offer = Reads;
 }
 

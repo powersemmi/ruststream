@@ -44,18 +44,23 @@ Depth:
 3. **Subscribing.** `Subscribe` on the connected form for `#[subscriber("name")]`, and a
    descriptor implementing `SubscriptionSource<Connected>` for the broker's own options. Both
    declare `type Copies`: `AddressedCopies` (implement `RedeliveryAddressed` on the descriptor),
-   `NamedCopies`, or `BrokerMoves`.
+   `NamedCopies`, or `BrokerMoves`; `Bare<..>` and `Counted<..>` refine the first two.
 4. **The delivery.** `Subscriber::stream(&mut self)` yields deliveries. A delivery implements
    `IncomingMessage` (payload, headers, `partition_key`, `redelivery_count`, `decode_error`; no
    `Send` supertrait) and `Settle: IncomingMessage` (`ack(self)`, `nack(self, requeue)`,
    `supports_nack_after`, `nack_after`). A transport without acks answers
    `AckError::Unsupported`. Override `redelivery_count(&self) -> Option<u64>` where the transport
-   counts deliveries (the first delivery answers 1). A device broker whose deliveries wait in a
+   counts deliveries (the first delivery answers 1). A cap reads this count wherever a
+   delivery reports it. Declare the subscription `Counted` too (below): without that the compiler
+   and the startup do not take the count into account, and ask for a header. A count reported
+   without `Counted` also hides the header, so a published copy counts from one and never reaches
+   the cap. A device broker whose deliveries wait in a
    channel or a socket returns a `ReadyHint` from `Subscriber::ready_hint`, and
    `harness::local_readiness` holds it to that.
 5. **Publishing.** A policy type (configuration only) implements `PublishPolicy<Connected>`, whose
    async `pair` builds the live `Publisher`; `Publisher: Clone`. `Publisher::Payload` is `Lend`
-   (the client only reads the bytes) or `Take` (the client keeps a `BytesMut`).
+   (the client only reads the bytes) or `Take` (the client keeps a `BytesMut`), inside `Bare<..>`
+   where the publisher writes no headers.
    `Publisher::Options` holds the per-message settings, every field optional. `publish` returns
    `PublishOutcome<'msg, Self::Error, Self::Payload>`: a refusal hands the unsent message back
    with `PublishMessageError::with_message(error, msg)`, or a bare error converts with `.into()` or
@@ -104,6 +109,23 @@ name a publish uses to reach the subscription again. `BrokerMoves` is for a serv
 the delivery itself (a dead-letter exchange, a redrive policy). `declare_retry` hands every
 descriptor the registration's `max_attempts` and `dead_letter` before it subscribes; apply them
 where the server has a mechanism for both.
+
+### A cap needs a source of the count
+
+A service's `max_attempts(..)` and `dead_letter(..)` rest on the broker's own count or on a header
+the subscription reads back. Say which your crate gives:
+
+- A publisher without headers declares `type Payload = Bare<Take>` or `Bare<Lend>`. One that picks
+  the envelope by the destination's name declares `Take` or `Lend` and answers
+  `carries_headers(destination)`.
+- A subscription that reads the payload alone declares `Copies = Bare<AddressedCopies>` or
+  `Bare<NamedCopies>`.
+- A subscription whose deliveries your broker counts, through `nack(true)` and through a delay of
+  its own, declares `Counted<..>` over any of those four, and its descriptor implements
+  `CountsDeliveries`. `uncounted` names a mode that keeps no count, and a wrapper forwards it.
+
+The [contract](references/contract.md) says what the compiler and the startup refuse, and the two
+conformance checks that hold the declarations.
 
 ### Never succeed where the server fails
 

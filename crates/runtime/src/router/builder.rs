@@ -12,7 +12,7 @@ use ruststream_core::{MaybeSend, MaybeSendSync, MaybeSync};
 
 use core::num::NonZeroU32;
 
-use crate::{Broker, Connected, PublishPolicy, Publisher, RetryDeclaration, Subscriber};
+use crate::{Broker, Connected, CopyPath, PublishPolicy, Publisher, RetryDeclaration, Subscriber};
 
 #[cfg(ruststream_alloc)]
 use crate::BrokerMoves;
@@ -41,8 +41,8 @@ use super::local::{LayerFits, TakesWorkers};
 #[cfg(ruststream_alloc)]
 use super::mount_sink::MountSink;
 use super::routes::{
-    BatchRoute, DeclaredRoute, HandleRoute, RetriedRoute, RetryDestinationsDeclared, RouteMetadata,
-    RouteSubscription, SubscribeRoute,
+    AttemptsCounted, BatchRoute, DeclaredRoute, HandleRoute, RetriedRoute,
+    RetryDestinationsDeclared, RouteMetadata, RouteSubscription, SubscribeRoute,
 };
 #[cfg(ruststream_alloc)]
 use super::routes::{MountRoute, RouterDef};
@@ -555,6 +555,9 @@ impl<B, Head, Tail, RouteCodec, RouteLayers, RoutePipe>
     /// See [`RouterWith::max_attempts`]: the declaration is the same on every form, and this is
     /// the call for a registration that was a finished route the moment `include` returned. It
     /// opens a mount chain, so `.dead_letter(..)`, `.out_retry(..)` and `.build()` follow it.
+    ///
+    /// A registration whose types rule out any count of its attempts does not compile. One where
+    /// only a value rules it out is refused at startup.
     #[allow(clippy::type_complexity)] // the chain's own state; an alias would hide the position
     pub fn max_attempts(
         self,
@@ -569,6 +572,9 @@ impl<B, Head, Tail, RouteCodec, RouteLayers, RoutePipe>
     /// Names where a delivery of the registration just added goes once its attempts run out.
     ///
     /// See [`RouterWith::dead_letter`].
+    ///
+    /// A registration whose types rule out any count of its attempts does not compile. One where
+    /// only a value rules it out is refused at startup.
     #[allow(clippy::type_complexity)] // the chain's own state; an alias would hide the position
     pub fn dead_letter(
         self,
@@ -622,10 +628,12 @@ type RetryLive<Policy, B> = <Policy as PublishPolicy<Connected<B>>>::Live;
 /// delivery being retried.
 type RetryCx<Head, B> = <Head as RouteSubscription<B>>::Context;
 
+/// The plain copy path of the registration's descriptor.
+type PlainPathOf<Head, B> = <<Head as RouteSubscription<B>>::Copies as CopyPath>::Path;
+
 /// What the position offers a transform on this registration: the naming right only where the
 /// descriptor addresses nothing and the mount site named nothing.
-type RetryOfferOf<Head, B, Dest> =
-    <<Head as RouteSubscription<B>>::Copies as RetryOffer<Dest>>::Offer;
+type RetryOfferOf<Head, B, Dest> = <PlainPathOf<Head, B> as RetryOffer<Dest>>::Offer;
 
 /// The most the mount site's transforms do to the destination, projected against the publisher
 /// they run over.
@@ -673,7 +681,7 @@ where
     // The descriptor decides whether there is a publisher of this process's to name at all: where
     // the broker moves the delivery itself, this is the bound that refuses the position and names
     // the descriptor.
-    <Head as RouteSubscription<B>>::Copies:
+    PlainPathOf<Head, B>:
         PublishesCopiesHere<<Head as RouteSubscription<B>>::Source> + RetryOffer<Dest>,
     // And whether the mount site still owes a destination: the offer is `Names` only where
     // nothing has declared one, and then a naming transform is what has to declare it. The answer
@@ -834,6 +842,18 @@ where
 impl<B: Broker, Routes: RetryDestinationsDeclared, C, Layers, Pipe> RetryDestinationsDeclared
     for Router<B, Routes, C, Layers, Pipe>
 {
+}
+
+// And its own list is judged where the router itself becomes a `RouterDef`.
+impl<B, Routes, C, Layers, Pipe, Outer, Via> AttemptsCounted<Outer, Via>
+    for Router<B, Routes, C, Layers, Pipe>
+where
+    B: Broker,
+    Outer: Broker,
+{
+    fn uncounted(&self) -> Option<&'static str> {
+        None
+    }
 }
 
 /// Composes the mount-time global stack (outer) with a router's own layer stack (inner), owned

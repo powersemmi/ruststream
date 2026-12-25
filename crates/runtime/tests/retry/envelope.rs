@@ -17,9 +17,9 @@ use ruststream::memory::{ConnectedMemoryBroker, MemoryPublisher, MemorySubscribe
 use ruststream::runtime::{Outgoing, PublishContext, RETRY_COUNT_HEADER};
 use ruststream::testing::TestApp;
 use ruststream::{
-    AddressedCopies, Bare, Counted, FromFramework, NamedCopies, OutgoingMessage, PairError,
-    PublishMessageError, PublishOutcome, RedeliveryAddress, RedeliveryAddressed, Subscribe,
-    SubscriptionSource, Take,
+    AddressedCopies, Bare, Counted, CountsDeliveries, FromFramework, NamedCopies, OutgoingMessage,
+    PairError, PublishMessageError, PublishOutcome, RedeliveryAddress, RedeliveryAddressed,
+    Subscribe, SubscriptionSource, Take,
 };
 
 use crate::common::Order;
@@ -28,14 +28,16 @@ use crate::log_capture::Captured;
 
 const DELAY: Duration = Duration::from_secs(5);
 
-/// What the runtime warns when headers of a delivery stay behind.
-const LEFT_BEHIND: &str = "headers stay behind";
+/// What the runtime warns when a copy is sent without the delivery's headers.
+const LEFT_BEHIND: &str = "the copy is sent without the delivery's headers";
+/// What the warning about a copy a declared cap cannot count says.
+const UNCOUNTABLE: &str = "the retry count is lost";
 
 const NO_ROOM: &str = "the queue has no room for headers";
 
 /// A publisher whose envelope is the payload alone: a message with headers is refused.
 #[derive(Clone)]
-struct BareQueue(MemoryPublisher);
+pub(crate) struct BareQueue(MemoryPublisher);
 
 impl Publisher for BareQueue {
     type Payload = Bare<Take>;
@@ -59,7 +61,7 @@ impl Publisher for BareQueue {
 }
 
 #[derive(Clone, Copy, Default)]
-struct BarePublish;
+pub(crate) struct BarePublish;
 
 impl PublishPolicy<ConnectedMemoryBroker> for BarePublish {
     type Live = BareQueue;
@@ -72,7 +74,7 @@ impl PublishPolicy<ConnectedMemoryBroker> for BarePublish {
 /// A publisher that picks the envelope by name: a `bare.` name keeps no headers. Every message
 /// it sends starts from a constant of its own.
 #[derive(Clone)]
-struct ByName(MemoryPublisher);
+pub(crate) struct ByName(MemoryPublisher);
 
 impl Publisher for ByName {
     type Payload = Take;
@@ -105,7 +107,7 @@ impl Publisher for ByName {
 }
 
 #[derive(Clone, Copy, Default)]
-struct ByNamePublish;
+pub(crate) struct ByNamePublish;
 
 impl PublishPolicy<ConnectedMemoryBroker> for ByNamePublish {
     type Live = ByName;
@@ -142,6 +144,12 @@ impl SubscriptionSource<ConnectedMemoryBroker> for CountedQueue {
     }
 }
 
+impl CountsDeliveries<ConnectedMemoryBroker> for CountedQueue {
+    fn uncounted(&self) -> Option<&'static str> {
+        None
+    }
+}
+
 impl RedeliveryAddressed<ConnectedMemoryBroker> for CountedQueue {
     fn redelivery_address(
         &self,
@@ -153,12 +161,12 @@ impl RedeliveryAddressed<ConnectedMemoryBroker> for CountedQueue {
 
 /// A subscription over many destinations, so a transform may name the copies.
 #[derive(Clone)]
-struct ManyQueues {
+pub(crate) struct ManyQueues {
     name: &'static str,
 }
 
 impl ManyQueues {
-    const fn new(name: &'static str) -> Self {
+    pub(crate) const fn new(name: &'static str) -> Self {
         Self { name }
     }
 }
@@ -181,9 +189,38 @@ impl SubscriptionSource<ConnectedMemoryBroker> for ManyQueues {
     }
 }
 
+/// Many destinations on a counted descriptor; `uncounted` is its answer about its own count.
+#[derive(Clone)]
+struct CountedMany {
+    queues: ManyQueues,
+    uncounted: Option<&'static str>,
+}
+
+impl SubscriptionSource<ConnectedMemoryBroker> for CountedMany {
+    type Subscriber = ShapedSubscriber<MemorySubscriber>;
+    type Copies = Counted<NamedCopies>;
+
+    fn name(&self) -> &str {
+        self.queues.name
+    }
+
+    async fn subscribe(
+        self,
+        connected: &ConnectedMemoryBroker,
+    ) -> Result<Self::Subscriber, MemoryError> {
+        SubscriptionSource::subscribe(self.queues, connected).await
+    }
+}
+
+impl CountsDeliveries<ConnectedMemoryBroker> for CountedMany {
+    fn uncounted(&self) -> Option<&'static str> {
+        self.uncounted
+    }
+}
+
 /// Names every copy from the delivery, to a queue with no room for headers.
 #[derive(Debug, Clone, Copy)]
-struct ToBare;
+pub(crate) struct ToBare;
 
 impl<C, Options> PublishTransform<ForReply<C>, Options> for ToBare {
     type Destination = Names;
@@ -220,6 +257,22 @@ async fn headered(_order: &Order) -> HandlerOutcome {
 
 #[subscriber(ManyQueues::new("envelope.many"))]
 async fn named_per_delivery(_order: &Order) -> HandlerOutcome {
+    HandlerOutcome::retry_after(DELAY)
+}
+
+#[subscriber(CountedMany {
+    queues: ManyQueues::new("envelope.many.counted"),
+    uncounted: None,
+})]
+async fn counted_per_delivery(_order: &Order) -> HandlerOutcome {
+    HandlerOutcome::retry_after(DELAY)
+}
+
+#[subscriber(CountedMany {
+    queues: ManyQueues::new("envelope.many.uncounted"),
+    uncounted: Some("this mode hands a delivery out once"),
+})]
+async fn uncounted_per_delivery(_order: &Order) -> HandlerOutcome {
     HandlerOutcome::retry_after(DELAY)
 }
 
@@ -375,8 +428,11 @@ async fn a_publisher_that_picks_the_envelope_by_name_sends_a_bare_name_the_paylo
 
 #[tokio::test(start_paused = true)]
 async fn a_name_a_transform_chooses_per_delivery_is_asked_for_its_envelope() {
-    let app =
-        RustStream::new(AppInfo::new("envelope", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+    let log = Captured::default();
+    let _guard = log.install();
+    let app = RustStream::new(AppInfo::new("envelope", "0.1.0"))
+        .logger(TracingLogger)
+        .with_broker(MemoryBroker::new(), |b| {
             b.include(named_per_delivery)
                 .out_retry(ByNamePublish)
                 .transform(ToBare)
@@ -394,6 +450,83 @@ async fn a_name_a_transform_chooses_per_delivery_is_asked_for_its_envelope() {
     assert!(
         copies.messages()[0].headers().is_empty(),
         "a bare destination keeps no headers"
+    );
+    assert_eq!(log.lines_with(UNCOUNTABLE), Vec::<String>::new());
+}
+
+/// Two orders sent to `from`, and the copy of each.
+async fn copy_two(tb: &TestApp<impl Send + Sync + 'static>, from: &str, headers: HeaderMap) {
+    send(tb, from, 1, headers.clone()).await;
+    send(tb, from, 2, headers).await;
+    tb.advance(DELAY).await.expect("the copies");
+    tb.broker::<MemoryBroker>()
+        .published::<Order>("bare.envelope.named")
+        .assert_called(2);
+}
+
+/// One warning for each copy, naming the subscription and where the copy went.
+fn assert_uncountable(log: &Captured, subscription: &str) {
+    let warned = log.lines_with(UNCOUNTABLE);
+    assert_eq!(warned.len(), 2, "{warned:?}");
+    for field in [
+        "ruststream::dispatch".to_owned(),
+        format!("subscription={subscription} "),
+        "destination=bare.envelope.named".to_owned(),
+    ] {
+        assert!(warned[0].contains(&field), "{warned:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_copy_a_cap_cannot_count_is_warned_about() {
+    for headers in [tenant(), HeaderMap::new()] {
+        let log = Captured::default();
+        let _guard = log.install();
+        let app = RustStream::new(AppInfo::new("envelope", "0.1.0"))
+            .logger(TracingLogger)
+            .with_broker(MemoryBroker::new(), |b| {
+                b.include(named_per_delivery)
+                    .max_attempts(nonzero!(3u32))
+                    .out_retry(ByNamePublish)
+                    .transform(ToBare)
+            });
+        let tb = TestApp::start(app).await.expect("startup failed");
+
+        copy_two(&tb, "envelope.many", headers).await;
+
+        assert_uncountable(&log, "envelope.many");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_counted_descriptor_is_warned_about_only_in_the_mode_that_keeps_no_count() {
+    let log = Captured::default();
+    let _guard = log.install();
+    let app = RustStream::new(AppInfo::new("envelope", "0.1.0"))
+        .logger(TracingLogger)
+        .with_broker(MemoryBroker::new(), |b| {
+            b.include(counted_per_delivery)
+                .max_attempts(nonzero!(3u32))
+                .out_retry(ByNamePublish)
+                .transform(ToBare)
+                .include(uncounted_per_delivery)
+                .max_attempts(nonzero!(3u32))
+                .out_retry(ByNamePublish)
+                .transform(ToBare)
+        });
+    let tb = TestApp::start(app).await.expect("startup failed");
+
+    send(&tb, "envelope.many.counted", 1, HeaderMap::new()).await;
+    tb.advance(DELAY).await.expect("the copy");
+    assert_eq!(log.lines_with(UNCOUNTABLE), Vec::<String>::new());
+
+    send(&tb, "envelope.many.uncounted", 2, HeaderMap::new()).await;
+    tb.advance(DELAY).await.expect("the copy");
+    let warned = log.lines_with(UNCOUNTABLE);
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert!(
+        warned[0].contains("subscription=envelope.many.uncounted "),
+        "{warned:?}"
     );
 }
 

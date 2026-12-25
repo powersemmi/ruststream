@@ -20,10 +20,10 @@ use ruststream::memory::local::{
 };
 use ruststream::runtime::IntoSource;
 use ruststream::{
-    AckError, AddressedCopies, AddressesCopies, Bare, Broker, ConnectedBroker, CopyPath,
-    DefaultPublish, FromFramework, Headers, IncomingMessage, OutgoingFor, PairError,
-    PublishMessageError, PublishOutcome, PublishPolicy, Publisher, RedeliveryAddress,
-    RedeliveryAddressed, Settle, Subscriber, SubscriptionSource,
+    AckError, AddressedCopies, AddressesCopies, Bare, Broker, ConnectedBroker, CopyPath, Counted,
+    CountedPath, CountsDeliveries, DefaultPublish, FromFramework, Headers, IncomingMessage,
+    OutgoingFor, PairError, PublishMessageError, PublishOutcome, PublishPolicy, Publisher,
+    RedeliveryAddress, RedeliveryAddressed, Settle, Subscriber, SubscriptionSource,
 };
 
 /// The bus every double sits on.
@@ -31,6 +31,9 @@ pub(crate) type Bus = LocalMemoryBroker<4>;
 
 type ConnectedBus = ConnectedLocalMemoryBroker<4>;
 type Form = <LocalMemoryPublisher<4> as Publisher>::Payload;
+
+/// Why the restarting mode of [`Moded`] keeps no count.
+pub(crate) const RESTARTS: &str = "the `restarting` mode starts the count over with each copy";
 
 /// Why the fresh mode of [`Moded`] keeps no count.
 pub(crate) const FRESH: &str = "the `fresh` mode hands an entry out once";
@@ -154,7 +157,68 @@ impl DefaultPublish for ConnectedBare {
     type Policy = BarePublish;
 }
 
-/// A queue of [`BareBroker`], whose retries this process publishes back to it.
+/// A broker whose default publisher picks the envelope by name.
+#[derive(Clone)]
+pub(crate) struct ByNameBroker(pub(crate) Bus);
+
+pub(crate) struct ConnectedByName(ConnectedBus);
+
+impl Broker for ByNameBroker {
+    type Error = LocalMemoryError;
+    type Connected = ConnectedByName;
+
+    async fn connect(self) -> Result<ConnectedByName, LocalMemoryError> {
+        self.0.connect().await.map(ConnectedByName)
+    }
+}
+
+impl ConnectedBroker for ConnectedByName {
+    type Error = LocalMemoryError;
+    type Closed = ClosedLocalMemoryBroker;
+
+    async fn shutdown(self) -> Result<ClosedLocalMemoryBroker, LocalMemoryError> {
+        self.0.shutdown().await
+    }
+}
+
+impl DefaultPublish for ConnectedByName {
+    type Policy = ByNamePublish;
+}
+
+impl PublishPolicy<ConnectedByName> for ByNamePublish {
+    type Live = ByNameQueue;
+
+    async fn pair(self, connected: &ConnectedByName) -> Result<ByNameQueue, PairError> {
+        PublishPolicy::<ConnectedBus>::pair(self, &connected.0).await
+    }
+}
+
+impl SubscriptionSource<ConnectedByName> for Jobs {
+    type Subscriber = LocalMemorySubscriber<4>;
+    type Copies = AddressedCopies;
+
+    fn name(&self) -> &str {
+        self.0
+    }
+
+    async fn subscribe(
+        self,
+        connected: &ConnectedByName,
+    ) -> Result<LocalMemorySubscriber<4>, LocalMemoryError> {
+        LocalMemorySource::new(self.0).subscribe(&connected.0).await
+    }
+}
+
+impl RedeliveryAddressed<ConnectedByName> for Jobs {
+    fn redelivery_address(
+        &self,
+        _connected: &ConnectedByName,
+    ) -> impl Future<Output = Result<RedeliveryAddress, LocalMemoryError>> {
+        ready(Ok(RedeliveryAddress::new(self.0)))
+    }
+}
+
+/// A queue of [`BareBroker`] or [`ByNameBroker`], whose retries this process publishes back to it.
 #[derive(Clone)]
 pub(crate) struct Jobs(&'static str);
 
@@ -197,6 +261,56 @@ impl RedeliveryAddressed<ConnectedBare> for Jobs {
     }
 }
 
+/// A queue of the bus in a mode that keeps no count, although its deliveries report one. Read in
+/// batches as well as one at a time.
+#[derive(Clone)]
+pub(crate) struct Uncounted(&'static str);
+
+impl Uncounted {
+    pub(crate) const fn new(name: &'static str) -> Self {
+        Self(name)
+    }
+}
+
+impl IntoSource for Uncounted {
+    type Source = Self;
+
+    fn into_source(self) -> Self {
+        self
+    }
+}
+
+impl SubscriptionSource<ConnectedBus> for Uncounted {
+    type Subscriber = LocalMemorySubscriber<4>;
+    type Copies = Counted<AddressedCopies>;
+
+    fn name(&self) -> &str {
+        self.0
+    }
+
+    async fn subscribe(
+        self,
+        connected: &ConnectedBus,
+    ) -> Result<LocalMemorySubscriber<4>, LocalMemoryError> {
+        LocalMemorySource::new(self.0).subscribe(connected).await
+    }
+}
+
+impl CountsDeliveries<ConnectedBus> for Uncounted {
+    fn uncounted(&self) -> Option<&'static str> {
+        Some(RESTARTS)
+    }
+}
+
+impl RedeliveryAddressed<ConnectedBus> for Uncounted {
+    fn redelivery_address(
+        &self,
+        _connected: &ConnectedBus,
+    ) -> impl Future<Output = Result<RedeliveryAddress, LocalMemoryError>> {
+        ready(Ok(RedeliveryAddress::new(self.0)))
+    }
+}
+
 /// Whether the broker counts the deliveries of a [`Moded`] subscription.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Mode {
@@ -204,6 +318,9 @@ pub(crate) enum Mode {
     Counting,
     /// Deliveries report no count.
     Fresh,
+    /// Every delivery reports itself as the first one, as where the broker's count belongs to the
+    /// copy it reads.
+    Restarting,
 }
 
 /// A descriptor on the copy path `Path` with a mode that keeps no count.
@@ -245,13 +362,6 @@ impl<Path: CopyPath + 'static> SubscriptionSource<ConnectedBus> for Moded<Path> 
         self.name
     }
 
-    fn uncounted(&self) -> Option<&'static str> {
-        match self.mode {
-            Mode::Counting => None,
-            Mode::Fresh => Some(FRESH),
-        }
-    }
-
     async fn subscribe(
         self,
         connected: &ConnectedBus,
@@ -262,6 +372,16 @@ impl<Path: CopyPath + 'static> SubscriptionSource<ConnectedBus> for Moded<Path> 
                 .await?,
             mode: self.mode,
         })
+    }
+}
+
+impl<Path: CountedPath + 'static> CountsDeliveries<ConnectedBus> for Moded<Path> {
+    fn uncounted(&self) -> Option<&'static str> {
+        match self.mode {
+            Mode::Counting => None,
+            Mode::Fresh => Some(FRESH),
+            Mode::Restarting => Some(RESTARTS),
+        }
     }
 }
 
@@ -311,6 +431,7 @@ impl IncomingMessage for ModedMessage {
         match self.mode {
             Mode::Counting => self.inner.redelivery_count(),
             Mode::Fresh => None,
+            Mode::Restarting => Some(1),
         }
     }
 }

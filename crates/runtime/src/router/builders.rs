@@ -229,7 +229,15 @@ impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
     /// rejected, which keeps the broker's own dead-letter policy in play where one is configured.
     /// The count is the broker's own where the transport keeps one
     /// ([`IncomingMessage::redelivery_count`](crate::IncomingMessage::redelivery_count)) and the
-    /// framework's `x-ruststream-retry-count` header otherwise, never both.
+    /// framework's `x-ruststream-retry-count` header otherwise, never both. A subscription mode
+    /// whose [`CountsDeliveries::uncounted`](crate::CountsDeliveries::uncounted) says it keeps no
+    /// count is read by the header alone.
+    ///
+    /// A cap needs a source of the count: the broker counts the deliveries of the subscription
+    /// and its descriptor declares [`Counted`](crate::Counted), or the retry copy carries a header
+    /// the subscription reads back. Where the types at the mount site rule out both, the
+    /// registration does not compile. Where only a value does, the destination's name or the
+    /// subscription's mode, the service refuses to start.
     ///
     /// Declared once per registration, before `out_retry(policy)` names the publisher the copies
     /// leave through. Where the broker applies a delivery limit itself, the subscription
@@ -245,6 +253,10 @@ impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
     /// transport that counts its own redeliveries it stays the broker's requeue; on one that
     /// counts none the runtime republishes the delivery at once so the count travels with it, so
     /// under a cap an immediate retry is no longer a broker requeue.
+    ///
+    /// One limit: where the broker keeps no count, a transform that names the destination of a copy
+    /// has to name destinations that take headers, because a copy sent to any other name leaves
+    /// without its count and is only logged as a warning.
     ///
     /// # Examples
     ///
@@ -309,12 +321,17 @@ impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
     /// A plain destination, the way a reply's is: a name template does not resolve here, because
     /// nothing binds its placeholders. The delivery is republished there as it arrived - payload
     /// and headers, with the retry-count header incremented - so a dead-letter consumer reads the
-    /// message the handler could not process. The generated `AsyncAPI` document reports it as a
-    /// channel this registration publishes to.
+    /// message the handler could not process. A destination that takes no headers gets the payload
+    /// alone. The generated `AsyncAPI` document reports it as a channel this registration
+    /// publishes to.
     ///
     /// Declared on its own, without [`max_attempts`](Self::max_attempts), it takes over every
     /// copy: a handler that asks for a retry has its delivery sent there instead of back to the
     /// subscription.
+    ///
+    /// A dead letter needs a source of the count as a cap does
+    /// ([`max_attempts`](Self::max_attempts)). Where the types at the mount site rule one out, the
+    /// registration does not compile. Where only a value does, the service refuses to start.
     ///
     /// Declared once per registration, before `out_retry(policy)`. Where the broker applies a
     /// dead-letter destination itself, the subscription descriptor takes the declaration into its

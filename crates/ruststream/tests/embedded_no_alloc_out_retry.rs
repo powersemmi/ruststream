@@ -27,7 +27,7 @@ use ruststream::runtime::{
 use ruststream::testing::embedded::TestApp;
 use ruststream::{
     Bare, FromFramework, HEADER_ENTRIES, Headers, OutSlot, Outgoing, OutgoingFor, PairError,
-    PublishMessageError, PublishOutcome, PublishPolicy, Publisher, Serialized, subscriber,
+    PublishMessageError, PublishOutcome, PublishPolicy, Publisher, Serialized, nonzero, subscriber,
 };
 use serde::Deserialize;
 
@@ -156,6 +156,46 @@ impl PublishPolicy<ConnectedLocalMemoryBroker<4>> for BarePublish {
     }
 }
 
+/// A publisher that picks the envelope by name, and picks the one without headers.
+#[derive(Clone)]
+struct ByNameQueue(LocalMemoryPublisher<4>);
+
+impl Publisher for ByNameQueue {
+    type Payload = Form;
+    type Error = io::Error;
+    type Options = ();
+
+    fn carries_headers(&self, _destination: &str) -> bool {
+        false
+    }
+
+    async fn send<'msg>(
+        &self,
+        msg: OutgoingFor<'msg, Form>,
+        options: Option<&()>,
+        by: FromFramework,
+    ) -> PublishOutcome<'msg, io::Error, Form> {
+        self.0
+            .send(msg, options, by)
+            .await
+            .map_err(|_| PublishMessageError::new(io::ErrorKind::BrokenPipe.into()))
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct ByNamePublish;
+
+impl PublishPolicy<ConnectedLocalMemoryBroker<4>> for ByNamePublish {
+    type Live = ByNameQueue;
+
+    async fn pair(
+        self,
+        connected: &ConnectedLocalMemoryBroker<4>,
+    ) -> Result<ByNameQueue, PairError> {
+        Ok(ByNameQueue(LocalMemoryPublish.pair(connected).await?))
+    }
+}
+
 /// Asks for the first delivery back later.
 fn first_later(seen: &AtomicU32) -> HandlerOutcome {
     if seen.fetch_add(1, Ordering::Relaxed) == 0 {
@@ -192,6 +232,23 @@ fn headed_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
         b.with_codec(PostcardCodec)
             .include(on_headed)
+            .retry_capacity::<1>()
+    })
+}
+
+#[subscriber(LocalMemorySource::new("uncounted"))]
+async fn on_uncounted(ask: &Ask) -> HandlerOutcome {
+    let _ = ask.id;
+    HandlerOutcome::retry_after(LATER)
+}
+
+#[ruststream::app(runtime = embassy)]
+fn uncounted_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
+    EmbeddedApp::new().with_broker(bus, |b| {
+        b.with_codec(PostcardCodec)
+            .include(on_uncounted)
+            .max_attempts(nonzero!(3u32))
+            .out_retry(ByNamePublish)
             .retry_capacity::<1>()
     })
 }
@@ -242,4 +299,23 @@ fn a_copy_without_room_for_its_count_is_a_requeue_where_the_envelope_has_headers
         tb.shutdown().await?;
         Ok(())
     })
+}
+
+/// The bus of the refused app.
+static UNCOUNTED_BUS: LocalMemoryBus<4> = LocalMemoryBus::new();
+
+#[test]
+fn a_cap_nothing_counts_is_refused_at_startup() {
+    block_on(async {
+        let started = TestApp::start(uncounted_app(Bus::new(&UNCOUNTED_BUS))).await;
+        let Err(refused) = started else {
+            panic!("the app started with a cap nothing counts");
+        };
+        // The text goes to the log, and the error carries the name of the step that refused.
+        let mut step: &dyn Error = &refused;
+        while let Some(source) = step.source() {
+            step = source;
+        }
+        assert!(step.to_string().contains("retry count"), "{refused:?}");
+    });
 }

@@ -1,0 +1,28 @@
+error[E0277]: `max_attempts(..)` or `dead_letter(..)` cannot be applied to `PlainList`: nothing counts the attempts
+  --> tests/ui/retry_uncounted_bare_subscription.rs:23:51
+   |
+23 |     RustStream::new(AppInfo::new("app", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+   |                                                   ^^^^^^^^^^^ this subscription reads the payload alone, so a retry count in a header never comes back to it
+   |
+   = help: the trait `ruststream_runtime::redelivery::counted::ReadsCount<PlainList>` is not implemented for `PayloadOnly`
+   = note: subscribe in a mode in which the broker counts the deliveries itself, if the subscription has one
+   = note: or read it in a format with headers, if the broker offers one; no publisher named with `.out_retry(..)` helps here
+   = note: or remove `.max_attempts(..)` and `.dead_letter(..)`: a dead letter needs the count as a cap does
+help: the trait `ruststream_runtime::redelivery::counted::ReadsCount<Source>` is implemented for `Headered`
+  --> $WORKSPACE/crates/runtime/src/redelivery/counted.rs
+   |
+   | impl<Source> ReadsCount<Source> for Headered {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: required for `Bare<AddressedCopies>` to implement `ruststream_runtime::redelivery::counted::CountSource<MemoryBroker, ruststream_runtime::redelivery::counted::DefaultCopies, PlainList>`
+   = note: required for `ruststream_runtime::router::routes::DeclaredRoute<ruststream_runtime::router::routes::SubscribeRoute<PlainList, Typed<MemoryMessage, ruststream_runtime::input::Decoded<Order>, JsonCodec, ruststream_runtime::handle::eager::SoloBody<Solo<Order>, (), FnBody<work, for<'a, 'b, 'c, 'd> fn(BodyTag<work>, &'a Order, &'b (), &'c mut ruststream::prelude::Context<'d>) -> impl Future<Output = Result<(), HandlerOutcome>> {work::<()>}>>>>>` to implement `ruststream_runtime::router::routes::AttemptsCounted<MemoryBroker, ruststream_runtime::redelivery::counted::DefaultCopies>`
+   = note: required for `(ruststream_runtime::router::routes::DeclaredRoute<ruststream_runtime::router::routes::SubscribeRoute<PlainList, Typed<MemoryMessage, ruststream_runtime::input::Decoded<Order>, JsonCodec, ruststream_runtime::handle::eager::SoloBody<Solo<Order>, (), FnBody<work, for<'a, 'b, 'c, 'd> fn(BodyTag<work>, &'a Order, &'b (), &'c mut ruststream::prelude::Context<'d>) -> impl Future<Output = Result<(), HandlerOutcome>> {work::<()>}>>>>>, ())` to implement `RouterDef<MemoryBroker>`
+   = note: required for `Router<MemoryBroker, (ruststream_runtime::router::routes::DeclaredRoute<ruststream_runtime::router::routes::SubscribeRoute<PlainList, Typed<MemoryMessage, ruststream_runtime::input::Decoded<Order>, JsonCodec, ruststream_runtime::handle::eager::SoloBody<Solo<Order>, (), FnBody<work, for<'a, 'b, 'c, 'd> fn(BodyTag<work>, &'a Order, &'b (), &'c mut ruststream::prelude::Context<'d>) -> impl Future<Output = Result<(), HandlerOutcome>> {work::<()>}>>>>>, ruststream::runtime::ChainHead<()>)>` to implement `ruststream::runtime::MountRoutes<MemoryBroker>`
+note: required by a bound in `ruststream::RustStream::<Layers, State, Pipeline, Phase>::with_broker`
+  --> $WORKSPACE/crates/runtime-tokio/src/app/service.rs
+   |
+   | impl<Layers, State, Pipeline, Phase> RustStream<Layers, State, Pipeline, Phase> {
+...
+   |     pub fn with_broker<R, F, Chain, Routes>(
+...
+   |         Routes: MountRoutes<R::Broker, Layers, State, Pipeline>,
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `RustStream::<Layers, State, Pipeline, Phase>::with_broker`

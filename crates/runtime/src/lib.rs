@@ -357,11 +357,12 @@ pub use publish::message_of;
 pub use publishing::PublishingHandler;
 #[doc(hidden)]
 pub use redelivery::{
-    AddressedCopy, AppliesDeclaration, BoundRetry, CopiesAddressed, CopyName, CopyPathAddress,
-    CopyPathPairing, CopyPublisher, DeclaredOn, KeepCopies, KeptAddress, KeptTransforms,
-    LocalRetrySlot, NamedRetry, NoCopies, NoCopyPath, NoPairing, NoRetry, OpenedSubscription,
-    PairCopies, PairSlot, PrepareCopy, PublishesCopiesHere, RetryCopies, RetryLeaf, RetryParts,
-    RetryRoute, RetrySetup, RetrySlot, ScopeDelivery, SlotAddress, Undeclared, UnnamedRetry,
+    AddressedCopy, AppliesDeclaration, BoundRetry, CopiesAddressed, CopiesThrough, CopyEnvelope,
+    CopyName, CopyPathAddress, CopyPathPairing, CopyPublisher, CountSource, DeclaredOn,
+    DefaultCopies, KeepCopies, KeepsCount, KeptAddress, KeptTransforms, LocalRetrySlot, NamedRetry,
+    NoCopies, NoCopyPath, NoPairing, NoRetry, OpenedSubscription, PairCopies, PairSlot,
+    PrepareCopy, PublishesCopiesHere, ReadsCount, RetryCopies, RetryLeaf, RetryParts, RetryRoute,
+    RetrySetup, RetrySlot, ScopeDelivery, SlotAddress, Undeclared, UnnamedRetry,
     open_mounted_subscriber,
 };
 pub use retry::Retry;
@@ -378,12 +379,12 @@ pub use router::RefusalRoom;
 pub use router::RouterHandlers;
 #[doc(hidden)]
 pub use router::{
-    AttachDeclaration, AttachRetry, Balance, BatchPublishInjectMount, BatchPublishMount, BodyFits,
-    ChainHead, DefaultReply, LayerFits, OpenLayered, OpenRoutes, OpenedBatchRoute, OpenedRoute,
-    Plain, Poison, PoisonAt, PoisonMode, Poisoned, PoolFits, PublishInjectMount, PublishMount,
-    RawReplyInjectMount, RawReplyMount, ReplyAttachment, RetryDestinationsDeclared, RouteMetadata,
-    RouteSubscription, RouterBroker, RouterCommit, RouterMount, RouterPipe, RunRoutes, RunsBatches,
-    SplitHead, TakesWorkers,
+    AttachDeclaration, AttachRetry, AttemptsCounted, Balance, BatchPublishInjectMount,
+    BatchPublishMount, BodyFits, ChainHead, DefaultReply, LayerFits, OpenLayered, OpenRoutes,
+    OpenedBatchRoute, OpenedRoute, Plain, Poison, PoisonAt, PoisonMode, Poisoned, PoolFits,
+    PublishInjectMount, PublishMount, RawReplyInjectMount, RawReplyMount, ReplyAttachment,
+    RetryDestinationsDeclared, RouteMetadata, RouteSubscription, RouterBroker, RouterCommit,
+    RouterMount, RouterPipe, RunRoutes, RunsBatches, SplitHead, TakesWorkers,
 };
 #[doc(hidden)]
 pub use router::{

@@ -427,11 +427,21 @@ impl WireForm for Take {}
 /// It has two uses. A publisher names it as its [`Publisher::Payload`], over the form the payload
 /// travels in ([`Lend`] or [`Take`]). A subscription names it as its
 /// [`SubscriptionSource::Copies`](crate::SubscriptionSource::Copies), over
-/// [`AddressedCopies`](crate::AddressedCopies): the subscription's own destination keeps no
-/// headers, while everything else works as with `AddressedCopies`.
+/// [`AddressedCopies`](crate::AddressedCopies) or [`NamedCopies`](crate::NamedCopies): the
+/// subscription reads the payload alone, while everything but the count works as with the path
+/// inside.
 ///
-/// For a retry it means that the copy of a delivery leaves as its payload alone, and
-/// `max_attempts` / `dead_letter` need a subscription that counts its deliveries
+/// As a publisher's payload the declaration is certain: it holds for every destination the
+/// publisher reaches. A publisher that picks the envelope by the destination's name declares
+/// [`Lend`] or [`Take`] and answers
+/// [`carries_headers`](Publisher::carries_headers) for each name.
+///
+/// The declaration drops no headers from a message somebody else publishes: a publisher still
+/// refuses a message that has any, because a publish that loses them is not a success.
+///
+/// For a retry, a publisher that declares it sends the copy of a delivery as the payload alone.
+/// A subscription that declares it never reads a count written on a copy, so no publisher gives it
+/// one, and `max_attempts` / `dead_letter` need the broker to count its deliveries
 /// ([`Counted`](crate::Counted)).
 ///
 /// # Examples
@@ -465,7 +475,11 @@ impl WireForm for Take {}
 ///         _options: Option<&()>,
 ///         _by: FromFramework,
 ///     ) -> PublishOutcome<'msg, io::Error, Bare<Take>> {
-///         let (name, payload, _headers) = msg.into_parts();
+///         if !msg.headers().is_empty() {
+///             let error = io::Error::other("a queue entry has no room for headers");
+///             return Err(PublishMessageError::with_message(error, msg));
+///         }
+///         let (name, payload, _) = msg.into_parts();
 ///         self.client
 ///             .push(name, payload.into())
 ///             .await
@@ -824,7 +838,8 @@ mod sealed {
 )]
 pub trait Publisher: MaybeSendSync + Clone {
     /// How this transport consumes the payload: [`Lend`] where it reads the bytes and keeps
-    /// nothing, [`Take`] where its client keeps them.
+    /// nothing, [`Take`] where its client keeps them, and [`Bare<Lend>`](Bare) or
+    /// [`Bare<Take>`](Bare) where what it sends has no headers.
     ///
     /// The declaration decides what [`send`] receives - `&[u8]` under `Lend`, a
     /// [`BytesMut`](crate::BytesMut) of its own under `Take` - and what the framework does with its own buffers
@@ -1218,8 +1233,10 @@ pub trait Publisher: MaybeSendSync + Clone {
 
     /// Whether what this publisher sends to `destination` keeps headers.
     ///
-    /// The default is the answer of the [`Payload`](Self::Payload) form. A broker whose one
-    /// publisher picks the envelope by the destination's name overrides it.
+    /// The default is the answer of the [`Payload`](Self::Payload) form. A publisher that picks
+    /// the envelope by the destination's name declares [`Lend`] or [`Take`] and overrides this to
+    /// answer per name; a policy fixed to one envelope without headers declares [`Bare`].
+    /// A retry copy or a dead letter sent where this answers `false` is the payload alone.
     /// The runtime asks when a subscription opens and for each retry copy or dead letter it
     /// publishes, so the answer is one the publisher already holds.
     fn carries_headers(&self, destination: &str) -> bool {

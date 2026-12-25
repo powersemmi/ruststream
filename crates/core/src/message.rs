@@ -697,12 +697,16 @@ pub trait IncomingMessage {
     /// delivery of a message answers `1`.
     ///
     /// A subscription that declares [`Counted`](crate::Counted) copies promises this count after
-    /// an immediate retry and after a delayed one.
+    /// an immediate retry and after a delayed one. A cap does not read a count reported in a mode
+    /// whose [`CountsDeliveries::uncounted`](crate::CountsDeliveries::uncounted) says it keeps
+    /// none.
     ///
-    /// Where the transport counts, this count is the only one a cap reads: the framework's
-    /// header is never mixed in, and a copy your crate republishes starts the transport's count
-    /// afresh. A delay or a requeue the count does not grow on is the broker's behaviour to
-    /// document, not something to work around by adding the header back.
+    /// Where the transport counts, this count is the only one a cap reads: it and the framework's
+    /// header are never added or mixed. A transport whose own wait queue brings a message back as
+    /// a new entry starts the count over, so that mode does not count. Either hold the original
+    /// delivery through the delay, so that the count keeps growing, or name the mode in
+    /// [`CountsDeliveries::uncounted`](crate::CountsDeliveries::uncounted) and bring the message
+    /// back with the retry header advanced.
     ///
     /// # Examples
     ///
@@ -836,11 +840,11 @@ pub trait IncomingMessage {
 /// overridden alone is never called.
 ///
 /// A broker may honour a delay with a copy of its own (a wait queue behind a dead-letter
-/// exchange, a retry topic). It increments `RETRY_COUNT_HEADER` on that copy only where the
-/// transport counts nothing. Where the transport counts, the copy is a new message counted
-/// from one again, so a delivery that went round the wait queue reaches the cap as a first
-/// attempt: that is the behaviour of the broker's delay scheme, documented by its crate,
-/// with the header left out.
+/// exchange, a retry topic). It increments `RETRY_COUNT_HEADER` on that copy where a cap reads
+/// the header: where the transport counts nothing, or in a mode
+/// [`CountsDeliveries::uncounted`](crate::CountsDeliveries::uncounted) names. A transport that
+/// counts starts over on such a copy, because it is a new message, so a subscription delayed this
+/// way is in a mode of the second kind.
 ///
 /// # Cancel safety
 ///

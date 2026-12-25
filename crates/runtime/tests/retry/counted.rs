@@ -11,14 +11,14 @@ use std::future::ready;
 use std::time::Duration;
 
 use common::Order;
-use ruststream::memory::{
-    ConnectedMemoryBroker, MemoryBroker, MemoryPosition, MemoryPublish, Retaining,
+use ruststream::memory::{MemoryBroker, MemoryPosition, MemoryPublish, Retaining, Retention};
+use ruststream::runtime::{
+    AppInfo, HandlerOutcome, RETRY_COUNT_HEADER, RustStream, SubscriberSettings,
 };
-use ruststream::runtime::{AppInfo, HandlerOutcome, RETRY_COUNT_HEADER, RustStream};
 use ruststream::testing::TestApp;
 use ruststream::{
-    AddressedCopies, Buffered, Counted, NamedCopies, RedeliveryAddress, RedeliveryAddressed,
-    StartAt, Subscribe, Subscriber, SubscriptionSource, nonzero, subscriber,
+    AddressedCopies, Bare, Buffered, Counted, CountsDeliveries, NamedCopies, RedeliveryAddress,
+    RedeliveryAddressed, StartAt, Subscribe, Subscriber, SubscriptionSource, nonzero, subscriber,
 };
 
 const RETRY_DELAY: Duration = Duration::from_secs(5);
@@ -42,6 +42,15 @@ where
 
     async fn subscribe(self, connected: &C) -> Result<Self::Subscriber, C::Error> {
         Ok(ShapedSubscriber(connected.subscribe(self.name).await?))
+    }
+}
+
+impl<C: Subscribe> CountsDeliveries<C> for CountedQueue
+where
+    C::Subscriber: Subscriber,
+{
+    fn uncounted(&self) -> Option<&'static str> {
+        None
     }
 }
 
@@ -76,6 +85,15 @@ where
 
     async fn subscribe(self, connected: &C) -> Result<Self::Subscriber, C::Error> {
         Ok(ShapedSubscriber(connected.subscribe(self.name).await?))
+    }
+}
+
+impl<C: Subscribe> CountsDeliveries<C> for CountedPattern
+where
+    C::Subscriber: Subscriber,
+{
+    fn uncounted(&self) -> Option<&'static str> {
+        None
     }
 }
 
@@ -165,17 +183,10 @@ where
     C::Subscriber: Subscriber,
 {
     type Subscriber = C::Subscriber;
-    type Copies = Counted<AddressedCopies>;
+    type Copies = Counted<Bare<AddressedCopies>>;
 
     fn name(&self) -> &str {
         self.stream
-    }
-
-    fn uncounted(&self) -> Option<&'static str> {
-        match self.mode {
-            ReadMode::Pending => None,
-            ReadMode::Fresh => Some(FRESH),
-        }
     }
 
     async fn subscribe(self, connected: &C) -> Result<Self::Subscriber, C::Error> {
@@ -183,26 +194,91 @@ where
     }
 }
 
-fn answer<S>(source: &S) -> Option<&'static str>
+impl<C: Subscribe> CountsDeliveries<C> for CountedStream
 where
-    S: SubscriptionSource<ConnectedMemoryBroker<Retaining>>,
+    C::Subscriber: Subscriber,
 {
-    source.uncounted()
+    fn uncounted(&self) -> Option<&'static str> {
+        match self.mode {
+            ReadMode::Pending => None,
+            ReadMode::Fresh => Some(FRESH),
+        }
+    }
 }
 
-#[test]
-fn a_wrapping_descriptor_answers_uncounted_as_the_wrapped_one_does() {
-    for (mode, expected) in [(ReadMode::Pending, None), (ReadMode::Fresh, Some(FRESH))] {
-        let source = CountedStream {
-            stream: "entries",
-            mode,
-        };
-        let start = StartAt::new(source.clone(), MemoryPosition::Sequence(0));
-        assert_eq!(answer(&start), expected, "StartAt, {mode:?}");
-        assert_eq!(
-            answer(&Buffered::new(source)),
-            expected,
-            "Buffered, {mode:?}"
-        );
+impl<C: Subscribe> RedeliveryAddressed<C> for CountedStream
+where
+    C::Subscriber: Subscriber,
+{
+    fn redelivery_address(
+        &self,
+        _connected: &C,
+    ) -> impl Future<Output = Result<RedeliveryAddress, C::Error>> {
+        ready(Ok(RedeliveryAddress::new(self.stream)))
     }
+}
+
+#[subscriber(Buffered::<CountedStream>::new(CountedStream {
+    stream: "entries",
+    mode: ReadMode::Fresh,
+}))]
+async fn batched(orders: &[Order]) -> HandlerOutcome {
+    let _ = orders.len();
+    HandlerOutcome::ack()
+}
+
+#[subscriber(StartAt::<CountedStream, MemoryPosition>::new(
+    CountedStream {
+        stream: "entries",
+        mode: ReadMode::Fresh,
+    },
+    MemoryPosition::Sequence(0),
+))]
+async fn replayed(order: &Order) -> HandlerOutcome {
+    let _ = order.id;
+    HandlerOutcome::ack()
+}
+
+#[subscriber(Buffered::<CountedStream>::new(CountedStream {
+    stream: "entries",
+    mode: ReadMode::Pending,
+}))]
+async fn counting(orders: &[Order]) -> HandlerOutcome {
+    let _ = orders.len();
+    HandlerOutcome::ack()
+}
+
+/// The text of the error `app` refuses to start with.
+async fn refusal(app: RustStream) -> String {
+    let Err(error) = TestApp::start(app).await else {
+        panic!("the app started");
+    };
+    error.to_string()
+}
+
+fn retaining() -> MemoryBroker<Retaining> {
+    MemoryBroker::retaining(Retention::Messages(nonzero!(8)))
+}
+
+#[tokio::test]
+async fn a_wrapping_descriptor_is_refused_in_the_uncounted_mode_of_the_wrapped_one() {
+    let info = || AppInfo::new("counted", "0.1.0");
+    let buffered = RustStream::new(info()).with_broker(retaining(), |b| {
+        b.include(batched.batch(nonzero!(8)))
+            .max_attempts(nonzero!(3u32))
+    });
+    let start_at = RustStream::new(info()).with_broker(retaining(), |b| {
+        b.include(replayed).max_attempts(nonzero!(3u32))
+    });
+
+    for (wrapper, app) in [("Buffered", buffered), ("StartAt", start_at)] {
+        let error = refusal(app).await;
+        assert!(error.contains(FRESH), "{wrapper}: {error}");
+    }
+
+    let app = RustStream::new(info()).with_broker(retaining(), |b| {
+        b.include(counting.batch(nonzero!(8)))
+            .max_attempts(nonzero!(3u32))
+    });
+    TestApp::start(app).await.expect("startup failed");
 }

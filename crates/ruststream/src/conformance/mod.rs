@@ -39,8 +39,9 @@
 //!   refused publish that hands the message back.
 //! - [`settlement`]: what `ack` and `nack` mean on the transport the broker connects to, and the
 //!   same answers live and in process.
-//! - [`retry`]: where a retry copy goes and how a broker that moves deliveries itself maps the
-//!   cap; [`harness::redelivery_address`] is the check for an addressed descriptor.
+//! - [`retry`]: where a retry copy goes, how a broker that moves deliveries itself maps the cap,
+//!   and whether a subscription declared `Counted` is counted by its broker; [`harness::redelivery_address`] is the check
+//!   for an addressed descriptor.
 //! - [`in_process`]: the in-process transport's declarations held to the server's behaviour.
 //! - [`message_shape`]: keys, per-message settings and credentials in what a broker publishes.
 //! - [`capabilities`]: one suite per capability trait, called for each capability the broker
@@ -100,6 +101,8 @@
 //! - [`harness::redelivery_address`] passes for every `AddressedCopies` descriptor, and for the
 //!   bare `Name` where `Subscribe::Copies` is `AddressedCopies`; [`retry::broker_moves`] passes for
 //!   every `BrokerMoves` descriptor.
+//! - [`retry::counted()`] passes for every `Counted` descriptor, for every wrapper of one, and for
+//!   the bare `Name` where `Subscribe::Copies` is `Counted`.
 //! - Where the crate has an `asyncapi` feature, [`harness::describes_without_credentials`] passes
 //!   for the broker and each descriptor, with credentials in the configuration; the check needs
 //!   the facade's `asyncapi` feature beside `conformance` in the dev-dependencies.

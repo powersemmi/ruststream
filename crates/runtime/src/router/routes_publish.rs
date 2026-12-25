@@ -28,6 +28,8 @@ use crate::codec::ActiveCodec as Codec;
 use crate::{BatchSubscriber, BuildBatchContext, BuildContext, PublishPolicy, Publisher, Settle};
 use crate::{Broker, Connected, SubscriptionSource};
 
+#[cfg(ruststream_alloc)]
+use crate::CopyPath;
 use crate::Meta;
 #[cfg(ruststream_alloc)]
 use crate::batch::AnswersBatches;
@@ -69,7 +71,7 @@ use super::mount_sink::MountSink;
 use super::routes::MountRoute;
 #[cfg(ruststream_alloc)]
 use super::routes::RouteMeta;
-use super::routes::{RouteMetadata, RouteSubscription, impl_destination_declared};
+use super::routes::{RouteMetadata, RouteSubscription, impl_plain_route};
 #[cfg(ruststream_alloc)]
 use super::{SourceBatch, SourceMessage};
 #[cfg(ruststream_alloc)]
@@ -228,6 +230,10 @@ macro_rules! impl_route_subscription {
             type Source = Source;
             type Copies = <Source as SubscriptionSource<Connected<B>>>::Copies;
             type Context = <Def as $def>::Context;
+
+            fn descriptor(&self) -> &Source {
+                &self.source
+            }
         }
     )+};
 }
@@ -238,7 +244,7 @@ impl_route_subscription!(
     BatchPublishingRoute<Source, Def, DecodeCodec, ReplySource, Extra, Size> via BatchPublishingDef,
 );
 
-impl_destination_declared!(
+impl_plain_route!(
     [Source, Def, DecodeCodec, ReplySource, Extra]
         PublishingRoute<Source, Def, DecodeCodec, ReplySource, Extra>,
     [Source, Def, DecodeCodec, ReplySource, Extra]
@@ -267,7 +273,7 @@ where
     // The subscription side: the source opens against the connected form, and the definition's
     // handler runs over the messages it yields.
     Source: SubscriptionSource<Connected<B>> + MaybeSend + 'static,
-    Source::Copies:
+    <Source::Copies as CopyPath>::Path:
         CopyPathPairing<B, Def::Context, RetryPipeline> + CopyPathAddress<Connected<B>, Source>,
     RetryPipeline: Clone,
     Source::Subscriber: MaybeSendSync + 'static,
@@ -293,7 +299,7 @@ where
     Transforms: PublishTransform<ForReply<Def::Context>, Leaf::Options> + MaybeSendSync + 'static,
 {
     type Context = Def::Context;
-    type Copies = Source::Copies;
+    type Copies = <Source::Copies as CopyPath>::Path;
 
     fn mount_one<G, PP, Sink, Slot>(
         self,
@@ -306,7 +312,7 @@ where
         G: BlanketLayer + Clone + MaybeSendSync + 'static,
         PP: PublishPipeline + Clone + MaybeSend + 'static,
         Sink: MountSink<B, State>,
-        Slot: RetrySlot<B, Def::Context, Source::Copies, RetryPipeline>,
+        Slot: RetrySlot<B, Def::Context, <Source::Copies as CopyPath>::Path, RetryPipeline>,
     {
         let Self {
             source,
@@ -333,7 +339,8 @@ where
                 channel,
             )
         });
-        let setup = setup.resolve::<Source::Copies, _>(retry_pipeline, &mut meta);
+        let setup =
+            setup.resolve::<<Source::Copies as CopyPath>::Path, _>(retry_pipeline, &mut meta);
         sink.push_workers(
             meta,
             policies,
@@ -386,7 +393,7 @@ impl<B, Source, Def, DecodeCodec, ReplySource, Extra, State, Live, RetryPipeline
 where
     B: Broker + 'static,
     Source: SubscriptionSource<Connected<B>> + MaybeSend + 'static,
-    Source::Copies:
+    <Source::Copies as CopyPath>::Path:
         CopyPathPairing<B, Def::Context, RetryPipeline> + CopyPathAddress<Connected<B>, Source>,
     RetryPipeline: Clone,
     Source::Subscriber: MaybeSendSync + 'static,
@@ -406,7 +413,7 @@ where
     Live: Publisher + MaybeSendSync + 'static,
 {
     type Context = Def::Context;
-    type Copies = Source::Copies;
+    type Copies = <Source::Copies as CopyPath>::Path;
 
     fn mount_one<G, PP, Sink, Slot>(
         self,
@@ -419,7 +426,7 @@ where
         G: BlanketLayer + Clone + MaybeSendSync + 'static,
         PP: PublishPipeline + Clone + MaybeSend + 'static,
         Sink: MountSink<B, State>,
-        Slot: RetrySlot<B, Def::Context, Source::Copies, RetryPipeline>,
+        Slot: RetrySlot<B, Def::Context, <Source::Copies as CopyPath>::Path, RetryPipeline>,
     {
         let Self {
             source,
@@ -441,7 +448,8 @@ where
         meta.describe_reply(|channel| {
             PublishDescription::of::<Connected<B>, ReplySource>(&publisher, None, false, channel)
         });
-        let setup = setup.resolve::<Source::Copies, _>(retry_pipeline, &mut meta);
+        let setup =
+            setup.resolve::<<Source::Copies as CopyPath>::Path, _>(retry_pipeline, &mut meta);
         sink.push_workers(
             meta,
             policies,
@@ -495,7 +503,7 @@ where
     B: Broker + 'static,
     // The subscription side: batches open against the connected form.
     Source: SubscriptionSource<Connected<B>> + MaybeSend + 'static,
-    Source::Copies:
+    <Source::Copies as CopyPath>::Path:
         CopyPathPairing<B, Def::Context, RetryPipeline> + CopyPathAddress<Connected<B>, Source>,
     RetryPipeline: Clone,
     Source::Subscriber: BatchSubscriber + MaybeSendSync + 'static,
@@ -515,7 +523,7 @@ where
     BatchReply: ReplyPublisher<Def::Context> + 'static,
 {
     type Context = Def::Context;
-    type Copies = Source::Copies;
+    type Copies = <Source::Copies as CopyPath>::Path;
 
     fn mount_one<G, PP, Sink, Slot>(
         self,
@@ -528,7 +536,7 @@ where
         G: BlanketLayer + Clone + MaybeSendSync + 'static,
         PP: PublishPipeline + Clone + MaybeSend + 'static,
         Sink: MountSink<B, State>,
-        Slot: RetrySlot<B, Def::Context, Source::Copies, RetryPipeline>,
+        Slot: RetrySlot<B, Def::Context, <Source::Copies as CopyPath>::Path, RetryPipeline>,
     {
         // Batch handlers are not wrapped by the per-message global stack, but they do pick up the
         // app's publish pipeline for their replies, so this whole mount is shared with the scope
@@ -557,7 +565,8 @@ where
                 channel,
             )
         });
-        let setup = setup.resolve::<Source::Copies, _>(retry_pipeline, &mut meta);
+        let setup =
+            setup.resolve::<<Source::Copies as CopyPath>::Path, _>(retry_pipeline, &mut meta);
         let subscription = meta.name.clone();
         sink.push_batch::<_, _, _, _, Def::Context, _>(
             meta,

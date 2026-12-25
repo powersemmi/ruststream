@@ -16,15 +16,16 @@ use crate::lifecycle::BoxError;
 use crate::metadata::OutgoingKind;
 use crate::middleware::BlanketLayer;
 use crate::redelivery::{
-    AppliesDeclaration, LocalRetrySlot, NoCopies, PairSlot, PublishesCopiesHere, ScopeDelivery,
+    AppliesDeclaration, CopiesThrough, LocalRetrySlot, NoCopies, PairSlot, PublishesCopiesHere,
+    ScopeDelivery,
 };
 use crate::retry::{RetryOffer, RetryOpen, SettlesDestination};
 use ruststream_core::MaybeSendSync;
 use ruststream_core::NameText;
 
 use crate::{
-    Broker, Connected, DestinationDeclared, OutAttachment, Reads, Retry, RetryDeclaration,
-    Subscriber, SubscriptionSource,
+    Broker, Connected, CopyPath, DestinationDeclared, OutAttachment, Reads, Retry,
+    RetryDeclaration, Subscriber, SubscriptionSource,
 };
 
 use super::builder::{AttachRetry, Router};
@@ -34,10 +35,10 @@ use super::fold_batch::{
 };
 use super::fold_plan::{
     BatchWidth, Dispatched, OneTaskDispatch, OneTaskPlanned, OpenOneTaskRoute, OpenedDispatch,
-    SequentialPlan,
+    SequentialPlan, require_kept_count,
 };
 use super::local::LocalPipeline;
-use super::routes::{BatchRoute, SubscribeRoute};
+use super::routes::{AttemptsCounted, BatchRoute, SubscribeRoute};
 use super::routes::{DeclaredRoute, RetryDestinationsDeclared, RouteMetadata};
 use super::routes_inject::{BatchInjectRoute, InjectRoute};
 use super::routes_publish::{BatchPublishingRoute, PublishingRoute, RawReplyRoute};
@@ -78,8 +79,9 @@ impl<Route: OneTaskRouteSource, Dead> OneTaskRouteSource for DeclaredRoute<Route
 }
 
 /// What the descriptor of a local registration declares about its retry copies.
-type LocalCopies<B, Head> =
-    <<Head as OneTaskRouteSource>::Source as SubscriptionSource<Connected<B>>>::Copies;
+type LocalCopies<B, Head> = <<<Head as OneTaskRouteSource>::Source as SubscriptionSource<
+    Connected<B>,
+>>::Copies as CopyPath>::Path;
 
 /// Whether the registration says where its copies go: the descriptor's address, or a `.to(name)`.
 type LocalSettled<B, Head, Dest> =
@@ -207,7 +209,9 @@ macro_rules! open_retried {
         where
             B: Broker,
             State: MaybeSendSync + 'static,
-            $route: OpenOneTaskRoute<B, State>,
+            $route: OpenOneTaskRoute<B, State>
+                + AttemptsCounted<B, CopiesThrough<Policy>>,
+            <$route as OpenOneTaskRoute<B, State>>::Source: SubscriptionSource<Connected<B>>,
             <<$route as OpenOneTaskRoute<B, State>>::Sub as Subscriber>::Message: 'static,
             <$route as OpenOneTaskRoute<B, State>>::Body: 'static,
             NoCopies: PairSlot<
@@ -248,7 +252,9 @@ macro_rules! open_retried {
         where
             B: Broker,
             State: MaybeSendSync + 'static,
-            $route: OpenOneTaskRoute<B, State>,
+            $route: OpenOneTaskRoute<B, State>
+                + AttemptsCounted<B, CopiesThrough<Policy>>,
+            <$route as OpenOneTaskRoute<B, State>>::Source: SubscriptionSource<Connected<B>>,
             <<$route as OpenOneTaskRoute<B, State>>::Sub as Subscriber>::Message: 'static,
             <$route as OpenOneTaskRoute<B, State>>::Body: 'static,
             Plan: OneTaskDispatch<
@@ -312,7 +318,9 @@ macro_rules! open_batch_retried {
         where
             B: Broker,
             State: MaybeSendSync + 'static,
-            $route: OpenBatchRoute<B, State>,
+            $route: OpenBatchRoute<B, State>
+                + AttemptsCounted<B, CopiesThrough<Policy>>,
+            <$route as OpenBatchRoute<B, State>>::Source: SubscriptionSource<Connected<B>>,
             NoCopies: PairSlot<
                     B,
                     <$route as OpenBatchRoute<B, State>>::Source,
@@ -357,7 +365,9 @@ macro_rules! open_batch_retried {
         where
             B: Broker,
             State: MaybeSendSync + 'static,
-            $route: OpenBatchRoute<B, State>,
+            $route: OpenBatchRoute<B, State>
+                + AttemptsCounted<B, CopiesThrough<Policy>>,
+            <$route as OpenBatchRoute<B, State>>::Source: SubscriptionSource<Connected<B>>,
             Plan: OneTaskBatchDispatch<
                 Copies: PairSlot<
                         B,
@@ -419,7 +429,8 @@ open_batch_retried!(
 ///
 /// # Errors
 ///
-/// The broker's refusal to pair the policy, to say the address, or to subscribe.
+/// The broker's refusal to pair the policy, to say the address, or to subscribe, and a cap or a
+/// dead letter that nothing counts.
 #[allow(clippy::type_complexity)] // the opened parts, named once here
 async fn open_retried<B, State, Route, Policy, Stack, Settled, Plan, Layers>(
     retried: OneTaskRetriedRoute<Route, Policy, Stack, Settled>,
@@ -441,7 +452,8 @@ async fn open_retried<B, State, Route, Policy, Stack, Settled, Plan, Layers>(
 where
     B: Broker,
     State: MaybeSendSync + 'static,
-    Route: OpenOneTaskRoute<B, State>,
+    Route: OpenOneTaskRoute<B, State> + AttemptsCounted<B, CopiesThrough<Policy>>,
+    Route::Source: SubscriptionSource<Connected<B>>,
     <Route::Sub as Subscriber>::Message: 'static,
     Route::Body: 'static,
     Plan: OneTaskDispatch<Copies: PairSlot<B, Route::Source, Policy, Stack, Route::Cx>>,
@@ -456,10 +468,19 @@ where
         connected,
     )
     .await?;
+    let uncounted = <Route as AttemptsCounted<B, CopiesThrough<Policy>>>::uncounted(&route);
+    let mut route = route
+        .open_route(connected, scope, RetryDeclaration::new())
+        .await?;
+    route.delivery.answered(uncounted);
+    require_kept_count::<<Route::Source as SubscriptionSource<Connected<B>>>::Copies, _>(
+        &route.name,
+        &route.delivery.declaration,
+        uncounted,
+        path.as_ref(),
+    )?;
     Ok(OpenedDispatch {
-        route: route
-            .open_route(connected, scope, RetryDeclaration::new())
-            .await?,
+        route,
         layers: layers.clone(),
         plan,
         path,
@@ -471,7 +492,8 @@ where
 ///
 /// # Errors
 ///
-/// The broker's refusal to pair the policy, to say the address, or to subscribe.
+/// The broker's refusal to pair the policy, to say the address, or to subscribe, and a cap or a
+/// dead letter that nothing counts.
 #[allow(clippy::type_complexity)] // the opened parts, named once here
 async fn open_retried_batch<B, State, Route, Policy, Stack, Settled, Plan>(
     retried: OneTaskRetriedRoute<Route, Policy, Stack, Settled>,
@@ -491,7 +513,8 @@ async fn open_retried_batch<B, State, Route, Policy, Stack, Settled, Plan>(
 where
     B: Broker,
     State: MaybeSendSync + 'static,
-    Route: OpenBatchRoute<B, State>,
+    Route: OpenBatchRoute<B, State> + AttemptsCounted<B, CopiesThrough<Policy>>,
+    Route::Source: SubscriptionSource<Connected<B>>,
     Plan: OneTaskBatchDispatch<Copies: PairSlot<B, Route::Source, Policy, Stack, Route::Cx>>,
 {
     let OneTaskRetriedRoute { route, slot, .. } = retried;
@@ -503,11 +526,16 @@ where
         connected,
     )
     .await?;
-    Ok(OpenedBatchDispatch {
-        route: route
-            .open_route(connected, scope, RetryDeclaration::new())
-            .await?,
-        plan,
-        path,
-    })
+    let uncounted = <Route as AttemptsCounted<B, CopiesThrough<Policy>>>::uncounted(&route);
+    let mut route = route
+        .open_route(connected, scope, RetryDeclaration::new())
+        .await?;
+    route.delivery.answered(uncounted);
+    require_kept_count::<<Route::Source as SubscriptionSource<Connected<B>>>::Copies, _>(
+        &route.name,
+        &route.delivery.declaration,
+        uncounted,
+        path.as_ref(),
+    )?;
+    Ok(OpenedBatchDispatch { route, plan, path })
 }

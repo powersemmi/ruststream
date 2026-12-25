@@ -50,7 +50,8 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
   and ship a `SubscriptionSource<Connected<B>>` descriptor for broker-specific options (even a
   parameter-less broker ships one). Give the descriptor a constructor and derive `Clone`; add
   `FromName` when a name alone is enough to build it.
-- Every descriptor declares `type Copies`, one of three. `AddressedCopies`: this process publishes
+- Every descriptor declares `type Copies`: one of three paths, the first two of which `Bare<..>`
+  and `Counted<..>` refine. `AddressedCopies`: this process publishes
   the copies a retry is made of and the descriptor knows where they go (a subject, a topic, a
   stream, a queue); implement `RedeliveryAddressed` beside `SubscriptionSource`, which is what
   makes the address a property of the type. `NamedCopies`: this process publishes them but the
@@ -61,6 +62,25 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
   exchange, a Pub/Sub dead-letter policy, an SQS redrive policy), so `.out_retry(..)` is a compile
   error at every mount site of that descriptor. The first two pair a retry publisher from
   `DefaultPublish`, so either over a broker without it does not compile.
+- `Bare<AddressedCopies>` or `Bare<NamedCopies>`: the deliveries of the subscription arrive without
+  headers, because it reads the payload alone. A count written on a copy is never read back there,
+  whatever publisher the mount site names. Everything but the count works as with the path inside.
+- `Counted<..>`, over `AddressedCopies`, `NamedCopies` or either under `Bare`: your broker counts
+  the deliveries of the subscription and reports the number in `redelivery_count()`. Declare it
+  only where the number grows through `nack(true)` and through a `nack_after` of the broker's own
+  (`supports_nack_after`), because a copy the runtime publishes is counted from one.
+  `BrokerMoves` takes neither refinement, and `Counted<..>` goes outside `Bare<..>`.
+- A `Counted` descriptor under a cap or a dead letter implements `CountsDeliveries<Connected>`
+  beside `SubscriptionSource`. `uncounted` is required: `None` where this value counts, and the
+  mode with the reason where it does not, in words an operator reads in the startup error. A
+  descriptor that wraps another asks the one inside. The bare `Name` counts by itself where
+  `Subscribe::Copies` is `Counted`.
+  The runtime does not override a delay your broker offers, so in a mode `uncounted` names either
+  `supports_nack_after` answers `false` and the runtime publishes the delayed copy, or the delivery
+  that comes back after `nack_after` carries `RETRY_COUNT_HEADER` advanced by one. Otherwise a cap
+  is never reached and the message circles.
+- A copy path chosen by a type parameter is bounded by `AddressesCopies` where the descriptor
+  implements `RedeliveryAddressed`, and by `CountedPath` where it implements `CountsDeliveries`.
 - `Subscribe` carries the same `type Copies` for the by-name form: `AddressedCopies` where a
   publish under a subscribe name reaches the subscription opened by it, and the name is then the
   address; `NamedCopies` where it is not (a Pub/Sub subscription, an MQTT filter).
@@ -74,9 +94,33 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
 - Override `IncomingMessage::redelivery_count` where the transport counts its own deliveries
   (JetStream `num_delivered`, SQS `ApproximateReceiveCount`, Pub/Sub `delivery_attempt`), so a
   registration's cap counts the broker's redeliveries and not only the copies the runtime
-  published. The first delivery answers 1. That count is then the only one a cap reads, the
-  framework's header never mixed in; increment `RETRY_COUNT_HEADER` on a copy your crate
-  republishes (a wait queue, a retry topic) only where the transport counts nothing.
+  published. The first delivery answers 1. A cap reads this count wherever a delivery reports it.
+  Declare the subscription `Counted` too: without that the compiler and the startup do not take the
+  count into account, and ask for a header. A count reported without `Counted` also hides the
+  header, so a published copy counts from one and never reaches the cap.
+- The broker's count and `RETRY_COUNT_HEADER` are never added or mixed. Increment the header on a
+  copy your crate republishes (a wait queue, a retry topic) only where the cap reads it: where the
+  transport counts nothing, or in a mode `uncounted` names. A transport that counts, but whose wait
+  queue brings the message back as a new entry, starts the count over, so that mode may not say it
+  counts. Either hold the original delivery through the delay, so that the server's count keeps
+  growing, and declare the mode counted; or name the mode in `uncounted` and bring the message back
+  with the header advanced. `retry::counted` holds a crate to either.
+- What a publisher writes is its `Payload`: `Bare<Take>` or `Bare<Lend>` where the envelope has no
+  headers. Its `send` refuses a message that has headers, which `harness::lifecycle` checks.
+  A publisher that finds the envelope by name declares `Take` or `Lend` and overrides
+  `carries_headers(destination)`, with an answer it already holds: the runtime asks when a
+  subscription opens and for each retry copy and dead letter. A policy fixed to one envelope
+  declares `Bare<..>`. Where the answer is no, the copy is the payload alone, and a warning says the
+  delivery's headers stayed behind, where it had any beyond the retry count.
+- What refuses a cap or a dead letter that nothing counts, on any subscription but `Counted` and
+  `BrokerMoves`: the compiler where the subscription is `Bare<..>`, or where the publisher of the
+  copies (`.out_retry(policy)`, else the `DefaultPublish` policy) is `Bare<..>`; the startup where
+  `carries_headers` answers no for the destination of the copies. A `Counted` descriptor with
+  `CountsDeliveries` compiles whatever its mode. Its value is judged at startup: `uncounted` answers `Some`, and the copies have no
+  header the subscription reads.
+- The compiler also refuses `RedeliveryAddressed` over `NamedCopies` or `BrokerMoves`,
+  `CountsDeliveries` over a path that is not `Counted`, a cap on a `Counted` descriptor without
+  `CountsDeliveries`, and `.out_retry(..)` over `BrokerMoves`.
 - Override `IncomingMessage::decode_error` where your broker reads a delivery into a value itself
   and can fail where no codec runs (a column whose type differs from the field's): return the
   error, and the runtime settles the delivery by the subscription's decode policy before any

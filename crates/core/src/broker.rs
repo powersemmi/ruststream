@@ -75,6 +75,10 @@ use crate::bindable::Bindable;
 /// the descriptor reports through [`RedeliveryAddressed`](crate::RedeliveryAddressed),
 /// [`NamedCopies`](crate::NamedCopies) when the mount site names the destination, and
 /// [`BrokerMoves`](crate::BrokerMoves) when the server or the client moves the delivery itself.
+/// A subscription that reads the payload alone declares [`Bare`](crate::Bare) over the first two.
+/// One whose deliveries the broker counts itself declares [`Counted`](crate::Counted), and its
+/// descriptor implements [`CountsDeliveries`](crate::CountsDeliveries): a service's
+/// `max_attempts(..)` and `dead_letter(..)` need that or a header the subscription reads back.
 ///
 /// Example: `CoreSubject` and `JetStreamSubject` in [`subject.rs`][nats-subject];
 /// `MemorySource` in [`subscriber.rs`][memory-subscriber].
@@ -103,7 +107,9 @@ use crate::bindable::Bindable;
 /// - [`Payload`](crate::Publisher::Payload): [`Lend`](crate::Lend) when the client only reads the
 ///   bytes, [`Take`](crate::Take) when it keeps them. A lending publisher is lent the dispatch
 ///   loop's buffer, so a reply allocates nothing; declare `Lend` unless the client keeps the
-///   buffer.
+///   buffer. Where what it sends has no headers, either one goes inside [`Bare`](crate::Bare);
+///   a publisher that picks that by name answers through
+///   [`carries_headers`](crate::Publisher::carries_headers) instead.
 /// - [`Options`](crate::Publisher::Options): the per-message settings of the broker's own, every
 ///   field optional, or `()`. A broker's publish-builder steps write them through an extension
 ///   trait over [`PublishBuilder`][publish-builder]. A setting never rides a header.
@@ -275,7 +281,7 @@ use crate::bindable::Bindable;
 ///   back.
 /// - The checks a crate calls where they apply: the shutdown and shared-handle checks of
 ///   [`lifecycle`][conformance-lifecycle], [`settlement`][conformance-settlement], the retry
-///   address and moves of [`retry`][conformance-retry], keys and per-message settings in
+///   address, moves and counted deliveries of [`retry`][conformance-retry], keys and per-message settings in
 ///   [`message_shape`][conformance-message-shape], the credentials check
 ///   [`harness::describes_without_credentials`][credentials] where the crate has an `asyncapi`
 ///   feature (it needs the facade's `asyncapi` beside `conformance`), and the suite of each

@@ -1,9 +1,19 @@
 //! [`redelivery_address`] over publishers whose envelope has no headers, and against doubles that
 //! say the wrong thing about their envelope.
 
-use ruststream::memory::{MemoryBroker, MemoryError, MemoryPublisher, MemorySource};
+use std::convert::Infallible;
+use std::future::ready;
+use std::time::Duration;
+
+use futures::{Stream, StreamExt};
+use ruststream::memory::{
+    ConnectedMemoryBroker, MemoryBroker, MemoryError, MemoryMessage, MemoryPublisher, MemorySource,
+    MemorySubscriber,
+};
 use ruststream_core::{
-    Bare, BytesMut, FromFramework, HeaderMap, OutgoingMessage, PublishOutcome, Publisher, Take,
+    AckError, AddressedCopies, Bare, BytesMut, FromFramework, HeaderMap, IncomingMessage,
+    OutgoingMessage, PublishOutcome, Publisher, RedeliveryAddress, RedeliveryAddressed, Settle,
+    Subscribe, Subscriber, SubscriptionSource, Take,
 };
 use ruststream_runtime::RETRY_COUNT_HEADER;
 
@@ -85,6 +95,144 @@ async fn a_bare_publisher_that_claims_headers_by_name_fails() {
         |connected| BareBus(connected.publisher(), Fault::ClaimsHeaders),
     )
     .await;
+}
+
+/// The publisher writes headers, and the subscription hands out the payload alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_subscription_that_reads_the_payload_alone_passes_with_a_publisher_of_headers() {
+    for native_delay in [true, false] {
+        redelivery_address(
+            MemoryBroker::new,
+            |name| PayloadAlone {
+                name: name.to_owned(),
+                native_delay,
+                leaks: false,
+            },
+            ConnectedMemoryBroker::publisher,
+        )
+        .await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[should_panic(expected = "came back with x-ruststream-retry-count")]
+async fn a_bare_subscription_that_hands_out_the_retry_count_fails() {
+    redelivery_address(
+        MemoryBroker::new,
+        |name| PayloadAlone {
+            name: name.to_owned(),
+            native_delay: true,
+            leaks: true,
+        },
+        ConnectedMemoryBroker::publisher,
+    )
+    .await;
+}
+
+/// A descriptor whose subscription reads the payload alone.
+#[derive(Debug, Clone)]
+struct PayloadAlone {
+    name: String,
+    /// Whether its deliveries hold a delay themselves.
+    native_delay: bool,
+    /// Hands the headers out against the declared path.
+    leaks: bool,
+}
+
+impl SubscriptionSource<ConnectedMemoryBroker> for PayloadAlone {
+    type Subscriber = PayloadAloneSubscriber;
+    type Copies = Bare<AddressedCopies>;
+
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    async fn subscribe(
+        self,
+        connected: &ConnectedMemoryBroker,
+    ) -> Result<PayloadAloneSubscriber, MemoryError> {
+        let inner = Subscribe::subscribe(connected, &self.name).await?;
+        Ok(PayloadAloneSubscriber {
+            inner,
+            source: self,
+        })
+    }
+}
+
+impl RedeliveryAddressed<ConnectedMemoryBroker> for PayloadAlone {
+    fn redelivery_address(
+        &self,
+        _connected: &ConnectedMemoryBroker,
+    ) -> impl Future<Output = Result<RedeliveryAddress, MemoryError>> {
+        ready(Ok(RedeliveryAddress::new(self.name.clone())))
+    }
+}
+
+struct PayloadAloneSubscriber {
+    inner: MemorySubscriber,
+    source: PayloadAlone,
+}
+
+impl Subscriber for PayloadAloneSubscriber {
+    type Message = PayloadAloneMessage;
+    type Error = Infallible;
+
+    fn stream(
+        &mut self,
+    ) -> impl Stream<Item = Result<PayloadAloneMessage, Infallible>> + Send + '_ {
+        let (native_delay, leaks) = (self.source.native_delay, self.source.leaks);
+        self.inner.stream().map(move |item| {
+            item.map(|inner| PayloadAloneMessage {
+                inner,
+                native_delay,
+                leaks,
+            })
+        })
+    }
+}
+
+struct PayloadAloneMessage {
+    inner: MemoryMessage,
+    native_delay: bool,
+    leaks: bool,
+}
+
+static NO_HEADERS: HeaderMap = HeaderMap::new();
+
+impl IncomingMessage for PayloadAloneMessage {
+    fn payload(&self) -> &[u8] {
+        self.inner.payload()
+    }
+
+    fn headers(&self) -> &HeaderMap {
+        if self.leaks {
+            self.inner.headers()
+        } else {
+            &NO_HEADERS
+        }
+    }
+
+    fn redelivery_count(&self) -> Option<u64> {
+        self.inner.redelivery_count()
+    }
+}
+
+impl Settle for PayloadAloneMessage {
+    async fn ack(self) -> Result<(), AckError> {
+        self.inner.ack().await
+    }
+
+    async fn nack(self, requeue: bool) -> Result<(), AckError> {
+        self.inner.nack(requeue).await
+    }
+
+    fn supports_nack_after(&self) -> bool {
+        self.native_delay
+    }
+
+    async fn nack_after(self, delay: Duration) -> Result<(), AckError> {
+        self.inner.nack_after(delay).await
+    }
 }
 
 /// How a [`BareBus`] is broken.

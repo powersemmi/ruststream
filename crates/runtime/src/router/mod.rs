@@ -89,7 +89,7 @@ pub use routes::RouterDef;
 #[cfg(ruststream_alloc)]
 pub use routes::RouterHandlers;
 #[doc(hidden)]
-pub use routes::{RetryDestinationsDeclared, RouteMetadata, RouteSubscription};
+pub use routes::{AttemptsCounted, RetryDestinationsDeclared, RouteMetadata, RouteSubscription};
 
 use crate::Connected;
 use crate::batch::{BatchDef, CarriedBatch, DeserializedBatch, TypedBatch};

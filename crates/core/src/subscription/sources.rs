@@ -10,7 +10,8 @@ use core::{fmt, future::ready, marker::PhantomData};
 use crate::{ConnectedBroker, DeclareRetryError, Seekable, Seeker, Subscribe};
 
 use super::{
-    AddressesCopies, RedeliveryAddress, RedeliveryAddressed, RetryDeclaration, SubscriptionSource,
+    AddressesCopies, CountedPath, CountsDeliveries, RedeliveryAddress, RedeliveryAddressed,
+    RetryDeclaration, SubscriptionSource,
 };
 
 /// The default [`SubscriptionSource`]: subscribe by name string via the [`Subscribe`] capability.
@@ -240,6 +241,14 @@ impl<C: Subscribe<Copies: AddressesCopies>> RedeliveryAddressed<C> for Name {
     }
 }
 
+/// A name has no mode: where the broker says the subscriptions it opens by name are counted, every
+/// one of them is.
+impl<C: Subscribe<Copies: CountedPath>> CountsDeliveries<C> for Name {
+    fn uncounted(&self) -> Option<&'static str> {
+        None
+    }
+}
+
 /// A source decorator opening the subscription at a chosen position instead of the broker's
 /// default.
 ///
@@ -430,10 +439,6 @@ where
         self.inner.declare_retry_on(connected, declaration)
     }
 
-    fn uncounted(&self) -> Option<&'static str> {
-        self.inner.uncounted()
-    }
-
     async fn subscribe(self, connected: &C) -> Result<Self::Subscriber, C::Error> {
         let subscriber = self.inner.subscribe(connected).await?;
         // Sought before the subscriber leaves this call: per the `Seeker::seek` contract the
@@ -441,6 +446,18 @@ where
         // from before it.
         subscriber.seeker().seek(self.position).await?;
         Ok(subscriber)
+    }
+}
+
+/// A start position changes where the subscription opens, not whether its deliveries are counted.
+impl<C, S, P> CountsDeliveries<C> for StartAt<S, P>
+where
+    Self: SubscriptionSource<C, Copies: CountedPath>,
+    C: ConnectedBroker,
+    S: CountsDeliveries<C>,
+{
+    fn uncounted(&self) -> Option<&'static str> {
+        self.inner.uncounted()
     }
 }
 

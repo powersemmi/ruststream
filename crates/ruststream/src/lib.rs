@@ -215,8 +215,9 @@ pub use ruststream_core::RawMessage;
 pub use ruststream_core::SendBroker;
 pub use ruststream_core::{AckError, DeclareRetryError};
 pub use ruststream_core::{
-    AddressedCopies, BrokerMoves, CopyPath, Counted, FromName, Name, NameText, NamedCopies,
-    RedeliveryAddress, RedeliveryAddressed, RetryDeclaration, StartAt, SubscriptionSource, Unnamed,
+    AddressedCopies, AddressesCopies, BrokerMoves, CopyPath, Counted, CountedPath,
+    CountsDeliveries, FromName, Name, NameText, NamedCopies, RedeliveryAddress,
+    RedeliveryAddressed, RetryDeclaration, StartAt, SubscriptionSource, Unnamed,
 };
 #[cfg(ruststream_alloc)]
 pub use ruststream_core::{
