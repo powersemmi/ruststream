@@ -128,6 +128,7 @@ mod redelivery;
 // the delivery context takes it up once the body builds without `alloc`
 mod registrations;
 mod retry;
+mod returned;
 mod router;
 #[cfg(feature = "asyncapi")]
 mod schema_doc;
@@ -246,6 +247,8 @@ pub use publish_failure::{
 };
 #[cfg(any(not(ruststream_alloc), test))]
 pub use registrations::RegistrationsFull;
+#[doc(hidden)]
+pub use returned::{Returned, Unchanged, generic_batch_result, generic_outcome};
 #[doc(hidden)]
 pub use slot::BindSlotsBody;
 // The status half of `HandlerOutcome`, for the feature modules outside `runtime` that read it.

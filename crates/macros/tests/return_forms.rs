@@ -132,7 +132,7 @@ async fn a_result_returning_body_settles_by_the_arm_it_takes() {
         });
     let tb = TestApp::start(app).await.expect("harness start");
 
-    // The error a body propagates with `?` is a refusal, whatever its type.
+    // An error a body propagates with `?` is a refusal unless it is itself an outcome.
     tb.message(&ticket("not a number"))
         .to("returns.parsed")
         .publish()

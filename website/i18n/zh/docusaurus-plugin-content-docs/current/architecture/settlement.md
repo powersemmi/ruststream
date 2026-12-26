@@ -34,7 +34,7 @@ export const words = {
 
 <Diagram name="settlement" words={words} />
 
-处理器的[结果](../components/subscribers/messages/handler-outcome.md)是一个值。`Ok` 表示确认，错误结果说明如何处置这条消息。普通的 `Result<(), E>` 出错时，消息会被丢弃，而不是重试。
+处理器的[结果](../components/subscribers/messages/handler-outcome.md)是一个值。`Ok` 表示确认，放在 `Err` 里返回的结果按它指定的方式处置这条消息。其他类型的错误会丢弃消息，而不是重试。
 
 无法解码的内容和发生 panic 的处理器都交给[失败策略](../components/subscribers/failure-policy.md)。除 `fail_fast` 之外的策略，处置方式与同名的结果相同；`skip` 则确认这条消息。`fail_fast` 停止服务，不确认这条消息，能重新投递的 Broker 会在重启之后把它交回来。
 

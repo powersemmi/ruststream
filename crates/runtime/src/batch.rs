@@ -75,9 +75,8 @@ pub enum BatchResult {
     /// after the last message is settled.
     Uniform(HandlerOutcome),
     /// Settlement `i` settles slice element `i`, each with its own optional post-settle
-    /// continuation. A length mismatch with the dispatched batch is a bug in the handler: the
-    /// unmatched remainder is retried (an extra redelivery beats a silently lost message) and the
-    /// mismatch is logged.
+    /// continuation. A length mismatch with the dispatched batch is a bug in the handler and
+    /// panics under the subscriber's panic policy.
     PerElement(BatchVec<HandlerOutcome>),
 }
 
@@ -85,8 +84,10 @@ pub enum BatchResult {
 /// value.
 ///
 /// Implemented for [`BatchResult`] (identity), [`HandlerOutcome`] / `()` / `Result<(), E>` /
-/// `Result<HandlerOutcome, E>` (one outcome for the whole batch), and a per-element
-/// `BatchVec<HandlerOutcome>` where element `i` settles slice element `i`.
+/// `Result<HandlerOutcome, E>` (one outcome for the whole batch, `Err` drops), and a per-element
+/// `BatchVec<HandlerOutcome>` where element `i` settles slice element `i`. Under `#[subscriber]`
+/// an error that is a [`HandlerOutcome`] settles the whole batch by it, and one that is the
+/// per-element collection settles element by element: the expansion takes both before these impls.
 pub trait IntoBatchResult {
     /// Converts `self` into the settlement the dispatcher applies.
     fn into_batch_result(self) -> BatchResult;

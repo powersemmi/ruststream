@@ -963,6 +963,211 @@ fn the_continuations_of_a_batch_make_no_allocation_of_the_framework() -> Result<
     })
 }
 
+/// The bus of the single scenarios that answer in `Err`, their own.
+static ERR_BUS: LocalMemoryBus<4> = LocalMemoryBus::new();
+
+/// Asks a retry later on a first delivery, through `?`, and acknowledges the copy.
+#[subscriber(LocalMemorySource::new("err"))]
+async fn on_err(job: &Job<'_>, ctx: &mut Context<'_>) -> Result<(), HandlerOutcome> {
+    let _ = job.0;
+    ctx.headers()
+        .get_str(RETRY_COUNT_HEADER)
+        .ok_or_else(|| HandlerOutcome::retry_after(LATER))?;
+    Ok(())
+}
+
+/// Asks one retry for the whole batch, through `?`.
+#[subscriber(LocalMemorySource::new("berr"))]
+async fn on_err_batch(jobs: &[Job<'_>]) -> Result<(), HandlerOutcome> {
+    hold_on_gate(jobs).await;
+    jobs.iter()
+        .any(|job| job.0 == b"gate")
+        .then_some(())
+        .ok_or_else(|| HandlerOutcome::retry_after(LATER))?;
+    Ok(())
+}
+
+/// Takes `ok` and asks a retry for every other job of a batch it refuses.
+// Without `alloc` the outcomes sit inline: the size of the `Err` arm is the type under test.
+#[allow(clippy::result_large_err)]
+fn sort_jobs(jobs: &[Job<'_>]) -> Result<(), Outcomes<HandlerOutcome, 3>> {
+    if jobs.iter().any(|job| job.0 == b"gate") {
+        return Ok(());
+    }
+    Err(jobs
+        .iter()
+        .map(|job| match job.0 {
+            b"ok" => HandlerOutcome::ack(),
+            _ => HandlerOutcome::retry_after(LATER),
+        })
+        .collect())
+}
+
+/// Answers in `Err` element by element, through `?`.
+#[subscriber(LocalMemorySource::new("berr.each"))]
+async fn on_err_each(jobs: &[Job<'_>]) -> Result<(), Outcomes<HandlerOutcome, 3>> {
+    hold_on_gate(jobs).await;
+    sort_jobs(jobs)?;
+    Ok(())
+}
+
+/// A board's say over a job, in an error of its own choosing.
+trait Admits {
+    type Error;
+
+    fn admit(retries: Option<&str>) -> Result<(), Self::Error>;
+}
+
+impl Admits for BoilerBoard {
+    type Error = HandlerOutcome;
+
+    fn admit(retries: Option<&str>) -> Result<(), HandlerOutcome> {
+        retries.ok_or_else(|| HandlerOutcome::retry_after(LATER))?;
+        Ok(())
+    }
+}
+
+/// A board's say over a batch, in an error of its own choosing.
+trait Sorts {
+    type Error;
+
+    fn sort(jobs: &[Job<'_>]) -> Result<(), Self::Error>;
+}
+
+impl Sorts for BoilerBoard {
+    type Error = Outcomes<HandlerOutcome, 3>;
+
+    fn sort(jobs: &[Job<'_>]) -> Result<(), Self::Error> {
+        sort_jobs(jobs)
+    }
+}
+
+/// Settles by the error its board names, one job at a time.
+#[subscriber(LocalMemorySource::new("err.generic"))]
+async fn on_admitted<B: Admits>(job: &Job<'_>, ctx: &mut Context<'_>) -> Result<(), B::Error> {
+    let _ = job.0;
+    B::admit(ctx.headers().get_str(RETRY_COUNT_HEADER))?;
+    Ok(())
+}
+
+/// Settles by the error its board names, a batch at a time.
+#[subscriber(LocalMemorySource::new("berr.generic"))]
+async fn on_sorted<B: Sorts>(jobs: &[Job<'_>]) -> Result<(), B::Error> {
+    hold_on_gate(jobs).await;
+    B::sort(jobs)?;
+    Ok(())
+}
+
+fn err_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
+    EmbeddedApp::new().with_broker(bus, |b| b.include(on_err).retry_capacity::<1>())
+}
+
+fn admitted_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
+    EmbeddedApp::new().with_broker(bus, |b| {
+        b.include(on_admitted::<BoilerBoard, _>)
+            .retry_capacity::<1>()
+    })
+}
+
+batch_app_of!(
+    err_batch_app,
+    include(on_err_batch.batch::<3>()).retry_capacity::<3>()
+);
+batch_app_of!(
+    err_each_app,
+    include(on_err_each.batch::<3>()).retry_capacity::<3>()
+);
+batch_app_of!(
+    sorted_app,
+    include(on_sorted::<BoilerBoard, _>.batch::<3>()).retry_capacity::<3>()
+);
+
+/// Publishes one job to `to`, whose handler asks a retry in `Err`, and expects the copy.
+async fn retried_once<Built: Mounts + 'static>(
+    app: EmbeddedApp<Built>,
+    to: &'static str,
+) -> Result<(), Box<dyn Error>> {
+    let tb = TestApp::start(app).await?;
+    tb.broker::<Bus>()
+        .message(&Posted(b"a"))
+        .to(to)
+        .publish()
+        .await?;
+    tb.advance(LATER).await?;
+
+    tb.broker::<Bus>().subscriber(to).assert_called(2);
+    tb.shutdown().await?;
+    Ok(())
+}
+
+#[test]
+fn an_outcome_in_err_settles_the_delivery_without_allocation() -> Result<(), Box<dyn Error>> {
+    block_on(retried_once(err_app(Bus::new(&ERR_BUS)), "err"))
+}
+
+#[test]
+fn a_generic_handler_settles_by_its_error_without_allocation() -> Result<(), Box<dyn Error>> {
+    block_on(retried_once(
+        admitted_app(Bus::new(&ERR_BUS)),
+        "err.generic",
+    ))
+}
+
+#[test]
+fn an_outcome_in_err_settles_the_whole_batch_without_allocation() -> Result<(), Box<dyn Error>> {
+    on_stack(STORE_STACK, async || {
+        let (tb, _counter) = start_batch_app(err_batch_app).await?;
+        publish_batch(&tb, "berr", [b"a", b"b", b"c"]).await?;
+        tb.advance(LATER).await?;
+
+        tb.broker::<Bus>()
+            .subscriber("berr")
+            .assert_batch_sizes(&[1, 3, 3]);
+        tb.shutdown().await?;
+        Ok(())
+    })
+}
+
+/// Publishes a batch with an `ok` job between two others to `to`, and expects copies of the others
+/// alone.
+async fn retries_all_but_ok<Built: Mounts<State = Counter> + 'static>(
+    app: fn(Bus) -> EmbeddedApp<Built>,
+    to: &'static str,
+) -> Result<(), Box<dyn Error>> {
+    let (tb, _counter) = start_batch_app(app).await?;
+    publish_batch(&tb, to, [b"a", b"ok", b"c"]).await?;
+    tb.advance(LATER).await?;
+
+    let batches = tb.broker::<Bus>().subscriber(to).batches_raw();
+    let copies: Vec<Vec<u8>> = batches
+        .iter()
+        .skip(2)
+        .flatten()
+        .map(|one| one.to_vec())
+        .collect();
+    assert_eq!(
+        copies,
+        [b"a".to_vec(), b"c".to_vec()],
+        "copies of the refused jobs"
+    );
+    tb.shutdown().await?;
+    Ok(())
+}
+
+#[test]
+fn outcomes_in_err_settle_element_by_element_without_allocation() -> Result<(), Box<dyn Error>> {
+    on_stack(STORE_STACK, async || {
+        retries_all_but_ok(err_each_app, "berr.each").await
+    })
+}
+
+#[test]
+fn a_generic_batch_handler_settles_by_its_error_without_allocation() -> Result<(), Box<dyn Error>> {
+    on_stack(STORE_STACK, async || {
+        retries_all_but_ok(sorted_app, "berr.generic").await
+    })
+}
+
 /// What the uniform outcomes of the fan scenarios were told: how many handler calls there were,
 /// how many times an `.error` ran, the payload digits of the failures it read (in the order it
 /// read them), and how many continuations followed.

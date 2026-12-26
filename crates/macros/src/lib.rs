@@ -106,7 +106,12 @@ use parse::SubscriberArgs;
 /// name wins over the clause's, and startup logs a warning when the two differ.
 ///
 /// Without a `reply` clause the handler returns any accepted outcome shape (a `HandlerOutcome`,
-/// `()`, or `Result<_, E>`). Attach a post-settle continuation with
+/// `()`, or `Result<_, E>`). In a `Result`, `Ok(())` acks and `Ok(outcome)` settles by that
+/// outcome. A `HandlerOutcome` in `Err` settles the message by it, continuations included, so
+/// `map_err` before `?` chooses the settlement. An error of any other type drops the message, and
+/// its value is discarded. In a generic handler, an error type that names a parameter and a
+/// lifetime other than `'static` (`P::Error<'_>`) drops too, even where it is a `HandlerOutcome`.
+/// Attach a post-settle continuation with
 /// `HandlerOutcome::ack().and_after` (any outcome works), which runs after the message is
 /// settled. With one it returns the reply value to publish, or
 /// `Result<Reply, HandlerOutcome>` to control acknowledgement: `Err(outcome)` publishes nothing
@@ -120,9 +125,10 @@ use parse::SubscriberArgs;
 /// subscriptions without native batching). It returns one outcome
 /// for the whole batch (`HandlerOutcome`, `()`, `Result<_, E>`), or a per-element
 /// `Vec<HandlerOutcome>` to settle element `i` of the slice with outcome `i`, each element
-/// carrying its own optional `and_after` continuation. A `&[Message<H, T>]` parameter pairs
-/// each element with its typed
-/// header contract: the core decodes both under the subscriber's decode policy, and the body
+/// carrying its own optional `and_after` continuation. In a `Result`, `Err(outcome)` settles every
+/// message by that outcome, `Err` of the per-element collection settles element by element, and an
+/// error of any other type drops the batch. A `&[Message<H, T>]`
+/// parameter pairs each element with its typed header contract: the core decodes both under the subscriber's decode policy, and the body
 /// reads `element.headers` next to `element.body` (the single-message counterpart stays the
 /// `Headers<T>` extractor parameter). A batch body may name the broker's subscription-scoped
 /// batch context (`ctx: &mut Context<'_, MemoryBatchContext>`-style) to reach handles every

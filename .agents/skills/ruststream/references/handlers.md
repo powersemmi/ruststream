@@ -23,7 +23,8 @@ HandlerOutcome::retry()               // nack, requeue
 HandlerOutcome::drop()                // nack, no requeue
 HandlerOutcome::retry_after(delay)    // nack with a delay - not ready yet, do not spin
 
-// `()` always acks; `Result<(), E>` acks on Ok, nacks on Err
+// `()` always acks; `Result<(), E>` acks on Ok. An outcome in Err settles by itself
+// (`map_err(|_| HandlerOutcome::retry_after(delay))?`); any other error drops.
 async fn handle(order: &Order) -> Result<(), MyError> { Ok(()) }
 ```
 
