@@ -16,8 +16,10 @@ What the [handler](../index.md) body returns settles the delivery: a [`HandlerOu
 [`HandlerOutcome::drop()`](api:ruststream::runtime::HandlerOutcome::drop) rejects it without a redelivery; a broker with a dead-letter policy of its own applies it.
 `HandlerOutcome::retry_after(delay)` is the fourth settlement, described on the [retry_after](./retry-after.md) page.
 A body that returns `()` acks every delivery.
-A body that returns `Result<(), E>` acks on `Ok` and drops on `Err`; the error value is discarded, so log it in the body when it matters.
-A body that returns `Result<HandlerOutcome, E>` settles by the inner outcome on `Ok` and drops on `Err`.
+A body that returns `Result<(), E>` acks on `Ok`.
+A body that returns `Result<HandlerOutcome, E>` settles by the inner outcome on `Ok`.
+In both, an outcome returned in `Err` settles by that outcome, so `map_err` before `?` chooses the settlement.
+An error of any other type drops the delivery, and its value is discarded, so log it in the body when it matters.
 A batch body answers the same way, with one `HandlerOutcome` for the whole slice or a `Vec<HandlerOutcome>` with one per element.
 A manual body always returns `Result<(), HandlerOutcome>`: `Ok(())` acks, and `Err(outcome)` settles by that outcome.
 A `retry()` with no cap declared comes back for as long as the body keeps asking; the [attempt cap](../retry-cap.md) ends that.
@@ -88,6 +90,23 @@ A test reads the settlements with [`outcomes`](../../application/testing/subscri
 <TabItem value="manual" label="Manual">
 
 ```rust reference="crates/ruststream/examples/manual/handler_outcome.rs#result_outcome"
+```
+
+</TabItem>
+</Tabs>
+
+## An outcome in `Err`
+
+<Tabs groupId="api">
+<TabItem value="macros" label="Macros">
+
+```rust reference="crates/ruststream/examples/handler_outcome.rs#outcome_in_err"
+```
+
+</TabItem>
+<TabItem value="manual" label="Manual">
+
+```rust reference="crates/ruststream/examples/manual/handler_outcome.rs#outcome_in_err"
 ```
 
 </TabItem>

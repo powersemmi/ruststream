@@ -165,9 +165,10 @@ and only when the body uses it.
 ### The return type settles the delivery
 
 `HandlerOutcome::ack()`, `retry()` (requeue), `drop()` (no requeue) and `retry_after(delay)`.
-`()` always acks; `Result<_, E>` drops on `Err`. A reply handler returns the reply, or
-`Result<Reply, HandlerOutcome>` to choose the settlement. A batch returns `Vec<HandlerOutcome>`,
-one per element. There is no `ack()` call on a message and no `Retry` type.
+`()` always acks. In a `Result<_, E>` an outcome in `Err` settles by that outcome, so `map_err`
+before `?` chooses the settlement; an error of any other type drops, so log it. A reply handler
+returns the reply, or `Result<Reply, HandlerOutcome>` to choose the settlement. A batch returns
+`Vec<HandlerOutcome>`, one per element. There is no `ack()` call on a message and no `Retry` type.
 
 ### Mount with `include`, and name policies only at the mount site
 

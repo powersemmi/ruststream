@@ -51,8 +51,8 @@ turns it into a subscriber definition named after the function.
 </Tabs>
 
 A handler returns a [`HandlerOutcome`](https://docs.rs/ruststream/latest/ruststream/runtime/index.html#subscribers): an `ack`, or a `nack` that
-drops or requeues the message. You can return `()` or `Result<(), E>` instead, where `Ok` acks and
-`Err` drops.
+drops or requeues the message. You can return `()` or `Result<(), E>` instead, where `Ok` acks. A
+`HandlerOutcome` in `Err` settles the message the way it names, and any other error drops it.
 
 The `JsonSchema` derive puts the payload's schema into the AsyncAPI document of step 6. The type's
 doc comment becomes the message description there. You need no extra dependency for it: the

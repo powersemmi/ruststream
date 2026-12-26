@@ -51,7 +51,7 @@ tracing = "0.1"
 
 处理器返回 [`HandlerOutcome`](https://docs.rs/ruststream/latest/ruststream/runtime/index.html#subscribers)：要么是 `ack`，要么是 `nack`。
 `nack` 丢弃消息，或者把它重新入队。处理器也可以返回 `()` 或 `Result<(), E>`，其中 `Ok` 表示
-ack，`Err` 表示丢弃。
+ack。`Err` 里的 `HandlerOutcome` 按它指定的方式处置消息，其他错误则丢弃消息。
 
 `JsonSchema` derive 把载荷的 schema 写进第 6 步的 AsyncAPI 文档。文档里这条消息的描述取自类型的
 文档注释。这不需要额外的依赖：`asyncapi` feature 已经重导出了 `schemars`。

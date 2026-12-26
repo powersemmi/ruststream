@@ -297,5 +297,91 @@ mod result_outcome {
     }
 }
 
+mod outcome_in_err {
+    use std::convert::Infallible;
+    use std::error::Error;
+    use std::fmt;
+    use std::future::ready;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    use ruststream::memory::prelude::*;
+    use ruststream::testing::{Outcome, TestApp};
+
+    use super::Order;
+
+    // --8<-- [start:outcome_in_err]
+    #[derive(Debug)]
+    struct StoreDown;
+
+    impl fmt::Display for StoreDown {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("the order store is down")
+        }
+    }
+
+    impl Error for StoreDown {}
+
+    /// Stands in for a database that refuses the first write.
+    struct Orders {
+        down: AtomicBool,
+    }
+
+    impl Orders {
+        fn save(&self, _order: &Order) -> Result<(), StoreDown> {
+            if self.down.swap(false, Ordering::SeqCst) {
+                return Err(StoreDown);
+            }
+            Ok(())
+        }
+    }
+
+    /// The outcome in `Err` settles the delivery: the order comes back in a minute.
+    struct Save;
+
+    impl Handle<Order, (), (), (), Arc<Orders>> for Save {
+        fn handle(
+            &self,
+            order: &Order,
+            _outs: &(),
+            ctx: &mut Context<'_, (), Arc<Orders>>,
+        ) -> impl Future<Output = Result<(), HandlerOutcome>> {
+            let saved = ctx
+                .state()
+                .save(order)
+                .inspect_err(|error| tracing::warn!(order.id, %error, "order not saved"))
+                .map_err(|_| HandlerOutcome::retry_after(Duration::from_secs(60)));
+            ready(saved)
+        }
+    }
+    // --8<-- [end:outcome_in_err]
+
+    fn app() -> impl App<State = Arc<Orders>> {
+        RustStream::new(AppInfo::new("orders", "0.1.0"))
+            .on_startup(async move |()| {
+                Ok::<_, Infallible>(Arc::new(Orders {
+                    down: AtomicBool::new(true),
+                }))
+            })
+            .with_broker(MemoryBroker::new(), |b| {
+                b.include(subscriber("orders", Save).build())
+            })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_order_the_store_refused_comes_back_later() -> Result<(), Box<dyn Error>> {
+        let tb = TestApp::start(app()).await?;
+        tb.message(&Order::new(1, "lamp")).publish().await?;
+        tb.advance(Duration::from_secs(60)).await?;
+
+        assert_eq!(
+            tb.broker::<MemoryBroker>().subscriber("orders").outcomes(),
+            [Outcome::Nack, Outcome::Ack],
+        );
+        Ok(())
+    }
+}
+
 // The scenarios are the tests above; the command in the header runs them.
 fn main() {}

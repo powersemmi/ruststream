@@ -36,8 +36,8 @@ retry ends.
 <Diagram name="settlement" words={words} />
 
 A handler's [outcome](../components/subscribers/messages/handler-outcome.md) is a value. `Ok`
-acknowledges, and an error outcome says how to settle. A plain `Result<(), E>` that fails is
-dropped, not retried.
+acknowledges, and an outcome in `Err` settles the delivery the way it names. An `Err` of any other
+type drops the delivery without a retry.
 
 A payload that does not decode and a handler that panics go through the
 [failure policy](../components/subscribers/failure-policy.md). A policy other than `fail_fast`
