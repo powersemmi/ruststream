@@ -316,7 +316,8 @@ fn names_param(params: &[&GenericParam], ty: &Type) -> bool {
     search.found.is_some()
 }
 
-/// Whether `ty` is written with a lifetime: a named one, `'_`, or an elided `&`.
+/// Whether `ty` is written with a lifetime other than `'static`: a named one, `'_`, or an elided
+/// `&`.
 fn borrows(ty: &Type) -> bool {
     let mut borrows = Borrows(false);
     borrows.visit_type(ty);
@@ -326,12 +327,13 @@ fn borrows(ty: &Type) -> bool {
 struct Borrows(bool);
 
 impl<'ast> Visit<'ast> for Borrows {
-    fn visit_lifetime(&mut self, _: &'ast Lifetime) {
-        self.0 = true;
+    fn visit_lifetime(&mut self, lifetime: &'ast Lifetime) {
+        self.0 |= lifetime.ident != "static";
     }
 
-    fn visit_type_reference(&mut self, _: &'ast TypeReference) {
-        self.0 = true;
+    fn visit_type_reference(&mut self, reference: &'ast TypeReference) {
+        self.0 |= reference.lifetime.is_none();
+        visit::visit_type_reference(self, reference);
     }
 }
 
@@ -688,6 +690,25 @@ mod tests {
         for func in [named, elided] {
             let declared = quote!(P: Ports).to_string();
             assert_eq!(conversion(&func), (false, declared, String::new()));
+        }
+    }
+
+    #[test]
+    fn a_static_lifetime_in_the_return_type_converts_through_the_generic_function() {
+        let named: ItemFn = parse_quote!(
+            async fn on<P: Ports>(event: &Event) -> Result<(), P::Error<'static>> {
+                Ok(())
+            }
+        );
+        let reference: ItemFn = parse_quote!(
+            async fn on<P: Ports>(event: &Event) -> Result<(), (&'static str, P::Error)> {
+                Ok(())
+            }
+        );
+
+        for func in [named, reference] {
+            let declared = quote!(P: Ports + 'static).to_string();
+            assert_eq!(conversion(&func), (true, declared, String::new()));
         }
     }
 

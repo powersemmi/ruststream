@@ -109,7 +109,9 @@ use parse::SubscriberArgs;
 /// `()`, or `Result<_, E>`). In a `Result`, `Ok(())` acks and `Ok(outcome)` settles by that
 /// outcome. A `HandlerOutcome` in `Err` settles the message by it, continuations included, so
 /// `map_err` before `?` chooses the settlement. An error of any other type drops the message, and
-/// its value is discarded. Attach a post-settle continuation with
+/// its value is discarded. In a generic handler, an error type that names a parameter and a
+/// lifetime other than `'static` (`P::Error<'_>`) drops too, even where it is a `HandlerOutcome`.
+/// Attach a post-settle continuation with
 /// `HandlerOutcome::ack().and_after` (any outcome works), which runs after the message is
 /// settled. With one it returns the reply value to publish, or
 /// `Result<Reply, HandlerOutcome>` to control acknowledgement: `Err(outcome)` publishes nothing

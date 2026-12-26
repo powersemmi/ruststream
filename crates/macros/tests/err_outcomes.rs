@@ -452,6 +452,42 @@ async fn an_error_of_any_other_type_drops_the_delivery() {
     }
 }
 
+/// Adapters whose failure may borrow.
+trait Lends: Send + Sync + 'static {
+    type Error<'a>: Send;
+
+    fn check() -> Result<(), Self::Error<'static>>;
+}
+
+impl Lends for Settling {
+    type Error<'a> = HandlerOutcome;
+
+    fn check() -> Result<(), HandlerOutcome> {
+        Err(HandlerOutcome::ack())
+    }
+}
+
+#[subscriber("err.static")]
+async fn lent<P: Lends>(_ticket: &Ticket) -> Result<(), P::Error<'static>> {
+    P::check()?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_static_lifetime_in_the_error_type_keeps_the_outcome() {
+    let tb = TestApp::start(service!((), |b| b.include(lent::<Settling, _>)))
+        .await
+        .expect("start");
+
+    publish(&tb, "a", "err.static").await;
+    tb.settle().await.expect("settle");
+
+    tb.broker::<MemoryBroker>()
+        .subscriber("err.static")
+        .assert_called_once()
+        .settled(HandlerOutcome::ack());
+}
+
 /// Publishes `labels` before the subscriptions open, so each reads them as one batch.
 async fn retained(labels: &[&str], subjects: &[&str]) -> MemoryBroker<Retaining> {
     let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(8)));
