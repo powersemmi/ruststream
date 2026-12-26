@@ -711,9 +711,11 @@ impl From<Infallible> for HandlerOutcome {
 /// Conversion into a [`HandlerOutcome`], so `#[subscriber]` handlers can return a plain value
 /// instead of always constructing one.
 ///
-/// Implemented for [`HandlerOutcome`] (identity), `()` (always ack), `Result<_, E>` (`Ok` acks,
-/// `Err` drops), and `Result<HandlerOutcome, E>` (`Err` drops). Machinery behind the macro
-/// expansion; never named in user code.
+/// Implemented for [`HandlerOutcome`] (identity), `()` (always ack), `Result<(), E>` (`Ok` acks,
+/// `Err` drops), and `Result<HandlerOutcome, E>` (`Err` drops). Under `#[subscriber]` an `E` that
+/// is [`HandlerOutcome`] is the settlement itself: the expansion takes it before these impls. The
+/// closure form of [`Handler`] drops on any `Err`. Machinery behind the macro expansion; never
+/// named in user code.
 #[doc(hidden)]
 pub trait IntoOutcome {
     /// Converts `self` into the settlement the dispatcher acts on.

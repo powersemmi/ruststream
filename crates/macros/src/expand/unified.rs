@@ -144,7 +144,7 @@ pub(super) fn expand(
         batch_len,
         reject,
         glue,
-    } = verdict_pieces(func, block, &reply, batched);
+    } = verdict_pieces(func, block, &reply, batched, generics.return_is_generic());
 
     let prelude = extractor_prelude(extractors, ctx_param, &ctx_ty, &state_in_ctx, &reject);
 
@@ -542,6 +542,7 @@ fn verdict_pieces(
     block: &syn::Block,
     reply: &ReplyPlan<'_>,
     batched: bool,
+    generic_return: bool,
 ) -> VerdictPieces {
     let outcome = quote!(::ruststream::runtime::HandlerOutcome);
     // Pin the body's type to the declared return type before the `IntoOutcome` conversion: the
@@ -549,6 +550,22 @@ fn verdict_pieces(
     // `Ok(())` (whose error type only the signature names) can infer through the conversion
     // alone. Ascribing it makes the body infer exactly as it does in a plain function.
     let outcome_ty = declared_output(func);
+    // An outcome returned in `Err` is picked out by the type of the value: by a method where the
+    // type is written out, and by a function where it names a parameter of the handler, since a
+    // method is chosen before the parameter is known.
+    let converted = |method: TokenStream2, function: TokenStream2| {
+        if generic_return {
+            quote!(::ruststream::__private::#function(__rs_outcome))
+        } else {
+            quote! {
+                {
+                    #[allow(unused_imports)]
+                    use ::ruststream::__private::Unchanged as _;
+                    ::ruststream::__private::Returned(__rs_outcome).#method()
+                }
+            }
+        }
+    };
     if batched {
         let batch_len = quote!(let __rs_batch_len = __rs_input.len(););
         match reply {
@@ -561,9 +578,12 @@ fn verdict_pieces(
                         __rs_batch_len,
                     )
                 },
-                glue: quote! {
-                    let __rs_outcome: #outcome_ty = (async move #block).await;
-                    ::ruststream::runtime::batch_verdict(__rs_outcome, __rs_batch_len)
+                glue: {
+                    let converted = converted(quote!(settling_batch), quote!(generic_batch_result));
+                    quote! {
+                        let __rs_outcome: #outcome_ty = (async move #block).await;
+                        ::ruststream::runtime::batch_verdict(#converted, __rs_batch_len)
+                    }
                 },
             },
             ReplyPlan::Reply { ty, body, .. } => VerdictPieces {
@@ -599,11 +619,18 @@ fn verdict_pieces(
                 reject,
                 // `Err` carries the settlement whatever its status: an ack settles as an ack,
                 // and the `Ok` arm stays the manual path's spelling.
-                glue: quote! {
-                    let __rs_outcome: #outcome_ty = (async move #block).await;
-                    ::core::result::Result::Err(
-                        ::ruststream::runtime::IntoOutcome::into_outcome(__rs_outcome),
-                    )
+                glue: {
+                    let converted = converted(quote!(settling), quote!(generic_outcome));
+                    // `generic_outcome` converts by itself.
+                    let settled = if generic_return {
+                        converted
+                    } else {
+                        quote!(::ruststream::runtime::IntoOutcome::into_outcome(#converted))
+                    };
+                    quote! {
+                        let __rs_outcome: #outcome_ty = (async move #block).await;
+                        ::core::result::Result::Err(#settled)
+                    }
                 },
             },
             ReplyPlan::Reply { ty, body, .. } => VerdictPieces {

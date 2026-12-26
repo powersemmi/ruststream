@@ -4,7 +4,10 @@
 use proc_macro2::{Span, TokenStream as TokenStream2, TokenTree};
 use quote::{ToTokens, quote};
 use syn::visit::{self, Visit};
-use syn::{Error, GenericParam, Ident, ItemFn, Macro, Pat, Path, Type, Visibility, WherePredicate};
+use syn::{
+    Error, GenericParam, Ident, ItemFn, Lifetime, Macro, Pat, Path, ReturnType, Type,
+    TypeReference, Visibility, WherePredicate, parse_quote,
+};
 
 use super::params::{OutParam, from_headers_ty, out_param_args};
 use super::where_clause;
@@ -46,6 +49,8 @@ impl Position {
 pub(super) struct Generics<'a> {
     params: Vec<&'a GenericParam>,
     predicates: Vec<&'a WherePredicate>,
+    /// The declared return type names one of the parameters and borrows nothing.
+    return_is_generic: bool,
 }
 
 impl<'a> Generics<'a> {
@@ -66,7 +71,22 @@ impl<'a> Generics<'a> {
                 .collect(),
             _ => Vec::new(),
         };
-        Self { params, predicates }
+        // A type that borrows cannot be compared as a type, so it stays with the method.
+        let return_is_generic = match &func.sig.output {
+            ReturnType::Type(_, ty) => names_param(&params, ty) && !borrows(ty),
+            ReturnType::Default => false,
+        };
+        Self {
+            params,
+            predicates,
+            return_is_generic,
+        }
+    }
+
+    /// Whether the body's return value is converted by a function generic over its type, which
+    /// asks `'static` of the type parameters.
+    pub(super) const fn return_is_generic(&self) -> bool {
+        self.return_is_generic
     }
 
     /// The parameters as an item declares them: bounds kept, defaults left out (an `impl` takes
@@ -77,7 +97,12 @@ impl<'a> Generics<'a> {
             .map(|&param| {
                 let mut param = param.clone();
                 match &mut param {
-                    GenericParam::Type(ty) => ty.default = None,
+                    GenericParam::Type(ty) => {
+                        ty.default = None;
+                        if self.return_is_generic && !ty.bounds.is_empty() {
+                            ty.bounds.push(parse_quote!('static));
+                        }
+                    }
                     GenericParam::Const(value) => value.default = None,
                     GenericParam::Lifetime(_) => {}
                 }
@@ -88,10 +113,25 @@ impl<'a> Generics<'a> {
 
     /// The predicates every emitted item repeats.
     pub(super) fn predicates(&self) -> Vec<TokenStream2> {
+        // A mounted handler is `'static` already; this states it where the conversion needs it.
+        // A parameter with bounds of its own takes it beside them, in `declarations`: clippy
+        // refuses bounds split between the two places.
+        let outlive = self
+            .params
+            .iter()
+            .filter(|_| self.return_is_generic)
+            .filter_map(|param| match param {
+                GenericParam::Type(ty) if ty.bounds.is_empty() => {
+                    let ident = &ty.ident;
+                    Some(quote!(#ident: 'static))
+                }
+                _ => None,
+            });
         self.predicates
             .iter()
             .copied()
             .map(ToTokens::to_token_stream)
+            .chain(outlive)
             .collect()
     }
 
@@ -263,6 +303,35 @@ impl<'ast> Visit<'ast> for Search<'_, '_> {
             self.found = Some((first.ident.span(), param));
         }
         visit::visit_path(self, path);
+    }
+}
+
+/// Whether `ty` names one of `params`.
+fn names_param(params: &[&GenericParam], ty: &Type) -> bool {
+    let mut search = Search {
+        params,
+        found: None,
+    };
+    search.visit_type(ty);
+    search.found.is_some()
+}
+
+/// Whether `ty` is written with a lifetime: a named one, `'_`, or an elided `&`.
+fn borrows(ty: &Type) -> bool {
+    let mut borrows = Borrows(false);
+    borrows.visit_type(ty);
+    borrows.0
+}
+
+struct Borrows(bool);
+
+impl<'ast> Visit<'ast> for Borrows {
+    fn visit_lifetime(&mut self, _: &'ast Lifetime) {
+        self.0 = true;
+    }
+
+    fn visit_type_reference(&mut self, _: &'ast TypeReference) {
+        self.0 = true;
     }
 }
 
@@ -552,5 +621,85 @@ mod tests {
             )
             .to_string()
         );
+    }
+
+    /// Whether the expansion converts through the generic function, and the parameters and
+    /// predicates its items declare.
+    fn conversion(func: &ItemFn) -> (bool, String, String) {
+        let tokens = expanded(quote!("in"), func).expect("this handler expands");
+        let generics = Generics::of(func);
+        let declarations = generics.declarations();
+        let predicates = generics.predicates();
+        (
+            tokens.contains("generic_outcome"),
+            quote!(#(#declarations),*).to_string(),
+            quote!(#(#predicates),*).to_string(),
+        )
+    }
+
+    #[test]
+    fn a_return_type_naming_a_parameter_converts_through_the_generic_function() {
+        let func: ItemFn = parse_quote!(
+            async fn on<P: Ports>(event: &Event) -> Result<(), P::Error> {
+                Ok(())
+            }
+        );
+
+        assert_eq!(
+            conversion(&func),
+            (true, quote!(P: Ports + 'static).to_string(), String::new())
+        );
+    }
+
+    #[test]
+    fn a_parameter_without_inline_bounds_takes_static_in_the_where_clause() {
+        let func: ItemFn = parse_quote!(
+            async fn on<P>(event: &Event) -> Result<(), P::Error>
+            where
+                P: Ports,
+            {
+                Ok(())
+            }
+        );
+
+        assert_eq!(
+            conversion(&func),
+            (
+                true,
+                quote!(P).to_string(),
+                quote!(P: Ports, P: 'static).to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn a_return_type_with_a_lifetime_keeps_the_method_conversion() {
+        let named: ItemFn = parse_quote!(
+            async fn on<P: Ports>(event: &Event) -> Result<(), Refused<'_, P>> {
+                Ok(())
+            }
+        );
+        let elided: ItemFn = parse_quote!(
+            async fn on<P: Ports>(event: &Event) -> Result<(), (&str, P::Error)> {
+                Ok(())
+            }
+        );
+
+        for func in [named, elided] {
+            let declared = quote!(P: Ports).to_string();
+            assert_eq!(conversion(&func), (false, declared, String::new()));
+        }
+    }
+
+    #[test]
+    fn a_return_type_naming_no_parameter_keeps_the_method_conversion() {
+        let func: ItemFn = parse_quote!(
+            async fn on<P: Ports>(event: &Event) -> Result<(), HandlerOutcome> {
+                Ok(())
+            }
+        );
+
+        let declared = quote!(P: Ports).to_string();
+        assert_eq!(conversion(&func), (false, declared, String::new()));
     }
 }

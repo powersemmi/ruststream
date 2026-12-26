@@ -85,8 +85,10 @@ pub enum BatchResult {
 /// value.
 ///
 /// Implemented for [`BatchResult`] (identity), [`HandlerOutcome`] / `()` / `Result<(), E>` /
-/// `Result<HandlerOutcome, E>` (one outcome for the whole batch), and a per-element
-/// `BatchVec<HandlerOutcome>` where element `i` settles slice element `i`.
+/// `Result<HandlerOutcome, E>` (one outcome for the whole batch, `Err` drops), and a per-element
+/// `BatchVec<HandlerOutcome>` where element `i` settles slice element `i`. Under `#[subscriber]`
+/// an error that is a [`HandlerOutcome`] settles the whole batch by it, and one that is the
+/// per-element collection settles element by element: the expansion takes both before these impls.
 pub trait IntoBatchResult {
     /// Converts `self` into the settlement the dispatcher applies.
     fn into_batch_result(self) -> BatchResult;

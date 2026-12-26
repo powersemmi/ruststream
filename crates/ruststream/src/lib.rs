@@ -462,6 +462,8 @@ pub mod __private {
     // The batch outcome a batch body returns: a `Vec` with `alloc`, a fixed buffer without.
     pub use core::error::Error;
     pub use ruststream_runtime::BatchOutcomes;
+    // What a subscriber body returned, converted so that an outcome in `Err` settles.
+    pub use ruststream_runtime::{Returned, Unchanged, generic_batch_result, generic_outcome};
     // What a batch body replies with, one value per message: a `Vec` with `alloc`, a fixed
     // buffer without.
     #[cfg(ruststream_alloc)]
