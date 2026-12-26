@@ -286,8 +286,8 @@ async fn threads_settle_every_batch_and_return_its_slot() {
 /// Whether the handler already panicked: it panics once.
 type Tripped = Arc<AtomicBool>;
 
-/// Panics on its first batch, which `panic = drop` logs and skips, and acks every later one.
-#[subscriber("panicky", on_failure(panic = drop))]
+/// Panics on its first batch, which `panic = retry` brings back, and acks every later one.
+#[subscriber("panicky", on_failure(panic = retry))]
 async fn panicky(_jobs: &[Job], ctx: &mut Context<'_, (), Tripped>) -> HandlerOutcome {
     assert!(
         ctx.state().swap(true, Ordering::Relaxed),

@@ -19,6 +19,8 @@ The cap reads the broker's count where a delivery reports one, through [`redeliv
 A subscription mode whose descriptor [says it keeps no count](api:ruststream::CountsDeliveries::uncounted) is read by the header alone.
 The in-memory broker reports its deliveries, so the cap there counts its redeliveries.
 A [`retry()`](./messages/handler-outcome.md) and a [`retry_after(delay)`](./messages/retry-after.md) are both capped.
+So is a [failure policy](./failure-policy.md) of `retry` or `retry_after`, after a panic or a decode failure.
+A [panic in a batch handler](./failure-policy.md#a-panic-in-a-batch-handler) counts for each message of the batch.
 Where the broker moves a spent delivery itself (a queue with a delivery limit and a dead-letter exchange), the declaration reaches the subscription descriptor at startup, and the broker applies it.
 The two steps come right after `include`, before [`.out_retry(..)`](./retry-destination.md), the slot the dead-letter copy leaves through, and each is written once.
 

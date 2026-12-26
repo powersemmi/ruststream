@@ -22,13 +22,13 @@ use ruststream_core::diag::warn;
 use ruststream_core::{BatchSlot, MaybeSend, MaybeSendSync, PayloadBuf};
 use serde::Serialize;
 
-use crate::batch::{BatchVec, Gather};
+use crate::batch::BatchVec;
 use crate::copied::{CopiedPayload, empty_payload};
 #[cfg(feature = "testing")]
 use crate::testing::coordinator::{Origin, publishing_to};
 use crate::{BuildBatchContext, PayloadForm, Settle};
 
-use super::batch::{BatchHandler, BatchResult, decode_batch, settle_batch};
+use super::batch::{BatchHandler, BatchResult, Collected, decode_batch, settle_batch};
 use super::context::Context;
 use super::dispatch::Workers;
 use super::failure::{FailurePolicies, FailurePolicy};
@@ -95,7 +95,8 @@ pub trait BatchPublishingDef: MaybeSendSync {
         Workers::sequential()
     }
 
-    /// The failure policy for a batch-handler panic and a per-element decode failure. The macro
+    /// The failure policy for a batch-handler panic, which settles the whole batch, and for a
+    /// per-element decode failure. The macro
     /// fills this in from the `on_failure(panic = .., decode = ..)` argument; the default fails
     /// fast on a panic and drops on a decode failure.
     fn failure_policies(&self) -> FailurePolicies {
@@ -413,19 +414,19 @@ where
     Size: ReplyLoss,
 {
     type Scratch = BatchVec<<D::Input as InputKind>::Owned>;
-    type Taken = BatchVec<M>;
+    type Taken = Collected<M>;
 
-    fn taken(size: NonZeroUsize) -> BatchVec<M> {
-        BatchVec::with_room(size.get())
+    fn taken(size: NonZeroUsize) -> Collected<M> {
+        Collected::with_room(size.get())
     }
 
-    fn load(taken: &mut BatchVec<M>, slot: &mut Batch) {
-        slot.hand_over(taken);
+    fn load(taken: &mut Collected<M>, slot: &mut Batch) {
+        taken.load(slot);
     }
 
     async fn handle_batch<Host: SendHost<D::Context>>(
         &self,
-        batch: &mut BatchVec<M>,
+        batch: &mut Collected<M>,
         values: &mut Self::Scratch,
         ctx: &mut Context<'_, D::Context, S>,
         host: &Host,

@@ -233,7 +233,7 @@ impl<M> Slot<M> {
     }
 
     /// A slot with nothing in it yet: the sequential loop's own, which the stream fills in place.
-    pub(super) const fn empty() -> Self {
+    pub(crate) const fn empty() -> Self {
         Self(None)
     }
 
@@ -243,6 +243,12 @@ impl<M> Slot<M> {
     #[inline]
     pub(super) fn fill(&mut self, msg: M) {
         self.0 = Some(msg);
+    }
+
+    /// Whether the delivery is still here: no settle has taken it.
+    #[cfg(any(feature = "std", feature = "testing"))]
+    pub(crate) const fn is_filled(&self) -> bool {
+        self.0.is_some()
     }
 
     /// The delivery, for everything that only reads it.

@@ -136,9 +136,10 @@ settings; a service mounts through `include`.
 ### `handle` runs under the panic policy
 
 The dispatcher guards the whole call: a panic in `handle(..)`, before or inside the future it
-returns, goes to the `on_failure(panic = ..)` policy. A panic outside the handler, in the
-subscription's loop, a worker or a thread, fails the service. A body that awaits is written
-`async fn handle`; one with nothing to await returns `ready(..)`.
+returns, goes to the `on_failure(panic = ..)` policy. A batch body's panic settles the whole
+batch by it, and a vector of outcomes or replies of the wrong length is such a panic. A panic
+outside the handler, in the subscription's loop, a worker or a thread, fails the service. A body
+that awaits is written `async fn handle`; one with nothing to await returns `ready(..)`.
 
 ### `main` is yours
 

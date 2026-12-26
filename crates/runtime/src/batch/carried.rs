@@ -11,29 +11,31 @@ use core::fmt;
 use core::marker::PhantomData;
 use core::mem;
 use core::num::NonZeroUsize;
-#[cfg(feature = "testing")]
-use ruststream_core::__alloc::bytes::Bytes;
-use ruststream_core::{BatchSlot, MaybeSend, MaybeSendSync};
+#[cfg(any(feature = "std", feature = "testing"))]
+use ruststream_core::MaybeSend;
+use ruststream_core::{BatchSlot, MaybeSendSync};
 
 use ruststream_core::diag::{error, warn};
 
-use crate::batch::{BatchVec, Gather};
+use crate::batch::Gather;
 use crate::{
     BatchSubscriber, BuildBatchContext, CarriesBatch, ConnectedBroker, Settle, SubscriptionSource,
 };
 
 use super::super::context::Context;
-use super::super::dispatch::{Slot, settle_outcome};
+#[cfg(any(feature = "std", feature = "testing"))]
+use super::super::dispatch::Delivery;
 use super::super::failure::FailurePolicy;
+#[cfg(any(feature = "std", feature = "testing"))]
+use super::super::handler::HandlerResult;
 use super::super::host::SendHost;
 use super::lane::RoomStep;
 #[cfg(feature = "otel")]
 use super::record_batch_size;
 use super::{
-    BatchHandler, LentValues, TakenBatch, lent_nothing, rejection, reported, settle_lent_batch,
+    BatchHandler, Collected, LentValues, TakenBatch, lent_nothing, rejection, reported,
+    settle_lent_batch,
 };
-#[cfg(feature = "testing")]
-use crate::testing::coordinator::Delivered;
 #[cfg(feature = "testing")]
 use crate::testing::coordinator::RecordedValue;
 
@@ -89,10 +91,67 @@ type Lane<Src, Conn, T> = PhantomData<fn() -> (Src, Conn, T)>;
 pub struct Lent<Src, Conn, Batch, M, T> {
     batch: Batch,
     /// The deliveries the batch handed over, while they settle.
-    deliveries: BatchVec<M>,
+    collected: Collected<M>,
     /// The copies of the lent values the harness records, made once while a harness watches.
     recorded: LentValues,
+    /// Whether the batch has handed its deliveries over.
+    handed: bool,
     _lane: Lane<Src, Conn, T>,
+}
+
+impl<Src, Conn, Batch, M, T> Lent<Src, Conn, Batch, M, T>
+where
+    Src: SourceCarriesBatch<T, Conn, Batch = Batch>,
+    Batch: BatchSlot<Message = M>,
+    M: Settle,
+{
+    /// Takes the deliveries out of the batch and sets aside those past the end of the slice:
+    /// they carry no value and settle by the decode policy, the way a single delivery without one
+    /// does. Once per batch, on the normal path or after a panic.
+    fn hand_over<C, S>(&mut self, decode: FailurePolicy, ctx: &Context<'_, C, S>) {
+        if mem::replace(&mut self.handed, true) {
+            return;
+        }
+        let subscription = ctx.subscription();
+        let lent = Src::lend(&self.batch).len();
+        let Collected {
+            deliveries,
+            refused,
+            ..
+        } = &mut self.collected;
+        self.batch.hand_over(deliveries);
+        if deliveries.len() < lent {
+            error!(
+                target: "ruststream::dispatch",
+                subscription = %subscription,
+                message_type = type_name::<T>(),
+                lent,
+                delivered = deliveries.len(),
+                "the batch lent more values than it delivered; the values past its last delivery \
+                 have nothing to settle",
+            );
+        }
+        // One its broker could not read is among them, and is logged for the error the broker
+        // reported.
+        for (index, msg) in deliveries.iter().enumerate().skip(lent) {
+            let outcome = reported(msg, type_name::<T>(), decode, ctx).unwrap_or_else(|| {
+                warn!(
+                    target: "ruststream::dispatch",
+                    subscription = %subscription,
+                    message_type = type_name::<T>(),
+                    "the delivery carries no value",
+                );
+                rejection(
+                    &format_args!("the delivery carries no `{}`", type_name::<T>()),
+                    "batch delivery carries no value",
+                    decode,
+                    ctx,
+                )
+            });
+            refused.put((index, outcome));
+        }
+        self.collected.set_aside();
+    }
 }
 
 impl<Src, Conn, Batch, M, T> fmt::Debug for Lent<Src, Conn, Batch, M, T> {
@@ -105,37 +164,60 @@ impl<Src, Conn, Batch, M, T, C> TakenBatch<C> for Lent<Src, Conn, Batch, M, T>
 where
     Src: SourceCarriesBatch<T, Conn, Batch = Batch>,
     Batch: BatchSlot<Message = M>,
-    M: MaybeSend,
+    M: Settle,
     T: Clone + MaybeSendSync + 'static,
-    C: BuildBatchContext<Batch>,
+    C: BuildBatchContext<Batch> + BuildBatchContext<M> + MaybeSendSync + 'static,
 {
     fn context(&self) -> Option<C> {
-        Some(C::build(&self.batch))
+        Some(<C as BuildBatchContext<Batch>>::build(&self.batch))
     }
 
-    // The deliveries are unread until the body returns, so a panic leaves the lent values to
-    // stand for them. The settlement records the same copies, so a value is cloned once.
+    // The deliveries are unread until the body returns, so the lent values are copied first, and
+    // the record of the settlement reads the same copies: a value is cloned once.
     #[cfg(feature = "testing")]
-    fn unsettled(&mut self) -> BatchVec<Delivered> {
+    fn watched(&mut self) {
         self.recorded = Src::lend(&self.batch)
             .iter()
             .map(|value| -> RecordedValue { RecordedValue::of(value) })
             .collect();
-        self.recorded
-            .iter()
-            .map(|value| Delivered {
-                raw: Bytes::new(),
-                value: Some(value.clone()),
-                settle: None,
-            })
-            .collect()
     }
 
     fn discard(&mut self) {
-        self.deliveries.clear();
-        self.batch.hand_over(&mut self.deliveries);
-        self.deliveries.clear();
+        self.collected.clear();
+        self.batch.hand_over(&mut self.collected.deliveries);
+        self.collected.clear();
         self.recorded = lent_nothing();
+    }
+
+    #[cfg(any(feature = "std", feature = "testing"))]
+    fn recover<S>(&mut self, decode: FailurePolicy, ctx: &Context<'_, C, S>) -> usize {
+        self.hand_over(decode, ctx);
+        // A panic inside `hand_over` leaves the refusals it recorded still among the deliveries.
+        self.collected.set_aside();
+        self.collected.left()
+    }
+
+    #[cfg(any(feature = "std", feature = "testing"))]
+    fn settle_left<'a, Host>(
+        &'a mut self,
+        outcome: Option<HandlerResult>,
+        name: &'a str,
+        delivery: &'a Delivery<C>,
+        host: &'a Host,
+    ) -> impl Future<Output = ()> + MaybeSend
+    where
+        Host: SendHost<C>,
+    {
+        #[cfg(feature = "testing")]
+        let recorded = mem::replace(&mut self.recorded, lent_nothing());
+        self.collected.settle_panicked::<C, Host>(
+            outcome,
+            #[cfg(feature = "testing")]
+            recorded,
+            name,
+            delivery,
+            host,
+        )
     }
 }
 
@@ -199,14 +281,17 @@ where
     fn taken(size: NonZeroUsize) -> Self::Taken {
         Lent {
             batch: Batch::with_capacity(size),
-            deliveries: BatchVec::with_room(size.get()),
+            collected: Collected::with_room(size.get()),
             recorded: lent_nothing(),
+            handed: false,
             _lane: PhantomData,
         }
     }
 
     // The slot comes back as the batch the last call emptied, ready to be filled again.
     fn load(taken: &mut Self::Taken, slot: &mut Batch) {
+        taken.collected.clear();
+        taken.handed = false;
         mem::swap(&mut taken.batch, slot);
     }
 
@@ -231,56 +316,15 @@ where
             record_batch_size(delivery.destination(subscription), lent);
             Some(Room::step(&self.inner, values, &mut held, ctx).await)
         };
-        let recorded = mem::replace(&mut taken.recorded, lent_nothing());
-        taken.batch.hand_over(&mut taken.deliveries);
-        let deliveries = &mut taken.deliveries;
-        if deliveries.len() < lent {
-            error!(
-                target: "ruststream::dispatch",
-                subscription = %subscription,
-                message_type = type_name::<T>(),
-                lent,
-                delivered = deliveries.len(),
-                "the batch lent more values than it delivered; the values past its last delivery \
-                 have nothing to settle",
-            );
-        }
-        // Deliveries past the end of the slice carry no value: they settle by the decode policy,
-        // the way a single delivery without one does. One its broker could not read is among
-        // them, and is logged for the error the broker reported.
-        let gone = if deliveries.len() > lent {
-            deliveries.drain(lent..).collect()
-        } else {
-            BatchVec::new()
-        };
-        for msg in gone {
-            let outcome = reported(&msg, type_name::<T>(), self.decode, ctx).unwrap_or_else(|| {
-                warn!(
-                    target: "ruststream::dispatch",
-                    subscription = %subscription,
-                    message_type = type_name::<T>(),
-                    "the delivery carries no value",
-                );
-                rejection(
-                    &format_args!("the delivery carries no `{}`", type_name::<T>()),
-                    "batch delivery carries no value",
-                    self.decode,
-                    ctx,
-                )
-            });
-            settle_outcome(
-                &mut Slot::new(msg),
-                outcome,
-                subscription,
-                delivery,
-                host,
-                <C as BuildBatchContext<M>>::build,
-            )
+        taken.hand_over(self.decode, ctx);
+        taken
+            .collected
+            .settle_aside(subscription, delivery, host)
             .await;
-        }
         if let Some(mut result) = result {
+            let recorded = mem::replace(&mut taken.recorded, lent_nothing());
             settle_lent_batch(
-                deliveries,
+                &mut taken.collected,
                 &mut result,
                 subscription,
                 delivery,

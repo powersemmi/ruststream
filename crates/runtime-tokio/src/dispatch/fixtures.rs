@@ -13,7 +13,10 @@ use ruststream_core::BatchStream;
 use tokio_util::task::TaskTracker;
 
 use crate::detach::Hosted;
-use crate::{AckError, Delivery, HeaderMap, IncomingMessage, NoRetry, Settle};
+use crate::{
+    AckError, Context, Delivery, FailurePolicy, HandlerResult, HeaderMap, IncomingMessage, NoRetry,
+    SendHost, Settle, TakenBatch,
+};
 
 /// What a test delivery's transport does when asked to settle. The cases differ in kind, not
 /// degree, so they are variants rather than a flag.
@@ -61,6 +64,43 @@ impl Settle for PlainMessage {
 
     fn nack(self, _requeue: bool) -> impl Future<Output = Result<(), AckError>> {
         ready(self.settlement.apply())
+    }
+}
+
+/// The storage of a test batch handler: what a panic leaves is settled message by message.
+pub(super) struct PlainBatch(pub(super) Vec<PlainMessage>);
+
+impl TakenBatch<()> for PlainBatch {
+    fn context(&self) -> Option<()> {
+        (!self.0.is_empty()).then_some(())
+    }
+
+    fn discard(&mut self) {
+        self.0.clear();
+    }
+
+    fn recover<State>(&mut self, _decode: FailurePolicy, _ctx: &Context<'_, (), State>) -> usize {
+        self.0.len()
+    }
+
+    async fn settle_left<'a, Host>(
+        &'a mut self,
+        outcome: Option<HandlerResult>,
+        _name: &'a str,
+        _delivery: &'a Delivery<()>,
+        _host: &'a Host,
+    ) where
+        Host: SendHost<()>,
+    {
+        for msg in self.0.drain(..) {
+            match outcome {
+                None => Ok(()),
+                Some(HandlerResult::Ack) => msg.ack().await,
+                Some(HandlerResult::Nack { requeue }) => msg.nack(requeue).await,
+                Some(HandlerResult::NackAfter { .. }) => msg.nack(true).await,
+            }
+            .expect("the test delivery settles");
+        }
     }
 }
 

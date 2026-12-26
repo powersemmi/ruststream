@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 use ruststream::memory::{MemoryBroker, MemoryPublish};
 
-use super::fixtures::{PlainMessage, Settlement, StreamFault, Unscoped, batched};
+use super::fixtures::{PlainBatch, PlainMessage, Settlement, StreamFault, Unscoped, batched};
 use super::*;
 use crate::Settle;
 use crate::{
@@ -211,26 +211,26 @@ struct ReportingBatchHandler {
 
 impl BatchHandler<Vec<PlainMessage>, (), ()> for ReportingBatchHandler {
     type Scratch = ();
-    type Taken = Vec<PlainMessage>;
+    type Taken = PlainBatch;
 
-    fn taken(size: NonZeroUsize) -> Vec<PlainMessage> {
-        Vec::with_capacity(size.get())
+    fn taken(size: NonZeroUsize) -> PlainBatch {
+        PlainBatch(Vec::with_capacity(size.get()))
     }
 
-    fn load(taken: &mut Vec<PlainMessage>, slot: &mut Vec<PlainMessage>) {
-        taken.append(slot);
+    fn load(taken: &mut PlainBatch, slot: &mut Vec<PlainMessage>) {
+        taken.0.append(slot);
     }
 
     fn handle_batch<Host: SendHost<()>>(
         &self,
-        batch: &mut Vec<PlainMessage>,
+        batch: &mut PlainBatch,
         _scratch: &mut Self::Scratch,
         _ctx: &mut Context<'_, (), ()>,
         _host: &Host,
     ) -> impl Future<Output = ()> + Send {
         let seen = self.seen.clone();
         async move {
-            for msg in batch.drain(..) {
+            for msg in batch.0.drain(..) {
                 seen.send(msg.payload.clone())
                     .expect("the test holds the receiver");
                 msg.ack().await.expect("the test delivery settles");
@@ -729,19 +729,19 @@ struct StillbornBatchHandler;
 
 impl BatchHandler<Vec<PlainMessage>, (), ()> for StillbornBatchHandler {
     type Scratch = BrokenScratch;
-    type Taken = Vec<PlainMessage>;
+    type Taken = PlainBatch;
 
-    fn taken(size: NonZeroUsize) -> Vec<PlainMessage> {
-        Vec::with_capacity(size.get())
+    fn taken(size: NonZeroUsize) -> PlainBatch {
+        PlainBatch(Vec::with_capacity(size.get()))
     }
 
-    fn load(taken: &mut Vec<PlainMessage>, slot: &mut Vec<PlainMessage>) {
-        taken.append(slot);
+    fn load(taken: &mut PlainBatch, slot: &mut Vec<PlainMessage>) {
+        taken.0.append(slot);
     }
 
     async fn handle_batch<Host: SendHost<()>>(
         &self,
-        _batch: &mut Vec<PlainMessage>,
+        _batch: &mut PlainBatch,
         _scratch: &mut Self::Scratch,
         _ctx: &mut Context<'_, (), ()>,
         _host: &Host,

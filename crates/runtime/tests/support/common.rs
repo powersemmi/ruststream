@@ -128,16 +128,16 @@ where
 /// A batch stream whose messages are read into another type as they are filled: a broker that
 /// wraps the bus's deliveries in its own.
 #[allow(dead_code)]
-pub(crate) struct Reading<Inner, From, To> {
+pub(crate) struct Reading<Inner, From, Read> {
     inner: Pin<Box<Inner>>,
     lent: Vec<From>,
-    read: fn(From) -> To,
+    read: Read,
 }
 
 #[allow(dead_code)]
-impl<Inner, From, To> Reading<Inner, From, To> {
+impl<Inner, From, Read> Reading<Inner, From, Read> {
     /// Fills `slot`s with what `inner` fills, each message passed through `read`.
-    pub(crate) fn new(inner: Inner, read: fn(From) -> To) -> Self {
+    pub(crate) fn new(inner: Inner, read: Read) -> Self {
         Self {
             inner: Box::pin(inner),
             lent: Vec::new(),
@@ -147,11 +147,12 @@ impl<Inner, From, To> Reading<Inner, From, To> {
 }
 
 // Boxed and plain owned parts only; nothing is pinned in place.
-impl<Inner, From, To> Unpin for Reading<Inner, From, To> {}
+impl<Inner, From, Read> Unpin for Reading<Inner, From, Read> {}
 
-impl<Inner, From, To> ruststream::BatchStream<Vec<To>> for Reading<Inner, From, To>
+impl<Inner, From, To, Read> ruststream::BatchStream<Vec<To>> for Reading<Inner, From, Read>
 where
     Inner: ruststream::BatchStream<Vec<From>>,
+    Read: Fn(From) -> To + Send,
 {
     type Error = Inner::Error;
 
@@ -162,7 +163,7 @@ where
     ) -> Poll<Option<Result<(), Self::Error>>> {
         let this = &mut *self;
         let step = ready!(this.inner.as_mut().poll_fill(cx, &mut this.lent));
-        slot.extend(this.lent.drain(..).map(this.read));
+        slot.extend(this.lent.drain(..).map(&this.read));
         Poll::Ready(step)
     }
 }

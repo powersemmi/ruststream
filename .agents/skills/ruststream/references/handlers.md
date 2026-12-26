@@ -36,6 +36,12 @@ the runtime publishes already has a publisher for them, from the broker's defaul
 slot, so `.codec(..)` and `.transform(..)` after it apply to the copy - which carries the delivery's
 own bytes, so nothing re-encodes it.
 
+A panic in a batch handler is settled by `on_failure(panic = ..)` for the whole batch. `drop` and
+`skip` settle every message for good, `retry` and `retry_after` bring every message back. Beside
+`retry`, declare `max_attempts` or use `retry_after`, or a batch that always panics comes back at
+once. A body answers for one message with `Vec<HandlerOutcome>`; a vector of the wrong length is a
+panic.
+
 A registration caps its retries at the mount site, right after `include` and before
 `out_retry(..)`: `b.include(reconcile).max_attempts(nonzero!(5)).dead_letter("orders.dead")`.
 Where the subscription's descriptor addresses no copies (a wildcard, an MQTT filter, a pattern),
