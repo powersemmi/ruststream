@@ -18,12 +18,12 @@ use ruststream::runtime::{
 };
 use ruststream::testing::TestApp;
 
+use crate::bare_queue::BarePublish;
 use crate::common::{Order, Receipt};
 use crate::copied_queue::Queue;
 use crate::dispatch::error::DownPublish;
 use crate::dispatch::failed_message::ConsumingDownPublish;
 use crate::log_capture::Captured;
-use crate::retry::envelope::BarePublish;
 
 /// A reply that already holds its bytes.
 #[derive(Outgoing, Serialized)]

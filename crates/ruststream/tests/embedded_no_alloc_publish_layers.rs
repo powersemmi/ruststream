@@ -2,7 +2,8 @@
 //! reply, a batch reply, an `Out` slot, a retry copy and a dead letter, under an allocator that
 //! fails the framework's own allocations.
 //!
-//! The layer marks what it wraps with a header, and each destination counts the marked messages.
+//! One layer marks what it wraps with a header and a bare one appends a byte to the payload, and
+//! each destination counts the messages that passed both.
 
 // The app and its handlers are not `Send`: the harness polls them inside the test's future.
 #![allow(clippy::future_not_send)]
@@ -19,11 +20,12 @@ use ruststream::memory::local::{
     LocalMemoryBroker, LocalMemoryBus, LocalMemoryPublish, LocalMemorySource,
 };
 use ruststream::runtime::{
-    BoxError, EmbeddedApp, HandlerOutcome, MountSteps, Mounts, Out, Outcomes, Outgoing,
-    PublishLayer, PublishNext, PublishPipeline, Router, SubscriberSettings,
+    BareOutgoing, BarePublishLayer, BarePublishNext, BoxError, EmbeddedApp, HandlerOutcome,
+    MountSteps, Mounts, Out, Outcomes, Outgoing, PublishLayer, PublishNext, PublishPipeline,
+    Router, SubscriberSettings,
 };
 use ruststream::testing::embedded::TestApp;
-use ruststream::{OutSlot, Outgoing, Publisher, Serialized, nonzero, subscriber};
+use ruststream::{Deserialized, OutSlot, Outgoing, Publisher, Serialized, nonzero, subscriber};
 use serde::{Deserialize, Serialize};
 
 /// Fails an allocation made while the harness polls the app.
@@ -55,6 +57,33 @@ impl PublishLayer for Mark {
         out.headers_mut().insert(MARK, "1")?;
         next.run(out).await
     }
+}
+
+/// The byte the bare layer appends.
+const FRAME: u8 = 0xAA;
+
+/// Frames what leaves the router.
+#[derive(Clone)]
+struct Frame;
+
+impl BarePublishLayer for Frame {
+    async fn on_publish<'a, N: PublishPipeline, P: Publisher>(
+        &'a self,
+        mut out: BareOutgoing<'a, '_>,
+        next: BarePublishNext<'a, N, P>,
+    ) -> Result<(), BoxError> {
+        out.payload_mut()?.extend_from_slice(&[FRAME])?;
+        next.run(out).await
+    }
+}
+
+/// The raw bytes of a delivery.
+#[derive(Deserialized)]
+struct Wire<'a>(&'a [u8]);
+
+/// Whether both layers ran over a delivery.
+fn passed(wire: &Wire<'_>, mark: Option<&str>) -> bool {
+    mark.is_some() && wire.0.last() == Some(&FRAME)
 }
 
 /// An ask, decoded by the codec.
@@ -124,8 +153,8 @@ async fn forward(ask: &Ask, Out(audit): Out<impl Publisher, Audit>) -> HandlerOu
 
 /// Asks for the delivery back until the copy the layer marked arrives.
 #[subscriber(LocalMemorySource::new("again"))]
-async fn again(_ask: &Ask, ctx: &mut Context<'_>) -> HandlerOutcome {
-    if ctx.headers().get_str(MARK).is_none() {
+async fn again(wire: &Wire<'_>, ctx: &mut Context<'_>) -> HandlerOutcome {
+    if !passed(wire, ctx.headers().get_str(MARK)) {
         return HandlerOutcome::retry_after(LATER);
     }
     count(true, &COPIED)
@@ -137,23 +166,23 @@ async fn spend(_ask: &Ask) -> HandlerOutcome {
 }
 
 #[subscriber(LocalMemorySource::new("receipts"))]
-async fn on_receipt(_ask: &Ask, ctx: &mut Context<'_>) -> HandlerOutcome {
-    count(ctx.headers().get_str(MARK).is_some(), &REPLIED)
+async fn on_receipt(wire: &Wire<'_>, ctx: &mut Context<'_>) -> HandlerOutcome {
+    count(passed(wire, ctx.headers().get_str(MARK)), &REPLIED)
 }
 
 #[subscriber(LocalMemorySource::new("verdicts"))]
-async fn on_verdict(_ask: &Ask, ctx: &mut Context<'_>) -> HandlerOutcome {
-    count(ctx.headers().get_str(MARK).is_some(), &BATCH_REPLIED)
+async fn on_verdict(wire: &Wire<'_>, ctx: &mut Context<'_>) -> HandlerOutcome {
+    count(passed(wire, ctx.headers().get_str(MARK)), &BATCH_REPLIED)
 }
 
 #[subscriber(LocalMemorySource::new("audit-log"))]
-async fn on_entry(_ask: &Ask, ctx: &mut Context<'_>) -> HandlerOutcome {
-    count(ctx.headers().get_str(MARK).is_some(), &SLOTTED)
+async fn on_entry(wire: &Wire<'_>, ctx: &mut Context<'_>) -> HandlerOutcome {
+    count(passed(wire, ctx.headers().get_str(MARK)), &SLOTTED)
 }
 
 #[subscriber(LocalMemorySource::new("dead"))]
-async fn on_dead(_ask: &Ask, ctx: &mut Context<'_>) -> HandlerOutcome {
-    count(ctx.headers().get_str(MARK).is_some(), &BURIED)
+async fn on_dead(wire: &Wire<'_>, ctx: &mut Context<'_>) -> HandlerOutcome {
+    count(passed(wire, ctx.headers().get_str(MARK)), &BURIED)
 }
 
 #[ruststream::app(runtime = embassy)]
@@ -167,6 +196,7 @@ fn marked_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
             .merge(
                 Router::local()
                     .publish_layer(Mark)
+                    .publish_layer(Frame)
                     .include(answer)
                     .include(answer_batch.batch::<3>())
                     .include(forward)

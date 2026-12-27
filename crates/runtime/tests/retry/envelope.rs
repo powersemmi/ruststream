@@ -17,11 +17,12 @@ use ruststream::memory::{ConnectedMemoryBroker, MemoryPublisher, MemorySubscribe
 use ruststream::runtime::{Outgoing, PublishContext, RETRY_COUNT_HEADER};
 use ruststream::testing::TestApp;
 use ruststream::{
-    AddressedCopies, Bare, Counted, CountsDeliveries, FromFramework, NamedCopies, OutgoingMessage,
+    AddressedCopies, Counted, CountsDeliveries, FromFramework, NamedCopies, OutgoingMessage,
     PairError, PublishMessageError, PublishOutcome, RedeliveryAddress, RedeliveryAddressed,
     Subscribe, SubscriptionSource, Take,
 };
 
+use crate::bare_queue::{BarePublish, NO_ROOM};
 use crate::common::Order;
 use crate::copied_queue::{Queue, ShapedSubscriber};
 use crate::log_capture::Captured;
@@ -32,44 +33,6 @@ const DELAY: Duration = Duration::from_secs(5);
 const LEFT_BEHIND: &str = "the copy is sent without the delivery's headers";
 /// What the warning about a copy a declared cap cannot count says.
 const UNCOUNTABLE: &str = "the retry count is lost";
-
-const NO_ROOM: &str = "the queue has no room for headers";
-
-/// A publisher whose envelope is the payload alone: a message with headers is refused.
-#[derive(Clone)]
-pub(crate) struct BareQueue(MemoryPublisher);
-
-impl Publisher for BareQueue {
-    type Payload = Bare<Take>;
-    type Error = io::Error;
-    type Options = <MemoryPublisher as Publisher>::Options;
-
-    async fn send<'msg>(
-        &self,
-        msg: OutgoingMessage<'msg, BytesMut>,
-        options: Option<&Self::Options>,
-        by: FromFramework,
-    ) -> PublishOutcome<'msg, io::Error, Bare<Take>> {
-        if !msg.headers().is_empty() {
-            return Err(PublishMessageError::new(io::Error::other(NO_ROOM)));
-        }
-        self.0
-            .send(msg, options, by)
-            .await
-            .map_err(|failed| PublishMessageError::new(io::Error::other(failed.to_string())))
-    }
-}
-
-#[derive(Clone, Copy, Default)]
-pub(crate) struct BarePublish;
-
-impl PublishPolicy<ConnectedMemoryBroker> for BarePublish {
-    type Live = BareQueue;
-
-    async fn pair(self, connected: &ConnectedMemoryBroker) -> Result<BareQueue, PairError> {
-        Ok(BareQueue(Publish.pair(connected).await?))
-    }
-}
 
 /// A publisher that picks the envelope by name: a `bare.` name keeps no headers. Every message
 /// it sends starts from a constant of its own.

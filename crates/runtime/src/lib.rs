@@ -329,17 +329,17 @@ pub use publish::{
     TransactionalReply, TypedPublisher, WaitsForNothing, WireBytes, WirePayload, Within,
 };
 pub use publish::{
-    BatchPublishTransform, BatchPublishTransformStack, BatchTransformIdentity, BoundSegment,
-    CallCodec, ContextKind, DecodedResponse, EncodedWire, ForBatch, ForReply, ForSlot,
-    HeaderSource, HeadersUnset, MapHeaders, MessageBody, MessageResponse, MessageWire,
-    MissingSegment, Names, OutPipeline, Outgoing, OutgoingName, OverPipeline, PipelinePublishError,
-    PublishAt, PublishBuilder, PublishCodec, PublishContext, PublishError, PublishExt,
-    PublishHeaders, PublishIdentity, PublishLayer, PublishNext, PublishPipeline, PublishSink,
-    PublishStack, PublishTransform, PublishTransformIdentity, PublishTransformStack, Reads,
-    ReadsResponses, Request, RequestAt, RequestError, RequestSink, ResolvedName, ResponseModel,
-    SatisfiesContract, SentRequest, SerializedWire, SlotContext, SuppliedName, TemplateAddress,
-    TransactionPublishError, TransactionScope, TypedHeaders, TypedTransaction, UnnamedCodec,
-    WithPlaces, for_batch,
+    BareOutgoing, BarePublishLayer, BarePublishNext, BatchPublishTransform,
+    BatchPublishTransformStack, BatchTransformIdentity, BoundSegment, CallCodec, ContextKind,
+    DecodedResponse, EncodedWire, ForBatch, ForReply, ForSlot, HeaderSource, HeadersUnset,
+    MapHeaders, MessageBody, MessageResponse, MessageWire, MissingSegment, Names, OutPipeline,
+    Outgoing, OutgoingName, OverPipeline, PipelinePublishError, PublishAt, PublishBuilder,
+    PublishCodec, PublishContext, PublishError, PublishExt, PublishHeaders, PublishIdentity,
+    PublishLayer, PublishNext, PublishPipeline, PublishSink, PublishStack, PublishTransform,
+    PublishTransformIdentity, PublishTransformStack, Reads, ReadsResponses, Request, RequestAt,
+    RequestError, RequestSink, ResolvedName, ResponseModel, SatisfiesContract, SentRequest,
+    SerializedWire, SlotContext, SuppliedName, TemplateAddress, TransactionPublishError,
+    TransactionScope, TypedHeaders, TypedTransaction, UnnamedCodec, WithPlaces, for_batch,
 };
 #[doc(hidden)]
 pub use publish::{

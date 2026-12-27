@@ -20,9 +20,9 @@ use std::sync::Mutex;
 use embassy_executor::Spawner;
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemorySource};
 use ruststream::runtime::{
-    ContextKind, EmbeddedApp, Failures, HandlerOutcome, MountSteps, Mounts, Out, Outgoing,
-    PipelinePublishError, PublishLayer, PublishNext, PublishPipeline, PublishTransform, Reads,
-    Router, SubscriberSettings,
+    BareOutgoing, BarePublishLayer, BarePublishNext, ContextKind, EmbeddedApp, Failures,
+    HandlerOutcome, MountSteps, Mounts, Out, Outgoing, PipelinePublishError, PublishLayer,
+    PublishNext, PublishPipeline, PublishTransform, Reads, Router, SubscriberSettings,
 };
 use ruststream::{Deserialized, OutSlot, Outgoing, Publisher, Serialized, nonzero, subscriber};
 use serde::Serialize;
@@ -57,6 +57,26 @@ impl PublishLayer for Sign {
         out.headers_mut().insert("seen", seen);
         next.run(out).await
     }
+}
+
+/// Appends `!` to the payload, writing no header.
+#[derive(Clone)]
+struct Frame;
+
+impl BarePublishLayer for Frame {
+    async fn on_publish<'a, N: PublishPipeline, P: Publisher>(
+        &'a self,
+        mut out: BareOutgoing<'a, '_>,
+        next: BarePublishNext<'a, N, P>,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
+        out.payload_mut().extend_from_slice(b"!");
+        next.run(out).await
+    }
+}
+
+/// The mark [`Frame`] left on a delivery, as the log spells it.
+fn frame(job: &Job<'_>) -> &'static str {
+    if job.0.ends_with(b"!") { "!" } else { "" }
 }
 
 /// Refuses every publish to a destination ending in `.refused`.
@@ -195,22 +215,22 @@ async fn answer_refused(job: &Job<'_>) -> Receipt {
 }
 
 /// Retries a delivery once: the copy carries what the layers signed.
-fn once_more(name: &str, seen: Option<&str>) -> HandlerOutcome {
+fn once_more(name: &str, job: &Job<'_>, seen: Option<&str>) -> HandlerOutcome {
     let Some(seen) = seen else {
         return HandlerOutcome::retry_after(LATER);
     };
-    saw(format!("{name} {seen}"));
+    saw(format!("{name} {seen}{}", frame(job)));
     HandlerOutcome::ack()
 }
 
 #[subscriber(LocalMemorySource::new("bus/again"))]
-async fn again(_job: &Job<'_>, ctx: &mut Context<'_>) -> HandlerOutcome {
-    once_more("bus/again", ctx.headers().get_str("seen"))
+async fn again(job: &Job<'_>, ctx: &mut Context<'_>) -> HandlerOutcome {
+    once_more("bus/again", job, ctx.headers().get_str("seen"))
 }
 
 #[subscriber(LocalMemorySource::new("bus/inner-again"))]
-async fn inner_again(_job: &Job<'_>, ctx: &mut Context<'_>) -> HandlerOutcome {
-    once_more("bus/inner-again", ctx.headers().get_str("seen"))
+async fn inner_again(job: &Job<'_>, ctx: &mut Context<'_>) -> HandlerOutcome {
+    once_more("bus/inner-again", job, ctx.headers().get_str("seen"))
 }
 
 #[subscriber(LocalMemorySource::new("bus/named"))]
@@ -249,11 +269,12 @@ async fn lose(_job: &Job<'_>) -> HandlerOutcome {
 macro_rules! observer {
     ($($handler:ident => $name:literal),+ $(,)?) => {$(
         #[subscriber(LocalMemorySource::new($name))]
-        async fn $handler(_job: &Job<'_>, ctx: &mut Context<'_>) -> HandlerOutcome {
+        async fn $handler(job: &Job<'_>, ctx: &mut Context<'_>) -> HandlerOutcome {
             saw(format!(
-                "{} {}",
+                "{} {}{}",
                 $name,
-                ctx.headers().get_str("seen").unwrap_or_default()
+                ctx.headers().get_str("seen").unwrap_or_default(),
+                frame(job)
             ));
             HandlerOutcome::ack()
         }
@@ -292,6 +313,7 @@ fn app(bus: Bus) -> EmbeddedApp<impl Mounts> {
             .merge(
                 Router::local()
                     .publish_layer(Sign('i'))
+                    .publish_layer(Frame)
                     .include(answer_inner)
                     .include(forward_inner)
                     .out(Inner, LocalMemoryPublish)
@@ -366,12 +388,12 @@ async fn check(spawner: Spawner, stand: &'static Stand) {
         (
             "a reply of a merged router",
             "bus/inner",
-            &["bus/inner-receipts iba"],
+            &["bus/inner-receipts iba!"],
         ),
         (
             "a slot of a merged router",
             "bus/inner-slot",
-            &["bus/slot i"],
+            &["bus/slot i!"],
         ),
         ("a kept retry copy", "bus/again", &["bus/again ba"]),
         (
@@ -392,7 +414,7 @@ async fn check(spawner: Spawner, stand: &'static Stand) {
         (
             "a retry copy of a merged router",
             "bus/inner-again",
-            &["bus/inner-again iba"],
+            &["bus/inner-again iba!"],
         ),
     ];
     for &(what, subject, expected) in cases {

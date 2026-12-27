@@ -1,5 +1,6 @@
 //! The publish pipeline: the static layer chain and its opt-in dynamic counterpart.
 
+use core::any::type_name;
 use core::fmt;
 use ruststream_core::{MaybeSend, MaybeSendSync, MaybeSync, Places};
 
@@ -32,6 +33,13 @@ pub trait PublishPipeline: MaybeSendSync {
         send: &'a P,
         options: Option<&'a P::Options>,
     ) -> impl Future<Output = Result<(), BoxError>> + MaybeSend + 'a;
+
+    /// What in this chain counts on headers: the first layer that does, by its type name.
+    #[doc(hidden)]
+    #[must_use]
+    fn counts_on_headers(&self) -> Option<&'static str> {
+        None
+    }
 
     /// The error a retry or dead-letter copy reports for `error`, which [`run`](Self::run)
     /// returned: `.error` reads the publisher's own where no layer runs, and a
@@ -170,6 +178,12 @@ impl<Head, Tail> PublishStack<Head, Tail> {
 }
 
 impl<Head: PublishLayer, Tail: PublishPipeline> PublishPipeline for PublishStack<Head, Tail> {
+    fn counts_on_headers(&self) -> Option<&'static str> {
+        self.head
+            .counts_on_headers()
+            .or_else(|| self.tail.counts_on_headers())
+    }
+
     fn copy_error(error: BoxError) -> BoxError {
         BoxError::from(PipelinePublishError(error))
     }
@@ -239,6 +253,10 @@ where
 /// rest of the pipeline `N`, so the whole chain monomorphizes. Added app-wide with
 /// [`RustStream::publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer),
 /// or to one router with [`Router::publish_layer`](crate::Router::publish_layer).
+///
+/// A `PublishLayer` counts on headers: it is for queues whose envelope has them. A layer that
+/// writes none implements [`BarePublishLayer`](crate::BarePublishLayer) and serves queues with
+/// headers and without.
 pub trait PublishLayer: MaybeSendSync {
     /// Handle the outgoing message, calling `next` to continue the pipeline.
     fn on_publish<'a, N: PublishPipeline, P: Publisher>(
@@ -246,6 +264,13 @@ pub trait PublishLayer: MaybeSendSync {
         out: &'a mut Outgoing<'_>,
         next: PublishNext<'a, N, P>,
     ) -> impl Future<Output = Result<(), BoxError>> + MaybeSend + 'a;
+
+    /// The name of what in this layer counts on headers, asked once at startup.
+    #[doc(hidden)]
+    #[must_use]
+    fn counts_on_headers(&self) -> Option<&'static str> {
+        Some(type_name::<Self>())
+    }
 }
 
 /// A cursor over the rest of the publish pipeline, ending in the broker send. Handed to a
@@ -269,5 +294,50 @@ impl<'a, N: PublishPipeline, P: Publisher> PublishNext<'a, N, P> {
 impl<N, P: Publisher> fmt::Debug for PublishNext<'_, N, P> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PublishNext").finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::any::type_name;
+
+    use super::{PublishIdentity, PublishLayer, PublishNext, PublishPipeline, PublishStack};
+    use crate::lifecycle::BoxError;
+    use crate::{BareOutgoing, BarePublishLayer, BarePublishNext, Outgoing, Publisher};
+
+    struct Writes;
+
+    impl PublishLayer for Writes {
+        fn on_publish<'a, N: PublishPipeline, P: Publisher>(
+            &'a self,
+            out: &'a mut Outgoing<'_>,
+            next: PublishNext<'a, N, P>,
+        ) -> impl Future<Output = Result<(), BoxError>> + Send + 'a {
+            next.run(out)
+        }
+    }
+
+    struct Frames;
+
+    impl BarePublishLayer for Frames {
+        fn on_publish<'a, N: PublishPipeline, P: Publisher>(
+            &'a self,
+            out: BareOutgoing<'a, '_>,
+            next: BarePublishNext<'a, N, P>,
+        ) -> impl Future<Output = Result<(), BoxError>> + Send + 'a {
+            next.run(out)
+        }
+    }
+
+    #[test]
+    fn a_stack_names_the_first_layer_that_counts_on_headers() {
+        let bare = PublishStack::new(Frames, PublishStack::new(Frames, PublishIdentity));
+        assert_eq!(bare.counts_on_headers(), None);
+
+        let behind_bare = PublishStack::new(Frames, PublishStack::new(Writes, PublishIdentity));
+        assert_eq!(behind_bare.counts_on_headers(), Some(type_name::<Writes>()));
+
+        let in_front = PublishStack::new(Writes, PublishStack::new(Frames, PublishIdentity));
+        assert_eq!(in_front.counts_on_headers(), Some(type_name::<Writes>()));
     }
 }

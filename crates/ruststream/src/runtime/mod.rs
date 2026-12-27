@@ -77,21 +77,22 @@ pub use ruststream_runtime::{
     probed_reply_def,
 };
 pub use ruststream_runtime::{
+    BareOutgoing, BarePublishLayer, BarePublishNext, BatchPublishTransform,
+    BatchPublishTransformStack, BatchTransformIdentity, BoundSegment, CallCodec, ContextKind,
+    EncodedWire, ForBatch, ForReply, ForSlot, HeaderSource, HeadersUnset, MapHeaders, MessageBody,
+    MessageWire, MissingSegment, Names, OutPipeline, Outgoing, OutgoingName, PipelinePublishError,
+    PublishAt, PublishBuilder, PublishCodec, PublishContext, PublishError, PublishExt,
+    PublishHeaders, PublishIdentity, PublishLayer, PublishNext, PublishPipeline, PublishSink,
+    PublishStack, PublishTransform, PublishTransformIdentity, PublishTransformStack, Reads,
+    ResolvedName, SatisfiesContract, SerializePayloadError, SerializedWire, SlotContext,
+    SuppliedName, TemplateAddress, TransactionPublishError, TransactionScope, TypedHeaders,
+    TypedTransaction, UnnamedCodec, WithPlaces, for_batch,
+};
+pub use ruststream_runtime::{
     BatchDeserialized, BatchSet, ConstructError, Deserialized, Documentable, Documented,
     EncodedReply, Handle, Input, IntoSource, Message, OutEntry, Outs, ReplyShape, Serialized,
     SerializedReply, Slot, SoloDeserialized, SoloSet, Undocumented, ValueBuilder, Verdict,
     subscriber,
-};
-pub use ruststream_runtime::{
-    BatchPublishTransform, BatchPublishTransformStack, BatchTransformIdentity, BoundSegment,
-    CallCodec, ContextKind, EncodedWire, ForBatch, ForReply, ForSlot, HeaderSource, HeadersUnset,
-    MapHeaders, MessageBody, MessageWire, MissingSegment, Names, OutPipeline, Outgoing,
-    OutgoingName, PipelinePublishError, PublishAt, PublishBuilder, PublishCodec, PublishContext,
-    PublishError, PublishExt, PublishHeaders, PublishIdentity, PublishLayer, PublishNext,
-    PublishPipeline, PublishSink, PublishStack, PublishTransform, PublishTransformIdentity,
-    PublishTransformStack, Reads, ResolvedName, SatisfiesContract, SerializePayloadError,
-    SerializedWire, SlotContext, SuppliedName, TemplateAddress, TransactionPublishError,
-    TransactionScope, TypedHeaders, TypedTransaction, UnnamedCodec, WithPlaces, for_batch,
 };
 #[cfg(not(ruststream_alloc))]
 pub use ruststream_runtime::{BatchSize, FitsBatch, RegistrationsFull};
