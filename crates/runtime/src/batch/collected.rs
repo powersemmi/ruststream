@@ -16,6 +16,8 @@ use super::TakenBatch;
 use super::lent_nothing;
 #[cfg(feature = "testing")]
 use super::settle::BatchLog;
+#[cfg(feature = "testing")]
+use crate::IncomingMessage;
 use crate::batch::{BatchVec, Gather};
 #[cfg(any(feature = "std", feature = "testing"))]
 use crate::context::Context;
@@ -228,7 +230,7 @@ impl<M> Collected<M> {
 }
 
 #[cfg(feature = "testing")]
-impl<M> Collected<M> {
+impl<M: IncomingMessage> Collected<M> {
     /// Tells the harness how many elements were set aside with a settlement of their own: the
     /// handler never gets them, so no record of the batch holds them, and a live settle counts
     /// them as handled by this note. Once per batch.
@@ -237,7 +239,12 @@ impl<M> Collected<M> {
             return;
         }
         self.noted = true;
-        note_refused(self.aside.iter().filter(|(_, own)| own.is_some()).count());
+        note_refused(
+            self.aside
+                .iter()
+                .filter(|(_, own)| own.is_some())
+                .map(|(slot, _)| slot.get().payload()),
+        );
     }
 }
 
@@ -314,6 +321,6 @@ mod tests {
         })
         .await;
 
-        assert_eq!(coordinator.refused_count(0), 1);
+        assert_eq!(coordinator.refused_bodies(0), [b"refused".as_slice()]);
     }
 }

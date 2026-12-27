@@ -92,6 +92,8 @@ pub struct RuntimePublish {
     pub(crate) message: RawMessage,
     pub(crate) options: RecordedOptions,
     pub(crate) span: Span,
+    /// Whether the runtime published it as a copy of a delivery, which a live settle tells apart.
+    pub(crate) copy: bool,
 }
 
 /// One publish the harness recorded on a broker.
@@ -109,6 +111,11 @@ impl PublishedEntry {
             Self::Test { message, .. } => message,
             Self::Runtime(publish) => &publish.message,
         }
+    }
+
+    /// Whether the runtime published it as a retry copy or a dead letter.
+    pub(crate) const fn is_copy(&self) -> bool {
+        matches!(self, Self::Runtime(publish) if publish.copy)
     }
 
     const fn span(&self) -> Span {
@@ -281,6 +288,7 @@ mod tests {
             message: message(payload),
             options: RecordedOptions::capture(options.as_ref()),
             span: Span { started, finished },
+            copy: false,
         })
     }
 

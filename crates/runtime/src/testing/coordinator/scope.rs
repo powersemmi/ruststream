@@ -153,10 +153,21 @@ impl PipelinePublish {
                             started: scope.coordinator.tick(),
                             finished: 0,
                         },
+                        copy: false,
                     };
                     Bookkept::new((scope.coordinator.clone(), publishing(), publish))
                 })
                 .ok()
+        }))
+    }
+
+    /// Says whether the message captured is a retry copy or a dead letter, which a live settle
+    /// does not await by its body.
+    pub(crate) fn of_copy(self, copy: bool) -> Self {
+        Self(self.0.map(|captured| {
+            let (coordinator, origin, mut publish) = captured.into_inner();
+            publish.copy = copy;
+            Bookkept::new((coordinator, origin, publish))
         }))
     }
 
@@ -182,11 +193,13 @@ fn raw_of<Payload: AsRef<[u8]>>(msg: &OutgoingMessage<'_, Payload>) -> RawMessag
         .with_headers(msg.headers().clone())
 }
 
-/// Notes the `count` elements of a batch the dispatch settles without handing them to the handler.
-pub(crate) fn note_refused(count: usize) {
+/// Notes the elements of a batch the dispatch settles without handing them to the handler, by
+/// their bodies.
+pub(crate) fn note_refused<'a>(bodies: impl Iterator<Item = &'a [u8]>) {
     harness_section(|| {
         let _ = HARNESS.try_with(|scope| {
-            scope.coordinator.note_refused(scope.subscription, count);
+            let bodies = bodies.map(Bytes::copy_from_slice);
+            scope.coordinator.note_refused(scope.subscription, bodies);
         });
     });
 }

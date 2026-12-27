@@ -19,6 +19,7 @@ use core::any::Any;
 use core::fmt;
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use core::time::Duration;
+use ruststream_core::__alloc::bytes::Bytes;
 use std::sync::Mutex;
 
 use tokio::runtime::Handle;
@@ -37,8 +38,8 @@ use super::{Bookkept, TestError, harness_section};
 mod live;
 mod scope;
 
-use live::DueRedelivery;
 pub use live::LiveSubscription;
+use live::{DueRedelivery, Seen};
 pub(crate) use scope::{
     Anchor, Delivered, HarnessScope, PendingRecord, PipelinePublish, Record, RecordedValue,
     SlotRecord, calls_in_harness_scope, hold_request, in_harness_scope, note_refused,
@@ -84,9 +85,9 @@ struct Inner {
     max_steps: usize,
     notify: Notify,
     records: Mutex<Vec<Record>>,
-    /// How many batch elements of each subscription were settled without reaching its handler. No
-    /// record holds them, and only a live settle reads them.
-    refused: Mutex<BTreeMap<usize, usize>>,
+    /// The bodies of each subscription's batch elements that were settled without reaching its
+    /// handler. No record holds them, and only a live settle reads them.
+    refused: Mutex<BTreeMap<usize, Vec<Bytes>>>,
     slot_records: Mutex<Vec<SlotRecord>>,
     /// The harness's clock: ticks once when a runtime publish is captured and once when the
     /// broker took it, so the records tell which publishes were in flight at the same time.
@@ -100,6 +101,8 @@ struct Inner {
     /// The redeliveries a broker took on to make (a `nack_after` once it falls due, a requeue at
     /// once), for a live settle to wait for.
     redeliveries: Mutex<Vec<DueRedelivery>>,
+    /// How long the logs were when a live settle last accepted a changed body as delivered.
+    accepted: Mutex<Option<Seen>>,
     timers: Mutex<Vec<Timer>>,
     hooks: Hooks,
 }
@@ -216,6 +219,7 @@ impl Coordinator {
                 published: Mutex::new(Vec::with_capacity(PUBLISHED_UP_FRONT)),
                 brokers: Mutex::new(Vec::new()),
                 redeliveries: Mutex::new(Vec::new()),
+                accepted: Mutex::new(None),
                 timers: Mutex::new(Vec::new()),
                 hooks: Hooks::new(runner),
             }),

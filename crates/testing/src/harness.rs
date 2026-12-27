@@ -320,13 +320,22 @@ impl<State: Send + Sync + 'static> TestApp<State> {
     /// the broker answers through [`TestableBroker::routes`](ruststream_runtime::testing::TestableBroker::routes): an
     /// equal name for [`MemoryBroker`](https://docs.rs/ruststream/latest/ruststream/memory/struct.MemoryBroker.html), every matching subscription
     /// for a broker that fans out, the one it picks for a broker that picks one. A subscription of
-    /// another broker never owes it. Each subscription counts what it handled itself, so two
+    /// another broker never owes it. Each subscription answers for what it handled itself, so two
     /// subscriptions reporting one name (two subscriptions on one topic) each owe the publish. The
     /// wait is bounded: ten seconds by default, [`start_live_within`](Self::start_live_within) sets
     /// another, and past it the call fails with [`TestError::NotSettled`] naming the subscription
     /// it was waiting on. A live [`advance`](Self::advance) lets the time pass for real, because
     /// the delay is the broker's own timer, so a live test runs on the running clock, and
     /// `start_live` refuses a paused one.
+    ///
+    /// The count of deliveries decides, and messages are told apart by their bodies, which only
+    /// adds waiting: a publish whose body has not come is waited for up to the deadline, so a
+    /// repeated or a redelivered message does not stand for it. Equal bodies on one subscription
+    /// are interchangeable. A delivery with a body no publish had is either that publish, changed
+    /// on the way (another envelope, a schema registry), or a message of someone else; the two
+    /// read the same, so the count decides only after a second with nothing running and nothing
+    /// happening. A body changed into the body of another publish reads as a duplicate of that
+    /// one, and the settle fails.
     ///
     /// A delivery a handler requeued is a redelivery on its way, and is waited for. A broker may
     /// drop it instead, at a delivery limit of its own: after a second with nothing running and

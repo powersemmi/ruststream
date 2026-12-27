@@ -1,21 +1,26 @@
 //! What a live settle waits for: a broker behind a network holds the messages in flight, so the
-//! harness counts what each subscription is owed against what reached it.
+//! harness counts what each subscription is owed against what reached it. The bodies of the two
+//! only ever add waiting: a publish whose body has not come is not stood for by another delivery.
 
-use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::sync::atomic::Ordering;
 use core::time::Duration;
 
+use ruststream_core::__alloc::bytes::Bytes;
 use tokio::time;
 use tokio::time::Instant;
 
+use self::bodies::{came, missing_bodies};
 use super::{Coordinator, Published, Record};
 use crate::testing::TestError;
 
-/// How long a live settle, with nothing running and nothing happening, waits for a requeued
-/// delivery before it takes the broker to have dropped it (a delivery limit of its own).
+mod bodies;
+
+/// How long a live settle waits with nothing running and nothing happening. After it a requeued
+/// delivery is taken to be dropped by the broker (a delivery limit of its own), and a delivery
+/// with a body no publish had is taken to stand for a publish whose body has not come.
 const REQUEUE_GRACE: Duration = Duration::from_secs(1);
 
 /// A subscription a live settle waits on: its identity, the broker it belongs to, and its name.
@@ -41,6 +46,24 @@ struct Unsettled {
     requeue_only: bool,
 }
 
+/// How long each log is: a settle that waited in quiet checks that nothing was added.
+pub(super) type Seen = [usize; 4];
+
+/// One read of what is owed.
+struct Standing {
+    /// The first subscription with a publish that has certainly not come: its body is short, and
+    /// no delivery there has a body that could be it, changed on the way.
+    lost: Option<Unsettled>,
+    /// The first subscription whose count of deliveries is short.
+    owed: Option<Unsettled>,
+    /// Some subscription has a body short and a delivery whose body no publish had.
+    excused: bool,
+    /// Whether that delivery is taken for the publish: a quiet second found nothing new.
+    passed: bool,
+    running: bool,
+    seen: Seen,
+}
+
 /// A redelivery a broker accepted to make at `due`, to the subscription of the app numbered
 /// `subscription`.
 pub(super) struct DueRedelivery {
@@ -52,27 +75,28 @@ pub(super) struct DueRedelivery {
 }
 
 impl Coordinator {
-    /// Notes that `count` batch elements of the subscription numbered `subscription` were settled
-    /// without reaching the handler. They count as handled for a live settle and nothing else.
-    pub(crate) fn note_refused(&self, subscription: usize, count: usize) {
-        *self
-            .inner
+    /// Notes the bodies of the batch elements of the subscription numbered `subscription` that
+    /// were settled without reaching the handler. They count as handled for a live settle and
+    /// nothing else.
+    pub(crate) fn note_refused(&self, subscription: usize, bodies: impl Iterator<Item = Bytes>) {
+        self.inner
             .refused
             .lock()
             .expect("coordinator refused mutex poisoned")
             .entry(subscription)
-            .or_default() += count;
+            .or_default()
+            .extend(bodies);
     }
 
-    /// How many elements of the subscription numbered `subscription` are noted as refused.
+    /// The bodies of the elements of the subscription numbered `subscription` noted as refused.
     #[cfg(test)]
-    pub(crate) fn refused_count(&self, subscription: usize) -> usize {
+    pub(crate) fn refused_bodies(&self, subscription: usize) -> Vec<Bytes> {
         self.inner
             .refused
             .lock()
             .expect("coordinator refused mutex poisoned")
             .get(&subscription)
-            .copied()
+            .cloned()
             .unwrap_or_default()
     }
 
@@ -105,20 +129,20 @@ impl Coordinator {
         self.inner.notify.notify_waiters();
     }
 
-    /// The first subscription still owed a delivery, with what it has handled and what it is owed
-    /// (every publish its broker delivers to it, as that broker's routing says, and every
-    /// redelivery due to it by now), and whether anything is running. Both answers are of one
-    /// moment.
+    /// What each subscription is owed (every publish its broker delivers to it, as that
+    /// broker's routing says, and every redelivery due to it by now) against what it has handled,
+    /// by count and by body, and whether anything is running. All of one moment.
     ///
-    /// With `give_up`, and nothing running or missing but requeues, those requeues are forgotten
-    /// for the rest of the run, unless one was made less than [`REQUEUE_GRACE`] ago: the app moved
-    /// on after the wait that found it quiet, and is waited for afresh.
+    /// `quiet` is what the logs held when a wait of [`REQUEUE_GRACE`] found them quiet. It passes
+    /// the bodies a delivery may stand for, and with nothing missing but requeues forgets those
+    /// for the rest of the run, unless one was made less than [`REQUEUE_GRACE`] ago: the app
+    /// moved on after the wait, and is waited for afresh.
     fn standing(
         &self,
         subscriptions: &[LiveSubscription],
         routing: Routing<'_>,
-        give_up: bool,
-    ) -> (Option<Unsettled>, bool) {
+        quiet: Option<Seen>,
+    ) -> Standing {
         // Why all four are held while the running count is read: read one after another, a
         // dispatch that publishes and ends in between is seen by neither answer. Every writer
         // takes one of these locks alone, so taking them together cannot deadlock.
@@ -144,28 +168,68 @@ impl Coordinator {
             .expect("coordinator redeliveries mutex poisoned");
         let running = self.inner.in_flight.load(Ordering::SeqCst) > 0;
         let now = Instant::now();
-        let handled = Self::handled(&records, &refused, subscriptions);
-        let mut promised = Self::routed_publishes(&published, subscriptions, routing);
+        let came = came(&records, &refused, subscriptions);
+        let handled: Vec<usize> = came.iter().map(Vec::len).collect();
+        let (mut promised, awaited) = Self::routed_publishes(&published, subscriptions, routing);
         Self::add_due_redeliveries(&redeliveries, false, subscriptions, now, &mut promised);
         let mut expected = promised.clone();
         Self::add_due_redeliveries(&redeliveries, true, subscriptions, now, &mut expected);
+
+        let mut lost = None;
+        let mut excused = false;
+        for ((subscription, awaited), came) in subscriptions.iter().zip(&awaited).zip(&came) {
+            let (short, unknown) = missing_bodies(awaited, came);
+            if short == 0 {
+                continue;
+            }
+            if unknown {
+                excused = true;
+            } else if lost.is_none() {
+                lost = Some(Unsettled {
+                    subscription: subscription.name.clone(),
+                    handled: came.len(),
+                    expected: came.len() + short,
+                    requeue_only: false,
+                });
+            }
+        }
+        let mut seen = [
+            records.len(),
+            refused.values().map(Vec::len).sum(),
+            published.len(),
+            redeliveries.len(),
+        ];
+        let passed = quiet == Some(seen)
+            || *self
+                .inner
+                .accepted
+                .lock()
+                .expect("coordinator accepted mutex poisoned")
+                == Some(seen);
+
         let requeue_only = handled
             .iter()
             .zip(&promised)
             .all(|(&handled, &promised)| handled >= promised);
-        let quiet = redeliveries
+        let grace_had = redeliveries
             .iter()
             .filter(|due| due.requeued)
             .all(|due| due.due + REQUEUE_GRACE <= now);
-        if give_up && quiet && requeue_only && !running {
+        // A publish still certainly on its way keeps the requeues: the settle is not over.
+        if quiet.is_some() && grace_had && requeue_only && !running && lost.is_none() {
             Self::forget_requeues(&mut redeliveries, subscriptions, &handled, &expected);
             expected = promised;
+            seen[3] = redeliveries.len();
         }
         drop((records, refused, published, redeliveries));
-        (
-            Self::first_unsettled(subscriptions, &handled, expected, requeue_only),
+        Standing {
+            lost,
+            owed: Self::first_unsettled(subscriptions, &handled, expected, requeue_only),
+            excused,
+            passed,
             running,
-        )
+            seen,
+        }
     }
 
     /// Removes, for each subscription, as many requeues as deliveries it is still missing.
@@ -186,35 +250,17 @@ impl Coordinator {
         }
     }
 
-    /// How many deliveries each subscription has handled, in `subscriptions` order.
-    fn handled(
-        records: &[Record],
-        refused: &BTreeMap<usize, usize>,
-        subscriptions: &[LiveSubscription],
-    ) -> Vec<usize> {
-        // Counted by identity, not by name: two subscriptions reporting one name each owe the
-        // publish, and one handling it settles nothing for the other.
-        subscriptions
-            .iter()
-            .map(|subscription| {
-                records
-                    .iter()
-                    .filter(|record| record.subscription == subscription.id)
-                    .map(|record| record.deliveries.len())
-                    .sum::<usize>()
-                    + refused.get(&subscription.id).copied().unwrap_or_default()
-            })
-            .collect()
-    }
-
     /// How many recorded publishes each subscription is owed, in `subscriptions` order: a publish
     /// counts for the subscriptions of its own broker that the broker's routing delivers it to.
-    fn routed_publishes(
-        published: &[Published],
+    /// With it, the bodies of those that are no retry copy or dead letter, which carry a
+    /// delivery's body and not one of their own.
+    fn routed_publishes<'a>(
+        published: &'a [Published],
         subscriptions: &[LiveSubscription],
         routing: Routing<'_>,
-    ) -> Vec<usize> {
+    ) -> (Vec<usize>, Vec<Vec<&'a [u8]>>) {
         let mut expected = vec![0; subscriptions.len()];
+        let mut awaited = vec![Vec::new(); subscriptions.len()];
         for publish in published {
             // A publish is its own broker's: only that broker's subscriptions, and among them
             // only those its routing delivers to, owe it.
@@ -231,10 +277,13 @@ impl Coordinator {
             for position in routing(publish.scope_id, publish.entry.message().name(), &names) {
                 if let Some(&index) = on.get(position) {
                     expected[index] += 1;
+                    if !publish.entry.is_copy() {
+                        awaited[index].push(publish.entry.message().payload());
+                    }
                 }
             }
         }
-        expected
+        (expected, awaited)
     }
 
     /// Adds to `expected` every redelivery due to each subscription by `now`, of the requeues or
@@ -282,6 +331,10 @@ impl Coordinator {
     /// does not hand back within [`REQUEUE_GRACE`] of quiet is given up on without an error; a
     /// deadline that ends the quiet sooner fails.
     ///
+    /// The count of deliveries decides, and the bodies only add waiting. A publish whose body has
+    /// not come is waited for up to the deadline. Where a delivery with a body no publish had may
+    /// be that publish, changed on the way, the count decides after [`REQUEUE_GRACE`] of quiet.
+    ///
     /// # Errors
     ///
     /// Returns [`TestError::NotSettled`] naming the subscription still owed a delivery, or the
@@ -296,7 +349,10 @@ impl Coordinator {
         // Why a deadline: a live broker holds the messages in flight, and nothing in this process
         // can read its queues to tell a message still on its way from one that will never arrive.
         let until = Instant::now() + deadline;
-        let mut give_up = false;
+        let mut waited_out = None;
+        // Whether the count was met at some moment of this settle: the bodies only add waiting,
+        // so the deadline does not turn that into an error.
+        let mut met = false;
         loop {
             // Interest is registered before the state is read, so a record or a settlement landing
             // in between still wakes the wait below.
@@ -304,26 +360,35 @@ impl Coordinator {
             tokio::pin!(notified);
             notified.as_mut().enable();
 
-            let (owed, running) = self.standing(subscriptions, routing, give_up);
-            if owed.is_none() && !running {
+            let now = self.standing(subscriptions, routing, waited_out.take());
+            let counted = now.lost.is_none() && now.owed.is_none() && !now.running;
+            let pending = now.excused && !now.passed;
+            if counted && !pending {
+                self.accept(&now);
                 return Ok(());
             }
+            met |= counted;
             // Every event restarts the grace, so it measures quiet rather than the whole chain.
-            let requeue_only = !running && owed.as_ref().is_some_and(|owed| owed.requeue_only);
+            let after_quiet = !now.running
+                && (pending || now.owed.as_ref().is_some_and(|owed| owed.requeue_only));
             // A deadline inside the grace cuts it short, and a service that retries without a limit
             // is between two deliveries at most moments: nothing is given up on then.
             let quiet = Instant::now() + REQUEUE_GRACE;
-            let grace = requeue_only && quiet <= until;
-            give_up = false;
+            let grace = after_quiet && quiet <= until;
             let wake = if grace { quiet } else { until };
             if time::timeout_at(wake, notified).await.is_err() {
                 if grace {
-                    give_up = true;
+                    waited_out = Some(now.seen);
                     continue;
                 }
-                let (subscription, handled, expected) = owed.map_or((None, 0, 0), |owed| {
-                    (Some(owed.subscription), owed.handled, owed.expected)
-                });
+                if met && now.lost.is_none() {
+                    self.accept(&now);
+                    return Ok(());
+                }
+                let (subscription, handled, expected) =
+                    now.lost.or(now.owed).map_or((None, 0, 0), |owed| {
+                        (Some(owed.subscription), owed.handled, owed.expected)
+                    });
                 return Err(TestError::NotSettled {
                     subscription,
                     handled,
@@ -333,14 +398,27 @@ impl Coordinator {
             }
         }
     }
+
+    /// Remembers what the logs held when a settle passed a body by the quiet, so that the next
+    /// one does not wait for it again while nothing is added.
+    fn accept(&self, standing: &Standing) {
+        if standing.excused {
+            *self
+                .inner
+                .accepted
+                .lock()
+                .expect("coordinator accepted mutex poisoned") = Some(standing.seen);
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use alloc::borrow::ToOwned;
     use alloc::boxed::Box;
+    use alloc::vec;
     use core::any::Any;
-    use ruststream_core::__alloc::bytes::Bytes;
+    use core::iter;
     use std::sync::{Mutex, mpsc};
     use std::thread;
 
@@ -472,8 +550,8 @@ mod tests {
         send(&coordinator, 0, &brokers.east, "audit").await;
 
         let owed = coordinator
-            .standing(&subscriptions, &routing, false)
-            .0
+            .standing(&subscriptions, &routing, None)
+            .owed
             .expect("the publish to orders.eu is owed to orders.*");
         assert_eq!(
             (owed.subscription.as_str(), owed.handled, owed.expected),
@@ -483,8 +561,8 @@ mod tests {
         coordinator.record(handled(&subscriptions[0]));
         assert!(
             coordinator
-                .standing(&subscriptions, &routing, false)
-                .0
+                .standing(&subscriptions, &routing, None)
+                .owed
                 .is_none()
         );
     }
@@ -500,8 +578,8 @@ mod tests {
         // A handler on east holding a publisher paired against west publishes to west.
         send(&coordinator, 0, &brokers.west, "orders").await;
         let owed = coordinator
-            .standing(&subscriptions, &routing, false)
-            .0
+            .standing(&subscriptions, &routing, None)
+            .owed
             .expect("west's subscription is owed the publish");
         assert_eq!((owed.handled, owed.expected), (0, 1));
 
@@ -509,16 +587,16 @@ mod tests {
         coordinator.record(handled(&subscriptions[0]));
         assert!(
             coordinator
-                .standing(&subscriptions, &routing, false)
-                .0
+                .standing(&subscriptions, &routing, None)
+                .owed
                 .is_some()
         );
 
         coordinator.record(handled(&subscriptions[1]));
         assert!(
             coordinator
-                .standing(&subscriptions, &routing, false)
-                .0
+                .standing(&subscriptions, &routing, None)
+                .owed
                 .is_none()
         );
         assert_eq!(coordinator.published(1, "orders").len(), 1);
@@ -542,8 +620,8 @@ mod tests {
         }
         coordinator.record(handled(&subscriptions[1]));
         let owed = coordinator
-            .standing(&subscriptions, &routing, false)
-            .0
+            .standing(&subscriptions, &routing, None)
+            .owed
             .expect("the last us is still on its way to the wildcard");
         assert_eq!(
             (owed.subscription.as_str(), owed.handled, owed.expected),
@@ -553,8 +631,8 @@ mod tests {
         coordinator.record(handled(&subscriptions[0]));
         assert!(
             coordinator
-                .standing(&subscriptions, &routing, false)
-                .0
+                .standing(&subscriptions, &routing, None)
+                .owed
                 .is_none()
         );
     }
@@ -576,8 +654,8 @@ mod tests {
         coordinator.record(handled(&subscriptions[0]));
         coordinator.record(handled(&subscriptions[1]));
         let owed = coordinator
-            .standing(&subscriptions, &routing, false)
-            .0
+            .standing(&subscriptions, &routing, None)
+            .owed
             .expect("the wildcard is owed both publishes");
         assert_eq!(
             (owed.subscription.as_str(), owed.handled, owed.expected),
@@ -587,8 +665,8 @@ mod tests {
         coordinator.record(handled(&subscriptions[0]));
         assert!(
             coordinator
-                .standing(&subscriptions, &routing, false)
-                .0
+                .standing(&subscriptions, &routing, None)
+                .owed
                 .is_none()
         );
     }
@@ -606,8 +684,8 @@ mod tests {
         .await;
         assert!(
             coordinator
-                .standing(&subscriptions, &routing, false)
-                .0
+                .standing(&subscriptions, &routing, None)
+                .owed
                 .is_none()
         );
         assert!(coordinator.published(0, "orders").is_empty());
@@ -659,8 +737,8 @@ mod tests {
                 // The inbox is owed a handled delivery, so a settle that finds nothing owed read
                 // the relay as handled, and the relay's publish then owes `orders` a delivery.
                 if coordinator
-                    .standing(&subscriptions, &routing, false)
-                    .0
+                    .standing(&subscriptions, &routing, None)
+                    .owed
                     .is_none()
                 {
                     let orders_handled =
@@ -670,6 +748,8 @@ mod tests {
                         "round {round}: settled before `orders` handled the relay's publish",
                     );
                 }
+                // The relay takes the same locks, and a read that never lets go starves it.
+                thread::yield_now();
             }
             relay.join().expect("the relay thread finishes");
         }
@@ -693,7 +773,7 @@ mod tests {
                 owed,
                 Err(TestError::NotSettled {
                     handled: 0,
-                    expected: 2,
+                    expected: 1,
                     ..
                 })
             ),
@@ -707,8 +787,8 @@ mod tests {
             .expect("the requeue alone is given up");
         assert!(
             coordinator
-                .standing(&subscriptions, &routing, false)
-                .0
+                .standing(&subscriptions, &routing, None)
+                .owed
                 .is_none(),
             "the requeue given up is still owed",
         );
@@ -723,18 +803,18 @@ mod tests {
         let routing = |_: usize, destination: &str, names: &[&str]| exact(destination, names);
         let started = coordinator.test_publish_started();
         drop(coordinator.record_published(0, RawMessage::new("orders", b"{}".as_slice()), started));
-        coordinator.note_refused(subscriptions[0].id, 1);
+        coordinator.note_refused(subscriptions[0].id, iter::once(Bytes::from_static(b"{}")));
         coordinator.expect_requeue(subscriptions[0].id);
 
-        let (owed, _) = coordinator.standing(&subscriptions, &routing, false);
+        let owed = coordinator.standing(&subscriptions, &routing, None).owed;
         let owed = owed.expect("the redelivery is owed");
         assert_eq!((owed.handled, owed.expected), (1, 2));
 
-        coordinator.note_refused(subscriptions[0].id, 1);
+        coordinator.note_refused(subscriptions[0].id, iter::once(Bytes::from_static(b"{}")));
         assert!(
             coordinator
-                .standing(&subscriptions, &routing, false)
-                .0
+                .standing(&subscriptions, &routing, None)
+                .owed
                 .is_none(),
             "both deliveries were settled",
         );
@@ -777,10 +857,16 @@ mod tests {
         coordinator.record(handled(&subscriptions[0]));
         coordinator.expect_requeue(subscriptions[0].id);
 
-        let owed = |give_up| coordinator.standing(&subscriptions, &routing, give_up).0;
-        assert!(owed(true).is_some(), "the new requeue was given up at once");
+        // The read after a quiet wait that saw everything the log holds by now.
+        let give_up = || {
+            let seen = coordinator.standing(&subscriptions, &routing, None).seen;
+            coordinator
+                .standing(&subscriptions, &routing, Some(seen))
+                .owed
+        };
+        assert!(give_up().is_some(), "the new requeue was given up at once");
         time::advance(REQUEUE_GRACE).await;
-        assert!(owed(true).is_none(), "the requeue has had its grace");
+        assert!(give_up().is_none(), "the requeue has had its grace");
     }
 
     #[test]

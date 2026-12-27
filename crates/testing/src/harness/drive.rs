@@ -266,6 +266,13 @@ impl<State: Send + Sync + 'static> TestApp<State> {
     /// have dropped it, as at a delivery limit of its own, and the settle returns without an error;
     /// a deadline that ends that second early is an error.
     ///
+    /// Messages are told apart by their bodies, so equal bodies on one subscription are
+    /// interchangeable, and a publish whose body has not come is waited for up to the deadline.
+    /// Where a body changes on the way (another envelope, a schema registry) or a message of
+    /// someone else came, a delivery with a body no publish had may be the missing one: after the
+    /// same second of quiet the count of deliveries decides, so such a settle takes a second
+    /// longer.
+    ///
     /// # Errors
     ///
     /// Returns [`TestError::NotQuiescent`] if an in-process reaction does not settle within the

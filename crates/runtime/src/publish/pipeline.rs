@@ -153,11 +153,13 @@ impl PublishPipeline for PublishIdentity {
             );
             *out.headers_mut() = HeaderSet::new();
         }
+        #[cfg(feature = "testing")]
+        let copy = out.is_copy();
         // The broker is the last reader of this message, so what the stages produced travels
         // into it in the form the publisher declared, and the map they filled moves with it.
         let msg = <P::Payload as PayloadForm>::leaving(&mut *out);
         #[cfg(feature = "testing")]
-        let recorded = PipelinePublish::capture(&msg, options);
+        let recorded = PipelinePublish::capture(&msg, options).of_copy(copy);
         // A refusal puts the message back into `out`, so the caller reads what was sent.
         let result = send
             .send(msg, options, FromFramework::__VALUE)

@@ -4,6 +4,7 @@ mod basics;
 mod busy;
 mod edges;
 mod live;
+mod live_messages;
 mod quiescence;
 mod requests;
 mod shutdown_order;
