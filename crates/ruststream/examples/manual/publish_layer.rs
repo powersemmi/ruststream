@@ -50,7 +50,7 @@ impl MessageHeaders for Receipt {
 }
 
 // --8<-- [start:layer]
-/// Names the service on every message it publishes.
+/// Names the service on every message it publishes that names none.
 #[derive(Clone)]
 struct Origin {
     service: &'static str,
@@ -62,7 +62,9 @@ impl PublishLayer for Origin {
         out: &'a mut Outgoing<'_>,
         next: PublishNext<'a, N, P>,
     ) -> Result<(), Box<dyn Error + Send + Sync>> {
-        out.headers_mut().insert("origin", self.service);
+        if !out.headers().contains("origin") {
+            out.headers_mut().insert("origin", self.service);
+        }
         next.run(out).await
     }
 }
@@ -146,6 +148,7 @@ mod service {
     use std::error::Error;
     use std::future::ready;
 
+    use ruststream::Headers;
     use ruststream::memory::prelude::*;
     use ruststream::testing::TestApp;
 
@@ -190,6 +193,46 @@ mod service {
             .assert_called_once()
             .with(&Receipt { order_id: 7 })
             .with_header("origin", "billing");
+        Ok(())
+    }
+
+    struct Reject;
+
+    impl Handle<Order, ()> for Reject {
+        fn handle(
+            &self,
+            _order: &Order,
+            _outs: &(),
+            _ctx: &mut Context<'_>,
+        ) -> impl Future<Output = Result<(), HandlerOutcome>> {
+            ready(Err(HandlerOutcome::retry()))
+        }
+    }
+
+    #[tokio::test]
+    async fn the_dead_letter_keeps_the_header_it_came_with() -> Result<(), Box<dyn Error>> {
+        let app = RustStream::new(AppInfo::new("billing", "0.1.0"))
+            .publish_layer(Origin { service: "billing" })
+            .with_broker(MemoryBroker::new(), |b| {
+                b.include(subscriber("orders", Reject).build())
+                    .max_attempts(nonzero!(1u32))
+                    .dead_letter("orders.dead")
+            });
+        let tb = TestApp::start(app).await?;
+        let broker = tb.broker::<MemoryBroker>();
+        let mut headers = Headers::new();
+        headers.insert("origin", "shop");
+        broker
+            .message(&Order { id: 7 })
+            .with_headers(headers)
+            .to("orders")
+            .publish()
+            .await?;
+
+        broker
+            .published::<Order>("orders.dead")
+            .assert_called_once()
+            .with_header("origin", "shop");
         Ok(())
     }
 }
@@ -267,7 +310,8 @@ mod routed {
         }
     }
 
-    /// Everything the orders module publishes passes through its layer.
+    /// Everything the orders module publishes passes through its layer, retry copies and dead
+    /// letters too.
     fn orders() -> impl RouterDef<MemoryBroker> {
         Router::new()
             .publish_layer(Origin { service: "billing" })

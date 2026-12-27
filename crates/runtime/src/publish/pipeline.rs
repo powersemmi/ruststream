@@ -282,7 +282,7 @@ where
 /// use ruststream::runtime::{Outgoing as Message, PublishLayer, PublishNext, PublishPipeline};
 /// use serde::{Deserialize, Serialize};
 ///
-/// /// Names the sending service in a header.
+/// /// Names the sending service in a header of a message that names none.
 /// #[derive(Clone)]
 /// struct FromService;
 ///
@@ -292,7 +292,9 @@ where
 ///         out: &'a mut Message<'_>,
 ///         next: PublishNext<'a, N, P>,
 ///     ) -> Result<(), Box<dyn Error + Send + Sync>> {
-///         out.headers_mut().insert("x-service", "orders");
+///         if !out.headers().contains("x-service") {
+///             out.headers_mut().insert("x-service", "orders");
+///         }
 ///         next.run(out).await
 ///     }
 /// }

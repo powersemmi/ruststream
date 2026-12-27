@@ -28,7 +28,7 @@ struct Receipt {
 }
 
 // --8<-- [start:layer]
-/// Writes one header on every message the app publishes.
+/// Writes one header on every message the app publishes that has none of that name.
 struct Stamp {
     // Both clone by reference count, so a publish copies no bytes.
     name: Str,
@@ -41,8 +41,10 @@ impl PublishDynLayer for Stamp {
         out: &'a mut Outgoing<'_>,
         next: PublishDynNext<'a>,
     ) -> Pin<Box<dyn Future<Output = Result<(), Box<dyn Error + Send + Sync>>> + Send + 'a>> {
-        out.headers_mut()
-            .insert(self.name.clone(), self.value.clone());
+        if !out.headers().contains(&self.name) {
+            out.headers_mut()
+                .insert(self.name.clone(), self.value.clone());
+        }
         next.run(out)
     }
 }
@@ -53,6 +55,7 @@ mod service {
     use std::sync::Arc;
 
     use ruststream::Bytes;
+    use ruststream::Headers;
     use ruststream::memory::prelude::*;
     use ruststream::runtime::{PublishDynLayer, PublishDynStack};
     use ruststream::testing::TestApp;
@@ -97,6 +100,42 @@ mod service {
             .with(&Receipt { order_id: 7 })
             .with_header("region", "eu")
             .with_header("tier", "gold");
+        Ok(())
+    }
+
+    #[subscriber("orders")]
+    async fn reject(_order: &Order) -> HandlerOutcome {
+        HandlerOutcome::retry()
+    }
+
+    #[tokio::test]
+    async fn the_dead_letter_keeps_the_header_it_came_with() -> Result<(), Box<dyn Error>> {
+        let stamp: Arc<dyn PublishDynLayer> = Arc::new(Stamp {
+            name: Str::from_static("region"),
+            value: Bytes::from_static(b"eu"),
+        });
+        let app = RustStream::new(AppInfo::new("billing", "0.1.0"))
+            .publish_layer(PublishDynStack::new([stamp]))
+            .with_broker(MemoryBroker::new(), |b| {
+                b.include(reject)
+                    .max_attempts(nonzero!(1u32))
+                    .dead_letter("orders.dead")
+            });
+        let tb = TestApp::start(app).await?;
+        let broker = tb.broker::<MemoryBroker>();
+        let mut headers = Headers::new();
+        headers.insert("region", "us");
+        broker
+            .message(&Order { id: 7 })
+            .with_headers(headers)
+            .to("orders")
+            .publish()
+            .await?;
+
+        broker
+            .published::<Order>("orders.dead")
+            .assert_called_once()
+            .with_header("region", "us");
         Ok(())
     }
 }

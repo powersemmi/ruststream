@@ -221,7 +221,7 @@ impl<B: Broker + 'static, RouteCodec, RouteLayers, RoutePipe>
     /// use ruststream::runtime::{Outgoing, PublishLayer, PublishNext, PublishPipeline};
     /// use serde::{Deserialize, Serialize};
     ///
-    /// /// Marks what leaves the orders module.
+    /// /// Marks what leaves the orders module and carries no mark yet.
     /// #[derive(Clone)]
     /// struct FromOrders;
     ///
@@ -231,7 +231,9 @@ impl<B: Broker + 'static, RouteCodec, RouteLayers, RoutePipe>
     ///         out: &'a mut Outgoing<'_>,
     ///         next: PublishNext<'a, N, P>,
     ///     ) -> Result<(), Box<dyn Error + Send + Sync>> {
-    ///         out.headers_mut().insert("x-module", "orders");
+    ///         if !out.headers().contains("x-module") {
+    ///             out.headers_mut().insert("x-module", "orders");
+    ///         }
     ///         next.run(out).await
     ///     }
     /// }
