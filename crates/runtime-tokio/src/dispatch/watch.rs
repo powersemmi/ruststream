@@ -86,7 +86,9 @@ mod tests {
     use tokio::task::JoinHandle;
     use tokio::time::timeout;
 
-    use super::super::fixtures::{PlainMessage, Settlement, StreamFault, Unscoped, batched};
+    use super::super::fixtures::{
+        PlainBatch, PlainMessage, Settlement, StreamFault, Unscoped, batched,
+    };
     use super::super::{spawn_batch_dispatch, spawn_dispatch_workers};
     use crate::detach::Hosted;
     use crate::shutdown::Shutdown;
@@ -169,19 +171,19 @@ mod tests {
 
     impl BatchHandler<Vec<PlainMessage>, (), ()> for Unloadable {
         type Scratch = ();
-        type Taken = Vec<PlainMessage>;
+        type Taken = PlainBatch;
 
-        fn taken(size: NonZeroUsize) -> Vec<PlainMessage> {
-            Vec::with_capacity(size.get())
+        fn taken(size: NonZeroUsize) -> PlainBatch {
+            PlainBatch(Vec::with_capacity(size.get()))
         }
 
-        fn load(_taken: &mut Vec<PlainMessage>, _slot: &mut Vec<PlainMessage>) {
+        fn load(_taken: &mut PlainBatch, _slot: &mut Vec<PlainMessage>) {
             panic!("the batch could not be loaded");
         }
 
         async fn handle_batch<Host: SendHost<()>>(
             &self,
-            _batch: &mut Vec<PlainMessage>,
+            _batch: &mut PlainBatch,
             _scratch: &mut (),
             _ctx: &mut Context<'_, (), ()>,
             _host: &Host,

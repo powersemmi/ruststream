@@ -16,7 +16,7 @@ use tokio_util::task::TaskTracker;
 
 use crate::testkit::{Tracked, copying};
 
-use super::super::dispatch::{Delivery, RETRY_COUNT_HEADER};
+use super::super::dispatch::RETRY_COUNT_HEADER;
 use super::super::input::Decoded;
 use super::*;
 use crate::codec::{CodecError, JsonCodec};
@@ -414,6 +414,7 @@ async fn a_batch_keeps_its_room_once_its_rejected_elements_are_taken_out() {
     let mut batch = Vec::with_capacity(8);
     batch.extend(pull_batch(&mut sub).await);
     assert_eq!(batch.len(), 2);
+    let mut batch = Collected::from(batch);
     <_ as BatchHandler<Vec<_>, (), ()>>::handle_batch(
         &handler,
         &mut batch,
@@ -423,8 +424,9 @@ async fn a_batch_keeps_its_room_once_its_rejected_elements_are_taken_out() {
     )
     .await;
 
-    assert!(batch.is_empty());
-    assert!(batch.capacity() >= 8, "room left: {}", batch.capacity());
+    let left = &batch.deliveries;
+    assert!(left.is_empty());
+    assert!(left.capacity() >= 8, "room left: {}", left.capacity());
 }
 
 /// A delivery whose settlement always fails: the memory broker's own ack cannot fail, so the
@@ -464,7 +466,7 @@ async fn a_refused_ack_does_not_abort_the_batch() {
         UnsettleableMessage(Arc::clone(&attempts)),
     ];
 
-    let mut batch = batch;
+    let mut batch = Collected::from(batch);
     settle_batch(
         &mut batch,
         &mut BatchResult::Uniform(HandlerOutcome::ack()),
@@ -489,7 +491,7 @@ async fn outcome_count_mismatch_is_logged_with_both_counts() {
         UnsettleableMessage(Arc::clone(&attempts)),
         UnsettleableMessage(Arc::clone(&attempts)),
     ];
-    let mut batch = batch;
+    let mut batch = Collected::from(batch);
     settle_batch(
         &mut batch,
         &mut BatchResult::PerElement(vec![HandlerOutcome::ack()]),
@@ -534,7 +536,7 @@ async fn decode_and_ack_failures_are_logged_with_their_subscription() {
     handled(&handler, batch, &mut Vec::new(), &mut ctx, &host).await;
 
     settle_batch(
-        &mut vec![UnsettleableMessage(Arc::new(AtomicUsize::new(0)))],
+        &mut Collected::from(vec![UnsettleableMessage(Arc::new(AtomicUsize::new(0)))]),
         &mut BatchResult::Uniform(HandlerOutcome::ack()),
         "diag-batch",
         &Delivery::<()>::empty(),
@@ -907,7 +909,7 @@ impl<'p> SliceHandler<Frame<'p>> for DeferFrames {
 
 /// A batch whose rejected element was deferred past the handler call, with both the rejection and
 /// the handler's own outcome asking for `retry_after`: each takes the fallback on its own. Covers
-/// both settles in `settle_split_batch` - the rejected index and the accepted remainder.
+/// both settling steps of a split batch - the rejected element and the accepted remainder.
 #[tokio::test(start_paused = true)]
 async fn a_split_batch_defers_the_rejected_and_the_accepted_alike() {
     let broker = MemoryBroker::new();
@@ -964,7 +966,7 @@ fn recording_the_batch_size_allocates_nothing_per_batch() {
     let headers = HeaderSet::new();
     let mut ctx = Context::new("sized", &headers, &state, (), &delivery);
     let mut values = Vec::new();
-    let mut decode = |batch: &mut Vec<_>| {
+    let mut decode = |batch: &mut Collected<_>| {
         decode_batch::<_, Decoded<u32>, _, _, _, _>(
             batch,
             &mut values,
@@ -978,11 +980,11 @@ fn recording_the_batch_size_allocates_nothing_per_batch() {
     };
 
     // The first batch gives the scratch buffer its room; what follows is the steady state.
-    decode(&mut batch());
-    let mut accepted = batch();
+    decode(&mut Collected::from(batch()));
+    let mut accepted = Collected::from(batch());
     let counted = measure(|| decode(&mut accepted));
 
-    assert_eq!(accepted.len(), 4, "every element decodes");
+    assert_eq!(accepted.deliveries.len(), 4, "every element decodes");
     assert_eq!(
         counted.count_total, 0,
         "a decoded batch records its size without allocating"
@@ -999,7 +1001,7 @@ where
 }
 
 /// A worker's buffer for the batches of `handler`, as the dispatch loop allocates it.
-fn taken_for<H, Slot>(_handler: &H, size: NonZeroUsize) -> H::Taken
+pub(super) fn taken_for<H, Slot>(_handler: &H, size: NonZeroUsize) -> H::Taken
 where
     H: BatchHandler<Slot>,
 {
@@ -1019,17 +1021,21 @@ async fn a_vec_slot_hands_its_batch_over_without_moving_a_delivery() {
     });
     let size = NonZeroUsize::new(4).unwrap();
     let mut taken = taken_for::<_, Vec<MemoryMessage>>(&handler, size);
-    let spare = taken.as_ptr();
+    let spare = taken.deliveries.as_ptr();
     load_with(&handler, &mut taken, &mut slot);
 
     // The deliveries stay where the broker put them: the two buffers traded places.
-    assert_eq!(taken.as_ptr(), filled);
-    let payloads: Vec<&[u8]> = taken.iter().map(IncomingMessage::payload).collect();
+    assert_eq!(taken.deliveries.as_ptr(), filled);
+    let payloads: Vec<&[u8]> = taken
+        .deliveries
+        .iter()
+        .map(IncomingMessage::payload)
+        .collect();
     assert_eq!(payloads, [b"0", b"1", b"2"]);
     assert_eq!(slot.len(), 0);
     assert_eq!(slot.as_ptr(), spare);
     assert!(slot.capacity() >= size.get());
-    for msg in taken {
+    for msg in taken.deliveries {
         Settle::ack(msg).await.unwrap();
     }
 }

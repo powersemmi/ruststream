@@ -412,7 +412,7 @@ async fn batch_handler_panic_fails_fast() {
 }
 
 /// A frame that refuses an empty payload, so one element of a batch can fail to construct.
-struct Strict<'a>(&'a [u8]);
+pub(super) struct Strict<'a>(pub(super) &'a [u8]);
 
 impl Deserialized for Strict<'_> {
     type Output<'a> = Strict<'a>;

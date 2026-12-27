@@ -20,6 +20,7 @@ In a `Result`, `Err(outcome)` settles every element by that outcome, and an erro
 A `Vec<HandlerOutcome>` settles each element on its own, [`retry_after`](./messages/retry-after.md) included; a vector of the wrong length is a bug in the handler and panics under the subscriber's panic [failure policy](./failure-policy.md).
 The same vector returned in `Err` settles element by element too.
 An element that fails to decode is settled by the decode failure policy and never reaches the body.
+A panic in the body settles the [whole batch](./failure-policy.md#a-panic-in-a-batch-handler).
 The body gets one context per batch, with the broker's subscription-scoped fields only.
 Per-message headers come with the elements when the parameter is [`&[Message<H, T>]`](api:ruststream::runtime::Message).
 App-wide and router middleware wrap single-message handlers and do not apply to batch handlers.

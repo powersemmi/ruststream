@@ -1,6 +1,9 @@
 //! What the dispatch copies of a batch for the test harness: nothing while no harness watches,
 //! and one clone of each value a batch lends while one does.
 
+use alloc::boxed::Box;
+use alloc::format;
+use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -10,6 +13,7 @@ use core::num::NonZeroUsize;
 use core::pin::Pin;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use core::task::{Context as TaskContext, Poll};
+use std::sync::Mutex;
 
 use futures::{Stream, stream};
 use ruststream_core::__alloc::bytes::BytesMut;
@@ -18,8 +22,9 @@ use tokio_util::task::TaskTracker;
 
 use super::{Delivery, DispatchFailure, run_batch};
 use crate::batch::{BatchHandler, CarriedBatch};
+use crate::codec::CodecError;
 use crate::context::Context;
-use crate::failure::FailurePolicies;
+use crate::failure::{FailurePolicies, FailurePolicy};
 use crate::handler::HandlerOutcome;
 use crate::testing::coordinator::Coordinator;
 use crate::testkit::Shutdown;
@@ -41,8 +46,39 @@ impl Clone for Counted {
     }
 }
 
-/// A delivery that settles at once.
-struct Claim(HeaderSet);
+/// What the deliveries of a page had done to them, in order.
+type Settled = Arc<Mutex<Vec<String>>>;
+
+/// What a delivery's broker says of it.
+enum Reading {
+    Readable,
+    Unreadable(CodecError),
+    Panics,
+}
+
+/// A delivery that settles at once and logs how.
+struct Claim {
+    headers: HeaderSet,
+    number: u8,
+    reading: Reading,
+    settled: Settled,
+}
+
+impl Claim {
+    fn new(number: u8, reading: Reading, settled: &Settled) -> Self {
+        Self {
+            headers: HeaderSet::new(),
+            number,
+            reading,
+            settled: Arc::clone(settled),
+        }
+    }
+
+    fn log(&self, how: &str) {
+        let entry = format!("{how} {}", self.number);
+        self.settled.lock().expect("log mutex poisoned").push(entry);
+    }
+}
 
 impl IncomingMessage for Claim {
     fn payload(&self) -> &[u8] {
@@ -50,16 +86,26 @@ impl IncomingMessage for Claim {
     }
 
     fn headers(&self) -> &HeaderSet {
-        &self.0
+        &self.headers
+    }
+
+    fn decode_error(&self) -> Option<&CodecError> {
+        match &self.reading {
+            Reading::Readable => None,
+            Reading::Unreadable(error) => Some(error),
+            Reading::Panics => panic!("the broker panics reading delivery {}", self.number),
+        }
     }
 }
 
 impl Settle for Claim {
     fn ack(self) -> impl Future<Output = Result<(), AckError>> + Send {
+        self.log("ack");
         ready(Ok(()))
     }
 
-    fn nack(self, _requeue: bool) -> impl Future<Output = Result<(), AckError>> + Send {
+    fn nack(self, requeue: bool) -> impl Future<Output = Result<(), AckError>> + Send {
+        self.log(if requeue { "requeue" } else { "drop" });
         ready(Ok(()))
     }
 }
@@ -162,7 +208,10 @@ async fn clones_made_dispatching(delivery: &Delivery<()>) -> usize {
     let clones = Arc::new(AtomicUsize::new(0));
     let mut page = Page {
         values: vec![Counted(Arc::clone(&clones)), Counted(Arc::clone(&clones))],
-        claims: vec![Claim(HeaderSet::new()), Claim(HeaderSet::new())],
+        claims: vec![
+            Claim::new(1, Reading::Readable, &Settled::default()),
+            Claim::new(2, Reading::Readable, &Settled::default()),
+        ],
     };
     let handler = CarriedBatch::<Pages, ConnectedMemoryBroker, Counted, _>::over(
         |_values: &[Counted], _ctx: &mut Context| ready(HandlerOutcome::ack()),
@@ -196,4 +245,49 @@ async fn the_harness_keeps_one_clone_of_each_value_a_batch_lends() {
     let delivery = Delivery::empty();
     delivery.hooks.install(Coordinator::new(16));
     assert_eq!(clones_made_dispatching(&delivery).await, 2);
+}
+
+/// A panic while the page hands its deliveries over leaves the refusals made before it to the
+/// decode policy: the panic policy settles the rest.
+#[tokio::test]
+async fn a_hand_over_panic_leaves_the_earlier_refusal_to_the_decode_policy() {
+    let settled = Settled::default();
+    let unreadable = Reading::Unreadable(CodecError::Decode(Box::from("not a row")));
+    let mut page = Page {
+        values: vec![Counted(Arc::default())],
+        claims: vec![
+            Claim::new(1, Reading::Readable, &settled),
+            Claim::new(2, unreadable, &settled),
+            Claim::new(3, Reading::Panics, &settled),
+        ],
+    };
+    let handler = CarriedBatch::<Pages, ConnectedMemoryBroker, Counted, _>::over(
+        |_values: &[Counted], _ctx: &mut Context| ready(HandlerOutcome::ack()),
+    )
+    .with_decode(FailurePolicy::Skip);
+    let handler = Arc::new(handler);
+    let mut taken = taken_for(&handler);
+    let failure = DispatchFailure::new(
+        FailurePolicies::default()
+            .with_decode(FailurePolicy::Skip)
+            .with_panic(FailurePolicy::Retry),
+        Shutdown::new(),
+    );
+    run_batch(
+        &handler,
+        &mut page,
+        &mut taken,
+        &mut (),
+        &mut BytesMut::new(),
+        Places::none(),
+        "pages",
+        &(),
+        &Delivery::empty(),
+        &Tracked(TaskTracker::new()),
+        &failure,
+    )
+    .await;
+
+    let settled = settled.lock().expect("log mutex poisoned");
+    assert_eq!(*settled, ["ack 2", "requeue 1", "requeue 3"]);
 }

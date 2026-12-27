@@ -37,9 +37,8 @@ use crate::publish_failure::FailureSlot;
 use crate::publish_failure::Reaction;
 use crate::redelivery::RetryCopies;
 use crate::shared::{StateHandle, SubscriptionName, state_in_place};
-use crate::{BuildContext, HeaderSet, Settle, Subscriber};
+use crate::{BuildContext, Settle, Subscriber};
 
-use super::batch::{BatchHandler, TakenBatch};
 use super::context::Context;
 use super::failure::DispatchFailure;
 #[cfg(any(feature = "std", feature = "testing"))]
@@ -49,15 +48,14 @@ use super::handler::Handler;
 use super::handler::HandlerOutcome;
 #[cfg(any(doc, feature = "testing"))]
 use super::handler::HandlerResult;
-use super::host::{Halt, HostDetach, PrepareKept, SendHost, ShutdownWait, detach_continuation};
+use super::host::{Halt, HostDetach, PrepareKept, ShutdownWait, detach_continuation};
 #[cfg(feature = "testing")]
-use crate::testing::coordinator::{
-    Coordinator, Delivered, HarnessScope, Record, calls_in_harness_scope, in_harness_scope,
-};
+use crate::testing::coordinator::{Coordinator, Delivered, HarnessScope, Record, in_harness_scope};
+#[cfg(feature = "testing")]
+use crate::testing::harness_section;
 #[cfg(feature = "testing")]
 use crate::testing::hooks::DueCall;
-#[cfg(feature = "testing")]
-use crate::testing::{Bookkept, harness_section};
+pub use batch::run_batch;
 #[cfg(feature = "testing")]
 use call::CallOnPoll;
 pub use delivery::{Delivery, Lent, Slot};
@@ -838,152 +836,6 @@ fn record_call<C>(
     })
 }
 
-/// Runs one batch through its handler under panic protection. The handler owns and settles the
-/// batch's deliveries, so a panic there has already consumed them: the panic policy can only tear
-/// the service down (`fail_fast`) or be logged and skipped. Per-element settlement is out of scope
-/// (see the batch decode path for per-element decode handling). Ungated `after_settle` hooks run
-/// once the batch has settled (per-element outcomes make a gated hook ill-defined on a batch).
-// The loop hands this everything one batch needs, the buffers it lends included: see
-// spawn_dispatch_workers.
-// Written over the contract traits, so the future is `Send` exactly where the types it runs are: a runner that spawns it on a multi-thread runtime proves that for its own.
-#[allow(clippy::future_not_send)]
-#[doc(hidden)]
-#[allow(clippy::too_many_arguments)]
-pub async fn run_batch<H, Batch, C, St, Signal, Host>(
-    handler: &H,
-    slot: &mut Batch,
-    taken: &mut H::Taken,
-    scratch: &mut H::Scratch,
-    encode: &mut EncodeBuf,
-    places: Places<'_>,
-    name: &str,
-    state: &St,
-    delivery: &Delivery<C>,
-    host: &Host,
-    failure: &DispatchFailure<Signal>,
-) where
-    H: BatchHandler<Batch, C, St>,
-    Signal: Halt,
-    Host: SendHost<C>,
-{
-    // The broker filled `slot`; the exchange leaves it empty for the next batch, and the
-    // handler's own buffer holds this one.
-    H::load(taken, slot);
-    let batch = taken;
-    // A batch spans many deliveries, so its context carries only subscription-scoped data, built
-    // from its first delivery, or from the batch itself where the handler lends its values; the
-    // shared app state is threaded the same way as on the single-message path. A batch with
-    // nothing in it has nothing to settle and nothing to build a context from.
-    let Some(cx) = batch.context() else { return };
-    let empty = HeaderSet::new();
-    let mut ctx = Context::new(name, &empty, state, cx, delivery)
-        .with_failfast(&failure.shutdown)
-        .with_encode_buffer(encode)
-        .with_refusal_places(places)
-        .with_decode_policy(failure.policies.decode);
-    // See `dispatch`: the harness scope attributes `Out` publishes to their slot, and lets the
-    // batch settle path record the batch it applied.
-    // A batch settles its own deliveries inside the handler (a panic settles them by dropping
-    // them), so the last decrement lands before the batch record and the fail-fast signal below.
-    // One extra in-flight token spans the whole dispatch, so a harness driving to quiescence
-    // cannot return into that window.
-    #[cfg(feature = "testing")]
-    let watcher = delivery.hooks.coordinator().cloned();
-    // A panicking batch settles nothing, so what it carried is captured here (the handler owns
-    // the deliveries and a panic consumes them) to record the call the settle path never reached.
-    // Only a harness reads that record, so a dispatch no harness watches captures nothing.
-    #[cfg(feature = "testing")]
-    let unsettled = watcher
-        .as_ref()
-        .map(|_| harness_section(|| Bookkept::new(batch.unsettled())));
-    #[cfg(feature = "testing")]
-    if let Some(coordinator) = &watcher {
-        coordinator.enqueued();
-    }
-    // A batch records its call where it settles, inside the handler, so the scope hands back the
-    // hooks that call owes.
-    // As in `dispatch`: under the harness the handler's future lies pinned in this frame, made on
-    // the first poll inside the catch.
-    #[cfg(feature = "testing")]
-    let (result, mut due_calls) = {
-        let call = pin!(CallOnPoll::new(|| {
-            handler.handle_batch(&mut *batch, scratch, &mut ctx, host)
-        }));
-        calls_in_harness_scope(
-            harness_scope(delivery),
-            observed!(delivery, AssertUnwindSafe(call).catch_unwind()),
-        )
-        .await
-    };
-    #[cfg(all(feature = "std", not(feature = "testing")))]
-    let result = observed!(
-        delivery,
-        AssertUnwindSafe(async {
-            handler
-                .handle_batch(&mut *batch, scratch, &mut ctx, host)
-                .await;
-        })
-        .catch_unwind()
-    )
-    .await;
-    // Without `std` a panic aborts, so the handler's future runs uncaught.
-    #[cfg(not(any(feature = "std", feature = "testing")))]
-    let result: Result<(), Infallible> = {
-        observed!(
-            delivery,
-            handler.handle_batch(&mut *batch, scratch, &mut ctx, host)
-        )
-        .await;
-        Ok(())
-    };
-    match result {
-        Ok(()) => {
-            // As on the single-message path: a batch that registered no hook pays the branch.
-            if ctx.has_hooks() {
-                for fut in ctx.take_settle_hooks() {
-                    detach_continuation!(host, fut);
-                }
-            }
-        }
-        #[cfg(any(feature = "std", feature = "testing"))]
-        Err(payload) => {
-            let reason = panic_reason(payload.as_ref());
-            error!(
-                target: "ruststream::dispatch",
-                subscription = %name,
-                panic = %reason,
-                "batch handler panicked",
-            );
-            // What the panic left unsettled is dropped, so the worker's storage serves the next
-            // batch.
-            batch.discard();
-            #[cfg(feature = "testing")]
-            if let (Some(coordinator), Some(deliveries)) = (&watcher, unsettled) {
-                due_calls.extend(record_call(
-                    coordinator,
-                    delivery,
-                    name,
-                    deliveries.into_inner(),
-                    true,
-                    false,
-                ));
-            }
-            if failure.policies.panic == FailurePolicy::FailFast {
-                failure
-                    .shutdown
-                    .fail(name, &format!("batch handler panicked: {reason}"));
-            }
-        }
-    }
-    // The hooks a test registered on this subscription run once the call is settled, inside the
-    // dispatch's own in-flight count, so a publish returns only after they are done.
-    #[cfg(feature = "testing")]
-    if let Some(coordinator) = &watcher {
-        coordinator.run_calls(due_calls).await;
-        coordinator.consumed();
-    }
-}
-
 /// The harness scope a delivery runs under, or `None` when no [`TestApp`](https://docs.rs/ruststream/latest/ruststream/testing/struct.TestApp.html)
 /// is driving this app.
 #[cfg(feature = "testing")]
@@ -995,6 +847,7 @@ fn harness_scope<C>(delivery: &Delivery<C>) -> Option<HarnessScope> {
         .map(|coordinator| HarnessScope::new(coordinator, delivery.scope_id, delivery.subscription))
 }
 
+mod batch;
 #[cfg(feature = "testing")]
 mod call;
 mod delivery;
