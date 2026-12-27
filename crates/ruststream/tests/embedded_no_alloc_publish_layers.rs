@@ -334,6 +334,9 @@ static REFUSED_BUS: LocalMemoryBus<4, 64, 16> = LocalMemoryBus::new();
 
 #[test]
 fn a_header_layer_over_a_reply_without_headers_fails_the_startup() -> Result<(), Box<dyn Error>> {
+    // On some platforms (macOS) a `std` mutex allocates on its first lock: take it here, or the
+    // first lock is the logger's, under the failing allocator.
+    drop(STARTUP.0.lock().unwrap_or_else(PoisonError::into_inner));
     log::set_logger(&STARTUP)?;
     log::set_max_level(LevelFilter::Error);
     let app = EmbeddedApp::new()
