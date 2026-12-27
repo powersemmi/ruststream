@@ -23,7 +23,7 @@ use crate::host::{Detach, Halt, HostDetach, PrepareKept, ShutdownWait};
 use crate::input::{InputKind, Materialize};
 use crate::lifecycle::BoxError;
 use crate::middleware::BlanketLayer;
-use crate::publish::PublishPipeline;
+use crate::publish::{PublishPipeline, Publishes, refused};
 use crate::redelivery::{
     AppliesDeclaration, CopyPublisher, DeclaredOn, DefaultCopies, NoCopies, PairCopies,
     PrepareCopy, RetryCopies, Undeclared,
@@ -547,6 +547,37 @@ where
     }
 }
 
+/// Refuses a publish layer that needs headers where the kept copies, or the dead letter the
+/// registration declared, leave without them.
+///
+/// # Errors
+///
+/// The destination of the copies or of the dead letter keeps no headers.
+pub(super) fn require_kept_headers<Path: CopyPublisher>(
+    subscription: &str,
+    declaration: &RetryDeclaration,
+    layers: Option<&'static str>,
+    path: Option<&Path>,
+) -> Result<(), BoxError> {
+    let Some(path) = path else {
+        return Ok(());
+    };
+    let ask = |destination: &str, publishes| {
+        refused(
+            layers,
+            || path.keeps_headers(destination),
+            subscription,
+            Some(destination),
+            publishes,
+        )
+        .map_err(|err| startup_failure("publish layer", subscription, err))
+    };
+    ask(path.address(), Publishes::RetryCopies)?;
+    declaration
+        .dead_letter()
+        .map_or(Ok(()), |name| ask(name, Publishes::DeadLetters))
+}
+
 /// Refuses a registration that declared a cap or a dead letter which nothing counts, where its
 /// copies wait in the mount's store. Asked once the subscription is open: a broker may learn the
 /// envelope of a name by subscribing.
@@ -634,6 +665,12 @@ macro_rules! open_dispatched {
                     >>::Copies,
                     _,
                 >(&route.name, &route.delivery.declaration, uncounted, path.as_ref())?;
+                require_kept_headers(
+                    &route.name,
+                    &route.delivery.declaration,
+                    pipeline.counts_on_headers(),
+                    path.as_ref(),
+                )?;
                 Ok(OpenedDispatch {
                     route,
                     layers: layers.clone(),

@@ -89,4 +89,6 @@ pub use any_entry::{
     SlotTransactions,
 };
 pub use arena::{EntryMarkers, OutPos, Outs, SelectSlot, SlotDictionary};
-pub use entry::{OutEntry, Slot, SlotEncoding};
+pub use entry::{
+    DeclaredBodies, ListedBody, OutEntry, PublishingSlot, SetBody, Slot, SlotEncoding,
+};

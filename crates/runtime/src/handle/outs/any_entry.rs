@@ -10,14 +10,14 @@ use core::marker::PhantomData;
 use core::ops::Deref;
 
 use crate::codec::ActiveCodec as Codec;
-use crate::publish::{Admits, TransactionScope, TypedTransaction};
+use crate::publish::{Admits, QueueOf, SlotOf, TransactionScope, TypedTransaction};
 use crate::publish::{
     HeadersUnset, KeepsPlaces, KeptPlaces, MessageBody, OutPipeline, PublishBuilder, PublishSink,
     ReadsResponses, SlotResponseCodec,
 };
 use crate::slot::{ContainsMessage, OutSlot, PublishedThrough, SlotPublisher};
 use crate::{
-    MaybeSendSync, OutgoingDestination, OwnedTransactions, Publisher, Requester,
+    FitsLayers, MaybeSendSync, OutgoingDestination, OwnedTransactions, Publisher, Requester,
     TransactionalPublisher,
 };
 
@@ -73,12 +73,16 @@ pub trait SlotPublish<M, Body = ()>:
         T: OutgoingDestination + PublishedThrough<M>;
 }
 
+// The layers are matched with the queue here, on the bound every publishing body has, and not on
+// `OutPipeline<W>`: a slot value may be no `Publisher` (partitioned transactions of a broker), and
+// code bounding `OutPipeline` alone must keep compiling.
 impl<M, W, E, Pipe, Body> SlotPublish<M, Body> for Slot<M, W, E, Pipe, Body>
 where
     M: OutSlot,
     W: Publisher,
     E: SlotEncoding + MaybeSendSync,
     Pipe: OutPipeline<W> + SlotResponseCodec<E, ResponseCodec: SlotEncoding>,
+    QueueOf<W, SlotOf<M>>: FitsLayers<<Pipe as OutPipeline<W>>::Layers>,
 {
     type Enc = E;
     type Sink<'a>
@@ -226,6 +230,7 @@ where
     W: Publisher + 'static,
     E: Codec + MaybeSendSync + 'static,
     Pipe: OutPipeline<W> + SlotResponseCodec<E, ResponseCodec: SlotEncoding>,
+    QueueOf<W, SlotOf<M>>: FitsLayers<<Pipe as OutPipeline<W>>::Layers>,
 {
     fn begin(
         &self,

@@ -17,7 +17,7 @@ use core::fmt;
 use core::marker::PhantomData;
 use core::num::NonZeroUsize;
 #[cfg(ruststream_alloc)]
-use ruststream_core::{MaybeSend, MaybeSendSync};
+use ruststream_core::{FitsLayers, MaybeSend, MaybeSendSync};
 
 #[cfg(ruststream_alloc)]
 use serde::Serialize;
@@ -27,9 +27,9 @@ use crate::codec::ActiveCodec as Codec;
 #[cfg(ruststream_alloc)]
 use crate::{BatchSubscriber, BuildBatchContext, BuildContext, PublishPolicy, Publisher, Settle};
 use crate::{Broker, Connected, SubscriptionSource};
-
 #[cfg(ruststream_alloc)]
-use crate::CopyPath;
+use crate::{CopiesUnder, CopyPath, QueueOf, ReplyLeaf, ReplyOf};
+
 use crate::Meta;
 #[cfg(ruststream_alloc)]
 use crate::batch::AnswersBatches;
@@ -50,9 +50,11 @@ use crate::metadata::HandlerMetadata;
 use crate::metadata::PublishDescription;
 #[cfg(ruststream_alloc)]
 use crate::middleware::BlanketLayer;
+use crate::publish::{ForReply, PublishTransform};
 #[cfg(ruststream_alloc)]
 use crate::publish::{
-    ForReply, NamesDestination, PublishPipeline, PublishTransform, ReplyPublisher, TypedPublisher,
+    NamesDestination, PublishPipeline, Publishes, ReplyPublisher, TypedPublisher, keeps_headers,
+    refused,
 };
 use crate::publishing::PublishingDef;
 #[cfg(ruststream_alloc)]
@@ -70,8 +72,10 @@ use super::mount_sink::MountSink;
 #[cfg(ruststream_alloc)]
 use super::routes::MountRoute;
 #[cfg(ruststream_alloc)]
+use super::routes::PublishesUnder;
+#[cfg(ruststream_alloc)]
 use super::routes::RouteMeta;
-use super::routes::{RouteMetadata, RouteSubscription, impl_plain_route};
+use super::routes::{RouteMetadata, RouteSubscription, impl_copies_under, impl_plain_route};
 #[cfg(ruststream_alloc)]
 use super::{SourceBatch, SourceMessage};
 #[cfg(ruststream_alloc)]
@@ -80,8 +84,7 @@ use crate::Serialized;
 /// What the reply position's transform stack does to the destination, projected against the
 /// publisher it runs over: [`Names`](crate::Names) where a transform decides where each
 /// reply goes, [`Reads`](crate::Reads) otherwise.
-#[cfg(ruststream_alloc)]
-type ReplyUse<Transforms, Cx, Options> =
+pub(super) type ReplyUse<Transforms, Cx, Options> =
     <Transforms as PublishTransform<ForReply<Cx>, Options>>::Destination;
 
 /// One reply-publishing registration whose reply travels the encoded wiring: the stack naming
@@ -253,6 +256,39 @@ impl_plain_route!(
         BatchPublishingRoute<Source, Def, DecodeCodec, ReplySource, Extra, Size>,
 );
 
+// A reply of ready bytes runs no publish layer, so only the copies are judged.
+impl_copies_under!(
+    [Source, Def, DecodeCodec, ReplySource, Extra]
+        RawReplyRoute<Source, Def, DecodeCodec, ReplySource, Extra>,
+);
+
+/// Implements [`PublishesUnder`] for the routes whose reply runs the publish layers too.
+#[cfg(ruststream_alloc)]
+macro_rules! impl_replies_under {
+    ($($route:ident<$($param:ident),+> via $def:ident),+ $(,)?) => {$(
+        impl<B, Pipe, Via, $($param),+> PublishesUnder<B, Pipe, Via> for $route<$($param),+>
+        where
+            B: Broker,
+            Source: SubscriptionSource<Connected<B>>,
+            <Source::Copies as CopyPath>::Path: CopiesUnder<B, Pipe, Via, Source>,
+            Def: $def,
+            ReplySource: PublishPolicy<Connected<B>>,
+            ReplySource::Live: ReplyLeaf,
+            QueueOf<
+                <ReplySource::Live as ReplyLeaf>::Leaf,
+                ReplyOf<Def::Reply>,
+            >: FitsLayers<Pipe>,
+        {
+        }
+    )+};
+}
+
+#[cfg(ruststream_alloc)]
+impl_replies_under!(
+    PublishingRoute<Source, Def, DecodeCodec, ReplySource, Extra> via PublishingDef,
+    BatchPublishingRoute<Source, Def, DecodeCodec, ReplySource, Extra, Size> via BatchPublishingDef,
+);
+
 #[cfg(ruststream_alloc)]
 impl<B, Source, Def, DecodeCodec, ReplySource, Extra, State, Leaf, ReplyCodec, Transforms>
     MountRoute<B, State> for PublishingRoute<Source, Def, DecodeCodec, ReplySource, Extra>
@@ -353,9 +389,21 @@ where
                     pipeline.clone(),
                 )
                 .await?;
-                let injections = Def::Injections::resolve(extra, connected.as_ref(), &subscriber)
-                    .await
-                    .map_err(BoxError::from)?;
+                // Asked once the subscription is open: a broker may learn the envelope of a name
+                // by subscribing.
+                let named = <ReplyUse<Transforms, Def::Context, Leaf::Options>>::NAMES;
+                let destination = (!named).then(|| def.reply_name());
+                refused(
+                    pipeline.counts_on_headers(),
+                    || keeps_headers(publisher.leaf(), destination),
+                    &name,
+                    destination,
+                    Publishes::Replies,
+                )?;
+                let injections =
+                    Def::Injections::resolve(extra, connected.as_ref(), &subscriber, &name)
+                        .await
+                        .map_err(BoxError::from)?;
                 let handler = PublishingHandler {
                     def,
                     codec,
@@ -459,9 +507,10 @@ where
                     pipeline.clone(),
                 )
                 .await?;
-                let injections = Def::Injections::resolve(extra, connected.as_ref(), &subscriber)
-                    .await
-                    .map_err(BoxError::from)?;
+                let injections =
+                    Def::Injections::resolve(extra, connected.as_ref(), &subscriber, &name)
+                        .await
+                        .map_err(BoxError::from)?;
                 let handler = PublishingHandler {
                     def,
                     codec,
@@ -574,9 +623,18 @@ where
                 #[cfg(not(feature = "testing"))]
                 let publisher = pairing.await;
                 let publisher = publisher.map_err(BoxError::from)?;
-                let injections = Def::Injections::resolve(extra, connected.as_ref(), &subscriber)
-                    .await
-                    .map_err(BoxError::from)?;
+                let destination = Some(def.reply_name());
+                refused(
+                    pipeline.counts_on_headers(),
+                    || keeps_headers(publisher.leaf(), destination),
+                    &name,
+                    destination,
+                    Publishes::Replies,
+                )?;
+                let injections =
+                    Def::Injections::resolve(extra, connected.as_ref(), &subscriber, &name)
+                        .await
+                        .map_err(BoxError::from)?;
                 let handler: BatchPublishingHandler<_, _, _, PP, Size> = BatchPublishingHandler {
                     def,
                     codec,

@@ -15,6 +15,7 @@ use crate::bindings::Bindings;
 use crate::codec::CodecError;
 use crate::from_framework::FromFramework;
 use crate::outgoing::{Outgoing, OutgoingName};
+use crate::queue::{FitsLayers, HeaderedQueue, PayloadQueue, PublishIdentity};
 use crate::refusal::{Places, SinkOutcome, SinkRefusal};
 use crate::wire::{Serialized, WireFailure};
 use crate::{ConnectedBroker, Headers, MaybeSend, MaybeSendSync, OutgoingMessage};
@@ -393,9 +394,16 @@ pub trait EnvelopeKind: sealed::Kind {
     /// Whether the envelope has room for headers.
     #[doc(hidden)]
     const CARRIES_HEADERS: bool;
+
+    /// The queue of such an envelope, as the publish layers over it are judged.
+    #[doc(hidden)]
+    type Queue<Publisher, Position>: FitsLayers<PublishIdentity>;
 }
 
 /// The envelope with headers beside the payload, what [`Lend`] and [`Take`] travel in.
+///
+/// Generic code asks for a publisher whose envelope has headers with
+/// `Publisher<Payload: PayloadForm<Envelope = Headered>>`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Headered;
 
@@ -405,10 +413,12 @@ pub struct PayloadOnly;
 
 impl EnvelopeKind for Headered {
     const CARRIES_HEADERS: bool = true;
+    type Queue<Publisher, Position> = HeaderedQueue<Publisher, Position>;
 }
 
 impl EnvelopeKind for PayloadOnly {
     const CARRIES_HEADERS: bool = false;
+    type Queue<Publisher, Position> = PayloadQueue<Publisher, Position>;
 }
 
 /// The forms a [`Bare`] envelope travels as: [`Lend`] and [`Take`]. Machinery.

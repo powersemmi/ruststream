@@ -76,6 +76,10 @@ pub use ruststream_runtime::{
     SoloAxis, SoloCarried, SoloPair, VerdictFamily, probed_declared_reply_def, probed_def,
     probed_reply_def,
 };
+// Named here so that the compiler's errors about a publish layer over a publisher without headers
+// print paths a user can open.
+#[doc(hidden)]
+pub use ruststream_core::{FitsLayers, HeaderedQueue, PayloadQueue};
 pub use ruststream_runtime::{
     BareOutgoing, BarePublishLayer, BarePublishNext, BatchPublishTransform,
     BatchPublishTransformStack, BatchTransformIdentity, BoundSegment, CallCodec, ContextKind,
@@ -148,6 +152,8 @@ pub use ruststream_runtime::{
     KeepsPlaces, KeptPlaces, RequestWithCodec, ResponsesReadBy, SharedPlaces, SlotResponseCodec,
 };
 #[doc(hidden)]
+pub use ruststream_runtime::{ListedBody, PublishingSlot, SetBody};
+#[doc(hidden)]
 pub use ruststream_runtime::{
     NamedByFrame, VariantLane, every_variant_failed, frame_names_no_variant, header_missing,
     header_unknown, no_variant_chosen,
@@ -159,6 +165,8 @@ pub use ruststream_runtime::{PollDiagnostics, PollReport};
 pub use ruststream_runtime::{Provided, TypedLane};
 #[cfg(ruststream_alloc)]
 pub use ruststream_runtime::{PublishDynLayer, PublishDynNext, PublishDynStack};
+#[doc(hidden)]
+pub use ruststream_runtime::{ReplyOf, RetryCopiesAndDeadLettersOf, ServesBare, SlotOf};
 #[cfg(ruststream_alloc)]
 pub use ruststream_runtime::{RouterDef, RouterHandlers};
 pub use ruststream_runtime::{Typed, typed};

@@ -28,9 +28,9 @@ use core::error::Error as StdError;
 use thiserror::Error;
 
 use super::{
-    DestinationUse, ForSlot, Names, PublishIdentity, PublishLayer, PublishPipeline, PublishStack,
-    PublishTransform, PublishTransformIdentity, PublishTransformStack, Reads, SinkOutcome,
-    SinkRefusal, SlotContext, Withheld,
+    DestinationUse, ForSlot, Names, NamesDestination, PublishIdentity, PublishLayer,
+    PublishPipeline, PublishStack, PublishTransform, PublishTransformIdentity,
+    PublishTransformStack, Reads, SinkOutcome, SinkRefusal, SlotContext, Withheld,
 };
 #[cfg(feature = "asyncapi")]
 use crate::bindings::Bindings;
@@ -42,7 +42,7 @@ use crate::{
     ConnectedBroker, FromFramework, HeaderSet, MaybeSend, MaybeSendSync, OutgoingFor, PairError,
     PayloadForm, PublishOutcome, PublishPolicy, Publisher,
 };
-use ruststream_core::Places;
+use ruststream_core::{EnvelopeKind, Places};
 
 /// One slot's [`PublishTransform`] stack, paired with the slot it was named on (so the transforms
 /// have their [`SlotContext`] to read) and with the publish path underneath it. Machinery; a
@@ -253,9 +253,29 @@ pub trait OutPipeline<W>: MaybeSendSync + Clone {
     /// layer does.
     type Error<E: StdError + Send + Sync + 'static>: StdError + Send + Sync + 'static;
 
+    // Why: a bound on a publisher's queue names these and never what wraps them, so over a broker
+    // the caller did not name it asks exactly what `EnvelopeKind::Queue` promises.
+    /// The publish layers of the path, without what wraps them. Machinery.
+    #[doc(hidden)]
+    type Layers;
+
     /// Reports a leaf-publisher error that did not travel this path (a transaction call, a
     /// request round trip) in the entry's error type.
     fn from_publish_error<E: StdError + Send + Sync + 'static>(err: E) -> Self::Error<E>;
+
+    /// The first publish layer on this path that needs headers.
+    #[doc(hidden)]
+    #[must_use]
+    fn counts_on_headers(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Whether a transform on this path names the destination itself.
+    #[doc(hidden)]
+    #[must_use]
+    fn names_destination(&self) -> bool {
+        false
+    }
 
     /// The error of a request this path took and did not pass on to its leaf, or `None` for a
     /// path that always reaches it.
@@ -281,6 +301,7 @@ pub trait OutPipeline<W>: MaybeSendSync + Clone {
 }
 
 impl<W> OutPipeline<W> for PublishIdentity {
+    type Layers = Self;
     type Error<E: StdError + Send + Sync + 'static> = E;
 
     fn from_publish_error<E: StdError + Send + Sync + 'static>(err: E) -> E {
@@ -317,6 +338,7 @@ impl<W> OutPipeline<W> for PublishIdentity {
 impl<W, Head: PublishLayer + Clone, Tail: PublishPipeline + Clone> OutPipeline<W>
     for PublishStack<Head, Tail>
 {
+    type Layers = Self;
     type Error<E: StdError + Send + Sync + 'static> = PipelinePublishError;
 
     fn from_publish_error<E: StdError + Send + Sync + 'static>(err: E) -> PipelinePublishError {
@@ -326,6 +348,10 @@ impl<W, Head: PublishLayer + Clone, Tail: PublishPipeline + Clone> OutPipeline<W
     // A layer may answer for the message without calling the rest of the pipeline.
     fn withheld<E: StdError + Send + Sync + 'static>() -> Option<PipelinePublishError> {
         Some(PipelinePublishError(BoxError::from(Withheld)))
+    }
+
+    fn counts_on_headers(&self) -> Option<&'static str> {
+        PublishPipeline::counts_on_headers(self)
     }
 
     async fn send<'p, P>(
@@ -339,6 +365,21 @@ impl<W, Head: PublishLayer + Clone, Tail: PublishPipeline + Clone> OutPipeline<W
         W: Publisher,
         P: Publisher<Options = W::Options, Payload = W::Payload>,
     {
+        // A `#[subscriber]` body is refused by its bounds, which name the layer and the publisher. A
+        // hand-written body bounds this path alone, so its pairing is judged here, where the
+        // published value is known to be a `Publisher`, when the binary is built.
+        const {
+            assert!(
+                !<Self as PublishPipeline>::COUNTS_ON_HEADERS
+                    || <<W::Payload as PayloadForm>::Envelope as EnvelopeKind>::CARRIES_HEADERS,
+                "a publish layer needs headers, and a publisher this slot publishes to writes no \
+                 headers. Name a publisher that writes headers there with `.out(..)`, or remove \
+                 the `.publish_layer(..)`. Or move the layer to a router whose publishers all \
+                 write headers: `Router::publish_layer`, mounted with `include_router`. A layer \
+                 that writes no header needs none: implement `BarePublishLayer` for it instead of \
+                 `PublishLayer`, and it runs over both"
+            );
+        }
         // The pipeline mutates the message, so the borrowed publish takes ownership of its parts
         // here; only a slot that actually has middleware pays for that.
         let (name, payload, headers) = msg.into_owned_parts();
@@ -360,6 +401,7 @@ where
     Stack: PublishTransform<ForSlot, W::Options>,
     Pipeline: OutPipeline<W>,
 {
+    type Layers = Pipeline::Layers;
     type Error<E: StdError + Send + Sync + 'static> = Pipeline::Error<E>;
 
     fn from_publish_error<E: StdError + Send + Sync + 'static>(err: E) -> Self::Error<E> {
@@ -368,6 +410,14 @@ where
 
     fn withheld<E: StdError + Send + Sync + 'static>() -> Option<Self::Error<E>> {
         Pipeline::withheld()
+    }
+
+    fn counts_on_headers(&self) -> Option<&'static str> {
+        self.pipeline.counts_on_headers()
+    }
+
+    fn names_destination(&self) -> bool {
+        <<Stack as PublishTransform<ForSlot, W::Options>>::Destination as NamesDestination>::NAMES
     }
 
     async fn send<'p, P>(

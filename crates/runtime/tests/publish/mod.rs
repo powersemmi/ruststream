@@ -11,5 +11,6 @@ mod out_transforms;
 mod payload;
 mod policy;
 mod redirect;
+mod refused_layers;
 mod request;
 mod scratch;

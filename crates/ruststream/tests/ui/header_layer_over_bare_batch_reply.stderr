@@ -1,0 +1,44 @@
+error[E0277]: publish layer `Trace` needs headers, and publisher `BareQueue` writes none: `ruststream::runtime::ReplyOf<Receipt>`
+  --> tests/ui/header_layer_over_bare_batch_reply.rs:30:13
+   |
+30 |       let _ = RustStream::new(AppInfo::new("app", "0.1.0"))
+   |  _____________^
+31 | |         .publish_layer(Trace)
+   | |_____________________________^ this publish layer runs over a publisher without headers
+   |
+help: the trait `ruststream::runtime::ServesBare<BareQueue, ruststream::runtime::ReplyOf<Receipt>>` is not implemented for `Trace`
+  --> tests/ui/../support/bare_queue.rs
+   |
+   | pub struct Trace;
+   | ^^^^^^^^^^^^^^^^
+   = note: name a publisher that writes headers at this position (`.out_reply(..)`, `.out(..)` or `.out_retry(..)`), or remove the `.publish_layer(..)`
+   = note: or move the layer to a router whose publishers all write headers: `Router::publish_layer`, mounted with `include_router`
+   = note: a layer that writes no header needs none: implement `BarePublishLayer` for it instead of `PublishLayer`, and it runs over both
+   = note: a subscription has a publisher for its retry copies and dead letters even where its handler never retries: the one `.out_retry(..)` names, or the broker's default
+help: the trait `ruststream::runtime::MountRoutes<B, Layers, State, Pipeline>` is conditionally implemented for `Router<B, Routes, RC, RL, RP>`
+  --> $WORKSPACE/crates/runtime-tokio/src/app/include/mod.rs
+   |
+   | / impl<B, Layers, State, Pipeline, Routes, RC, RL, RP> MountRoutes<B, Layers, State, Pipeline>
+   | |     for Router<B, Routes, RC, RL, RP>
+   | | where
+   | |     B: SendBroker,
+...  |
+   | |     Routes::Rest: RouterDef<B, State, RP>,
+   | |                   ----------------------- unsatisfied requirement introduced here: `<(ruststream_runtime::router::routes_publish::BatchPublishingRoute<Name, SubscriberBuilder<Sealed<ReplyValue<HandleValue<ruststream::runtime::Batch<Order>, Vec<Receipt>, (), (), FnBody<confirm, for<'a, 'b, 'c, 'd> fn(BodyTag<confirm>, &'a [Order], &'b (), &'c mut ruststream::prelude::Context<'d>) -> impl Future<Output = Result<Vec<Receipt>, Vec<HandlerOutcome>>> {confirm::<()>}>, ruststream::runtime::Probed>, ResolvedDest>>, Name, (Open, Open, Open, Fixed)>, JsonCodec, ReplyWiring<BarePublish>, ((),)>, ruststream::runtime::ChainHead<()>) as ruststream::runtime::SplitHead>::Rest: RouterDef<MemoryBroker, (), PublishStack<Trace, PublishIdentity>>`
+...  |
+   | |     Pipeline: PublishPipeline + Clone + Send + 'static,
+   | |     State: Send + Sync + 'static,
+   | |_________________________________^
+   = note: required for `ruststream::runtime::PayloadQueue<BareQueue, ruststream::runtime::ReplyOf<Receipt>>` to implement `ruststream::runtime::FitsLayers<PublishStack<Trace, PublishIdentity>>`
+   = note: required for `ruststream_runtime::router::routes_publish::BatchPublishingRoute<Name, SubscriberBuilder<Sealed<ReplyValue<HandleValue<ruststream::runtime::Batch<Order>, Vec<Receipt>, (), (), FnBody<confirm, for<'a, 'b, 'c, 'd> fn(BodyTag<confirm>, &'a [Order], &'b (), &'c mut ruststream::prelude::Context<'d>) -> impl Future<Output = Result<Vec<Receipt>, Vec<HandlerOutcome>>> {confirm::<()>}>, ruststream::runtime::Probed>, ResolvedDest>>, Name, (Open, Open, Open, Fixed)>, JsonCodec, ReplyWiring<BarePublish>, ((),)>` to implement `ruststream_runtime::router::routes::PublishesUnder<MemoryBroker, PublishStack<Trace, PublishIdentity>, ruststream_runtime::redelivery::counted::DefaultCopies>`
+   = note: required for `(ruststream_runtime::router::routes_publish::BatchPublishingRoute<Name, SubscriberBuilder<Sealed<ReplyValue<HandleValue<ruststream::runtime::Batch<Order>, Vec<Receipt>, (), (), FnBody<confirm, for<'a, 'b, 'c, 'd> fn(BodyTag<confirm>, &'a [Order], &'b (), &'c mut ruststream::prelude::Context<'d>) -> impl Future<Output = Result<Vec<Receipt>, Vec<HandlerOutcome>>> {confirm::<()>}>, ruststream::runtime::Probed>, ResolvedDest>>, Name, (Open, Open, Open, Fixed)>, JsonCodec, ReplyWiring<BarePublish>, ((),)>, ())` to implement `RouterDef<MemoryBroker, (), PublishStack<Trace, PublishIdentity>>`
+   = note: required for `Router<MemoryBroker, (ruststream_runtime::router::routes_publish::BatchPublishingRoute<Name, SubscriberBuilder<Sealed<ReplyValue<HandleValue<ruststream::runtime::Batch<Order>, Vec<Receipt>, (), (), FnBody<confirm, for<'a, 'b, 'c, 'd> fn(BodyTag<confirm>, &'a [Order], &'b (), &'c mut ruststream::prelude::Context<'d>) -> impl Future<Output = Result<Vec<Receipt>, Vec<HandlerOutcome>>> {confirm::<()>}>, ruststream::runtime::Probed>, ResolvedDest>>, Name, (Open, Open, Open, Fixed)>, JsonCodec, ReplyWiring<BarePublish>, ((),)>, ruststream::runtime::ChainHead<()>), (), Identity, PublishStack<Trace, PublishIdentity>>` to implement `ruststream::runtime::MountRoutes<MemoryBroker, Identity, (), PublishStack<Trace, PublishIdentity>>`
+note: required by a bound in `ruststream::RustStream::<Layers, State, Pipeline, Phase>::with_broker`
+  --> $WORKSPACE/crates/runtime-tokio/src/app/service.rs
+   |
+   | impl<Layers, State, Pipeline, Phase> RustStream<Layers, State, Pipeline, Phase> {
+...
+   |     pub fn with_broker<R, F, Chain, Routes>(
+...
+   |         Routes: MountRoutes<R::Broker, Layers, State, Pipeline>,
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `RustStream::<Layers, State, Pipeline, Phase>::with_broker`

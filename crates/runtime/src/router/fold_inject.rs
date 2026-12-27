@@ -11,7 +11,7 @@ use crate::batch_inject::{BatchInjectDef, BatchInjectHandler};
 use crate::inject::{FromStartup, InjectCall, InjectHandler};
 use crate::input::{InputKind, Materialize};
 use crate::lifecycle::BoxError;
-use crate::redelivery::{ScopeDelivery, Undeclared, open_local_subscription, startup_failure};
+use crate::redelivery::{ScopeDelivery, Undeclared, open_local_subscription};
 use crate::{
     BatchSubscriber, Broker, BuildBatchContext, BuildContext, Connected, RetryDeclaration, Settle,
     Subscriber, SubscriptionSource,
@@ -64,9 +64,9 @@ where
         let (name, subscriber, delivery) =
             open_local_subscription::<B, _, _>(source, connected, scope, declaration).await?;
         // Resolved before the loop starts, so every slot the body reaches is live.
-        let injections = Def::Injections::resolve(extra, connected, &subscriber)
+        let injections = Def::Injections::resolve(extra, connected, &subscriber, &name)
             .await
-            .map_err(|err| startup_failure("injections", &name, err))?;
+            .map_err(|err| err.startup_failure(&name))?;
         let handler = InjectHandler {
             def,
             codec,
@@ -129,9 +129,9 @@ where
         let (name, subscriber, delivery) =
             open_local_subscription::<B, _, _>(source, connected, scope, declaration).await?;
         // Resolved before the loop starts, so every slot the body reaches is live.
-        let injections = Def::Injections::resolve(extra, connected, &subscriber)
+        let injections = Def::Injections::resolve(extra, connected, &subscriber, &name)
             .await
-            .map_err(|err| startup_failure("injections", &name, err))?;
+            .map_err(|err| err.startup_failure(&name))?;
         let handler =
             <Def::Input as BatchLane<DecodeCodec>>::injecting::<Def, M>(BatchInjectHandler {
                 def,

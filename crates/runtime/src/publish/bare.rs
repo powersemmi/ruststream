@@ -1,14 +1,19 @@
 //! Publish layers that write no header.
 
 use core::fmt;
+use core::marker::PhantomData;
 
 #[cfg(not(ruststream_alloc))]
 use ruststream_core::BufferFull;
-use ruststream_core::{MaybeSend, MaybeSendSync, Publisher};
+use ruststream_core::{
+    EnvelopeKind, FitsLayers, MaybeSend, MaybeSendSync, PayloadForm, PayloadQueue, Publisher,
+};
+use thiserror::Error;
 
-use super::pipeline::{PublishLayer, PublishNext, PublishPipeline};
-use super::{Outgoing, OutgoingName};
+use super::pipeline::{PublishLayer, PublishNext, PublishPipeline, PublishStack};
+use super::{Outgoing, OutgoingName, Transactional, TypedPublisher};
 use crate::PayloadBuf;
+use crate::copied::{CopiedName, diagnostic_name};
 use crate::lifecycle::BoxError;
 
 /// A message on its way out, for a layer that writes no header: its destination and payload, with
@@ -16,7 +21,7 @@ use crate::lifecycle::BoxError;
 ///
 /// Handed to [`BarePublishLayer::on_publish`] by value, and passed on to
 /// [`BarePublishNext::run`].
-pub struct BareOutgoing<'a, 'body>(&'a mut Outgoing<'body>);
+pub struct BareOutgoing<'a, 'body>(pub(super) &'a mut Outgoing<'body>);
 
 impl<'body> BareOutgoing<'_, 'body> {
     /// The destination.
@@ -68,7 +73,7 @@ impl fmt::Debug for BareOutgoing<'_, '_> {
 }
 
 /// The rest of the publish pipeline, as a [`BarePublishLayer`] continues it.
-pub struct BarePublishNext<'a, N, P: Publisher>(PublishNext<'a, N, P>);
+pub struct BarePublishNext<'a, N, P: Publisher>(pub(super) PublishNext<'a, N, P>);
 
 impl<'a, N: PublishPipeline, P: Publisher> BarePublishNext<'a, N, P> {
     /// Runs the rest of the pipeline (the remaining middleware, then the send).
@@ -95,8 +100,6 @@ impl<N, P: Publisher> fmt::Debug for BarePublishNext<'_, N, P> {
 /// # Examples
 ///
 /// ```
-/// # #[cfg(all(feature = "json", feature = "macros", feature = "memory"))]
-/// # mod demo {
 /// use std::error::Error;
 ///
 /// use ruststream::memory::prelude::*;
@@ -135,12 +138,11 @@ impl<N, P: Publisher> fmt::Debug for BarePublishNext<'_, N, P> {
 ///     Receipt { id: order.id }
 /// }
 ///
-/// fn app() -> RustStream {
+/// fn app() -> impl App {
 ///     RustStream::new(AppInfo::new("orders", "0.1.0"))
 ///         .publish_layer(Versioned)
 ///         .with_broker(MemoryBroker::new(), |b| b.include(confirm))
 /// }
-/// # }
 /// # fn main() {}
 /// ```
 pub trait BarePublishLayer: MaybeSendSync {
@@ -163,7 +165,403 @@ impl<Layer: BarePublishLayer> PublishLayer for Layer {
         BarePublishLayer::on_publish(self, BareOutgoing(out), BarePublishNext(next))
     }
 
-    fn counts_on_headers(&self) -> Option<&'static str> {
-        None
+    const COUNTS_ON_HEADERS: bool = false;
+}
+
+/// The queue `P` publishes to from `Position`. Machinery.
+#[doc(hidden)]
+pub type QueueOf<P, Position> =
+    <<<P as Publisher>::Payload as PayloadForm>::Envelope as EnvelopeKind>::Queue<P, Position>;
+
+/// The position of a reply, as an error names it. Machinery.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct ReplyOf<Reply>(PhantomData<fn() -> Reply>);
+
+/// The position of an `Out` slot, as an error names it. Machinery.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct SlotOf<Marker>(PhantomData<fn() -> Marker>);
+
+/// The position of retry copies and dead letters, as an error names it. Machinery.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct RetryCopiesAndDeadLettersOf<Source>(PhantomData<fn() -> Source>);
+
+/// The publisher under a reply wiring. Machinery.
+#[doc(hidden)]
+pub trait ReplyLeaf {
+    /// The publisher the replies leave through.
+    type Leaf: Publisher;
+
+    /// That publisher.
+    fn leaf(&self) -> &Self::Leaf;
+}
+
+impl<P: Publisher, C, PL, BL> ReplyLeaf for TypedPublisher<P, C, PL, BL> {
+    type Leaf = P;
+
+    fn leaf(&self) -> &P {
+        &self.publisher
+    }
+}
+
+impl<P: Publisher, C, PL, BL> ReplyLeaf for Transactional<P, C, PL, BL> {
+    type Leaf = P;
+
+    fn leaf(&self) -> &P {
+        &self.inner.publisher
+    }
+}
+
+/// Whether what `publisher` sends to `destination` keeps headers: the answer of its payload form
+/// where no name is known before the publish.
+pub(crate) fn keeps_headers<P: Publisher>(publisher: &P, destination: Option<&str>) -> bool {
+    destination.map_or(
+        <<P::Payload as PayloadForm>::Envelope as EnvelopeKind>::CARRIES_HEADERS,
+        |destination| publisher.carries_headers(destination),
+    )
+}
+
+/// What a subscription publishes to the destination a refusal names.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Publishes {
+    Replies,
+    RetryCopies,
+    DeadLetters,
+    #[cfg(ruststream_alloc)]
+    Slot(&'static str),
+}
+
+impl fmt::Display for Publishes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Replies => f.write_str("its replies"),
+            Self::RetryCopies => f.write_str("its retry copies"),
+            Self::DeadLetters => f.write_str("its dead letters"),
+            #[cfg(ruststream_alloc)]
+            Self::Slot(slot) => write!(f, "its slot `{slot}`"),
+        }
+    }
+}
+
+impl Publishes {
+    /// The mount step that names the publisher.
+    const fn step(self) -> &'static str {
+        match self {
+            Self::Replies => ".out_reply(..)",
+            Self::RetryCopies | Self::DeadLetters => ".out_retry(..)",
+            #[cfg(ruststream_alloc)]
+            Self::Slot(_) => ".out(..)",
+        }
+    }
+
+    /// What the error adds for a publisher the service may not know it has.
+    const fn aside(self) -> &'static str {
+        match self {
+            Self::Replies => "",
+            #[cfg(ruststream_alloc)]
+            Self::Slot(_) => "",
+            Self::RetryCopies | Self::DeadLetters => {
+                ". A subscription has a publisher for its retry copies and dead letters even \
+                 where its handler never retries: the one `.out_retry(..)` names, or the \
+                 broker's default"
+            }
+        }
+    }
+}
+
+/// Where the refused publish goes, as the refusal can tell it.
+#[derive(Debug)]
+pub(crate) enum Destination {
+    /// A name startup knows.
+    Known(CopiedName),
+    /// A publish transform names a reply or a copy per delivery.
+    Chosen,
+    /// A slot with no name startup knows: the sentence stops before the destination.
+    #[cfg(ruststream_alloc)]
+    Unstated,
+}
+
+impl Destination {
+    /// The word of the advice that points back at the destination the sentence named.
+    const fn there(&self) -> &'static str {
+        match self {
+            Self::Known(_) | Self::Chosen => " there",
+            #[cfg(ruststream_alloc)]
+            Self::Unstated => "",
+        }
+    }
+}
+
+impl fmt::Display for Destination {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Known(name) => write!(f, " to `{name}`"),
+            Self::Chosen => f.write_str(" to the name its publish transform chooses"),
+            #[cfg(ruststream_alloc)]
+            Self::Unstated => Ok(()),
+        }
+    }
+}
+
+/// A layer that needs headers runs over a destination whose envelope has none, which the
+/// types could not show. Raised at startup, before a delivery is handled.
+#[derive(Debug, Error)]
+#[error(
+    "subscription `{subscription}`: publish layer `{layer}` needs headers, and the publisher of \
+     {publishes} writes no headers{destination}. Name a publisher that writes headers{there} \
+     with `{step}`, or remove the `.publish_layer(..)`. Or move the layer to a router whose \
+     publishers all write headers: `Router::publish_layer`, mounted with `include_router`. A \
+     layer that writes no header needs none: implement `BarePublishLayer` for it instead of \
+     `PublishLayer`, and it runs over both{aside}",
+    there = .destination.there(),
+    step = .publishes.step(),
+    aside = .publishes.aside()
+)]
+pub(crate) struct LayerNeedsHeadersError {
+    layer: &'static str,
+    subscription: CopiedName,
+    destination: Destination,
+    publishes: Publishes,
+}
+
+/// The layer's own name, without its path and parameters.
+fn short_name(full: &'static str) -> &'static str {
+    let path = full.split_once('<').map_or(full, |(path, _)| path);
+    path.rsplit_once("::").map_or(path, |(_, name)| name)
+}
+
+/// Refuses what `layers` (the layer of a pipeline that needs headers) cannot run over:
+/// `keeps_headers` is asked only where such a layer is there.
+///
+/// # Errors
+///
+/// [`LayerNeedsHeadersError`] when the destination keeps no headers.
+pub(crate) fn refused(
+    layers: Option<&'static str>,
+    keeps_headers: impl FnOnce() -> bool,
+    subscription: &str,
+    destination: Option<&str>,
+    publishes: Publishes,
+) -> Result<(), LayerNeedsHeadersError> {
+    match layers {
+        Some(layer) if !keeps_headers() => Err(LayerNeedsHeadersError {
+            layer: short_name(layer),
+            subscription: diagnostic_name(subscription),
+            destination: match (destination, &publishes) {
+                (Some(name), _) => Destination::Known(diagnostic_name(name)),
+                #[cfg(ruststream_alloc)]
+                (None, Publishes::Slot(_)) => Destination::Unstated,
+                (None, _) => Destination::Chosen,
+            },
+            publishes,
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// A publish layer that runs over `Publisher`, which writes no headers, at `Position`. Machinery.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "publish layer `{Self}` needs headers, and publisher `{Publisher}` writes none: \
+               `{Position}`",
+    label = "this publish layer runs over a publisher without headers",
+    note = "name a publisher that writes headers at this position (`.out_reply(..)`, `.out(..)` \
+            or `.out_retry(..)`), or remove the `.publish_layer(..)`",
+    note = "or move the layer to a router whose publishers all write headers: \
+            `Router::publish_layer`, mounted with `include_router`",
+    note = "a layer that writes no header needs none: implement `BarePublishLayer` for it instead \
+            of `PublishLayer`, and it runs over both",
+    note = "a subscription has a publisher for its retry copies and dead letters even where its \
+            handler never retries: the one `.out_retry(..)` names, or the broker's default"
+)]
+pub trait ServesBare<Publisher, Position> {}
+
+/// A publish layer that runs over a publisher without headers, whichever that is. Machinery.
+// Every such layer passes through it, so `ServesBare` has one blanket impl and its error reads the
+// same whichever features are on.
+///
+/// A hand-written body bounds its `Out` slot alone, so its pairing is judged by a build-time
+/// assert. Over a queue without headers it builds with no header layer:
+///
+/// ```
+/// # use std::io;
+/// #
+/// # use ruststream::memory::ConnectedMemoryBroker;
+/// # use ruststream::memory::prelude::*;
+/// # use ruststream::{Bare, BytesMut, FromFramework, OutgoingMessage, PairError, PublishOutcome, Take};
+/// # use serde::{Deserialize, Serialize};
+/// #
+/// # #[derive(Serialize, Deserialize, Outgoing, schemars::JsonSchema)]
+/// # #[outgoing(name = "audit")]
+/// # struct Order;
+/// # #[derive(OutSlot)]
+/// # #[publishes(Order)]
+/// # struct Audit;
+/// #
+/// # #[derive(Clone)]
+/// # struct FrameQueue;
+/// # impl Publisher for FrameQueue {
+/// #     type Payload = Bare<Take>;
+/// #     type Error = io::Error;
+/// #     type Options = ();
+/// #     async fn send<'msg>(
+/// #         &self,
+/// #         _: OutgoingMessage<'msg, BytesMut>,
+/// #         _: Option<&()>,
+/// #         _: FromFramework,
+/// #     ) -> PublishOutcome<'msg, io::Error, Bare<Take>> {
+/// #         Ok(())
+/// #     }
+/// # }
+/// # #[derive(Clone, Copy)]
+/// # struct FramePublish;
+/// # impl PublishPolicy<ConnectedMemoryBroker> for FramePublish {
+/// #     type Live = FrameQueue;
+/// #     async fn pair(self, _: &ConnectedMemoryBroker) -> Result<FrameQueue, PairError> {
+/// #         Ok(FrameQueue)
+/// #     }
+/// # }
+/// #
+/// struct Mirror;
+/// impl<A> Handle<Order, (), Outs<(A,)>> for Mirror
+/// where
+///     A: OutEntry<Audit, Wire: Publisher>,
+/// {
+///     async fn handle(
+///         &self,
+///         order: &Order,
+///         outs: &Outs<(A,)>,
+///         _: &mut Context<'_>,
+///     ) -> Result<(), HandlerOutcome> {
+///         let sent = outs.get(Audit).message(order).publish().await;
+///         sent.map_err(|_| HandlerOutcome::retry())
+///     }
+/// }
+///
+/// fn app() -> impl App {
+///     RustStream::new(AppInfo::new("orders", "0.1.0"))
+///         .with_broker(MemoryBroker::new(), |b| {
+///             b.include(subscriber("orders", Mirror).build())
+///                 .out(Audit, FramePublish)
+///         })
+/// }
+/// # fn main() {
+/// #     let _ = app();
+/// # }
+/// ```
+///
+/// Under one it does not:
+///
+/// ```compile_fail
+/// # use std::error::Error;
+/// # use std::io;
+/// #
+/// # use ruststream::memory::ConnectedMemoryBroker;
+/// # use ruststream::memory::prelude::*;
+/// # use ruststream::runtime::{Outgoing as Message, PublishLayer, PublishNext, PublishPipeline};
+/// # use ruststream::{Bare, BytesMut, FromFramework, OutgoingMessage, PairError, PublishOutcome, Take};
+/// # use serde::{Deserialize, Serialize};
+/// #
+/// # #[derive(Serialize, Deserialize, Outgoing, schemars::JsonSchema)]
+/// # #[outgoing(name = "audit")]
+/// # struct Order;
+/// # #[derive(OutSlot)]
+/// # #[publishes(Order)]
+/// # struct Audit;
+/// #
+/// # #[derive(Clone)]
+/// # struct FrameQueue;
+/// # impl Publisher for FrameQueue {
+/// #     type Payload = Bare<Take>;
+/// #     type Error = io::Error;
+/// #     type Options = ();
+/// #     async fn send<'msg>(
+/// #         &self,
+/// #         _: OutgoingMessage<'msg, BytesMut>,
+/// #         _: Option<&()>,
+/// #         _: FromFramework,
+/// #     ) -> PublishOutcome<'msg, io::Error, Bare<Take>> {
+/// #         Ok(())
+/// #     }
+/// # }
+/// # #[derive(Clone, Copy)]
+/// # struct FramePublish;
+/// # impl PublishPolicy<ConnectedMemoryBroker> for FramePublish {
+/// #     type Live = FrameQueue;
+/// #     async fn pair(self, _: &ConnectedMemoryBroker) -> Result<FrameQueue, PairError> {
+/// #         Ok(FrameQueue)
+/// #     }
+/// # }
+/// #
+/// # #[derive(Clone)]
+/// # struct Stamp;
+/// # impl PublishLayer for Stamp {
+/// #     async fn on_publish<'a, N: PublishPipeline, P: Publisher>(
+/// #         &'a self,
+/// #         out: &'a mut Message<'_>,
+/// #         next: PublishNext<'a, N, P>,
+/// #     ) -> Result<(), Box<dyn Error + Send + Sync>> {
+/// #         next.run(out).await
+/// #     }
+/// # }
+/// #
+/// struct Mirror;
+/// impl<A> Handle<Order, (), Outs<(A,)>> for Mirror
+/// where
+///     A: OutEntry<Audit, Wire: Publisher>,
+/// {
+///     async fn handle(
+///         &self,
+///         order: &Order,
+///         outs: &Outs<(A,)>,
+///         _: &mut Context<'_>,
+///     ) -> Result<(), HandlerOutcome> {
+///         let sent = outs.get(Audit).message(order).publish().await;
+///         sent.map_err(|_| HandlerOutcome::retry())
+///     }
+/// }
+///
+/// fn app() -> impl App {
+///     RustStream::new(AppInfo::new("orders", "0.1.0"))
+///         .publish_layer(Stamp)
+///         .with_broker(MemoryBroker::new(), |b| {
+///             b.include(subscriber("orders", Mirror).build())
+///                 .out(Audit, FramePublish)
+///         })
+/// }
+/// # fn main() {
+/// #     let _ = app();
+/// # }
+/// ```
+#[doc(hidden)]
+pub trait HeadersOptional: PublishLayer {}
+
+impl<L: BarePublishLayer> HeadersOptional for L {}
+
+#[diagnostic::do_not_recommend]
+impl<L: HeadersOptional, Client, Position> ServesBare<Client, Position> for L {}
+
+impl<Head, Tail, Client, Position> FitsLayers<PublishStack<Head, Tail>>
+    for PayloadQueue<Client, Position>
+where
+    Head: ServesBare<Client, Position>,
+    Self: FitsLayers<Tail>,
+{
+}
+
+#[cfg(all(test, ruststream_alloc))]
+mod tests {
+    use super::short_name;
+
+    #[test]
+    fn a_layer_is_named_without_its_path_and_parameters() {
+        assert_eq!(short_name("app::layers::Trace"), "Trace");
+        assert_eq!(
+            short_name("app::layers::Trace<other::Sink<core::fmt::Error>, u8>"),
+            "Trace"
+        );
+        assert_eq!(short_name("Trace"), "Trace");
     }
 }

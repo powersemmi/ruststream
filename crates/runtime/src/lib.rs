@@ -193,8 +193,8 @@ pub use failure::DispatchFailure;
 pub use failure::{FailurePolicies, FailurePolicy};
 #[doc(hidden)]
 pub use handle::{
-    AnyOutPos, MaybeSendSink, SelectEntry, SlotAdmit, SlotEntry, SlotPublish, SlotResponsesIn,
-    SlotTransactions,
+    AnyOutPos, DeclaredBodies, ListedBody, MaybeSendSink, PublishingSlot, SelectEntry, SetBody,
+    SlotAdmit, SlotEntry, SlotPublish, SlotResponsesIn, SlotTransactions,
 };
 #[doc(hidden)]
 pub use handle::{AsBodyFn, BodyCall, BodyTag, DeclareBody, FnBody, FnDecl};
@@ -343,6 +343,10 @@ pub use publish::{
 };
 #[doc(hidden)]
 pub use publish::{
+    HeadersOptional, QueueOf, ReplyLeaf, ReplyOf, RetryCopiesAndDeadLettersOf, ServesBare, SlotOf,
+};
+#[doc(hidden)]
+pub use publish::{
     KeepsPlaces, KeptPlaces, MountResponseCodec, RequestWithCodec, ResponsesReadBy, SharedPlaces,
     SlotResponseCodec,
 };
@@ -360,10 +364,10 @@ pub use publish::message_of;
 pub use publishing::PublishingHandler;
 #[doc(hidden)]
 pub use redelivery::{
-    AddressedCopy, AppliesDeclaration, BoundRetry, CopiesAddressed, CopiesThrough, CopyEnvelope,
-    CopyName, CopyPathAddress, CopyPathPairing, CopyPublisher, CountSource, DeclaredOn,
-    DefaultCopies, KeepCopies, KeepsCount, KeptAddress, KeptTransforms, LocalRetrySlot, NamedRetry,
-    NoCopies, NoCopyPath, NoPairing, NoRetry, OpenedSubscription, PairCopies, PairSlot,
+    AddressedCopy, AppliesDeclaration, BoundRetry, CopiesAddressed, CopiesThrough, CopiesUnder,
+    CopyEnvelope, CopyName, CopyPathAddress, CopyPathPairing, CopyPublisher, CountSource,
+    DeclaredOn, DefaultCopies, KeepCopies, KeepsCount, KeptAddress, KeptTransforms, LocalRetrySlot,
+    NamedRetry, NoCopies, NoCopyPath, NoPairing, NoRetry, OpenedSubscription, PairCopies, PairSlot,
     PrepareCopy, PublishesCopiesHere, ReadsCount, RetryCopies, RetryLeaf, RetryParts, RetryRoute,
     RetrySetup, RetrySlot, ScopeDelivery, SlotAddress, Undeclared, UnnamedRetry,
     open_mounted_subscriber,
@@ -385,9 +389,10 @@ pub use router::{
     AttachDeclaration, AttachRetry, AttemptsCounted, Balance, BatchPublishInjectMount,
     BatchPublishMount, BodyFits, ChainHead, DefaultReply, LayerFits, OpenLayered, OpenRoutes,
     OpenedBatchRoute, OpenedRoute, Plain, Poison, PoisonAt, PoisonMode, Poisoned, PoolFits,
-    PublishInjectMount, PublishMount, RawReplyInjectMount, RawReplyMount, ReplyAttachment,
-    RetryDestinationsDeclared, RouteMetadata, RouteSubscription, RouterBroker, RouterCommit,
-    RouterMount, RouterPipe, RunRoutes, RunsBatches, SplitHead, TakesPublishLayer, TakesWorkers,
+    PublishInjectMount, PublishMount, PublishesUnder, RawReplyInjectMount, RawReplyMount,
+    ReplyAttachment, RetryDestinationsDeclared, RouteMetadata, RouteSubscription, RouterBroker,
+    RouterCommit, RouterMount, RouterPipe, RunRoutes, RunsBatches, SplitHead, TakesPublishLayer,
+    TakesWorkers,
 };
 #[doc(hidden)]
 pub use router::{

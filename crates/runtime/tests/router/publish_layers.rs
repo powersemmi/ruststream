@@ -702,34 +702,6 @@ fn bare_copies() -> impl RouterDef<MemoryBroker> {
     Router::new().include(bare).out_retry(BarePublish).build()
 }
 
-// This pins a loss, not a wish: a layer that writes headers over a publisher without them has to be
-// refused before the service starts, and the change that does so turns this test round.
-#[tokio::test(start_paused = true)]
-async fn a_header_layer_over_a_publisher_without_headers_loses_the_copy() {
-    let captured = Captured::default();
-    let _installed = captured.install();
-    let app = RustStream::new(AppInfo::new("layers-bare-lost", "0.1.0"))
-        .publish_layer(Tag("a"))
-        .with_broker(MemoryBroker::new(), |b| b.include_router(bare_copies()));
-    let tb = TestApp::start(app).await.expect("harness start");
-
-    drive(&tb, &["layers.bare"]).await;
-    tb.advance(DELAY).await.expect("the copy");
-
-    let broker = tb.broker::<MemoryBroker>();
-    broker.subscriber("layers.bare").assert_called_once();
-    broker
-        .published::<Order>("layers.bare")
-        .assert_called_once();
-    let lines = captured.lines_with("publishing the message failed; message lost");
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    assert!(
-        lines[0].contains("subscription=layers.bare"),
-        "{}",
-        lines[0]
-    );
-}
-
 #[tokio::test(start_paused = true)]
 async fn the_copy_over_a_publisher_without_headers_arrives_when_no_layer_writes_one() {
     let app = RustStream::new(AppInfo::new("layers-bare-kept", "0.1.0"))

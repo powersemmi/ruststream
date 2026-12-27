@@ -263,6 +263,7 @@ impl<Layer: BlanketLayer, Pipe> LayerFits<LocalPipeline<Pipe>> for Layer {}
 // A local chain's replies travel the pipeline it was built with, over the one it is mounted
 // under, the way any router's do.
 impl<Pipe: OverPipeline> OverPipeline for LocalPipeline<Pipe> {
+    type Layers = Pipe::Layers;
     type Over<Tail: PublishPipeline + Clone + MaybeSend + 'static> = Pipe::Over<Tail>;
 
     fn over<Tail: PublishPipeline + Clone + MaybeSend + 'static>(
@@ -297,6 +298,7 @@ impl<P: Publisher> SendThrough<P> for LocalPipeline<PublishIdentity> {
 // The bottom of a local slot's publish path: the leaf call, lent the message as it arrives, with
 // nothing rebuilt or copied and the leaf's own error.
 impl<W> OutPipeline<W> for LocalPipeline<PublishIdentity> {
+    type Layers = PublishIdentity;
     type Error<E: StdError + Send + Sync + 'static> = E;
 
     fn from_publish_error<E: StdError + Send + Sync + 'static>(err: E) -> E {
@@ -339,6 +341,7 @@ impl<W, H, T> OutPipeline<W> for LocalPipeline<PublishStack<H, T>>
 where
     PublishStack<H, T>: OutPipeline<W>,
 {
+    type Layers = PublishStack<H, T>;
     type Error<E: StdError + Send + Sync + 'static> =
         <PublishStack<H, T> as OutPipeline<W>>::Error<E>;
 
@@ -348,6 +351,10 @@ where
 
     fn withheld<E: StdError + Send + Sync + 'static>() -> Option<Self::Error<E>> {
         <PublishStack<H, T> as OutPipeline<W>>::withheld()
+    }
+
+    fn counts_on_headers(&self) -> Option<&'static str> {
+        <PublishStack<H, T> as OutPipeline<W>>::counts_on_headers(&self.0)
     }
 
     fn send<'p, P>(

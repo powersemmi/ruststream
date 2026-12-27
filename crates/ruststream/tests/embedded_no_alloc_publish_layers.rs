@@ -4,20 +4,28 @@
 //!
 //! One layer marks what it wraps with a header and a bare one appends a byte to the payload, and
 //! each destination counts the messages that passed both.
+//!
+//! A layer that needs headers over a reply the publisher sends without them fails the startup,
+//! and the log says why.
 
 // The app and its handlers are not `Send`: the harness polls them inside the test's future.
 #![allow(clippy::future_not_send)]
 #![cfg(not(ruststream_alloc))]
 
 use std::error::Error;
+use std::fmt::{self, Write as _};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use assert_no_alloc::AllocDisabler;
 use futures::executor::block_on;
+use log::{Level, LevelFilter, Log, Metadata, Record};
 use ruststream::codec::PostcardCodec;
+use ruststream::diagnostics::LogLogger;
 use ruststream::memory::local::{
-    LocalMemoryBroker, LocalMemoryBus, LocalMemoryPublish, LocalMemorySource,
+    ConnectedLocalMemoryBroker, LocalMemoryBroker, LocalMemoryBus, LocalMemoryError,
+    LocalMemoryPublish, LocalMemoryPublisher, LocalMemorySource,
 };
 use ruststream::runtime::{
     BareOutgoing, BarePublishLayer, BarePublishNext, BoxError, EmbeddedApp, HandlerOutcome,
@@ -25,7 +33,10 @@ use ruststream::runtime::{
     Router, SubscriberSettings,
 };
 use ruststream::testing::embedded::TestApp;
-use ruststream::{Deserialized, OutSlot, Outgoing, Publisher, Serialized, nonzero, subscriber};
+use ruststream::{
+    Deserialized, FromFramework, OutSlot, Outgoing, OutgoingFor, PairError, PublishMessageError,
+    PublishOutcome, PublishPolicy, Publisher, Serialized, nonzero, subscriber,
+};
 use serde::{Deserialize, Serialize};
 
 /// Fails an allocation made while the harness polls the app.
@@ -233,4 +244,121 @@ fn a_local_routers_layer_runs_on_every_publish_position() -> Result<(), Box<dyn 
         tb.shutdown().await?;
         Ok(())
     })
+}
+
+/// A publisher that writes headers to no name.
+#[derive(Clone)]
+struct NoHeaders(LocalMemoryPublisher<4, 64, 16>);
+
+type Form = <LocalMemoryPublisher<4, 64, 16> as Publisher>::Payload;
+
+impl Publisher for NoHeaders {
+    type Payload = Form;
+    type Error = LocalMemoryError;
+    type Options = ();
+
+    fn carries_headers(&self, _destination: &str) -> bool {
+        false
+    }
+
+    async fn send<'msg>(
+        &self,
+        msg: OutgoingFor<'msg, Form>,
+        options: Option<&()>,
+        by: FromFramework,
+    ) -> PublishOutcome<'msg, LocalMemoryError, Form> {
+        self.0
+            .send(msg, options, by)
+            .await
+            .map_err(|failed| PublishMessageError::new(failed.into_error()))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct NoHeadersPublish;
+
+impl PublishPolicy<ConnectedLocalMemoryBroker<4, 64, 16>> for NoHeadersPublish {
+    type Live = NoHeaders;
+
+    async fn pair(
+        self,
+        connected: &ConnectedLocalMemoryBroker<4, 64, 16>,
+    ) -> Result<NoHeaders, PairError> {
+        Ok(NoHeaders(LocalMemoryPublish.pair(connected).await?))
+    }
+}
+
+/// The startup record, written into a fixed buffer: the harness polls the app under the failing
+/// allocator.
+struct Startup(Mutex<Line>);
+
+struct Line {
+    bytes: [u8; 1024],
+    len: usize,
+}
+
+impl fmt::Write for Line {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        let room = self.bytes.len() - self.len;
+        let take = text.len().min(room);
+        self.bytes[self.len..self.len + take].copy_from_slice(&text.as_bytes()[..take]);
+        self.len += take;
+        Ok(())
+    }
+}
+
+impl Log for Startup {
+    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+        metadata.level() <= Level::Error
+    }
+
+    fn log(&self, record: &Record<'_>) {
+        if record.target() == "ruststream::startup" {
+            let mut line = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            // The buffer takes what fits and never fails.
+            let _ = write!(line, "{}", record.args());
+            drop(line);
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+static STARTUP: Startup = Startup(Mutex::new(Line {
+    bytes: [0; 1024],
+    len: 0,
+}));
+
+/// The bus of the refused app.
+static REFUSED_BUS: LocalMemoryBus<4, 64, 16> = LocalMemoryBus::new();
+
+#[test]
+fn a_header_layer_over_a_reply_without_headers_fails_the_startup() -> Result<(), Box<dyn Error>> {
+    log::set_logger(&STARTUP)?;
+    log::set_max_level(LevelFilter::Error);
+    let app = EmbeddedApp::new()
+        .logger(LogLogger)
+        .with_broker(Bus::new(&REFUSED_BUS), |b| {
+            b.with_codec(PostcardCodec).merge(
+                Router::local()
+                    .publish_layer(Mark)
+                    .include(answer)
+                    .out_reply(NoHeadersPublish)
+                    .include(on_receipt),
+            )
+        });
+
+    assert!(block_on(TestApp::start(app)).is_err());
+
+    let line = STARTUP.0.lock().unwrap_or_else(PoisonError::into_inner);
+    let text = str::from_utf8(&line.bytes[..line.len])?;
+    assert!(
+        text.contains(
+            "subscription `asks`: publish layer `Mark` needs headers, and the publisher of \
+             its replies writes no headers to `receipts`."
+        ),
+        "{text}"
+    );
+    drop(line);
+    Ok(())
 }

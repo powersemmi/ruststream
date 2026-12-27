@@ -1,0 +1,37 @@
+error[E0277]: publish layer `Trace` needs headers, and publisher `BareQueue` writes none: `ruststream::runtime::SlotOf<Forwarded>`
+  --> tests/ui/header_layer_over_bare_slot.rs:34:22
+   |
+34 |             .include(forward)
+   |                      ^^^^^^^ this publish layer runs over a publisher without headers
+   |
+help: the trait `ruststream::runtime::ServesBare<BareQueue, ruststream::runtime::SlotOf<Forwarded>>` is not implemented for `Trace`
+  --> tests/ui/../support/bare.rs
+   |
+   | pub(crate) struct Trace;
+   | ^^^^^^^^^^^^^^^^^^^^^^^
+   = note: name a publisher that writes headers at this position (`.out_reply(..)`, `.out(..)` or `.out_retry(..)`), or remove the `.publish_layer(..)`
+   = note: or move the layer to a router whose publishers all write headers: `Router::publish_layer`, mounted with `include_router`
+   = note: a layer that writes no header needs none: implement `BarePublishLayer` for it instead of `PublishLayer`, and it runs over both
+   = note: a subscription has a publisher for its retry copies and dead letters even where its handler never retries: the one `.out_retry(..)` names, or the broker's default
+help: the trait `SlotPublish<M, Body>` is conditionally implemented for `Slot<M, W, E, Pipe, Body>`
+  --> $WORKSPACE/crates/runtime/src/handle/outs/any_entry.rs
+   |
+   | / impl<M, W, E, Pipe, Body> SlotPublish<M, Body> for Slot<M, W, E, Pipe, Body>
+   | | where
+   | |     M: OutSlot,
+   | |     W: Publisher,
+   | |     E: SlotEncoding + MaybeSendSync,
+   | |     Pipe: OutPipeline<W> + SlotResponseCodec<E, ResponseCodec: SlotEncoding>,
+   | |     QueueOf<W, SlotOf<M>>: FitsLayers<<Pipe as OutPipeline<W>>::Layers>,
+   | |____________________________--------------------------------------------^
+   |                              |
+   |                              unsatisfied requirement introduced here: `<<<BareQueue as Publisher>::Payload as PayloadForm>::Envelope as EnvelopeKind>::Queue<BareQueue, ruststream::runtime::SlotOf<Forwarded>>: ruststream::runtime::FitsLayers<<LocalPipeline<PublishStack<Trace, PublishIdentity>> as OutPipeline<BareQueue>>::Layers>`
+   = note: required for `ruststream::runtime::PayloadQueue<BareQueue, ruststream::runtime::SlotOf<Forwarded>>` to implement `ruststream::runtime::FitsLayers<PublishStack<Trace, PublishIdentity>>`
+   = note: required for `Slot<Forwarded, BareQueue, JsonCodec, LocalPipeline<PublishStack<Trace, PublishIdentity>>>` to implement `SlotPublish<Forwarded>`
+note: required by a bound in `forward`
+  --> tests/ui/header_layer_over_bare_slot.rs:22:1
+   |
+22 | #[subscriber(LocalMemorySource::new("bus/jobs"))]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `forward`
+23 | async fn forward(job: &Job<'_>, Out(out): Out<impl Publisher, Forwarded>) -> HandlerOutcome {
+   = note: this error originates in the attribute macro `subscriber` (in Nightly builds, run with -Z macro-backtrace for more info)

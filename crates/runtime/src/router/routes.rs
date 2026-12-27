@@ -183,6 +183,54 @@ pub trait AttemptsCounted<B: Broker, Via> {
     fn uncounted(&self) -> Option<&'static str>;
 }
 
+/// What the registration publishes (its reply, its retry copies and dead letters) fits the publish
+/// layers of `Pipe`. `Via` is as in [`AttemptsCounted`]. Machinery.
+#[doc(hidden)]
+pub trait PublishesUnder<B: Broker, Pipe, Via> {}
+
+/// Implements [`PublishesUnder`] for the routes whose copies alone run the publish layers.
+macro_rules! impl_copies_under {
+    ($([$($extra:tt)*] $route:ty),+ $(,)?) => {$(
+        impl<__Broker, __Pipe, __Via, $($extra)*>
+            $crate::router::PublishesUnder<__Broker, __Pipe, __Via> for $route
+        where
+            __Broker: $crate::Broker,
+            $route: $crate::router::RouteSubscription<__Broker>,
+            <<$route as $crate::router::RouteSubscription<__Broker>>::Copies as $crate::CopyPath>::Path:
+                $crate::CopiesUnder<
+                    __Broker,
+                    __Pipe,
+                    __Via,
+                    <$route as $crate::router::RouteSubscription<__Broker>>::Source,
+                >,
+        {
+        }
+    )+};
+}
+
+pub(super) use impl_copies_under;
+
+impl_copies_under!(
+    [S, H, Cx] SubscribeRoute<S, H, Cx>,
+    [S, H, Cx, Size] BatchRoute<S, H, Cx, Size>,
+);
+
+impl<B: Broker, Pipe, Via, S, H> PublishesUnder<B, Pipe, Via> for HandleRoute<S, H> {}
+
+impl<Route, Dead, B, Pipe, Via> PublishesUnder<B, Pipe, Via> for DeclaredRoute<Route, Dead>
+where
+    B: Broker,
+    Route: PublishesUnder<B, Pipe, Via>,
+{
+}
+
+impl<Route, B: Broker, Cx, Policy, Stack, Settled, Pipe, Via> PublishesUnder<B, Pipe, Via>
+    for RetriedRoute<Route, B, Cx, RetryParts<Policy, Stack>, Settled>
+where
+    Route: PublishesUnder<B, Pipe, CopiesThrough<Policy>>,
+{
+}
+
 /// Implements both for the routes that carry neither a retry position nor a declaration of their
 /// own: their destination is the descriptor's business, and the runtime reports one that cannot
 /// answer at startup.
@@ -670,10 +718,12 @@ where
 /// mounts on any app.
 ///
 /// A registration's retry copies and dead letters travel the publish pipeline its replies travel,
-/// which [`include_router`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.BrokerScope.html#method.include_router) gives at mount. No registration depends on `RetryPipeline`, which
-/// stays for signatures that name it: `RouterDef<B>`, with the parameter at its
-/// [`PublishIdentity`](crate::PublishIdentity) default, names what a builder function returns,
-/// with publish layers or without.
+/// which [`include_router`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.BrokerScope.html#method.include_router) gives at mount.
+///
+/// `RetryPipeline` is the publish pipeline of whoever holds the list, the app's in a broker scope:
+/// a registration that publishes over a queue without headers is accepted only where every layer
+/// of it runs without them. `RouterDef<B>`, with the parameter at its
+/// [`PublishIdentity`](crate::PublishIdentity) default, names what a builder function returns.
 pub trait RouterDef<B: Broker, State = (), RetryPipeline = PublishIdentity>:
     PoisonAt<Mode = Plain> + RetryDestinationsDeclared
 {
@@ -717,7 +767,10 @@ impl RouterHandlers for () {
 impl<B, Head, Tail, State, RetryPipeline> RouterDef<B, State, RetryPipeline> for (Head, Tail)
 where
     B: Broker + 'static,
-    Head: MountRoute<B, State> + RetryDestinationsDeclared + AttemptsCounted<B, DefaultCopies>,
+    Head: MountRoute<B, State>
+        + RetryDestinationsDeclared
+        + AttemptsCounted<B, DefaultCopies>
+        + PublishesUnder<B, RetryPipeline, DefaultCopies>,
     Tail: RouterDef<B, State, RetryPipeline>,
 {
     fn mount<G, PP, Sink>(self, global: &G, pipeline: &PP, sink: &mut Sink)

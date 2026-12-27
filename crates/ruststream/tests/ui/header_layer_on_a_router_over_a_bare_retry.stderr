@@ -1,0 +1,44 @@
+error[E0277]: publish layer `Trace` needs headers, and publisher `BareQueue` writes none: `ruststream::runtime::RetryCopiesAndDeadLettersOf<Name>`
+  --> tests/ui/header_layer_on_a_router_over_a_bare_retry.rs:28:26
+   |
+28 |         b.include_router(router)
+   |                          ^^^^^^ this publish layer runs over a publisher without headers
+   |
+help: the trait `ruststream::runtime::ServesBare<BareQueue, ruststream::runtime::RetryCopiesAndDeadLettersOf<Name>>` is not implemented for `Trace`
+  --> tests/ui/../support/bare_queue.rs
+   |
+   | pub struct Trace;
+   | ^^^^^^^^^^^^^^^^
+   = note: name a publisher that writes headers at this position (`.out_reply(..)`, `.out(..)` or `.out_retry(..)`), or remove the `.publish_layer(..)`
+   = note: or move the layer to a router whose publishers all write headers: `Router::publish_layer`, mounted with `include_router`
+   = note: a layer that writes no header needs none: implement `BarePublishLayer` for it instead of `PublishLayer`, and it runs over both
+   = note: a subscription has a publisher for its retry copies and dead letters even where its handler never retries: the one `.out_retry(..)` names, or the broker's default
+help: the trait `RouterDef<B, State, RetryPipeline>` is conditionally implemented for `Router<B, Routes, C, Layers, Pipe>`
+  --> $WORKSPACE/crates/runtime/src/router/builder.rs
+   |
+   | / impl<B, Routes, C, Layers, Pipe, State, RetryPipeline> RouterDef<B, State, RetryPipeline>
+   | |     for Router<B, Routes, C, Layers, Pipe>
+   | | where
+   | |     B: Broker + 'static,
+   | |     Routes: RouterDef<B, State, <Pipe as OverPipeline>::Layers>,
+   | |             --------------------------------------------------- unsatisfied requirement introduced here: `(ruststream_runtime::router::routes::RetriedRoute<ruststream_runtime::router::routes::SubscribeRoute<Name, Typed<MemoryMessage, ruststream_runtime::input::Decoded<Order>, JsonCodec, ruststream_runtime::handle::eager::SoloBody<Solo<Order>, (), FnBody<work, for<'a, 'b, 'c, 'd> fn(BodyTag<work>, &'a Order, &'b (), &'c mut ruststream::prelude::Context<'d>) -> impl Future<Output = Result<(), HandlerOutcome>> {work::<()>}>>>>, MemoryBroker, (), ruststream_runtime::redelivery::RetryParts<BarePublish, PublishTransformIdentity>>, ()): RouterDef<MemoryBroker, (), <PublishStack<Trace, PublishIdentity> as ruststream_runtime::publish::pipeline::OverPipeline>::Layers>`
+   | |     Layers: BlanketLayer + Clone + MaybeSendSync + 'static,
+   | |     Pipe: OverPipeline,
+   | |_______________________^
+   = note: required for `ruststream::runtime::PayloadQueue<BareQueue, ruststream::runtime::RetryCopiesAndDeadLettersOf<Name>>` to implement `ruststream::runtime::FitsLayers<PublishStack<Trace, PublishIdentity>>`
+   = note: required for `AddressedCopies` to implement `ruststream_runtime::redelivery::counted::CopiesUnder<MemoryBroker, PublishStack<Trace, PublishIdentity>, ruststream_runtime::redelivery::counted::CopiesThrough<BarePublish>, Name>`
+   = note: required for `ruststream_runtime::router::routes::SubscribeRoute<Name, Typed<MemoryMessage, ruststream_runtime::input::Decoded<Order>, JsonCodec, ruststream_runtime::handle::eager::SoloBody<Solo<Order>, (), FnBody<work, for<'a, 'b, 'c, 'd> fn(BodyTag<work>, &'a Order, &'b (), &'c mut ruststream::prelude::Context<'d>) -> impl Future<Output = Result<(), HandlerOutcome>> {work::<()>}>>>>` to implement `ruststream_runtime::router::routes::PublishesUnder<MemoryBroker, PublishStack<Trace, PublishIdentity>, ruststream_runtime::redelivery::counted::CopiesThrough<BarePublish>>`
+   = note: 1 redundant requirement hidden
+   = note: required for `ruststream_runtime::router::routes::RetriedRoute<ruststream_runtime::router::routes::SubscribeRoute<Name, Typed<MemoryMessage, ruststream_runtime::input::Decoded<Order>, JsonCodec, ruststream_runtime::handle::eager::SoloBody<Solo<Order>, (), FnBody<work, for<'a, 'b, 'c, 'd> fn(BodyTag<work>, &'a Order, &'b (), &'c mut ruststream::prelude::Context<'d>) -> impl Future<Output = Result<(), HandlerOutcome>> {work::<()>}>>>>, MemoryBroker, (), ruststream_runtime::redelivery::RetryParts<BarePublish, PublishTransformIdentity>>` to implement `ruststream_runtime::router::routes::PublishesUnder<MemoryBroker, PublishStack<Trace, PublishIdentity>, ruststream_runtime::redelivery::counted::DefaultCopies>`
+   = note: required for `(ruststream_runtime::router::routes::RetriedRoute<ruststream_runtime::router::routes::SubscribeRoute<Name, Typed<MemoryMessage, ruststream_runtime::input::Decoded<Order>, JsonCodec, ruststream_runtime::handle::eager::SoloBody<Solo<Order>, (), FnBody<work, for<'a, 'b, 'c, 'd> fn(BodyTag<work>, &'a Order, &'b (), &'c mut ruststream::prelude::Context<'d>) -> impl Future<Output = Result<(), HandlerOutcome>> {work::<()>}>>>>, MemoryBroker, (), ruststream_runtime::redelivery::RetryParts<BarePublish, PublishTransformIdentity>>, ())` to implement `RouterDef<MemoryBroker, (), PublishStack<Trace, PublishIdentity>>`
+   = note: 1 redundant requirement hidden
+   = note: required for `Router<MemoryBroker, (ruststream_runtime::router::routes::RetriedRoute<ruststream_runtime::router::routes::SubscribeRoute<Name, Typed<MemoryMessage, ruststream_runtime::input::Decoded<Order>, JsonCodec, ruststream_runtime::handle::eager::SoloBody<Solo<Order>, (), FnBody<work, for<'a, 'b, 'c, 'd> fn(BodyTag<work>, &'a Order, &'b (), &'c mut ruststream::prelude::Context<'d>) -> impl Future<Output = Result<(), HandlerOutcome>> {work::<()>}>>>>, MemoryBroker, (), ruststream_runtime::redelivery::RetryParts<BarePublish, PublishTransformIdentity>>, ()), (), Identity, PublishStack<Trace, PublishIdentity>>` to implement `RouterDef<MemoryBroker>`
+note: required by a bound in `ruststream::runtime::BrokerScope::<B, Layers, C, State, Pipeline, Pre>::include_router`
+  --> $WORKSPACE/crates/runtime-tokio/src/app/scope.rs
+   |
+   | impl<B: SendBroker, Layers, C, State, Pipeline, Pre>
+...
+   |     pub fn include_router<R>(
+...
+   |         R: RouterDef<B, State>,
+   |            ^^^^^^^^^^^^^^^^^^^ required by this bound in `BrokerScope::<B, Layers, C, State, Pipeline, Pre>::include_router`

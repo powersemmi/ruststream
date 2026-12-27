@@ -8,7 +8,7 @@
 
 use core::any::type_name;
 use core::marker::PhantomData;
-use ruststream_core::{MaybeSendSync, MaybeSync};
+use ruststream_core::{FitsLayers, MaybeSendSync, MaybeSync};
 use serde::Serialize;
 
 use crate::batch::AnswersBatches;
@@ -17,8 +17,9 @@ use crate::inject::FromStartup;
 use crate::input::{InputKind, Materialize};
 use crate::lifecycle::BoxError;
 use crate::publish::{
-    BatchPublishTransform, BatchTransformIdentity, Direct, ForReply, PublishCodec, PublishPipeline,
-    PublishTransform, RawReplyWiring, ReplyWiring, SendThrough, TypedPublisher,
+    BatchPublishTransform, BatchTransformIdentity, Direct, ForReply, NamesDestination,
+    PublishCodec, PublishPipeline, PublishTransform, Publishes, RawReplyWiring, ReplyWiring,
+    SendThrough, TypedPublisher, keeps_headers, refused,
 };
 use crate::publishing::{EncodeReply, PublishingCall, PublishingHandler, warn_ignored_reply_name};
 use crate::redelivery::{ScopeDelivery, Undeclared, open_local_subscription, startup_failure};
@@ -26,13 +27,14 @@ use crate::redelivery::{ScopeDelivery, Undeclared, open_local_subscription, star
 use crate::testing::coordinator::Origin;
 use crate::{
     BatchSubscriber, Broker, BuildBatchContext, BuildContext, Connected, PublishPolicy, Publisher,
-    RetryDeclaration, Serialized, Settle, Subscriber, SubscriptionSource,
+    QueueOf, ReplyLeaf, ReplyOf, RetryDeclaration, Serialized, Settle, Subscriber,
+    SubscriptionSource,
 };
 
 use super::fold_batch::{OneTaskBatchRoute, OpenBatchRoute};
 use super::fold_plan::{OneTaskRoute, OpenOneTaskRoute};
 use super::local::LocalPipeline;
-use super::routes_publish::{BatchPublishingRoute, PublishingRoute, RawReplyRoute};
+use super::routes_publish::{BatchPublishingRoute, PublishingRoute, RawReplyRoute, ReplyUse};
 
 /// The live typed stack an encoded reply wiring pairs into on broker `B`.
 type LocalStack<Policy, B, Enc, PL> =
@@ -67,9 +69,10 @@ where
     Def::Context: BuildContext<M> + MaybeSendSync + 'static,
     Policy: PublishPolicy<Connected<B>>,
     Policy::Live: Publisher,
+    QueueOf<Policy::Live, ReplyOf<Def::Reply>>: FitsLayers<Pipe>,
     Enc: PublishCodec<Codec: Clone>,
     PL: PublishTransform<ForReply<Def::Context>, <Policy::Live as Publisher>::Options>,
-    Pipe: Clone + MaybeSendSync + 'static,
+    Pipe: PublishPipeline + Clone + 'static,
     LocalPipeline<Pipe>: SendThrough<Policy::Live>,
 {
     type Source = Source;
@@ -110,9 +113,21 @@ where
             .pair_local(connected)
             .await
             .map_err(|err| startup_failure("reply publisher", &name, err))?;
-        let injections = Def::Injections::resolve(extra, connected, &subscriber)
+        // Asked once the subscription is open: a broker may learn the envelope of a name by
+        // subscribing.
+        let named = <ReplyUse<PL, Def::Context, <Policy::Live as Publisher>::Options>>::NAMES;
+        let destination = (!named).then(|| def.reply_name());
+        refused(
+            pipeline.counts_on_headers(),
+            || keeps_headers(publisher.leaf(), destination),
+            &name,
+            destination,
+            Publishes::Replies,
+        )
+        .map_err(|err| startup_failure("publish layer", &name, err))?;
+        let injections = Def::Injections::resolve(extra, connected, &subscriber, &name)
             .await
-            .map_err(|err| startup_failure("injections", &name, err))?;
+            .map_err(|err| err.startup_failure(&name))?;
         let handler = PublishingHandler {
             def,
             codec,
@@ -191,9 +206,9 @@ where
             .pair_local(connected)
             .await
             .map_err(|err| startup_failure("reply publisher", &name, err))?;
-        let injections = Def::Injections::resolve(extra, connected, &subscriber)
+        let injections = Def::Injections::resolve(extra, connected, &subscriber, &name)
             .await
-            .map_err(|err| startup_failure("injections", &name, err))?;
+            .map_err(|err| err.startup_failure(&name))?;
         let handler = PublishingHandler {
             def,
             codec,
@@ -254,6 +269,7 @@ where
     Def::Context: BuildBatchContext<M> + MaybeSendSync + 'static,
     Policy: PublishPolicy<Connected<B>>,
     Policy::Live: Publisher,
+    QueueOf<Policy::Live, ReplyOf<Def::Reply>>: FitsLayers<Pipe>,
     Enc: PublishCodec<Codec: Clone>,
     PL: MaybeSendSync,
     BL: BatchPublishTransform<Def::Context, <Policy::Live as Publisher>::Options>,
@@ -306,9 +322,18 @@ where
             .pair_local(connected)
             .await
             .map_err(|err| startup_failure("reply publisher", &name, err))?;
-        let injections = Def::Injections::resolve(extra, connected, &subscriber)
+        let destination = Some(def.reply_name());
+        refused(
+            pipeline.counts_on_headers(),
+            || keeps_headers(publisher.leaf(), destination),
+            &name,
+            destination,
+            Publishes::Replies,
+        )
+        .map_err(|err| startup_failure("publish layer", &name, err))?;
+        let injections = Def::Injections::resolve(extra, connected, &subscriber, &name)
             .await
-            .map_err(|err| startup_failure("injections", &name, err))?;
+            .map_err(|err| err.startup_failure(&name))?;
         let handler = BatchPublishingHandler {
             def,
             codec,

@@ -8,6 +8,8 @@
 // A thread-mode embassy task is never sent anywhere, and the app holds a bus that is not `Send`.
 #![allow(clippy::future_not_send)]
 
+#[path = "support/bare.rs"]
+mod bare;
 mod support;
 
 use core::cell::Cell;
@@ -17,6 +19,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
 use std::sync::Mutex;
 
+use bare::BarePublish;
 use embassy_executor::Spawner;
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemorySource};
 use ruststream::runtime::{
@@ -292,77 +295,118 @@ observer!(
     on_refused_copy => "bus/lost.refused",
     on_refused_reply => "bus/receipts.refused",
     on_refused_slot => "bus/slot.refused",
+    on_frames_reply => "bus/frames-receipts",
+    on_frames_copy => "bus/frames-copies",
+    on_signed => "bus/signed-receipts",
 );
 
 #[ruststream::app(runtime = embassy)]
-fn app(bus: Bus) -> EmbeddedApp<impl Mounts> {
-    EmbeddedApp::new().with_broker(bus, |b| {
-        b.publish_layer(Refuse)
-            .publish_layer(Sign('a'))
-            .publish_layer(Sign('b'))
-            .include(on_raw)
-            .include(on_coded)
-            .include(on_batch)
-            .include(on_slot)
-            .include(on_inner)
-            .include(on_refused_reply)
-            .include(on_refused_slot)
-            .include(on_named_copy)
-            .include(on_dead)
-            .include(on_refused_copy)
-            .merge(
-                Router::local()
-                    .publish_layer(Sign('i'))
-                    .publish_layer(Frame)
-                    .include(answer_inner)
-                    .include(forward_inner)
-                    .out(Inner, LocalMemoryPublish)
-                    .include(inner_again)
-                    .retry_capacity::<1>(),
-            )
-            .include(forward)
-            .out(Forwarded, LocalMemoryPublish)
-            .include(forward_stamped)
-            .out(Stamped, LocalMemoryPublish)
-            .transform(Stamp)
-            .include(answer_raw)
-            .include(answer_coded)
-            .include(answer_batch.batch(nonzero!(4)))
-            .include(answer_refused)
-            .include(again)
-            .retry_capacity::<1>()
-            .include(name_copies)
-            .out_retry(LocalMemoryPublish)
-            .transform(Stamp)
-            .to("bus/named.later")
-            .retry_capacity::<1>()
-            .include(spent)
-            .max_attempts(nonzero!(2u32))
-            .dead_letter("bus/dead")
-            .retry_capacity::<1>()
-            .include(lose)
-            .out_retry(LocalMemoryPublish)
-            .to("bus/lost.refused")
-            .retry_capacity::<1>()
-    })
+fn app(bus: Bus, framed: Bus) -> EmbeddedApp<impl Mounts> {
+    EmbeddedApp::new()
+        .with_broker(bus, |b| {
+            b.publish_layer(Refuse)
+                .publish_layer(Sign('a'))
+                .publish_layer(Sign('b'))
+                .include(on_raw)
+                .include(on_coded)
+                .include(on_batch)
+                .include(on_slot)
+                .include(on_inner)
+                .include(on_refused_reply)
+                .include(on_refused_slot)
+                .include(on_named_copy)
+                .include(on_dead)
+                .include(on_refused_copy)
+                .merge(
+                    Router::local()
+                        .publish_layer(Sign('i'))
+                        .publish_layer(Frame)
+                        .include(answer_inner)
+                        .include(forward_inner)
+                        .out(Inner, LocalMemoryPublish)
+                        .include(inner_again)
+                        .retry_capacity::<1>(),
+                )
+                .include(forward)
+                .out(Forwarded, LocalMemoryPublish)
+                .include(forward_stamped)
+                .out(Stamped, LocalMemoryPublish)
+                .transform(Stamp)
+                .include(answer_raw)
+                .include(answer_coded)
+                .include(answer_batch.batch(nonzero!(4)))
+                .include(answer_refused)
+                .include(again)
+                .retry_capacity::<1>()
+                .include(name_copies)
+                .out_retry(LocalMemoryPublish)
+                .transform(Stamp)
+                .to("bus/named.later")
+                .retry_capacity::<1>()
+                .include(spent)
+                .max_attempts(nonzero!(2u32))
+                .dead_letter("bus/dead")
+                .retry_capacity::<1>()
+                .include(lose)
+                .out_retry(LocalMemoryPublish)
+                .to("bus/lost.refused")
+                .retry_capacity::<1>()
+        })
+        // The way out beside a queue without headers: the chain keeps the layer that writes none,
+        // and the layer that signs a header covers the merged router alone.
+        .with_broker(framed, |b| {
+            b.publish_layer(Frame)
+                .include(answer_frames)
+                .out_reply(BarePublish)
+                .include(frames_again)
+                .out_retry(BarePublish)
+                .to("bus/frames-copies")
+                .retry_capacity::<1>()
+                .include(on_frames_reply)
+                .include(on_frames_copy)
+                .include(on_signed)
+                .merge(
+                    Router::local()
+                        .publish_layer(Sign('s'))
+                        .include(answer_signed)
+                        .build(),
+                )
+        })
+}
+
+#[subscriber(LocalMemorySource::new("bus/frames"), reply("bus/frames-receipts"))]
+async fn answer_frames(job: &Job<'_>) -> Receipt {
+    Receipt { bytes: job.0.len() }
+}
+
+#[subscriber(LocalMemorySource::new("bus/frames-again"))]
+async fn frames_again(_job: &Job<'_>) -> HandlerOutcome {
+    HandlerOutcome::retry_after(LATER)
+}
+
+#[subscriber(LocalMemorySource::new("bus/signed"), reply("bus/signed-receipts"))]
+async fn answer_signed(job: &Job<'_>) -> Receipt {
+    Receipt { bytes: job.0.len() }
 }
 
 /// What the scenario keeps in statics.
 struct Stand {
     bus: Bus,
+    framed: Bus,
     done: Cell<bool>,
 }
 
 /// Publishes on `subject` and returns what arrived.
-async fn after(stand: &Stand, subject: &str) -> Vec<String> {
-    publish(&stand.bus, subject, b"job").await;
+async fn after(bus: &Bus, subject: &str) -> Vec<String> {
+    publish(bus, subject, b"job").await;
     settle().await;
     advance(LATER).await;
     mem::take(&mut *SEEN.lock().expect("the log"))
 }
 
 async fn check(spawner: Spawner, stand: &'static Stand) {
-    spawner.spawn(app::task(stand.bus.clone()).expect("the app task is free"));
+    spawner
+        .spawn(app::task(stand.bus.clone(), stand.framed.clone()).expect("the app task is free"));
     settle().await;
 
     let cases: &[(&str, &str, &[&str])] = &[
@@ -418,7 +462,28 @@ async fn check(spawner: Spawner, stand: &'static Stand) {
         ),
     ];
     for &(what, subject, expected) in cases {
-        assert_eq!(after(stand, subject).await, expected, "{what}");
+        assert_eq!(after(&stand.bus, subject).await, expected, "{what}");
+        passed(what);
+    }
+    let framed: &[(&str, &str, &[&str])] = &[
+        (
+            "a reply to a queue without headers, framed",
+            "bus/frames",
+            &["bus/frames-receipts !"],
+        ),
+        (
+            "a kept copy to a queue without headers, framed",
+            "bus/frames-again",
+            &["bus/frames-copies !"],
+        ),
+        (
+            "a reply of a merged router that signs a header",
+            "bus/signed",
+            &["bus/signed-receipts s!"],
+        ),
+    ];
+    for &(what, subject, expected) in framed {
+        assert_eq!(after(&stand.framed, subject).await, expected, "{what}");
         passed(what);
     }
     assert!(
@@ -442,6 +507,7 @@ fn main() {
 
     let stand: &'static Stand = STAND.init(Stand {
         bus: Bus::new(),
+        framed: Bus::new(),
         done: Cell::new(false),
     });
     run(

@@ -74,6 +74,7 @@ pub mod outgoing;
 #[doc(hidden)]
 pub mod pairing;
 mod publisher;
+mod queue;
 mod refusal;
 mod schema;
 mod send;
@@ -127,6 +128,8 @@ pub use publisher::{
 };
 #[doc(hidden)]
 pub use publisher::{KeptPayload, PayloadEncode};
+#[doc(hidden)]
+pub use queue::{FitsLayers, HeaderedQueue, PayloadQueue, PublishIdentity};
 #[doc(hidden)]
 pub use refusal::{
     Destination, Lease, Place, PlaceRoom, Places, SentName, SinkOutcome, SinkRefusal, Unsent,

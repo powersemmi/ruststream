@@ -204,3 +204,42 @@ async fn a_bare_layer_goes_on_the_app_and_on_a_router() {
         .assert_called_once()
         .with_raw(br#"{"id":7}ra"#);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_header_layer_stays_on_its_router_beside_queues_without_headers() {
+    let app = RustStream::new(AppInfo::new("framed-headered-router", "0.1.0"))
+        .publish_layer(Frame(b'a'))
+        .with_broker(MemoryBroker::new(), |b| {
+            b.include_router(
+                Router::new()
+                    .publish_layer(Signed(b's'))
+                    .include(answer)
+                    .build(),
+            )
+            .include(answer_batch.batch(nonzero!(8)))
+            .out(Reply, BarePublish)
+            .include(forward)
+            .out(Forwarded, BarePublish)
+        });
+    let tb = TestApp::start(app).await.expect("startup failed");
+
+    for to in ["framed.requests", "framed.batch", "framed.forward"] {
+        send(&tb, to).await;
+    }
+    tb.settle().await.expect("settle failed");
+
+    let broker = tb.broker::<MemoryBroker>();
+    let signed = broker
+        .published::<Order>("framed.receipts")
+        .assert_called_once()
+        .with_raw(br#"{"id":7}sa"#);
+    let signature = signed.messages()[0].headers().get_str("x-signed");
+    assert_eq!(signature, Some("yes"));
+    for name in ["framed.batch.receipts", "framed.forwarded"] {
+        let sent = broker
+            .published::<Order>(name)
+            .assert_called_once()
+            .with_raw(br#"{"id":7}a"#);
+        assert!(sent.messages()[0].headers().is_empty(), "{name}");
+    }
+}

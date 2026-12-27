@@ -418,7 +418,12 @@ fn slot_binding_impls(
     let entries = bound_slot_entries(outs, &policies, &codecs, &pipelines);
     let bound_ty = sealed_ty(&quote!(::ruststream::runtime::Outs<(#(#entries,)*)>));
     let binding = bind_slots_impl(
-        name, generics, &policies, &codecs, &pipelines, &bound_ty, def_expr,
+        name,
+        generics,
+        outs,
+        [&policies, &codecs, &pipelines],
+        &bound_ty,
+        def_expr,
     );
     let witness_tys: Vec<&Type> = outs.iter().map(|out| out.ty).collect();
     quote! {
@@ -442,12 +447,14 @@ fn slot_binding_impls(
 fn bind_slots_impl(
     name: &Ident,
     generics: &Generics<'_>,
-    policies: &[Ident],
-    codecs: &[Ident],
-    pipelines: &[Ident],
+    outs: &[OutParam<'_>],
+    [policies, codecs, pipelines]: [&[Ident]; 3],
     bound_ty: &TokenStream2,
     def_expr: &TokenStream2,
 ) -> TokenStream2 {
+    let attached = numbered_idents("__rs_source", outs.len(), name);
+    let (extras, wrapped) = slot_extras(outs, [policies, codecs, pipelines], &attached);
+    let sources_ty = quote!((#((#policies, #codecs, #pipelines),)*));
     let declarations = generics.declarations();
     let self_ty = generics.self_ty(name);
     let predicates = generics.predicates();
@@ -455,7 +462,7 @@ fn bind_slots_impl(
         impl<#(#declarations,)* __RsBody, __RsConn, #(#policies,)* #(#codecs,)* #(#pipelines,)*>
             ::ruststream::runtime::BindSlotsBody<
                 __RsConn,
-                (#((#policies, #codecs, #pipelines),)*),
+                #sources_ty,
                 __RsBody,
             >
             for #self_ty
@@ -465,16 +472,44 @@ fn bind_slots_impl(
             #(#predicates,)*
         {
             type Bound = #bound_ty;
-            type Extra = (#((#policies, #codecs, #pipelines),)*);
+            type Extra = (#(#extras,)*);
 
             fn bind_body(
                 __rs_body: __RsBody,
-                sources: (#((#policies, #codecs, #pipelines),)*),
+                sources: #sources_ty,
             ) -> (Self::Bound, Self::Extra) {
-                (#def_expr, sources)
+                let (#(#attached,)*) = sources;
+                (#def_expr, (#(#wrapped,)*))
             }
         }
     }
+}
+
+/// The `Extra` type of every slot and the expression that makes it from the attached source.
+fn slot_extras(
+    outs: &[OutParam<'_>],
+    [policies, codecs, pipelines]: [&[Ident]; 3],
+    attached: &[Ident],
+) -> (Vec<TokenStream2>, Vec<TokenStream2>) {
+    outs.iter()
+        .enumerate()
+        .map(|(index, out)| {
+            let (policy, codec, pipeline) = (&policies[index], &codecs[index], &pipelines[index]);
+            let source = &attached[index];
+            let bare = quote!((#policy, #codec, #pipeline));
+            if !publishes(out) {
+                return (bare, quote!(#source));
+            }
+            let shape = match out.bodies {
+                Some(BodyDecl::List(_)) => quote!(::ruststream::runtime::ListedBody),
+                Some(BodyDecl::Set(_)) | None => quote!(::ruststream::runtime::SetBody),
+            };
+            (
+                quote!(::ruststream::runtime::PublishingSlot<#bare, #shape>),
+                quote!(::ruststream::runtime::PublishingSlot::new(#source)),
+            )
+        })
+        .unzip()
 }
 
 /// One generic parameter per slot, `{prefix}0`, `{prefix}1`, .., spanned at the handler's name.
@@ -698,18 +733,7 @@ impl NeutralArena {
             bounds.push(quote! {
                 #entry: ::ruststream::runtime::SlotEntry<#marker, #body, Wire: #capability>
             });
-            if out.bounds.iter().any(|bound| {
-                capability_named(
-                    bound,
-                    &[
-                        "Publisher",
-                        "TransactionalPublisher",
-                        "OwnedTransactions",
-                        "Requester",
-                        "RequestReply",
-                    ],
-                )
-            }) {
+            if publishes(out) {
                 bounds.push(quote! {
                     #entry: ::ruststream::runtime::SlotPublish<#marker, #body>
                 });
@@ -776,6 +800,22 @@ impl NeutralArena {
             bindings,
         }
     }
+}
+
+/// Whether the slot's bound names a capability that publishes.
+fn publishes(out: &OutParam<'_>) -> bool {
+    out.bounds.iter().any(|bound| {
+        capability_named(
+            bound,
+            &[
+                "Publisher",
+                "TransactionalPublisher",
+                "OwnedTransactions",
+                "Requester",
+                "RequestReply",
+            ],
+        )
+    })
 }
 
 /// The capability bounds with the codec of a `Requester<Registry>` taken off, and that codec.

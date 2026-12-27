@@ -2,6 +2,7 @@
 
 use core::any::type_name;
 use core::fmt;
+pub use ruststream_core::PublishIdentity;
 use ruststream_core::{MaybeSend, MaybeSendSync, MaybeSync, Places};
 
 use super::{Outgoing, PipelinePublishError};
@@ -34,7 +35,11 @@ pub trait PublishPipeline: MaybeSendSync {
         options: Option<&'a P::Options>,
     ) -> impl Future<Output = Result<(), BoxError>> + MaybeSend + 'a;
 
-    /// What in this chain counts on headers: the first layer that does, by its type name.
+    /// Whether some layer of this chain needs headers. Machinery.
+    #[doc(hidden)]
+    const COUNTS_ON_HEADERS: bool = false;
+
+    /// What in this chain needs headers: the first layer that does, by its type name.
     #[doc(hidden)]
     #[must_use]
     fn counts_on_headers(&self) -> Option<&'static str> {
@@ -105,12 +110,6 @@ impl<Pipeline: PublishPipeline, P: Publisher> SendThrough<P> for Pipeline {
     }
 }
 
-/// The terminal [`PublishPipeline`]: no middleware, just the broker send. The default where
-/// neither the app ([`publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer))
-/// nor the router ([`Router::publish_layer`](crate::Router::publish_layer)) adds a layer.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct PublishIdentity;
-
 impl PublishPipeline for PublishIdentity {
     async fn send_copy<'a, 'p: 'a, P: Publisher>(
         &'a self,
@@ -178,6 +177,8 @@ impl<Head, Tail> PublishStack<Head, Tail> {
 }
 
 impl<Head: PublishLayer, Tail: PublishPipeline> PublishPipeline for PublishStack<Head, Tail> {
+    const COUNTS_ON_HEADERS: bool = Head::COUNTS_ON_HEADERS || Tail::COUNTS_ON_HEADERS;
+
     fn counts_on_headers(&self) -> Option<&'static str> {
         self.head
             .counts_on_headers()
@@ -209,6 +210,11 @@ impl<Head: PublishLayer, Tail: PublishPipeline> PublishPipeline for PublishStack
 /// it is mounted under. Machinery.
 #[doc(hidden)]
 pub trait OverPipeline {
+    // Why: what the router's list is judged against, so a queue nobody named is asked only what
+    // `EnvelopeKind::Queue` promises.
+    /// The publish layers of the chain, without what wraps them.
+    type Layers;
+
     /// This chain's layers in front of `Tail`.
     type Over<Tail: PublishPipeline + Clone + MaybeSend + 'static>: PublishPipeline
         + Clone
@@ -223,6 +229,7 @@ pub trait OverPipeline {
 }
 
 impl OverPipeline for PublishIdentity {
+    type Layers = Self;
     type Over<Tail: PublishPipeline + Clone + MaybeSend + 'static> = Tail;
 
     fn over<Tail: PublishPipeline + Clone + MaybeSend + 'static>(&self, tail: &Tail) -> Tail {
@@ -235,6 +242,7 @@ where
     Head: PublishLayer + Clone + MaybeSend + 'static,
     Rest: OverPipeline,
 {
+    type Layers = Self;
     type Over<Tail: PublishPipeline + Clone + MaybeSend + 'static> =
         PublishStack<Head, Rest::Over<Tail>>;
 
@@ -254,9 +262,59 @@ where
 /// [`RustStream::publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer),
 /// or to one router with [`Router::publish_layer`](crate::Router::publish_layer).
 ///
-/// A `PublishLayer` counts on headers: it is for queues whose envelope has them. A layer that
+/// A `PublishLayer` needs headers: it is for queues whose envelope has them. A layer that
 /// writes none implements [`BarePublishLayer`](crate::BarePublishLayer) and serves queues with
 /// headers and without.
+///
+/// A header layer over a queue without headers does not compile: keep it on a router of the queues
+/// that have them ([`Router::publish_layer`](crate::Router::publish_layer)) and off the app.
+///
+/// # Examples
+///
+/// ```
+/// use std::error::Error;
+///
+/// use ruststream::memory::prelude::*;
+/// use ruststream::runtime::{Outgoing as Message, PublishLayer, PublishNext, PublishPipeline};
+/// use serde::{Deserialize, Serialize};
+///
+/// /// Names the sending service in a header.
+/// #[derive(Clone)]
+/// struct FromService;
+///
+/// impl PublishLayer for FromService {
+///     async fn on_publish<'a, N: PublishPipeline, P: Publisher>(
+///         &'a self,
+///         out: &'a mut Message<'_>,
+///         next: PublishNext<'a, N, P>,
+///     ) -> Result<(), Box<dyn Error + Send + Sync>> {
+///         out.headers_mut().insert("x-service", "orders");
+///         next.run(out).await
+///     }
+/// }
+///
+/// #[derive(Deserialize)]
+/// struct Order {
+///     id: u64,
+/// }
+///
+/// #[derive(Serialize, Outgoing)]
+/// struct Receipt {
+///     id: u64,
+/// }
+///
+/// #[subscriber("orders", reply("receipts"))]
+/// async fn confirm(order: &Order) -> Receipt {
+///     Receipt { id: order.id }
+/// }
+///
+/// fn app() -> impl App {
+///     RustStream::new(AppInfo::new("orders", "0.1.0"))
+///         .publish_layer(FromService)
+///         .with_broker(MemoryBroker::new(), |b| b.include(confirm))
+/// }
+/// # fn main() {}
+/// ```
 pub trait PublishLayer: MaybeSendSync {
     /// Handle the outgoing message, calling `next` to continue the pipeline.
     fn on_publish<'a, N: PublishPipeline, P: Publisher>(
@@ -265,20 +323,24 @@ pub trait PublishLayer: MaybeSendSync {
         next: PublishNext<'a, N, P>,
     ) -> impl Future<Output = Result<(), BoxError>> + MaybeSend + 'a;
 
-    /// The name of what in this layer counts on headers, asked once at startup.
+    /// Whether this layer needs headers. Machinery.
+    #[doc(hidden)]
+    const COUNTS_ON_HEADERS: bool = true;
+
+    /// The name of what in this layer needs headers, asked once at startup.
     #[doc(hidden)]
     #[must_use]
     fn counts_on_headers(&self) -> Option<&'static str> {
-        Some(type_name::<Self>())
+        Self::COUNTS_ON_HEADERS.then(type_name::<Self>)
     }
 }
 
 /// A cursor over the rest of the publish pipeline, ending in the broker send. Handed to a
 /// [`PublishLayer`]; call [`run`](Self::run) to continue.
 pub struct PublishNext<'a, N, P: Publisher> {
-    tail: &'a N,
-    send: &'a P,
-    options: Option<&'a P::Options>,
+    pub(super) tail: &'a N,
+    pub(super) send: &'a P,
+    pub(super) options: Option<&'a P::Options>,
 }
 
 impl<'a, N: PublishPipeline, P: Publisher> PublishNext<'a, N, P> {
@@ -308,24 +370,24 @@ mod tests {
     struct Writes;
 
     impl PublishLayer for Writes {
-        fn on_publish<'a, N: PublishPipeline, P: Publisher>(
+        async fn on_publish<'a, N: PublishPipeline, P: Publisher>(
             &'a self,
             out: &'a mut Outgoing<'_>,
             next: PublishNext<'a, N, P>,
-        ) -> impl Future<Output = Result<(), BoxError>> + Send + 'a {
-            next.run(out)
+        ) -> Result<(), BoxError> {
+            next.run(out).await
         }
     }
 
     struct Frames;
 
     impl BarePublishLayer for Frames {
-        fn on_publish<'a, N: PublishPipeline, P: Publisher>(
+        async fn on_publish<'a, N: PublishPipeline, P: Publisher>(
             &'a self,
             out: BareOutgoing<'a, '_>,
             next: BarePublishNext<'a, N, P>,
-        ) -> impl Future<Output = Result<(), BoxError>> + Send + 'a {
-            next.run(out)
+        ) -> Result<(), BoxError> {
+            next.run(out).await
         }
     }
 
