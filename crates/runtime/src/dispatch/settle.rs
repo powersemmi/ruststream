@@ -48,6 +48,8 @@ use crate::redelivery::RetryCopies;
 use crate::redelivery::RetryRoute;
 #[cfg(all(feature = "testing", ruststream_alloc))]
 use crate::testing::coordinator::{Coordinator, in_harness_scope};
+#[cfg(feature = "testing")]
+use crate::testing::harness_section;
 use crate::{AckError, HeaderSet, Settle};
 #[cfg(ruststream_alloc)]
 use ruststream_core::Places;
@@ -62,6 +64,37 @@ fn current_retry_count(headers: &HeaderSet) -> u64 {
         .get_str(RETRY_COUNT_HEADER)
         .and_then(|v| v.parse().ok())
         .unwrap_or(0)
+}
+
+/// Requeues the delivery at once. Under the harness a requeue the broker took is a redelivery on
+/// its way, which a live settle waits for.
+// Recorded after the nack: the dispatch counts itself in flight until the settlement is over, so
+// no settle reads the app as idle between the two.
+// Not an `async fn` without the harness: a frame of its own would sit between the caller and the
+// nack for nothing.
+#[cfg(not(feature = "testing"))]
+fn requeue<M: Settle, C>(
+    slot: &mut Slot<M>,
+    _delivery: &Delivery<C>,
+) -> impl Future<Output = Result<(), AckError>> {
+    slot.take().nack(true)
+}
+
+/// Requeues the delivery at once. Under the harness a requeue the broker took is a redelivery on
+/// its way, which a live settle waits for.
+// Recorded after the nack: the dispatch counts itself in flight until the settlement is over, so
+// no settle reads the app as idle between the two.
+#[cfg(feature = "testing")]
+// `Send` exactly where the runner's delivery is.
+#[allow(clippy::future_not_send)]
+async fn requeue<M: Settle, C>(slot: &mut Slot<M>, delivery: &Delivery<C>) -> Result<(), AckError> {
+    let accepted = slot.take().nack(true).await;
+    if accepted.is_ok()
+        && let Some(coordinator) = delivery.hooks.coordinator()
+    {
+        harness_section(|| coordinator.expect_requeue(delivery.subscription));
+    }
+    accepted
 }
 
 /// Settles one delivery by `outcome`, logging an ack / nack failure without propagating it.
@@ -259,19 +292,19 @@ where
     Host: HostDetach<Kept: PrepareKept<C>, Retry: RetryCopies<C>>,
 {
     if delivery.declaration.declares_nothing() {
-        return slot.take().nack(true).await;
+        return requeue(slot, delivery).await;
     }
     // The broker moves this subscription's deliveries itself: its requeue is what an immediate
     // retry is, and the declaration is the broker's to apply, so no cap is read here, as on the
     // native delayed path.
     let Some(path) = copy_path(host) else {
-        return slot.take().nack(true).await;
+        return requeue(slot, delivery).await;
     };
     match redelivery_of(slot.get(), delivery) {
         // The broker counts its own redeliveries, so its requeue carries the count forward and
         // there is nothing for a copy to add.
         Redelivery::Subscription if delivery.attempts.of_broker(slot.get()).is_some() => {
-            slot.take().nack(true).await
+            requeue(slot, delivery).await
         }
         Redelivery::Subscription => {
             send_copy(
@@ -392,7 +425,10 @@ where
             .await
         }
         CopyPath::Kept(kept) => {
-            keep_copy(slot, name, target, delay, reaction, kept, host, build_cx).await
+            keep_copy(
+                slot, name, target, delay, reaction, kept, delivery, host, build_cx,
+            )
+            .await
         }
     }
 }
@@ -580,7 +616,7 @@ async fn requeue_now<M: Settle, C, Host: HostDetach>(
             );
         }
     }
-    slot.take().nack(true).await
+    requeue(slot, delivery).await
 }
 
 /// Sends the delivery to the declared dead-letter `destination` at once, saying so where it goes
@@ -768,7 +804,7 @@ where
             subscription = %name,
             "the store of delayed retries is full; requeuing the delivery now",
         );
-        return slot.take().nack(true).await;
+        return requeue(slot, delivery).await;
     }
     match slot.take().nack(false).await {
         Ok(()) | Err(AckError::Unsupported) => {}

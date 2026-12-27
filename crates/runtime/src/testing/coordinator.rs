@@ -69,6 +69,10 @@ impl fmt::Debug for Coordinator {
     }
 }
 
+/// How long a live settle, with nothing running and nothing happening, waits for a requeued
+/// delivery before it takes the broker to have dropped it (a delivery limit of its own).
+const REQUEUE_GRACE: Duration = Duration::from_secs(1);
+
 /// How many publishes the record holds before it first grows: a test that counts what its own
 /// publishes allocate (each records one entry) measures the publishes, not the record's growth.
 const PUBLISHED_UP_FRONT: usize = 1024;
@@ -92,8 +96,8 @@ struct Inner {
     /// Each connected broker's address, with the registration it belongs to: what a paired
     /// publisher's [`Origin`] resolves against.
     brokers: Mutex<Vec<(usize, usize)>>,
-    /// The redeliveries a broker took on to make later (a native `nack_after`), for a live settle
-    /// to wait for once they fall due.
+    /// The redeliveries a broker took on to make (a `nack_after` once it falls due, a requeue at
+    /// once), for a live settle to wait for.
     redeliveries: Mutex<Vec<DueRedelivery>>,
     timers: Mutex<Vec<Timer>>,
     hooks: Hooks,
@@ -125,6 +129,8 @@ struct Unsettled {
     subscription: String,
     handled: usize,
     expected: usize,
+    /// Every delivery still missing, on any subscription, is a requeue the broker may never make.
+    requeue_only: bool,
 }
 
 /// A redelivery a broker accepted to make at `due`, to the subscription of the app numbered
@@ -132,6 +138,9 @@ struct Unsettled {
 struct DueRedelivery {
     subscription: usize,
     due: Instant,
+    /// Made by a requeue, which promises nothing: a broker with a delivery limit of its own takes
+    /// it and drops the message.
+    requeued: bool,
 }
 
 /// A scheduled delayed redelivery (`nack_after` / `retry_after`): its deadline and the task that
@@ -600,14 +609,29 @@ impl Coordinator {
     /// Notes that a broker accepted to redeliver a delivery of the subscription numbered
     /// `subscription` after `delay` on its own timer.
     pub(crate) fn expect_redelivery(&self, subscription: usize, delay: Duration) {
+        self.expect(DueRedelivery {
+            subscription,
+            due: Instant::now() + delay,
+            requeued: false,
+        });
+    }
+
+    /// Notes that a broker took back a delivery of the subscription numbered `subscription` to
+    /// deliver it again.
+    pub(crate) fn expect_requeue(&self, subscription: usize) {
+        self.expect(DueRedelivery {
+            subscription,
+            due: Instant::now(),
+            requeued: true,
+        });
+    }
+
+    fn expect(&self, redelivery: DueRedelivery) {
         self.inner
             .redeliveries
             .lock()
             .expect("coordinator redeliveries mutex poisoned")
-            .push(DueRedelivery {
-                subscription,
-                due: Instant::now() + delay,
-            });
+            .push(redelivery);
         self.inner.notify.notify_waiters();
     }
 
@@ -615,10 +639,15 @@ impl Coordinator {
     /// (every publish its broker delivers to it, as that broker's routing says, and every
     /// redelivery due to it by now), and whether anything is running. Both answers are of one
     /// moment.
+    ///
+    /// With `give_up`, and nothing running or missing but requeues, those requeues are forgotten
+    /// for the rest of the run, unless one was made less than [`REQUEUE_GRACE`] ago: the app moved
+    /// on after the wait that found it quiet, and is waited for afresh.
     fn standing(
         &self,
         subscriptions: &[LiveSubscription],
         routing: Routing<'_>,
+        give_up: bool,
     ) -> (Option<Unsettled>, bool) {
         // Why all three are held while the running count is read: read one after another, a
         // dispatch that publishes and ends in between is seen by neither answer. Every writer
@@ -633,7 +662,7 @@ impl Coordinator {
             .published
             .lock()
             .expect("coordinator published mutex poisoned");
-        let redeliveries = self
+        let mut redeliveries = self
             .inner
             .redeliveries
             .lock()
@@ -641,13 +670,45 @@ impl Coordinator {
         let running = self.inner.in_flight.load(Ordering::SeqCst) > 0;
         let now = Instant::now();
         let handled = Self::handled(&records, subscriptions);
-        let mut expected = Self::routed_publishes(&published, subscriptions, routing);
-        Self::add_due_redeliveries(&redeliveries, subscriptions, now, &mut expected);
+        let mut promised = Self::routed_publishes(&published, subscriptions, routing);
+        Self::add_due_redeliveries(&redeliveries, false, subscriptions, now, &mut promised);
+        let mut expected = promised.clone();
+        Self::add_due_redeliveries(&redeliveries, true, subscriptions, now, &mut expected);
+        let requeue_only = handled
+            .iter()
+            .zip(&promised)
+            .all(|(&handled, &promised)| handled >= promised);
+        let quiet = redeliveries
+            .iter()
+            .filter(|due| due.requeued)
+            .all(|due| due.due + REQUEUE_GRACE <= now);
+        if give_up && quiet && requeue_only && !running {
+            Self::forget_requeues(&mut redeliveries, subscriptions, &handled, &expected);
+            expected = promised;
+        }
         drop((records, published, redeliveries));
         (
-            Self::first_unsettled(subscriptions, &handled, expected),
+            Self::first_unsettled(subscriptions, &handled, expected, requeue_only),
             running,
         )
+    }
+
+    /// Removes, for each subscription, as many requeues as deliveries it is still missing.
+    fn forget_requeues(
+        redeliveries: &mut Vec<DueRedelivery>,
+        subscriptions: &[LiveSubscription],
+        handled: &[usize],
+        expected: &[usize],
+    ) {
+        for ((subscription, &handled), &expected) in subscriptions.iter().zip(handled).zip(expected)
+        {
+            let mut missing = expected.saturating_sub(handled);
+            redeliveries.retain(|due| {
+                let forget = missing > 0 && due.requeued && due.subscription == subscription.id;
+                missing -= usize::from(forget);
+                !forget
+            });
+        }
     }
 
     /// How many deliveries each subscription has handled, in `subscriptions` order.
@@ -696,9 +757,11 @@ impl Coordinator {
         expected
     }
 
-    /// Adds to `expected` every redelivery due to each subscription by `now`.
+    /// Adds to `expected` every redelivery due to each subscription by `now`, of the requeues or
+    /// of the promised ones as `requeued` says.
     fn add_due_redeliveries(
         redeliveries: &[DueRedelivery],
+        requeued: bool,
         subscriptions: &[LiveSubscription],
         now: Instant,
         expected: &mut [usize],
@@ -706,7 +769,11 @@ impl Coordinator {
         for (index, subscription) in subscriptions.iter().enumerate() {
             expected[index] += redeliveries
                 .iter()
-                .filter(|due| due.subscription == subscription.id && due.due <= now)
+                .filter(|due| {
+                    due.requeued == requeued
+                        && due.subscription == subscription.id
+                        && due.due <= now
+                })
                 .count();
         }
     }
@@ -716,6 +783,7 @@ impl Coordinator {
         subscriptions: &[LiveSubscription],
         handled: &[usize],
         expected: Vec<usize>,
+        requeue_only: bool,
     ) -> Option<Unsettled> {
         subscriptions.iter().zip(handled).zip(expected).find_map(
             |((subscription, &handled), expected)| {
@@ -723,13 +791,16 @@ impl Coordinator {
                     subscription: subscription.name.clone(),
                     handled,
                     expected,
+                    requeue_only,
                 })
             },
         )
     }
 
     /// Waits until every subscription in `subscriptions` has handled what it is owed and no
-    /// handler is running, or fails once `deadline` has passed.
+    /// handler is running, or fails once `deadline` has passed. A requeued delivery the broker
+    /// does not hand back within [`REQUEUE_GRACE`] of quiet is given up on without an error; a
+    /// deadline that ends the quiet sooner fails.
     ///
     /// # Errors
     ///
@@ -745,6 +816,7 @@ impl Coordinator {
         // Why a deadline: a live broker holds the messages in flight, and nothing in this process
         // can read its queues to tell a message still on its way from one that will never arrive.
         let until = Instant::now() + deadline;
+        let mut give_up = false;
         loop {
             // Interest is registered before the state is read, so a record or a settlement landing
             // in between still wakes the wait below.
@@ -752,11 +824,23 @@ impl Coordinator {
             tokio::pin!(notified);
             notified.as_mut().enable();
 
-            let (owed, running) = self.standing(subscriptions, routing);
+            let (owed, running) = self.standing(subscriptions, routing, give_up);
             if owed.is_none() && !running {
                 return Ok(());
             }
-            if time::timeout_at(until, notified).await.is_err() {
+            // Every event restarts the grace, so it measures quiet rather than the whole chain.
+            let requeue_only = !running && owed.as_ref().is_some_and(|owed| owed.requeue_only);
+            // A deadline inside the grace cuts it short, and a service that retries without a limit
+            // is between two deliveries at most moments: nothing is given up on then.
+            let quiet = Instant::now() + REQUEUE_GRACE;
+            let grace = requeue_only && quiet <= until;
+            give_up = false;
+            let wake = if grace { quiet } else { until };
+            if time::timeout_at(wake, notified).await.is_err() {
+                if grace {
+                    give_up = true;
+                    continue;
+                }
                 let (subscription, handled, expected) = owed.map_or((None, 0, 0), |owed| {
                     (Some(owed.subscription), owed.handled, owed.expected)
                 });
@@ -967,7 +1051,7 @@ mod tests {
         send(&coordinator, 0, &brokers.east, "audit").await;
 
         let owed = coordinator
-            .standing(&subscriptions, &routing)
+            .standing(&subscriptions, &routing, false)
             .0
             .expect("the publish to orders.eu is owed to orders.*");
         assert_eq!(
@@ -976,7 +1060,12 @@ mod tests {
         );
 
         coordinator.record(handled(&subscriptions[0]));
-        assert!(coordinator.standing(&subscriptions, &routing).0.is_none());
+        assert!(
+            coordinator
+                .standing(&subscriptions, &routing, false)
+                .0
+                .is_none()
+        );
     }
 
     /// A publish is owed on the broker its publisher was paired against, not on the broker that
@@ -990,17 +1079,27 @@ mod tests {
         // A handler on east holding a publisher paired against west publishes to west.
         send(&coordinator, 0, &brokers.west, "orders").await;
         let owed = coordinator
-            .standing(&subscriptions, &routing)
+            .standing(&subscriptions, &routing, false)
             .0
             .expect("west's subscription is owed the publish");
         assert_eq!((owed.handled, owed.expected), (0, 1));
 
         // A delivery on east, the broker that holds the publisher, is not the one it owes.
         coordinator.record(handled(&subscriptions[0]));
-        assert!(coordinator.standing(&subscriptions, &routing).0.is_some());
+        assert!(
+            coordinator
+                .standing(&subscriptions, &routing, false)
+                .0
+                .is_some()
+        );
 
         coordinator.record(handled(&subscriptions[1]));
-        assert!(coordinator.standing(&subscriptions, &routing).0.is_none());
+        assert!(
+            coordinator
+                .standing(&subscriptions, &routing, false)
+                .0
+                .is_none()
+        );
         assert_eq!(coordinator.published(1, "orders").len(), 1);
         assert!(coordinator.published(0, "orders").is_empty());
     }
@@ -1022,7 +1121,7 @@ mod tests {
         }
         coordinator.record(handled(&subscriptions[1]));
         let owed = coordinator
-            .standing(&subscriptions, &routing)
+            .standing(&subscriptions, &routing, false)
             .0
             .expect("the last us is still on its way to the wildcard");
         assert_eq!(
@@ -1031,7 +1130,12 @@ mod tests {
         );
 
         coordinator.record(handled(&subscriptions[0]));
-        assert!(coordinator.standing(&subscriptions, &routing).0.is_none());
+        assert!(
+            coordinator
+                .standing(&subscriptions, &routing, false)
+                .0
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -1051,7 +1155,7 @@ mod tests {
         coordinator.record(handled(&subscriptions[0]));
         coordinator.record(handled(&subscriptions[1]));
         let owed = coordinator
-            .standing(&subscriptions, &routing)
+            .standing(&subscriptions, &routing, false)
             .0
             .expect("the wildcard is owed both publishes");
         assert_eq!(
@@ -1060,7 +1164,12 @@ mod tests {
         );
 
         coordinator.record(handled(&subscriptions[0]));
-        assert!(coordinator.standing(&subscriptions, &routing).0.is_none());
+        assert!(
+            coordinator
+                .standing(&subscriptions, &routing, false)
+                .0
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -1074,7 +1183,12 @@ mod tests {
             PipelinePublish::capture::<_, ()>(&msg, None).sent().await;
         })
         .await;
-        assert!(coordinator.standing(&subscriptions, &routing).0.is_none());
+        assert!(
+            coordinator
+                .standing(&subscriptions, &routing, false)
+                .0
+                .is_none()
+        );
         assert!(coordinator.published(0, "orders").is_empty());
     }
 
@@ -1161,7 +1275,11 @@ mod tests {
             while !relay.is_finished() {
                 // The inbox is owed a handled delivery, so a settle that finds nothing owed read
                 // the relay as handled, and the relay's publish then owes `orders` a delivery.
-                if coordinator.standing(&subscriptions, &routing).0.is_none() {
+                if coordinator
+                    .standing(&subscriptions, &routing, false)
+                    .0
+                    .is_none()
+                {
                     let orders_handled =
                         coordinator.with_records(0, "orders", Within::ALL, |records| records.len());
                     assert_eq!(
@@ -1172,6 +1290,86 @@ mod tests {
             }
             relay.join().expect("the relay thread finishes");
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_requeue_is_given_up_only_once_every_publish_is_handled() {
+        let coordinator = Coordinator::new(16);
+        let subscriptions = mounted(&[(0, "orders")]);
+        let routing = |_: usize, destination: &str, names: &[&str]| exact(destination, names);
+        let started = coordinator.test_publish_started();
+        drop(coordinator.record_published(0, RawMessage::new("orders", b"{}".as_slice()), started));
+        coordinator.expect_requeue(subscriptions[0].id);
+        let deadline = REQUEUE_GRACE * 2;
+
+        let owed = coordinator
+            .settle_live(&subscriptions, &routing, deadline)
+            .await;
+        assert!(
+            matches!(
+                owed,
+                Err(TestError::NotSettled {
+                    handled: 0,
+                    expected: 2,
+                    ..
+                })
+            ),
+            "{owed:?}"
+        );
+
+        coordinator.record(handled(&subscriptions[0]));
+        coordinator
+            .settle_live(&subscriptions, &routing, deadline)
+            .await
+            .expect("the requeue alone is given up");
+        assert!(
+            coordinator
+                .standing(&subscriptions, &routing, false)
+                .0
+                .is_none(),
+            "the requeue given up is still owed",
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_deadline_inside_the_grace_gives_no_requeue_up() {
+        let coordinator = Coordinator::new(16);
+        let subscriptions = mounted(&[(0, "orders")]);
+        let routing = |_: usize, destination: &str, names: &[&str]| exact(destination, names);
+        coordinator.expect_requeue(subscriptions[0].id);
+
+        let owed = coordinator
+            .settle_live(&subscriptions, &routing, REQUEUE_GRACE / 2)
+            .await;
+        assert!(
+            matches!(
+                owed,
+                Err(TestError::NotSettled {
+                    handled: 0,
+                    expected: 1,
+                    ..
+                })
+            ),
+            "{owed:?}"
+        );
+    }
+
+    /// The delivery came round and was requeued again between the end of the wait and the read
+    /// that gives up: the new requeue has not had its grace.
+    #[tokio::test(start_paused = true)]
+    async fn a_requeue_made_after_the_quiet_is_not_given_up() {
+        let coordinator = Coordinator::new(16);
+        let subscriptions = mounted(&[(0, "orders")]);
+        let routing = |_: usize, destination: &str, names: &[&str]| exact(destination, names);
+        coordinator.expect_requeue(subscriptions[0].id);
+        time::advance(REQUEUE_GRACE).await;
+        coordinator.record(handled(&subscriptions[0]));
+        coordinator.expect_requeue(subscriptions[0].id);
+
+        let owed = |give_up| coordinator.standing(&subscriptions, &routing, give_up).0;
+        assert!(owed(true).is_some(), "the new requeue was given up at once");
+        time::advance(REQUEUE_GRACE).await;
+        assert!(owed(true).is_none(), "the requeue has had its grace");
     }
 
     #[test]

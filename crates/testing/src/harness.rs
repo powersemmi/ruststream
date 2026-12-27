@@ -328,6 +328,12 @@ impl<State: Send + Sync + 'static> TestApp<State> {
     /// the delay is the broker's own timer, so a live test runs on the running clock, and
     /// `start_live` refuses a paused one.
     ///
+    /// A delivery a handler requeued is a redelivery on its way, and is waited for. A broker may
+    /// drop it instead, at a delivery limit of its own: after a second with nothing running and
+    /// nothing happening, it is given up on without an error and not waited for again. A deadline
+    /// that ends that second early fails with [`TestError::NotSettled`], as it does for a service
+    /// that retries without a limit.
+    ///
     /// A publisher the service uses itself is outside this record: one kept in its state, one an
     /// `after_startup` hook is handed or pairs, one from
     /// [`Bound::live`](ruststream_runtime::Bound::live) or

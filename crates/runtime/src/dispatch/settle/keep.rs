@@ -6,10 +6,11 @@ use alloc::string::ToString;
 use core::time::Duration;
 
 use super::super::{RETRY_COUNT_HEADER, Slot};
-use super::{Target, current_retry_count};
+use super::{Target, current_retry_count, requeue};
 #[cfg(ruststream_alloc)]
 use crate::Str;
 use crate::copied::copy_payload;
+use crate::dispatch::Delivery;
 use crate::host::{HostDetach, KeptDelivery, PrepareKept, detach_continuation};
 use crate::publish_failure::Reaction;
 use crate::{AckError, HeaderSet, Settle};
@@ -44,6 +45,7 @@ pub(super) async fn keep_copy<M, C, Kept, Host>(
     delay: Option<Duration>,
     reaction: &mut Option<Reaction>,
     kept: &Kept,
+    delivery: &Delivery<C>,
     host: &Host,
     build_cx: fn(&M) -> C,
 ) -> Result<(), AckError>
@@ -61,7 +63,7 @@ where
     let headers = counted(slot.get())
         .or_else(|| (!kept.keeps_headers(destination)).then(|| slot.get().headers().clone()));
     let Some(headers) = headers else {
-        return slot.take().nack(true).await;
+        return requeue(slot, delivery).await;
     };
     let Some(record) = kept.take_record() else {
         return spill_copy(

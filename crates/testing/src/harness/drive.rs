@@ -261,7 +261,10 @@ impl<State: Send + Sync + 'static> TestApp<State> {
     /// In process it waits for the transports to report nothing in flight. Live, where nothing in
     /// this process can read the broker's queues, it waits until every subscription has handled
     /// what the harness saw published to it and every redelivery that fell due, and no handler is
-    /// running, up to the deadline the harness was started with.
+    /// running, up to the deadline the harness was started with. A delivery a handler requeued is
+    /// waited for too. A broker that has not handed it back after a second of quiet is taken to
+    /// have dropped it, as at a delivery limit of its own, and the settle returns without an error;
+    /// a deadline that ends that second early is an error.
     ///
     /// # Errors
     ///
