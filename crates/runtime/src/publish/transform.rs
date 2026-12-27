@@ -26,6 +26,7 @@ pub struct PublishContext<'a, C = ()> {
     name: &'a str,
     headers: DeliveryHeaders<'a>,
     cx: &'a C,
+    carries_headers: bool,
 }
 
 impl<'a, C> PublishContext<'a, C> {
@@ -35,6 +36,17 @@ impl<'a, C> PublishContext<'a, C> {
             name,
             headers: headers.into(),
             cx,
+            carries_headers: true,
+        }
+    }
+
+    /// This view for a reply whose envelope keeps headers or does not.
+    pub(crate) const fn answering(&self, carries_headers: bool) -> Self {
+        Self {
+            name: self.name,
+            headers: self.headers,
+            cx: self.cx,
+            carries_headers,
         }
     }
 
@@ -62,6 +74,14 @@ impl<'a, C> PublishContext<'a, C> {
     /// mirroring [`Context::context`](crate::Context::context).
     pub fn context<K: crate::Field<C>>(&self, key: K) -> K::Value<'_> {
         key.get(self.cx)
+    }
+
+    /// Whether the reply's envelope keeps headers: `true` unless the runtime said otherwise.
+    /// Machinery.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn carries_headers(&self) -> bool {
+        self.carries_headers
     }
 }
 
@@ -455,6 +475,13 @@ pub trait PublishTransform<K: ContextKind, Options = ()>: MaybeSendSync + Clone 
     /// `options` is `None` while nothing has set a field: the publish policy's own settings
     /// apply. Set one with `options.get_or_insert_with(Default::default).field = Some(..)`.
     fn apply(&self, out: &mut Outgoing<'_>, options: &mut Option<Options>, cx: &K::View<'_>);
+
+    /// Whether this transform reads [`PublishContext::carries_headers`]. A reply asks its
+    /// publisher only where one does. Machinery.
+    #[doc(hidden)]
+    fn reads_envelope(&self) -> bool {
+        false
+    }
 }
 
 /// The no-op [`PublishTransform`]: the default for a reply wiring with no static transforms.
@@ -488,6 +515,10 @@ where
     fn apply(&self, out: &mut Outgoing<'_>, options: &mut Option<Options>, cx: &K::View<'_>) {
         self.inner.apply(out, options, cx);
         self.outer.apply(out, options, cx);
+    }
+
+    fn reads_envelope(&self) -> bool {
+        self.inner.reads_envelope() || self.outer.reads_envelope()
     }
 }
 
@@ -529,6 +560,13 @@ pub trait BatchPublishTransform<C = (), Options = ()>: MaybeSendSync {
         options: &mut Option<Options>,
         cx: &PublishContext<'_, C>,
     );
+
+    /// Whether this transform reads [`PublishContext::carries_headers`]. A reply asks its
+    /// publisher only where one does. Machinery.
+    #[doc(hidden)]
+    fn reads_envelope(&self) -> bool {
+        false
+    }
 }
 
 /// The no-op [`BatchPublishTransform`]: the default for a reply wiring with no batch transforms.
@@ -569,6 +607,10 @@ where
         self.inner.apply(out, options, cx);
         self.outer.apply(out, options, cx);
     }
+
+    fn reads_envelope(&self) -> bool {
+        self.inner.reads_envelope() || self.outer.reads_envelope()
+    }
 }
 
 /// Adapts a per-message [`PublishTransform`] into a [`BatchPublishTransform`], applying it to each reply of
@@ -586,6 +628,10 @@ impl<C, Options, L: PublishTransform<ForReply<C>, Options>> BatchPublishTransfor
         cx: &PublishContext<'_, C>,
     ) {
         self.0.apply(out, options, cx);
+    }
+
+    fn reads_envelope(&self) -> bool {
+        self.0.reads_envelope()
     }
 }
 

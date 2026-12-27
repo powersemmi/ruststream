@@ -90,6 +90,22 @@ impl<P: Publisher, C: Codec, PL, BL> TypedPublisher<P, C, PL, BL> {
         <P::Payload as PayloadForm>::rebuilt(name.into(), payload, headers)
     }
 
+    /// Hands `apply` the context of a reply to `name`, copied to state the envelope only where a
+    /// transform reads it: a publisher that picks by name looks it up.
+    fn answering<Cx>(
+        &self,
+        reads_envelope: bool,
+        name: &str,
+        cx: &PublishContext<'_, Cx>,
+        apply: impl FnOnce(&PublishContext<'_, Cx>),
+    ) {
+        if reads_envelope {
+            apply(&cx.answering(self.publisher.carries_headers(name)));
+        } else {
+            apply(cx);
+        }
+    }
+
     /// Encodes `value`, applies the static transforms (reading the originating delivery through
     /// `cx`), then publishes to `name` through `pipeline`. A refused reply moves into one of
     /// `places`.
@@ -115,7 +131,9 @@ impl<P: Publisher, C: Codec, PL, BL> TypedPublisher<P, C, PL, BL> {
         // A reply has no call site to adjust the broker's per-message settings, so the position
         // starts at the publish policy's own and only a transform fills it.
         let mut options = None;
-        self.layers.apply(&mut out, &mut options, cx);
+        self.answering(self.layers.reads_envelope(), name, cx, |cx| {
+            self.layers.apply(&mut out, &mut options, cx);
+        });
         let sent = pipeline
             .send_through(&mut out, &self.publisher, options.as_ref())
             .await;
@@ -158,7 +176,9 @@ impl<P: Publisher, C: Codec, PL, BL> TypedPublisher<P, C, PL, BL> {
             .insert_typed(headers)
             .map_err(|err| Refusal::new(BoxError::from(err)))?;
         let mut options = None;
-        self.layers.apply(&mut out, &mut options, cx);
+        self.answering(self.layers.reads_envelope(), name, cx, |cx| {
+            self.layers.apply(&mut out, &mut options, cx);
+        });
         let sent = pipeline
             .send_through(&mut out, &self.publisher, options.as_ref())
             .await;
@@ -190,7 +210,9 @@ impl<P: Publisher, C: Codec, PL, BL> TypedPublisher<P, C, PL, BL> {
                 .map_err(|err| Refusal::new(BoxError::from(err)))?;
         let mut out = self.outgoing(name, payload);
         let mut options = None;
-        self.batch_layers.apply(&mut out, &mut options, cx);
+        self.answering(self.batch_layers.reads_envelope(), name, cx, |cx| {
+            self.batch_layers.apply(&mut out, &mut options, cx);
+        });
         let sent = pipeline
             .send_through(&mut out, &self.publisher, options.as_ref())
             .await;
