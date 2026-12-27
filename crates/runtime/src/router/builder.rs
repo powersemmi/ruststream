@@ -194,15 +194,18 @@ impl<B: Broker + 'static, RouteCodec, RouteLayers, RoutePipe>
     /// - otherwise add it to every router, mount each with its own `include_router` and every
     ///   handler through a router, and leave it off the app.
     ///
+    /// A [`PublishLayer`] follows this rule where every publisher under it writes headers.
+    /// Otherwise add it to the routers whose publishers all do, and leave it off the app.
+    ///
     /// A router merged into one that has the layer runs it twice on its replies and copies.
     ///
     /// A router with publish layers has another type, so its function returns
     /// `impl RouterDef<B>` rather than `Router<B, impl RouterDef<B>>`, and `include_router`
     /// mounts it.
     ///
-    /// A [`PublishLayer`] needs headers and does not compile over a publisher without them. A
-    /// layer that writes none implements [`BarePublishLayer`](crate::BarePublishLayer) and runs
-    /// over both.
+    /// A [`PublishLayer`] needs headers and does not compile over a publisher without them; over a
+    /// router merged into this one, startup refuses it instead. A layer that writes none
+    /// implements [`BarePublishLayer`](crate::BarePublishLayer) and runs over both.
     ///
     /// A `Serialized` reply goes to the broker as it is and runs no publish layer, neither the
     /// app's nor a router's. The publishes of a transaction a handler opens run no publish layer.

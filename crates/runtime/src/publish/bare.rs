@@ -97,29 +97,43 @@ impl<N, P: Publisher> fmt::Debug for BarePublishNext<'_, N, P> {
 /// Every `BarePublishLayer` is a [`PublishLayer`], added with the same `publish_layer(..)` call
 /// on the app or on a router, and stacked with layers that write headers.
 ///
+/// Retry copies and dead letters pass the layers with the payload of the delivery, so a layer that
+/// rewrites every payload rewrites theirs too: that is right only where the delivery itself undoes
+/// it, before the handler and its codec.
+///
 /// # Examples
 ///
 /// ```
 /// use std::error::Error;
+/// use std::sync::Arc;
+/// use std::sync::atomic::{AtomicU64, Ordering};
 ///
 /// use ruststream::memory::prelude::*;
 /// use ruststream::runtime::{BareOutgoing, BarePublishLayer, BarePublishNext, PublishPipeline};
 /// use serde::{Deserialize, Serialize};
 ///
-/// /// Frames every payload with a version byte.
-/// #[derive(Clone)]
-/// struct Versioned;
+/// /// Adds up the payload bytes of the publishes that succeeded.
+/// #[derive(Clone, Default)]
+/// struct SentBytes {
+///     total: Arc<AtomicU64>,
+/// }
 ///
-/// impl BarePublishLayer for Versioned {
+/// impl SentBytes {
+///     fn total(&self) -> u64 {
+///         self.total.load(Ordering::Relaxed)
+///     }
+/// }
+///
+/// impl BarePublishLayer for SentBytes {
 ///     async fn on_publish<'a, N: PublishPipeline, P: Publisher>(
 ///         &'a self,
-///         mut out: BareOutgoing<'a, '_>,
+///         out: BareOutgoing<'a, '_>,
 ///         next: BarePublishNext<'a, N, P>,
 ///     ) -> Result<(), Box<dyn Error + Send + Sync>> {
-///         let mut framed = vec![1];
-///         framed.extend_from_slice(out.payload());
-///         out.set_payload(framed.as_slice());
-///         next.run(out).await
+///         let bytes = out.payload().len() as u64;
+///         next.run(out).await?;
+///         self.total.fetch_add(bytes, Ordering::Relaxed);
+///         Ok(())
 ///     }
 /// }
 ///
@@ -138,9 +152,9 @@ impl<N, P: Publisher> fmt::Debug for BarePublishNext<'_, N, P> {
 ///     Receipt { id: order.id }
 /// }
 ///
-/// fn app() -> impl App {
+/// fn app(sent: SentBytes) -> impl App {
 ///     RustStream::new(AppInfo::new("orders", "0.1.0"))
-///         .publish_layer(Versioned)
+///         .publish_layer(sent)
 ///         .with_broker(MemoryBroker::new(), |b| b.include(confirm))
 /// }
 /// # fn main() {}

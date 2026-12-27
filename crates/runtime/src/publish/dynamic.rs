@@ -164,7 +164,8 @@ impl<Layer: BarePublishLayer> PublishDynLayer for Layer {
 /// The publish-side counterpart of the consume-side [`DynStack`](crate::DynStack): the opt-in
 /// escape hatch for a middleware set decided at runtime (from config, a loop, feature flags) that
 /// therefore cannot be a compile-time [`publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer) chain.
-/// Add it like any other middleware; only the middleware inside it pay one boxed future per layer.
+/// Add it like any other middleware: a publish through it pays one boxed future per listed layer
+/// and one more for the static pipeline behind the list.
 ///
 /// A list of [`BarePublishLayer`]s serves queues with headers and without. A list holding a layer
 /// that needs headers, over a queue without them, is refused when the app starts with an error

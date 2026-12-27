@@ -403,7 +403,8 @@ pub trait EnvelopeKind: sealed::Kind {
 /// The envelope with headers beside the payload, what [`Lend`] and [`Take`] travel in.
 ///
 /// Generic code asks for a publisher whose envelope has headers with
-/// `Publisher<Payload: PayloadForm<Envelope = Headered>>`.
+/// `Publisher<Payload: PayloadForm<Envelope = Headered>>`. A service generic over its broker that
+/// adds a publish layer states that bound.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Headered;
 
@@ -433,6 +434,9 @@ impl WireForm for Lend {}
 impl WireForm for Take {}
 
 /// The declaration that an envelope has no headers: nothing travels beside the payload.
+///
+/// A publish layer that writes headers does not compile over a publisher that declares it. One
+/// that writes none (a `BarePublishLayer`) runs over it.
 ///
 /// It has two uses. A publisher names it as its [`Publisher::Payload`], over the form the payload
 /// travels in ([`Lend`] or [`Take`]). A subscription names it as its
@@ -1249,7 +1253,8 @@ pub trait Publisher: MaybeSendSync + Clone {
     /// A retry copy or a dead letter sent where this answers `false` is the payload alone.
     /// The runtime asks when a subscription opens, for each reply a transform reads the answer
     /// for, and for each retry copy or dead letter it publishes, and a publish layer may ask for
-    /// each publish, so the answer is one the publisher already holds.
+    /// each publish, so the answer is one the publisher already holds. Where the answer is `false`
+    /// for a destination known at startup, a publish layer that writes headers is refused there.
     fn carries_headers(&self, destination: &str) -> bool {
         let _ = destination;
         <<Self::Payload as PayloadForm>::Envelope as EnvelopeKind>::CARRIES_HEADERS

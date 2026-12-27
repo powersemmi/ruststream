@@ -117,7 +117,9 @@ the subscription reads back. Say which your crate gives:
 
 - A publisher without headers declares `type Payload = Bare<Take>` or `Bare<Lend>`. One that picks
   the envelope by the destination's name declares `Take` or `Lend` and answers
-  `carries_headers(destination)`.
+  `carries_headers(destination)`. A service's `PublishLayer` does not compile over `Bare<..>`, and
+  startup refuses it where `carries_headers` answers no; a layer your crate ships that writes no
+  header is a `BarePublishLayer`.
 - A subscription that reads the payload alone declares `Copies = Bare<AddressedCopies>` or
   `Bare<NamedCopies>`.
 - A subscription whose deliveries your broker counts, through `nack(true)` and through a delay of

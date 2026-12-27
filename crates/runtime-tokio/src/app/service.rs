@@ -384,8 +384,10 @@ impl<Layers, State, Pipeline> RustStream<Layers, State, Pipeline, Setup> {
     /// available before the first [`with_broker`](Self::with_broker): a layer added later could
     /// not wrap the publishers already handed out, so that ordering does not compile.
     ///
-    /// A layer that writes headers does not compile over a publisher without them. One that writes
-    /// none implements [`BarePublishLayer`](crate::BarePublishLayer) and runs over both.
+    /// A layer that writes headers does not compile over a publisher without them; over the replies
+    /// and copies of a router mounted with `include_router`, startup refuses it instead. A layer
+    /// that writes none implements [`BarePublishLayer`](crate::BarePublishLayer) and runs over
+    /// both.
     ///
     /// The `Out` slots of a router mounted with
     /// [`include_router`](BrokerScope::include_router) run that router's layers alone, so a layer

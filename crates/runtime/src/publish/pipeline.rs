@@ -266,8 +266,12 @@ where
 /// writes none implements [`BarePublishLayer`](crate::BarePublishLayer) and serves queues with
 /// headers and without.
 ///
-/// A header layer over a queue without headers does not compile: keep it on a router of the queues
-/// that have them ([`Router::publish_layer`](crate::Router::publish_layer)) and off the app.
+/// Set a header where the message has none, so that a retry copy or a dead letter keeps the one it
+/// came with.
+///
+/// A header layer over a queue without headers does not compile, or is refused when the app starts
+/// where the types do not show the pair: keep it on a router of the queues that have them
+/// ([`Router::publish_layer`](crate::Router::publish_layer)) and off the app.
 ///
 /// # Examples
 ///
