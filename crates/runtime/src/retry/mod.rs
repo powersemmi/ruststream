@@ -2,8 +2,9 @@
 //!
 //! A handler that asks for a delay ([`HandlerOutcome::retry_after`](super::HandlerOutcome::retry_after))
 //! on a broker without native delayed redelivery gets it from a copy the runtime publishes after
-//! the delay. [`Retry`] is the `Out` slot that copy leaves through; the position is filled from the
-//! broker's default publish policy and a mount site replaces it once per registration.
+//! the delay, unless the broker moves the deliveries itself. [`Retry`] is the `Out` slot that
+//! copy leaves through; the position is filled from the broker's default publish policy and a
+//! mount site replaces it once per registration.
 //!
 //! The position is a slot in the full sense: the call attaches an [`OutAttachment`] like any
 //! `.out(marker, policy)`, the steps after it are the slot steps (`.codec(..)`, `.transform(..)`,

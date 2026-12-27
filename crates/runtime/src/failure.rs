@@ -67,8 +67,8 @@ pub enum FailurePolicy {
     /// yet available, a schema not yet propagated).
     Retry,
     /// Requeue the message, but ask the broker to redeliver no sooner than the given delay:
-    /// `nack_after(..)`. A broker without native delayed redelivery takes the copy the runtime
-    /// publishes instead - see
+    /// `nack_after(..)`. On a broker without native delayed redelivery the runtime publishes a
+    /// copy instead, or requeues at once where the broker moves the deliveries itself - see
     /// [`HandlerOutcome::retry_after`](super::HandlerOutcome::retry_after).
     RetryAfter(Duration),
     /// Acknowledge the failed message to move past it: `ack`. A deliberate poison-message escape

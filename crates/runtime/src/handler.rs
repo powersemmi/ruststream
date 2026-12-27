@@ -91,7 +91,9 @@ pub enum HandlerResult {
     /// A broker with native delayed redelivery (`JetStream` `NAK` with delay) honours the delay
     /// itself, through [`Settle::nack_after`](crate::Settle::nack_after); on one
     /// without, the runtime drops the delivery and re-publishes a copy of it to its own source
-    /// after the delay.
+    /// after the delay. Where the broker moves the deliveries itself
+    /// ([`BrokerMoves`](crate::BrokerMoves)) and cannot delay them, the delivery is requeued at
+    /// once, with a warning.
     NackAfter {
         /// How long the broker should wait before redelivering.
         delay: Duration,
@@ -301,6 +303,10 @@ impl HandlerOutcome {
     /// own [`DefaultPublish`](crate::DefaultPublish) policy, and `.out_retry(policy)` replaces it
     /// (see [`Retry`](super::Retry)). That copy is at-most-once over the delay window: it rides a
     /// detached task, so a process that exits before the timer fires loses it.
+    ///
+    /// Where the broker moves the deliveries itself ([`BrokerMoves`](crate::BrokerMoves)) and
+    /// cannot delay them, there is no copy: the delivery is requeued at once, and a warning says
+    /// the delay is dropped.
     ///
     /// How many times a message comes back, and where it goes when the attempts run out, is the
     /// registration's own declaration: see

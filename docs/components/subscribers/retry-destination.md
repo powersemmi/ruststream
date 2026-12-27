@@ -11,7 +11,7 @@ import TabItem from '@theme/TabItem';
 
 The [`Retry`](api:ruststream::runtime::Retry) slot is the publisher a copy of a delivery leaves through; [`.out_retry(policy)`](api:ruststream::runtime::RouterWith::out_retry) replaces it and [`.to(name)`](api:ruststream::runtime::RouterWith::to) names its destination.
 
-The runtime publishes a copy of a delivery in two cases: a delayed [`retry_after`](./messages/retry-after.md) on a broker without native delayed redelivery, and a delivery sent to its [`dead_letter`](./retry-cap.md) destination.
+The runtime publishes a copy of a delivery in two cases: a delayed [`retry_after`](./messages/retry-after.md) on a broker without native delayed redelivery that does not move the deliveries itself, and a delivery sent to its [`dead_letter`](./retry-cap.md) destination.
 Every registration has a publisher for those copies, paired from the broker's default publish policy.
 `.out_retry(policy)` replaces it; it is the `Out` slot `Retry`, so `.codec(..)` and `.transform(..)` follow it as on any [slot](./publishing/out-slots.md).
 A copy carries the delivery's own bytes, so no codec encodes it, and its [`PublishTransform`](api:ruststream::runtime::PublishTransform)s read the delivery being retried.

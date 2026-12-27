@@ -53,8 +53,9 @@ the broker's. On a broker that counts nothing, the runtime publishes a copy to t
 copy carries its attempt count in a header where the destination takes headers.
 
 A delayed [`retry_after`](../components/subscribers/messages/retry-after.md) waits on the broker's
-own delayed redelivery where it has one. Elsewhere the runtime publishes the copy after the delay,
-with or without a declaration.
+own delayed redelivery where it has one. Elsewhere, where the runtime publishes the subscription's
+copies, it publishes one after the delay, with or without a declaration. A broker that moves the
+deliveries itself and cannot delay them redelivers at once, and a warning in the log says so.
 
 A declared cap is checked before either retry. At the cap, a delivery with a declared dead letter is
 copied there, and one without is rejected. A broker that moves a spent delivery itself receives the

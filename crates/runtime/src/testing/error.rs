@@ -48,6 +48,8 @@ pub enum TestError {
         /// How many deliveries that subscription had handled.
         handled: usize,
         /// How many it was owed: the publishes the harness saw to it, and the redeliveries due.
+        /// Where the body of a publish never came, those handled and the publishes still missing,
+        /// so a repeated delivery does not hide one.
         expected: usize,
         /// The deadline the harness was started with.
         deadline: Duration,

@@ -910,7 +910,8 @@ pub trait Settle: IncomingMessage + MaybeSendSync {
     /// [`retry_after`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.HandlerOutcome.html#method.retry_after)
     /// outcome: when it returns `true` the runtime calls [`nack_after`](Self::nack_after) and
     /// trusts the broker timer; when it returns `false` the runtime applies its broker-agnostic
-    /// deferred-republish fallback instead, so the delay is never silently dropped. Brokers
+    /// deferred-republish fallback instead, or, on a [`BrokerMoves`](crate::BrokerMoves)
+    /// subscription, requeues at once and logs that the delay is dropped. Brokers
     /// with native delayed redelivery (`JetStream` `NAK` with delay, a durable delayed queue)
     /// override this to `true` and override `nack_after`.
     ///
@@ -954,8 +955,8 @@ pub trait Settle: IncomingMessage + MaybeSendSync {
     /// redelivery cannot honor the delay, and the default reports that honestly rather than
     /// silently degrading to an immediate `nack(true)`. The runtime never relies on this
     /// default to honor a delay; it checks [`supports_nack_after`](Self::supports_nack_after)
-    /// first and only calls `nack_after` when that is `true`, otherwise running its own
-    /// deferred-republish fallback. Brokers with native delayed redelivery override both
+    /// first and only calls `nack_after` when that is `true`, otherwise running the fallback
+    /// described there. Brokers with native delayed redelivery override both
     /// methods.
     ///
     /// # Errors

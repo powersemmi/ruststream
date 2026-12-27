@@ -40,7 +40,7 @@ export const words = {
 
 立即重试 [`retry()`](../components/subscribers/messages/handler-outcome.md) 如果既没有声明[尝试上限](../components/subscribers/retry-cap.md)，也没有声明死信地址，就直接交还给 Broker 重新入队。有了声明，自己统计重投次数的 Broker 仍然重新入队，次数由 Broker 记录。Broker 不统计次数时，运行时把一份副本发布到订阅的[重试地址](../components/subscribers/retry-destination.md)，并拒绝原消息。目标接受消息头时，副本在消息头里带着尝试次数。
 
-延迟重试 [`retry_after`](../components/subscribers/messages/retry-after.md) 在 Broker 支持延迟重投时使用它。否则运行时在延迟之后发布副本，无论有没有声明。
+延迟重试 [`retry_after`](../components/subscribers/messages/retry-after.md) 在 Broker 支持延迟重投时使用它。否则，如果订阅的副本由运行时发布，运行时就在延迟之后发布副本，无论有没有声明。自己转移消息又不支持延迟的 Broker 会立即重新投递，日志中会有一条警告说明这一点。
 
 声明了上限时，两种重试之前都会先检查上限。到达上限时，声明了死信地址的消息会复制到那里，没有声明的则被拒绝。自己转移耗尽次数的消息的 Broker 在启动时收到声明，由它自己执行。
 

@@ -30,7 +30,8 @@ async fn handle(order: &Order) -> Result<(), MyError> { Ok(()) }
 
 The broker status inside is not a public enum: read an outcome with the predicates `is_ack()`,
 `is_retry()`, `is_drop()` and `retry_delay()`. On a broker without native delayed redelivery the
-runtime honours `retry_after` by publishing a copy after the delay. Every registration whose copies
+runtime honours `retry_after` by publishing a copy after the delay; on a `BrokerMoves` subscription
+the delivery comes back at once instead, with a warning in the log. Every registration whose copies
 the runtime publishes already has a publisher for them, from the broker's default publish policy;
 `.out_retry(policy)` (`.out(Retry, policy)` spelled out) replaces it. The position is an `Out`
 slot, so `.codec(..)` and `.transform(..)` after it apply to the copy - which carries the delivery's
