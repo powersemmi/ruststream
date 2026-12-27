@@ -611,28 +611,47 @@ impl Coordinator {
         self.inner.notify.notify_waiters();
     }
 
-    /// The first subscription still owed a delivery, with what it has handled and what it is owed:
-    /// every publish its broker delivers to it, as that broker's routing says, and every
-    /// redelivery due to it by now.
-    fn owed(&self, subscriptions: &[LiveSubscription], routing: Routing<'_>) -> Option<Unsettled> {
-        let now = Instant::now();
-        // The handled counts are read before the publishes: a handler records its publishes
-        // before it records itself, so a handler counted here has its publishes counted below.
-        // The other order lets a handler run to its end between the two reads, and its publish
-        // is then owed to nobody.
-        let handled = self.handled(subscriptions);
-        let mut expected = self.routed_publishes(subscriptions, routing);
-        self.add_due_redeliveries(subscriptions, now, &mut expected);
-        Self::first_unsettled(subscriptions, &handled, expected)
-    }
-
-    /// How many deliveries each subscription has handled, in `subscriptions` order.
-    fn handled(&self, subscriptions: &[LiveSubscription]) -> Vec<usize> {
+    /// The first subscription still owed a delivery, with what it has handled and what it is owed
+    /// (every publish its broker delivers to it, as that broker's routing says, and every
+    /// redelivery due to it by now), and whether anything is running. Both answers are of one
+    /// moment.
+    fn standing(
+        &self,
+        subscriptions: &[LiveSubscription],
+        routing: Routing<'_>,
+    ) -> (Option<Unsettled>, bool) {
+        // Why all three are held while the running count is read: read one after another, a
+        // dispatch that publishes and ends in between is seen by neither answer. Every writer
+        // takes one of these locks alone, so taking them together cannot deadlock.
         let records = self
             .inner
             .records
             .lock()
             .expect("coordinator records mutex poisoned");
+        let published = self
+            .inner
+            .published
+            .lock()
+            .expect("coordinator published mutex poisoned");
+        let redeliveries = self
+            .inner
+            .redeliveries
+            .lock()
+            .expect("coordinator redeliveries mutex poisoned");
+        let running = self.inner.in_flight.load(Ordering::SeqCst) > 0;
+        let now = Instant::now();
+        let handled = Self::handled(&records, subscriptions);
+        let mut expected = Self::routed_publishes(&published, subscriptions, routing);
+        Self::add_due_redeliveries(&redeliveries, subscriptions, now, &mut expected);
+        drop((records, published, redeliveries));
+        (
+            Self::first_unsettled(subscriptions, &handled, expected),
+            running,
+        )
+    }
+
+    /// How many deliveries each subscription has handled, in `subscriptions` order.
+    fn handled(records: &[Record], subscriptions: &[LiveSubscription]) -> Vec<usize> {
         // Counted by identity, not by name: two subscriptions reporting one name each owe the
         // publish, and one handling it settles nothing for the other.
         subscriptions
@@ -650,17 +669,12 @@ impl Coordinator {
     /// How many recorded publishes each subscription is owed, in `subscriptions` order: a publish
     /// counts for the subscriptions of its own broker that the broker's routing delivers it to.
     fn routed_publishes(
-        &self,
+        published: &[Published],
         subscriptions: &[LiveSubscription],
         routing: Routing<'_>,
     ) -> Vec<usize> {
         let mut expected = vec![0; subscriptions.len()];
-        let published = self
-            .inner
-            .published
-            .lock()
-            .expect("coordinator published mutex poisoned");
-        for publish in published.iter() {
+        for publish in published {
             // A publish is its own broker's: only that broker's subscriptions, and among them
             // only those its routing delivers to, owe it.
             let on: Vec<usize> = (0..subscriptions.len())
@@ -679,22 +693,16 @@ impl Coordinator {
                 }
             }
         }
-        drop(published);
         expected
     }
 
     /// Adds to `expected` every redelivery due to each subscription by `now`.
     fn add_due_redeliveries(
-        &self,
+        redeliveries: &[DueRedelivery],
         subscriptions: &[LiveSubscription],
         now: Instant,
         expected: &mut [usize],
     ) {
-        let redeliveries = self
-            .inner
-            .redeliveries
-            .lock()
-            .expect("coordinator redeliveries mutex poisoned");
         for (index, subscription) in subscriptions.iter().enumerate() {
             expected[index] += redeliveries
                 .iter()
@@ -744,8 +752,7 @@ impl Coordinator {
             tokio::pin!(notified);
             notified.as_mut().enable();
 
-            let owed = self.owed(subscriptions, routing);
-            let running = self.inner.in_flight.load(Ordering::SeqCst) > 0;
+            let (owed, running) = self.standing(subscriptions, routing);
             if owed.is_none() && !running {
                 return Ok(());
             }
@@ -833,7 +840,10 @@ mod tests {
     use alloc::boxed::Box;
     use alloc::format;
     use ruststream_core::__alloc::bytes::Bytes;
+    use std::sync::mpsc;
     use std::thread;
+
+    use tokio::runtime::Builder;
 
     use super::*;
     use crate::HandlerResult;
@@ -957,7 +967,8 @@ mod tests {
         send(&coordinator, 0, &brokers.east, "audit").await;
 
         let owed = coordinator
-            .owed(&subscriptions, &routing)
+            .standing(&subscriptions, &routing)
+            .0
             .expect("the publish to orders.eu is owed to orders.*");
         assert_eq!(
             (owed.subscription.as_str(), owed.handled, owed.expected),
@@ -965,7 +976,7 @@ mod tests {
         );
 
         coordinator.record(handled(&subscriptions[0]));
-        assert!(coordinator.owed(&subscriptions, &routing).is_none());
+        assert!(coordinator.standing(&subscriptions, &routing).0.is_none());
     }
 
     /// A publish is owed on the broker its publisher was paired against, not on the broker that
@@ -979,16 +990,17 @@ mod tests {
         // A handler on east holding a publisher paired against west publishes to west.
         send(&coordinator, 0, &brokers.west, "orders").await;
         let owed = coordinator
-            .owed(&subscriptions, &routing)
+            .standing(&subscriptions, &routing)
+            .0
             .expect("west's subscription is owed the publish");
         assert_eq!((owed.handled, owed.expected), (0, 1));
 
         // A delivery on east, the broker that holds the publisher, is not the one it owes.
         coordinator.record(handled(&subscriptions[0]));
-        assert!(coordinator.owed(&subscriptions, &routing).is_some());
+        assert!(coordinator.standing(&subscriptions, &routing).0.is_some());
 
         coordinator.record(handled(&subscriptions[1]));
-        assert!(coordinator.owed(&subscriptions, &routing).is_none());
+        assert!(coordinator.standing(&subscriptions, &routing).0.is_none());
         assert_eq!(coordinator.published(1, "orders").len(), 1);
         assert!(coordinator.published(0, "orders").is_empty());
     }
@@ -1010,7 +1022,8 @@ mod tests {
         }
         coordinator.record(handled(&subscriptions[1]));
         let owed = coordinator
-            .owed(&subscriptions, &routing)
+            .standing(&subscriptions, &routing)
+            .0
             .expect("the last us is still on its way to the wildcard");
         assert_eq!(
             (owed.subscription.as_str(), owed.handled, owed.expected),
@@ -1018,7 +1031,7 @@ mod tests {
         );
 
         coordinator.record(handled(&subscriptions[0]));
-        assert!(coordinator.owed(&subscriptions, &routing).is_none());
+        assert!(coordinator.standing(&subscriptions, &routing).0.is_none());
     }
 
     #[tokio::test]
@@ -1038,7 +1051,8 @@ mod tests {
         coordinator.record(handled(&subscriptions[0]));
         coordinator.record(handled(&subscriptions[1]));
         let owed = coordinator
-            .owed(&subscriptions, &routing)
+            .standing(&subscriptions, &routing)
+            .0
             .expect("the wildcard is owed both publishes");
         assert_eq!(
             (owed.subscription.as_str(), owed.handled, owed.expected),
@@ -1046,7 +1060,7 @@ mod tests {
         );
 
         coordinator.record(handled(&subscriptions[0]));
-        assert!(coordinator.owed(&subscriptions, &routing).is_none());
+        assert!(coordinator.standing(&subscriptions, &routing).0.is_none());
     }
 
     #[tokio::test]
@@ -1060,7 +1074,7 @@ mod tests {
             PipelinePublish::capture::<_, ()>(&msg, None).sent().await;
         })
         .await;
-        assert!(coordinator.owed(&subscriptions, &routing).is_none());
+        assert!(coordinator.standing(&subscriptions, &routing).0.is_none());
         assert!(coordinator.published(0, "orders").is_empty());
     }
 
@@ -1147,7 +1161,7 @@ mod tests {
             while !relay.is_finished() {
                 // The inbox is owed a handled delivery, so a settle that finds nothing owed read
                 // the relay as handled, and the relay's publish then owes `orders` a delivery.
-                if coordinator.owed(&subscriptions, &routing).is_none() {
+                if coordinator.standing(&subscriptions, &routing).0.is_none() {
                     let orders_handled =
                         coordinator.with_records(0, "orders", Within::ALL, |records| records.len());
                     assert_eq!(
@@ -1158,5 +1172,86 @@ mod tests {
             }
             relay.join().expect("the relay thread finishes");
         }
+    }
+
+    #[test]
+    fn a_dispatch_that_publishes_and_ends_while_the_state_is_read_is_waited_for() {
+        enum Seen {
+            Reading,
+            Publish,
+            Returned { settled: bool, orders: usize },
+        }
+        let coordinator = Coordinator::new(16);
+        let subscriptions = mounted(&[(0, "inbox"), (0, "orders")]);
+        // The relay has recorded its call and is still running.
+        let started = coordinator.test_publish_started();
+        drop(coordinator.record_published(0, RawMessage::new("inbox", b"{}".as_slice()), started));
+        coordinator.enqueued();
+        coordinator.record(handled(&subscriptions[0]));
+
+        let (events, seen) = mpsc::channel();
+        let (resume, resumed) = mpsc::channel::<()>();
+        let resumed = Mutex::new(Some(resumed));
+        let settle = {
+            let coordinator = coordinator.clone();
+            let subscriptions = subscriptions.clone();
+            thread::spawn(move || {
+                // Stops the first read where the publishes are being routed.
+                let routing = |_: usize, destination: &str, names: &[&str]| -> Vec<usize> {
+                    if destination == "orders" {
+                        let _ = events.send(Seen::Publish);
+                        return exact(destination, names);
+                    }
+                    let first = resumed.lock().expect("not poisoned").take();
+                    if let Some(resumed) = first {
+                        events.send(Seen::Reading).expect("the test listens");
+                        resumed.recv().expect("the test resumes the read");
+                    }
+                    exact(destination, names)
+                };
+                let settled = Builder::new_current_thread()
+                    .enable_time()
+                    .build()
+                    .expect("a runtime")
+                    .block_on(coordinator.settle_live(
+                        &subscriptions,
+                        &routing,
+                        Duration::from_secs(30),
+                    ))
+                    .is_ok();
+                let orders =
+                    coordinator.with_records(0, "orders", Within::ALL, |records| records.len());
+                let _ = events.send(Seen::Returned { settled, orders });
+            })
+        };
+
+        assert!(matches!(seen.recv(), Ok(Seen::Reading)));
+        // A read that takes the redeliveries after the publishes is held there until the relay
+        // has ended. A read that already holds them keeps the relay's publish out until it is done.
+        let redeliveries = coordinator.inner.redeliveries.try_lock();
+        resume.send(()).expect("the settle waits");
+        let started = coordinator.test_publish_started();
+        drop(coordinator.record_published(0, RawMessage::new("orders", b"{}".as_slice()), started));
+        coordinator.consumed();
+        drop(redeliveries);
+
+        let mut next = seen.recv().expect("the settle reports");
+        if matches!(next, Seen::Publish) {
+            coordinator.enqueued();
+            coordinator.record(handled(&subscriptions[1]));
+            coordinator.consumed();
+            while matches!(next, Seen::Publish) {
+                next = seen.recv().expect("the settle reports");
+            }
+        }
+        let Seen::Returned { settled, orders } = next else {
+            panic!("the first read is stopped once");
+        };
+        assert!(settled, "the settle ran out of time");
+        assert_eq!(
+            orders, 1,
+            "settled before `orders` handled the relay's publish"
+        );
+        settle.join().expect("the settle thread finishes");
     }
 }
