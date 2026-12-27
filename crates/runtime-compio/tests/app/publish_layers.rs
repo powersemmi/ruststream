@@ -4,11 +4,13 @@ use std::error::Error;
 use std::time::Duration;
 
 use compio::runtime::Runtime;
-use ruststream::memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemorySource};
-use ruststream::runtime::compio::{AppInfo, RustStream};
+use ruststream::memory::local::{
+    LocalMemoryBroker, LocalMemoryPublish, LocalMemoryPublisher, LocalMemorySource,
+};
+use ruststream::runtime::compio::{App, AppInfo, RustStream, Setup};
 use ruststream::runtime::{
-    HandlerOutcome, Out, Outgoing as WireOut, PublishLayer, PublishNext, PublishPipeline, Router,
-    RouterDef,
+    HandlerOutcome, Identity, Out, OutPipeline, Outgoing as WireOut, PublishLayer, PublishNext,
+    PublishPipeline, Router, RouterDef,
 };
 use ruststream::testing::compio::TestApp;
 use ruststream::{OutSlot, Outgoing, Publisher, subscriber};
@@ -66,6 +68,11 @@ async fn forward(order: &Order, Out(out): Out<impl Publisher, Sent>) -> HandlerO
     }
 }
 
+#[subscriber(LocalMemorySource::new("layers.audit"))]
+async fn audit_local(_order: &Order) -> HandlerOutcome {
+    HandlerOutcome::ack()
+}
+
 /// Retries the first delivery; the copy is the one a layer has tagged.
 #[subscriber(LocalMemorySource::new("layers.again"))]
 async fn again(_order: &Order, ctx: &mut Context<'_>) -> HandlerOutcome {
@@ -79,6 +86,13 @@ async fn again(_order: &Order, ctx: &mut Context<'_>) -> HandlerOutcome {
 #[subscriber(LocalMemorySource::new("layers.spent"))]
 async fn spent(_order: &Order) -> HandlerOutcome {
     HandlerOutcome::retry()
+}
+
+fn requests<P>(app: RustStream<Identity, (), P, Setup>) -> impl App
+where
+    P: PublishPipeline + OutPipeline<LocalMemoryPublisher<8>> + Clone + Send + 'static,
+{
+    app.with_broker(Bus::new(), |b| b.include(audit_local).include(answer))
 }
 
 fn covered() -> impl RouterDef<Bus> {
@@ -173,6 +187,35 @@ fn the_scope_chain_runs_the_app_layer_once_on_a_slot_and_a_retry_copy() -> Resul
         assert_eq!(seen(&tb, "layers.sent"), ["a"]);
         assert_eq!(seen(&tb, "layers.again"), ["", "a"]);
         tb.shutdown().await?;
+        Ok(())
+    })
+}
+
+#[test]
+fn a_generic_function_mounts_on_an_app_with_and_without_a_publish_layer()
+-> Result<(), Box<dyn Error>> {
+    let info = || AppInfo::new("generic", "0.1.0");
+
+    Runtime::new()?.block_on(async {
+        let layered =
+            TestApp::start(requests(RustStream::new(info()).publish_layer(Tag("a")))).await?;
+        layered
+            .broker::<Bus>()
+            .message(&Order { id: 1 })
+            .to("layers.requests")
+            .publish()
+            .await?;
+        assert_eq!(seen(&layered, "layers.receipts"), ["a"]);
+        layered.shutdown().await?;
+
+        let bare = TestApp::start(requests(RustStream::new(info()))).await?;
+        bare.broker::<Bus>()
+            .message(&Order { id: 1 })
+            .to("layers.requests")
+            .publish()
+            .await?;
+        assert_eq!(seen(&bare, "layers.receipts"), [""]);
+        bare.shutdown().await?;
         Ok(())
     })
 }

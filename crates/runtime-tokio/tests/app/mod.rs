@@ -6,4 +6,5 @@ mod describe;
 mod dispatch;
 mod health;
 mod methods;
+mod publish_layers;
 mod start;

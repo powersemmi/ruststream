@@ -1008,12 +1008,51 @@ where
         PP: PublishPipeline + Clone + MaybeSend + 'static,
         Sink: MountSink<B, State>,
     {
-        let composed = ComposedBlanket {
-            outer: global.clone(),
-            inner: self.layers,
-        };
         let replies = self.pipeline.over(pipeline);
-        self.routes.mount(&composed, &replies, sink);
+        mount_under(global, self.layers, self.routes, &replies, sink);
+    }
+}
+
+/// Mounts `routes` under the global stack with a router's own layers inside it.
+#[cfg(ruststream_alloc)]
+fn mount_under<B, State, RetryPipeline, Routes, G, Layers, PP, Sink>(
+    global: &G,
+    layers: Layers,
+    routes: Routes,
+    pipeline: &PP,
+    sink: &mut Sink,
+) where
+    B: Broker + 'static,
+    Routes: RouterDef<B, State, RetryPipeline>,
+    G: BlanketLayer + Clone + MaybeSendSync + 'static,
+    Layers: BlanketLayer + Clone + MaybeSendSync + 'static,
+    PP: PublishPipeline + Clone + MaybeSend + 'static,
+    Sink: MountSink<B, State>,
+{
+    let composed = ComposedBlanket {
+        outer: global.clone(),
+        inner: layers,
+    };
+    routes.mount(&composed, pipeline, sink);
+}
+
+#[cfg(ruststream_alloc)]
+impl<B, Routes, C, Layers, Pipe> Router<B, Routes, C, Layers, Pipe>
+where
+    B: Broker + 'static,
+    Layers: BlanketLayer + Clone + MaybeSendSync + 'static,
+{
+    /// Mounts a scope's chain, whose publish pipeline is already the whole path: the app's
+    /// layers are in it. Machinery.
+    #[doc(hidden)]
+    pub fn mount_scope<State, G, Sink>(self, global: &G, sink: &mut Sink)
+    where
+        Routes: RouterDef<B, State, Pipe>,
+        Pipe: PublishPipeline + Clone + MaybeSend + 'static,
+        G: BlanketLayer + Clone + MaybeSendSync + 'static,
+        Sink: MountSink<B, State>,
+    {
+        mount_under(global, self.layers, self.routes, &self.pipeline, sink);
     }
 }
 
