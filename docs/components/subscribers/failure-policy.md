@@ -30,6 +30,7 @@ The panic policy settles the whole batch, with one outcome for every message.
 `drop` and `skip` settle every message for good.
 `retry` and `retry_after(delay)` bring every message back.
 Beside `retry`, declare a [cap](./retry-cap.md) or use [`retry_after`](./messages/retry-after.md) instead: a batch that panics every time otherwise comes back at once.
+A broker that delays redeliveries itself holds the batch through the delay. Where the runtime publishes copies instead, they wait in the process, and one that exits before the delay is over [loses them](./messages/retry-after.md).
 The cap counts the panic for each message, and a message that reaches it goes to the dead letter.
 `fail_fast` stops the service and leaves the batch unsettled.
 A message that does not decode keeps to the decode policy.
