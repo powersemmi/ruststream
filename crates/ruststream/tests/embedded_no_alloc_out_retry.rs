@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use assert_no_alloc::AllocDisabler;
 use futures::executor::block_on;
+use futures::{Stream, StreamExt};
 use ruststream::codec::PostcardCodec;
 use ruststream::memory::local::{
     ConnectedLocalMemoryBroker, LocalMemoryBroker, LocalMemoryBus, LocalMemoryPublish,
@@ -24,10 +25,13 @@ use ruststream::memory::local::{
 use ruststream::runtime::{
     EmbeddedApp, HandlerOutcome, MountSteps, Mounts, Out, RETRY_COUNT_HEADER,
 };
+use ruststream::testing::Outcome;
 use ruststream::testing::embedded::TestApp;
 use ruststream::{
-    Bare, FromFramework, HEADER_ENTRIES, Headers, OutSlot, Outgoing, OutgoingFor, PairError,
-    PublishMessageError, PublishOutcome, PublishPolicy, Publisher, Serialized, nonzero, subscriber,
+    AckError, Bare, BrokerMoves, ConnectedBroker, FromFramework, HEADER_ENTRIES, Headers,
+    IncomingMessage, OutSlot, Outgoing, OutgoingFor, PairError, PublishMessageError,
+    PublishOutcome, PublishPolicy, Publisher, Serialized, Settle, Subscriber, SubscriptionSource,
+    nonzero, subscriber,
 };
 use serde::Deserialize;
 
@@ -318,4 +322,110 @@ fn a_cap_nothing_counts_is_refused_at_startup() {
         }
         assert!(step.to_string().contains("retry count"), "{refused:?}");
     });
+}
+
+/// The bus of the scenario below.
+static HELD_BUS: LocalMemoryBus<4> = LocalMemoryBus::new();
+
+/// What [`Held`] opens underneath: the bus's own subscription.
+type BusSubscriber =
+    <LocalMemorySource as SubscriptionSource<ConnectedLocalMemoryBroker<4>>>::Subscriber;
+
+/// A subscription whose broker takes a delayed redelivery on its own timer.
+#[derive(Clone)]
+struct Held(LocalMemorySource);
+
+impl Held {
+    fn new(name: &'static str) -> Self {
+        Self(LocalMemorySource::new(name))
+    }
+}
+
+impl SubscriptionSource<ConnectedLocalMemoryBroker<4>> for Held {
+    type Subscriber = HeldSubscriber;
+    type Copies = BrokerMoves;
+
+    fn name(&self) -> &str {
+        SubscriptionSource::<ConnectedLocalMemoryBroker<4>>::name(&self.0)
+    }
+
+    async fn subscribe(
+        self,
+        connected: &ConnectedLocalMemoryBroker<4>,
+    ) -> Result<HeldSubscriber, <ConnectedLocalMemoryBroker<4> as ConnectedBroker>::Error> {
+        Ok(HeldSubscriber(self.0.subscribe(connected).await?))
+    }
+}
+
+struct HeldSubscriber(BusSubscriber);
+
+impl Subscriber for HeldSubscriber {
+    type Message = HeldDelivery<<BusSubscriber as Subscriber>::Message>;
+    type Error = <BusSubscriber as Subscriber>::Error;
+
+    fn stream(&mut self) -> impl Stream<Item = Result<Self::Message, Self::Error>> + '_ {
+        self.0.stream().map(|delivery| delivery.map(HeldDelivery))
+    }
+}
+
+struct HeldDelivery<Inner>(Inner);
+
+impl<Inner: IncomingMessage> IncomingMessage for HeldDelivery<Inner> {
+    fn payload(&self) -> &[u8] {
+        self.0.payload()
+    }
+
+    fn headers(&self) -> &Headers {
+        self.0.headers()
+    }
+}
+
+impl<Inner: Settle> Settle for HeldDelivery<Inner> {
+    fn ack(self) -> impl Future<Output = Result<(), AckError>> {
+        self.0.ack()
+    }
+
+    fn nack(self, requeue: bool) -> impl Future<Output = Result<(), AckError>> {
+        self.0.nack(requeue)
+    }
+
+    fn supports_nack_after(&self) -> bool {
+        true
+    }
+
+    // The delay outlasts the test, so the delivery only has to leave the bus.
+    fn nack_after(self, _delay: Duration) -> impl Future<Output = Result<(), AckError>> {
+        self.0.ack()
+    }
+}
+
+#[subscriber(Held::new("held"))]
+async fn on_held(ask: &Ask) -> HandlerOutcome {
+    let _ = ask.id;
+    HandlerOutcome::retry_after(LATER)
+}
+
+#[ruststream::app(runtime = embassy)]
+fn held_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
+    EmbeddedApp::new().with_broker(bus, |b| b.with_codec(PostcardCodec).include(on_held))
+}
+
+#[test]
+fn a_delay_the_broker_holds_is_recorded_without_allocation() -> Result<(), Box<dyn Error>> {
+    block_on(async {
+        let tb = TestApp::start(held_app(Bus::new(&HELD_BUS))).await?;
+        tb.broker::<Bus>()
+            .message(&Sent(&[1]))
+            .to("held")
+            .publish()
+            .await?;
+        let outcomes = tb
+            .broker::<Bus>()
+            .subscriber("held")
+            .assert_called_once()
+            .outcomes();
+        assert_eq!(outcomes, [Outcome::Nack]);
+        tb.shutdown().await?;
+        Ok(())
+    })
 }

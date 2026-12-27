@@ -398,8 +398,6 @@ fn copy_path<Host: HostDetach>(host: &Host) -> Option<HostPath<'_, Host>> {
 #[allow(clippy::too_many_arguments)]
 // `Send` exactly where the runner's host is: a multi-thread runner's `Detach` is `Sync`.
 #[allow(clippy::future_not_send)]
-// Only the published path reads the delivery.
-#[cfg_attr(not(ruststream_alloc), allow(unused_variables))]
 async fn send_copy<M, C, Host>(
     slot: &mut Slot<M>,
     name: &str,
@@ -534,7 +532,7 @@ where
         if accepted.is_ok()
             && let Some(coordinator) = delivery.hooks.coordinator()
         {
-            coordinator.expect_redelivery(delivery.subscription, delay);
+            harness_section(|| coordinator.expect_redelivery(delivery.subscription, delay));
         }
         return accepted;
     }
