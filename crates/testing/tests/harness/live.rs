@@ -8,6 +8,7 @@
 use std::convert::Infallible;
 use std::error::Error;
 use std::future::{self, ready};
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -18,8 +19,8 @@ use ruststream::memory::{
     MemoryPublisher, MemorySource, MemorySubscriber,
 };
 use ruststream::runtime::{
-    AppInfo, Context, Handle, HandlerOutcome, Identity, IntoSource, PublishError, PublishExt,
-    RustStream, SubscriberSettings, subscriber as subscription,
+    AppInfo, Context, FailurePolicies, FailurePolicy, Handle, HandlerOutcome, Identity, IntoSource,
+    PublishError, PublishExt, RustStream, SubscriberSettings, subscriber as subscription,
 };
 use ruststream::testing::{TestApp, TestError};
 use ruststream::{
@@ -27,7 +28,7 @@ use ruststream::{
     RedeliveryAddress, RedeliveryAddressed, Settle, Subscriber, SubscriptionSource, nonzero,
     subscriber,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use tokio::time;
 use tokio::time::Instant;
 
@@ -590,6 +591,165 @@ async fn a_retry_without_a_limit_is_not_settled() -> Result<(), Box<dyn Error>> 
         ),
         "{published:?}"
     );
+    tb.shutdown().await?;
+    Ok(())
+}
+
+/// A payload that is no [`Order`], published where orders go.
+#[derive(Debug, Outgoing, Serialize, Deserialize)]
+#[outgoing(name = "orders")]
+struct Garbled {
+    nonsense: String,
+}
+
+fn garbled() -> Garbled {
+    Garbled {
+        nonsense: "x".to_owned(),
+    }
+}
+
+/// An app whose one batch of `orders` closes only when `size` deliveries are in it, so what a test
+/// publishes together is one batch.
+fn batched_app(size: NonZeroUsize) -> RustStream {
+    RustStream::new(AppInfo::new("batched", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+        b.include(take_orders_lingering.batch(size))
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rejected_element_of_a_batch_is_settled_live() -> Result<(), Box<dyn Error>> {
+    let tb = TestApp::start_live_within(batched_app(nonzero!(3)), Duration::from_secs(2)).await?;
+    let broker = tb.broker::<MemoryBroker>();
+
+    let (good, bad, other) = (Order { id: 1 }, garbled(), Order { id: 2 });
+    let (first, second, third) = tokio::join!(
+        broker.message(&good).publish(),
+        broker.message(&bad).publish(),
+        broker.message(&other).publish(),
+    );
+    first?;
+    second?;
+    third?;
+
+    broker
+        .subscriber("orders")
+        .assert_called_once()
+        .assert_batch_sizes(&[2]);
+    assert_eq!(
+        broker.subscriber("orders").received::<Order>(),
+        [Order { id: 1 }, Order { id: 2 }]
+    );
+    tb.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_batch_rejected_whole_is_settled_live() -> Result<(), Box<dyn Error>> {
+    let tb = TestApp::start_live_within(batched_app(nonzero!(2)), Duration::from_secs(2)).await?;
+    let broker = tb.broker::<MemoryBroker>();
+
+    let (bad, other) = (garbled(), garbled());
+    let (first, second) = tokio::join!(
+        broker.message(&bad).publish(),
+        broker.message(&other).publish(),
+    );
+    first?;
+    second?;
+
+    broker.subscriber("orders").assert_not_called();
+    tb.shutdown().await?;
+    Ok(())
+}
+
+// Each publish is a batch of its own, and the worker reuses one buffer for all of them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_rejected_batch_in_a_row_is_settled_live() -> Result<(), Box<dyn Error>> {
+    let tb = TestApp::start_live_within(batched_app(nonzero!(1)), Duration::from_secs(2)).await?;
+    let broker = tb.broker::<MemoryBroker>();
+
+    for _ in 0..3 {
+        broker.message(&garbled()).publish().await?;
+    }
+
+    broker.subscriber("orders").assert_not_called();
+    tb.shutdown().await?;
+    Ok(())
+}
+
+#[subscriber("orders.dead")]
+async fn bury_garbled(garbled: &Garbled) -> HandlerOutcome {
+    let _ = &garbled.nonsense;
+    HandlerOutcome::ack()
+}
+
+// The rejected element is retried: the settle waits for each redelivery, up to the dead letter
+// that the cap ends in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_retried_rejected_element_is_waited_for_live() -> Result<(), Box<dyn Error>> {
+    let app =
+        RustStream::new(AppInfo::new("retried", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+            b.include(
+                take_orders_lingering
+                    .batch(nonzero!(1))
+                    .on_failure(FailurePolicies::default().with_decode(FailurePolicy::Retry)),
+            )
+            .max_attempts(nonzero!(3u32))
+            .dead_letter("orders.dead")
+            .include(bury_garbled)
+        });
+    let tb = TestApp::start_live_within(app, Duration::from_secs(2)).await?;
+    let broker = tb.broker::<MemoryBroker>();
+
+    broker.message(&garbled()).publish().await?;
+
+    broker.subscriber("orders").assert_not_called();
+    broker.subscriber("orders.dead").assert_called_once();
+    tb.shutdown().await?;
+    Ok(())
+}
+
+/// An order whose decoding panics, as a codec or a custom `Deserialize` may.
+#[derive(Debug, Deserialize)]
+struct Touchy {
+    #[serde(deserialize_with = "unlucky")]
+    id: u64,
+}
+
+fn unlucky<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+    let id = u64::deserialize(deserializer)?;
+    assert_ne!(id, 13, "unlucky order");
+    Ok(id)
+}
+
+#[subscriber(Buffered::<Name>::new(Name::new("orders")).max_wait(Duration::from_secs(3600)))]
+async fn take_touchy(orders: &[Touchy]) -> HandlerOutcome {
+    let _ = orders.iter().map(|order| order.id).sum::<u64>();
+    HandlerOutcome::ack()
+}
+
+// The panic comes after one element was refused and before any was settled.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rejected_element_of_a_panicked_batch_is_settled_live() -> Result<(), Box<dyn Error>> {
+    let app =
+        RustStream::new(AppInfo::new("touchy", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+            b.include(
+                take_touchy
+                    .batch(nonzero!(2))
+                    .on_failure(FailurePolicies::default().with_panic(FailurePolicy::Drop)),
+            )
+        });
+    let tb = TestApp::start_live_within(app, Duration::from_secs(2)).await?;
+    let broker = tb.broker::<MemoryBroker>();
+
+    let (bad, unlucky) = (garbled(), Order { id: 13 });
+    let (first, second) = tokio::join!(
+        broker.message(&bad).publish(),
+        broker.message(&unlucky).publish(),
+    );
+    first?;
+    second?;
+
+    broker.subscriber("orders").assert_called_once();
     tb.shutdown().await?;
     Ok(())
 }

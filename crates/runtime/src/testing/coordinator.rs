@@ -12,6 +12,7 @@
 //!   completed dispatch decrements it.
 
 use alloc::borrow::ToOwned;
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec;
@@ -39,8 +40,8 @@ mod scope;
 
 pub(crate) use scope::{
     Anchor, Delivered, HarnessScope, PendingRecord, PipelinePublish, Record, RecordedValue,
-    SlotRecord, calls_in_harness_scope, hold_request, in_harness_scope, publishing_to,
-    record_batch, record_slot_publish,
+    SlotRecord, calls_in_harness_scope, hold_request, in_harness_scope, note_refused,
+    publishing_to, record_batch, record_slot_publish,
 };
 pub use scope::{Outcome, TestHooks};
 
@@ -86,6 +87,9 @@ struct Inner {
     max_steps: usize,
     notify: Notify,
     records: Mutex<Vec<Record>>,
+    /// How many batch elements of each subscription were settled without reaching its handler. No
+    /// record holds them, and only a live settle reads them.
+    refused: Mutex<BTreeMap<usize, usize>>,
     slot_records: Mutex<Vec<SlotRecord>>,
     /// The harness's clock: ticks once when a runtime publish is captured and once when the
     /// broker took it, so the records tell which publishes were in flight at the same time.
@@ -242,6 +246,7 @@ impl Coordinator {
                 max_steps,
                 notify: Notify::new(),
                 records: Mutex::new(Vec::new()),
+                refused: Mutex::new(BTreeMap::new()),
                 slot_records: Mutex::new(Vec::new()),
                 clock: AtomicU64::new(0),
                 published: Mutex::new(Vec::with_capacity(PUBLISHED_UP_FRONT)),
@@ -302,6 +307,30 @@ impl Coordinator {
         let within = Within::first(records.len());
         drop(records);
         call.map(|(scope_id, name, hooks)| DueCall::new(scope_id, name, within, hooks))
+    }
+
+    /// Notes that `count` batch elements of the subscription numbered `subscription` were settled
+    /// without reaching the handler. They count as handled for a live settle and nothing else.
+    pub(crate) fn note_refused(&self, subscription: usize, count: usize) {
+        *self
+            .inner
+            .refused
+            .lock()
+            .expect("coordinator refused mutex poisoned")
+            .entry(subscription)
+            .or_default() += count;
+    }
+
+    /// How many elements of the subscription numbered `subscription` are noted as refused.
+    #[cfg(test)]
+    pub(crate) fn refused_count(&self, subscription: usize) -> usize {
+        self.inner
+            .refused
+            .lock()
+            .expect("coordinator refused mutex poisoned")
+            .get(&subscription)
+            .copied()
+            .unwrap_or_default()
     }
 
     /// The hooks a test registered on this run's handles.
@@ -649,7 +678,7 @@ impl Coordinator {
         routing: Routing<'_>,
         give_up: bool,
     ) -> (Option<Unsettled>, bool) {
-        // Why all three are held while the running count is read: read one after another, a
+        // Why all four are held while the running count is read: read one after another, a
         // dispatch that publishes and ends in between is seen by neither answer. Every writer
         // takes one of these locks alone, so taking them together cannot deadlock.
         let records = self
@@ -657,6 +686,11 @@ impl Coordinator {
             .records
             .lock()
             .expect("coordinator records mutex poisoned");
+        let refused = self
+            .inner
+            .refused
+            .lock()
+            .expect("coordinator refused mutex poisoned");
         let published = self
             .inner
             .published
@@ -669,7 +703,7 @@ impl Coordinator {
             .expect("coordinator redeliveries mutex poisoned");
         let running = self.inner.in_flight.load(Ordering::SeqCst) > 0;
         let now = Instant::now();
-        let handled = Self::handled(&records, subscriptions);
+        let handled = Self::handled(&records, &refused, subscriptions);
         let mut promised = Self::routed_publishes(&published, subscriptions, routing);
         Self::add_due_redeliveries(&redeliveries, false, subscriptions, now, &mut promised);
         let mut expected = promised.clone();
@@ -686,7 +720,7 @@ impl Coordinator {
             Self::forget_requeues(&mut redeliveries, subscriptions, &handled, &expected);
             expected = promised;
         }
-        drop((records, published, redeliveries));
+        drop((records, refused, published, redeliveries));
         (
             Self::first_unsettled(subscriptions, &handled, expected, requeue_only),
             running,
@@ -712,7 +746,11 @@ impl Coordinator {
     }
 
     /// How many deliveries each subscription has handled, in `subscriptions` order.
-    fn handled(records: &[Record], subscriptions: &[LiveSubscription]) -> Vec<usize> {
+    fn handled(
+        records: &[Record],
+        refused: &BTreeMap<usize, usize>,
+        subscriptions: &[LiveSubscription],
+    ) -> Vec<usize> {
         // Counted by identity, not by name: two subscriptions reporting one name each owe the
         // publish, and one handling it settles nothing for the other.
         subscriptions
@@ -722,7 +760,8 @@ impl Coordinator {
                     .iter()
                     .filter(|record| record.subscription == subscription.id)
                     .map(|record| record.deliveries.len())
-                    .sum()
+                    .sum::<usize>()
+                    + refused.get(&subscription.id).copied().unwrap_or_default()
             })
             .collect()
     }
@@ -1329,6 +1368,34 @@ mod tests {
                 .is_none(),
             "the requeue given up is still owed",
         );
+    }
+
+    // A refused batch element is noted and not recorded. Retried, it is owed once more until its
+    // redelivery is noted in turn.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_element_is_handled_for_the_wait_alone() {
+        let coordinator = Coordinator::new(16);
+        let subscriptions = mounted(&[(0, "orders")]);
+        let routing = |_: usize, destination: &str, names: &[&str]| exact(destination, names);
+        let started = coordinator.test_publish_started();
+        drop(coordinator.record_published(0, RawMessage::new("orders", b"{}".as_slice()), started));
+        coordinator.note_refused(subscriptions[0].id, 1);
+        coordinator.expect_requeue(subscriptions[0].id);
+
+        let (owed, _) = coordinator.standing(&subscriptions, &routing, false);
+        let owed = owed.expect("the redelivery is owed");
+        assert_eq!((owed.handled, owed.expected), (1, 2));
+
+        coordinator.note_refused(subscriptions[0].id, 1);
+        assert!(
+            coordinator
+                .standing(&subscriptions, &routing, false)
+                .0
+                .is_none(),
+            "both deliveries were settled",
+        );
+        let recorded = coordinator.with_records(0, "orders", Within::ALL, |records| records.len());
+        assert_eq!(recorded, 0, "no call is recorded");
     }
 
     #[tokio::test(start_paused = true)]

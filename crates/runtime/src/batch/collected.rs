@@ -27,6 +27,8 @@ use crate::handler::HandlerResult;
 use crate::host::SendHost;
 use crate::host::{HostDetach, PrepareKept};
 use crate::redelivery::RetryCopies;
+#[cfg(feature = "testing")]
+use crate::testing::coordinator::note_refused;
 use crate::{BuildBatchContext, Settle};
 
 /// The deliveries of one batch, taken out of the broker's slot.
@@ -43,6 +45,9 @@ pub struct Collected<M> {
     /// The harness's log of a settling under way.
     #[cfg(feature = "testing")]
     pub(super) log: Option<BatchLog>,
+    /// Whether the harness was told of the refused elements of this batch.
+    #[cfg(feature = "testing")]
+    noted: bool,
 }
 
 impl<M> fmt::Debug for Collected<M> {
@@ -59,6 +64,8 @@ impl<M> From<BatchVec<M>> for Collected<M> {
             aside: BatchVec::new(),
             #[cfg(feature = "testing")]
             log: None,
+            #[cfg(feature = "testing")]
+            noted: false,
         }
     }
 }
@@ -91,6 +98,7 @@ impl<M> Collected<M> {
         #[cfg(feature = "testing")]
         {
             self.log = None;
+            self.noted = false;
         }
     }
 
@@ -145,6 +153,8 @@ impl<M> Collected<M> {
         C: BuildBatchContext<M> + MaybeSendSync + 'static,
         Host: HostDetach<Kept: PrepareKept<C>, Retry: RetryCopies<C>>,
     {
+        #[cfg(feature = "testing")]
+        self.note_refused();
         for (slot, own) in &mut self.aside {
             if let Some(outcome) = *own {
                 settle_outcome(slot, outcome, name, delivery, host, C::build).await;
@@ -185,6 +195,8 @@ impl<M> Collected<M> {
     {
         // The log copies the payloads, so it is built before anything is consumed.
         #[cfg(feature = "testing")]
+        self.note_refused();
+        #[cfg(feature = "testing")]
         let log = {
             let to_settle = self.left();
             let mut log = self.log.take().or_else(|| {
@@ -212,6 +224,20 @@ impl<M> Collected<M> {
         if let Some(log) = log {
             log.record(name, true);
         }
+    }
+}
+
+#[cfg(feature = "testing")]
+impl<M> Collected<M> {
+    /// Tells the harness how many elements were set aside with a settlement of their own: the
+    /// handler never gets them, so no record of the batch holds them, and a live settle counts
+    /// them as handled by this note. Once per batch.
+    fn note_refused(&mut self) {
+        if self.noted {
+            return;
+        }
+        self.noted = true;
+        note_refused(self.aside.iter().filter(|(_, own)| own.is_some()).count());
     }
 }
 
@@ -253,5 +279,41 @@ where
             delivery,
             host,
         )
+    }
+}
+
+#[cfg(all(test, feature = "testing", feature = "json"))]
+mod tests {
+    use ruststream::memory::MemoryBroker;
+
+    use super::*;
+    use crate::testing::coordinator::{Coordinator, HarnessScope, in_harness_scope};
+    use crate::testkit::batch::{publish_payloads, pull_batch};
+    use crate::{Broker, Name, SubscriptionSource};
+
+    // An interrupted settling leaves refused elements in their slots, and the panic path reads
+    // them again: the harness is told of each once.
+    #[tokio::test]
+    async fn a_refused_element_is_noted_once() {
+        let broker = MemoryBroker::new();
+        let connected = broker.clone().connect().await.expect("connect");
+        let mut subscriber = Name::new("orders")
+            .subscribe(&connected)
+            .await
+            .expect("subscribe");
+        publish_payloads(&broker, "orders", &[b"refused", b"accepted"]).await;
+        let mut batch = Collected::from(pull_batch(&mut subscriber).await);
+        batch.refused.put((0, HandlerResult::drop()));
+        batch.set_aside();
+        let coordinator = Coordinator::new(16);
+        let scope = HarnessScope::new(coordinator.clone(), 0, 0);
+
+        in_harness_scope(Some(scope), async {
+            batch.note_refused();
+            batch.note_refused();
+        })
+        .await;
+
+        assert_eq!(coordinator.refused_count(0), 1);
     }
 }

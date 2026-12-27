@@ -182,6 +182,15 @@ fn raw_of<Payload: AsRef<[u8]>>(msg: &OutgoingMessage<'_, Payload>) -> RawMessag
         .with_headers(msg.headers().clone())
 }
 
+/// Notes the `count` elements of a batch the dispatch settles without handing them to the handler.
+pub(crate) fn note_refused(count: usize) {
+    harness_section(|| {
+        let _ = HARNESS.try_with(|scope| {
+            scope.coordinator.note_refused(scope.subscription, count);
+        });
+    });
+}
+
 /// Records one batch against the harness driving the current dispatch task, if any: the batch
 /// settle path knows the deliveries and their settlements but not which harness (if any) is
 /// watching, and it sits behind four call sites whose signatures would otherwise all have to
