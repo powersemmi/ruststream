@@ -1248,7 +1248,8 @@ pub trait Publisher: MaybeSendSync + Clone {
     /// answer per name; a policy fixed to one envelope without headers declares [`Bare`].
     /// A retry copy or a dead letter sent where this answers `false` is the payload alone.
     /// The runtime asks when a subscription opens and for each retry copy or dead letter it
-    /// publishes, so the answer is one the publisher already holds.
+    /// publishes, and a publish layer may ask for each publish, so the answer is one the publisher
+    /// already holds.
     fn carries_headers(&self, destination: &str) -> bool {
         let _ = destination;
         <<Self::Payload as PayloadForm>::Envelope as EnvelopeKind>::CARRIES_HEADERS

@@ -351,6 +351,14 @@ impl<'a, N: PublishPipeline, P: Publisher> PublishNext<'a, N, P> {
     ) -> impl Future<Output = Result<(), BoxError>> + MaybeSend + 'a {
         self.tail.run(out, self.send, self.options)
     }
+
+    /// Whether what leaves for `destination` keeps headers, as the publisher at the end of the
+    /// pipeline answers. Machinery.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn carries_headers(&self, destination: &str) -> bool {
+        self.send.carries_headers(destination)
+    }
 }
 
 impl<N, P: Publisher> fmt::Debug for PublishNext<'_, N, P> {
