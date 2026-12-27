@@ -4,6 +4,7 @@
 #![allow(clippy::future_not_send)]
 
 use std::convert::Infallible;
+use std::error::Error;
 use std::future::ready;
 use std::io;
 use std::iter::once;
@@ -14,7 +15,9 @@ use std::time::Duration;
 use ruststream::diagnostics::TracingLogger;
 use ruststream::memory::prelude::*;
 use ruststream::memory::{ConnectedMemoryBroker, MemoryPublisher, MemorySubscriber};
-use ruststream::runtime::{Outgoing, PublishContext, RETRY_COUNT_HEADER};
+use ruststream::runtime::{
+    Outgoing, PublishContext, PublishLayer, PublishNext, PublishPipeline, RETRY_COUNT_HEADER,
+};
 use ruststream::testing::TestApp;
 use ruststream::{
     AddressedCopies, Counted, CountsDeliveries, FromFramework, NamedCopies, OutgoingMessage,
@@ -31,6 +34,8 @@ const DELAY: Duration = Duration::from_secs(5);
 
 /// What the runtime warns when a copy is sent without the delivery's headers.
 const LEFT_BEHIND: &str = "the copy is sent without the delivery's headers";
+/// What the runtime warns when a copy is sent without what a publish layer wrote.
+const LAYER_LEFT_BEHIND: &str = "without the headers a publish layer left on it";
 /// What the warning about a copy a declared cap cannot count says.
 const UNCOUNTABLE: &str = "the retry count is lost";
 
@@ -415,6 +420,55 @@ async fn a_name_a_transform_chooses_per_delivery_is_asked_for_its_envelope() {
         "a bare destination keeps no headers"
     );
     assert_eq!(log.lines_with(UNCOUNTABLE), Vec::<String>::new());
+}
+
+/// Writes a header on everything it wraps.
+#[derive(Clone)]
+struct Stamped;
+
+impl PublishLayer for Stamped {
+    async fn on_publish<'a, N: PublishPipeline, P: Publisher>(
+        &'a self,
+        out: &'a mut Outgoing<'_>,
+        next: PublishNext<'a, N, P>,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
+        out.headers_mut().insert("stamped", "yes");
+        next.run(out).await
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_header_layer_does_not_lose_a_copy_named_per_delivery() {
+    let log = Captured::default();
+    let _guard = log.install();
+    let app = RustStream::new(AppInfo::new("envelope", "0.1.0"))
+        .logger(TracingLogger)
+        .publish_layer(Stamped)
+        .with_broker(MemoryBroker::new(), |b| {
+            b.include(named_per_delivery)
+                .out_retry(ByNamePublish)
+                .transform(ToBare)
+        });
+    let tb = TestApp::start(app).await.expect("startup failed");
+
+    send(&tb, "envelope.many", 6, HeaderMap::new()).await;
+    tb.advance(DELAY).await.expect("the copy");
+
+    let copies = tb
+        .broker::<MemoryBroker>()
+        .published::<Order>("bare.envelope.named")
+        .assert_called_once()
+        .with(&Order { id: 6 });
+    assert!(
+        copies.messages()[0].headers().is_empty(),
+        "a bare destination keeps no headers"
+    );
+    let warned = log.lines_with(LAYER_LEFT_BEHIND);
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert!(
+        warned[0].contains("destination=bare.envelope.named"),
+        "{warned:?}"
+    );
 }
 
 /// Two orders sent to `from`, and the copy of each.

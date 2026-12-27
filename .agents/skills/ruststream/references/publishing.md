@@ -315,7 +315,8 @@ over a router mounted with `include_router`, a router's layer over a router merg
 `PublishDynStack` holding a header layer). Names given with `.to(..)`, a template, a layer or a
 transform, and the names a hand-written `Handle` body publishes its slots to, are known only at the
 publish: a publisher that writes no headers to such a name refuses a message that has them, so the
-publish returns its error to the caller. A hand-written body that publishes through a `Bare<..>`
+publish returns its error to the caller. A retry copy or a dead letter has no caller, so it leaves
+there as the payload alone, with a warning. A hand-written body that publishes through a `Bare<..>`
 publisher under a header layer fails the build. A service generic over its broker that adds a
 publish layer of either kind bounds the publisher as
 `Publisher<Payload: PayloadForm<Envelope = Headered>>`.

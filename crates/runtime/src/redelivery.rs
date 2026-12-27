@@ -269,6 +269,8 @@ where
         let mut written = mem::take(out.headers_mut());
         headers_of_copy(&self.live, &mut written, cx.name(), out.name());
         *out.headers_mut() = written;
+        // A layer may still write a header, so the last step of the pipeline asks again.
+        out.mark_copy();
         let publish = self.pipeline.run(&mut out, &self.live, options.as_ref());
         #[cfg(feature = "testing")]
         let publish = publishing_to(self.origin, publish);

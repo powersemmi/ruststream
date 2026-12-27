@@ -3,6 +3,7 @@
 use core::any::type_name;
 use core::fmt;
 pub use ruststream_core::PublishIdentity;
+use ruststream_core::diag::warn;
 use ruststream_core::{MaybeSend, MaybeSendSync, MaybeSync, Places};
 
 use super::{Outgoing, PipelinePublishError};
@@ -72,6 +73,7 @@ pub trait PublishPipeline: MaybeSendSync {
         async move {
             let mut out =
                 <P::Payload as PayloadForm>::rebuilt(destination.into(), payload, headers);
+            out.mark_copy();
             let sent = self.run(&mut out, send, options).await;
             sent.map_err(|error| {
                 let refused = Refusal::of(Self::copy_error(error), &mut out, places);
@@ -140,6 +142,17 @@ impl PublishPipeline for PublishIdentity {
         send: &'a P,
         options: Option<&'a P::Options>,
     ) -> Result<(), BoxError> {
+        // The original of a copy is already dropped, so a refusal over a header a layer wrote would
+        // lose the message.
+        if out.is_copy() && !out.headers().is_empty() && !send.carries_headers(out.name()) {
+            warn!(
+                target: "ruststream::dispatch",
+                destination = %out.name(),
+                "this destination takes no headers: the copy is sent without the headers a publish \
+                 layer left on it",
+            );
+            *out.headers_mut() = HeaderSet::new();
+        }
         // The broker is the last reader of this message, so what the stages produced travels
         // into it in the form the publisher declared, and the map they filled moves with it.
         let msg = <P::Payload as PayloadForm>::leaving(&mut *out);
@@ -415,5 +428,94 @@ mod tests {
 
         let in_front = PublishStack::new(Writes, PublishStack::new(Frames, PublishIdentity));
         assert_eq!(in_front.counts_on_headers(), Some(type_name::<Writes>()));
+    }
+
+    #[cfg(ruststream_alloc)]
+    mod copies {
+        use core::future::ready;
+        use core::sync::atomic::{AtomicUsize, Ordering};
+
+        use alloc::sync::Arc;
+        use ruststream_core::{MaybeSend, Places};
+        use thiserror::Error;
+
+        use super::{BoxError, Outgoing, PublishIdentity, PublishLayer, PublishNext};
+        use super::{PublishPipeline, PublishStack, Publisher};
+        use crate::{
+            FromFramework, HeaderSet, Lend, OutgoingFor, PublishMessageError, PublishOutcome,
+        };
+
+        #[derive(Debug, Error)]
+        #[error("no room for headers")]
+        struct NoRoom;
+
+        /// Refuses headers on a `bare.` name and counts what it sent.
+        #[derive(Clone, Default)]
+        struct ByName(Arc<AtomicUsize>);
+
+        impl Publisher for ByName {
+            type Payload = Lend;
+            type Error = NoRoom;
+            type Options = ();
+
+            fn send<'msg>(
+                &self,
+                msg: OutgoingFor<'msg, Lend>,
+                _options: Option<&()>,
+                _by: FromFramework,
+            ) -> impl Future<Output = PublishOutcome<'msg, NoRoom, Lend>> + MaybeSend {
+                if !self.carries_headers(msg.name()) && !msg.headers().is_empty() {
+                    return ready(Err(PublishMessageError::new(NoRoom)));
+                }
+                self.0.fetch_add(1, Ordering::Relaxed);
+                ready(Ok(()))
+            }
+
+            fn carries_headers(&self, destination: &str) -> bool {
+                !destination.starts_with("bare.")
+            }
+        }
+
+        /// Writes a header and sends the message to a name without them.
+        struct ToBare;
+
+        impl PublishLayer for ToBare {
+            async fn on_publish<'a, N: PublishPipeline, P: Publisher>(
+                &'a self,
+                out: &'a mut Outgoing<'_>,
+                next: PublishNext<'a, N, P>,
+            ) -> Result<(), BoxError> {
+                out.headers_mut().insert("x", "1");
+                out.set_name("bare.jobs");
+                next.run(out).await
+            }
+        }
+
+        #[tokio::test]
+        async fn a_kept_copy_a_layer_sends_to_a_bare_name_leaves_as_its_payload() {
+            let publisher = ByName::default();
+            let pipeline = PublishStack::new(ToBare, PublishIdentity);
+            let sent = pipeline
+                .send_copy(
+                    &publisher,
+                    "jobs",
+                    b"job",
+                    HeaderSet::new(),
+                    None,
+                    Places::none(),
+                )
+                .await;
+            assert!(sent.is_ok());
+            assert_eq!(publisher.0.load(Ordering::Relaxed), 1);
+        }
+
+        #[tokio::test]
+        async fn any_other_publish_to_a_bare_name_is_refused_with_its_headers() {
+            let publisher = ByName::default();
+            let pipeline = PublishStack::new(ToBare, PublishIdentity);
+            let mut out = Outgoing::new("jobs", b"job".as_slice());
+            assert!(pipeline.run(&mut out, &publisher, None).await.is_err());
+            assert_eq!(publisher.0.load(Ordering::Relaxed), 0);
+        }
     }
 }

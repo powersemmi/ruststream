@@ -36,6 +36,7 @@ pub struct Outgoing<'a> {
     name: OutgoingName<'a>,
     payload: Payload<'a>,
     headers: Headers,
+    copy: bool,
 }
 
 /// The owned form of a destination name: a `String` with `alloc`, a string of a fixed room
@@ -289,6 +290,7 @@ impl<'a> Outgoing<'a> {
             name: name.into(),
             payload: Payload::Owned(payload.into()),
             headers: Headers::new(),
+            copy: false,
         }
     }
 
@@ -305,7 +307,22 @@ impl<'a> Outgoing<'a> {
             name: name.into(),
             payload,
             headers,
+            copy: false,
         }
+    }
+
+    /// Marks a retry copy or a dead letter: it leaves without headers where its destination keeps
+    /// none, whatever a publish layer wrote. Machinery.
+    #[doc(hidden)]
+    pub const fn mark_copy(&mut self) {
+        self.copy = true;
+    }
+
+    /// Whether this is a retry copy or a dead letter. Machinery.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn is_copy(&self) -> bool {
+        self.copy
     }
 
     /// The destination name.

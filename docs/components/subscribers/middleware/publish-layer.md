@@ -106,6 +106,7 @@ Startup refuses what the types do not show, naming the layer, the subscription a
 
 For a name known only at the publish, a publisher that writes no headers to it refuses a message that has them.
 The publish returns that error to the caller.
+A retry copy or a dead letter has no caller, so it leaves there as the payload alone, with a warning.
 These names are known only at the publish:
 
 - a name given with `.to(..)` or a template;
