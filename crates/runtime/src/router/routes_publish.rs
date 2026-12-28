@@ -17,7 +17,7 @@ use core::fmt;
 use core::marker::PhantomData;
 use core::num::NonZeroUsize;
 #[cfg(ruststream_alloc)]
-use ruststream_core::{MaybeSend, MaybeSendSync};
+use ruststream_core::{FitsLayers, MaybeSend, MaybeSendSync};
 
 #[cfg(ruststream_alloc)]
 use serde::Serialize;
@@ -27,6 +27,8 @@ use crate::codec::ActiveCodec as Codec;
 #[cfg(ruststream_alloc)]
 use crate::{BatchSubscriber, BuildBatchContext, BuildContext, PublishPolicy, Publisher, Settle};
 use crate::{Broker, Connected, SubscriptionSource};
+#[cfg(ruststream_alloc)]
+use crate::{CopiesUnder, CopyPath, QueueOf, ReplyLeaf, ReplyOf};
 
 use crate::Meta;
 #[cfg(ruststream_alloc)]
@@ -48,9 +50,11 @@ use crate::metadata::HandlerMetadata;
 use crate::metadata::PublishDescription;
 #[cfg(ruststream_alloc)]
 use crate::middleware::BlanketLayer;
+use crate::publish::{ForReply, PublishTransform};
 #[cfg(ruststream_alloc)]
 use crate::publish::{
-    ForReply, NamesDestination, PublishPipeline, PublishTransform, ReplyPublisher, TypedPublisher,
+    NamesDestination, PublishPipeline, Publishes, ReplyPublisher, TypedPublisher, keeps_headers,
+    refused,
 };
 use crate::publishing::PublishingDef;
 #[cfg(ruststream_alloc)]
@@ -68,8 +72,10 @@ use super::mount_sink::MountSink;
 #[cfg(ruststream_alloc)]
 use super::routes::MountRoute;
 #[cfg(ruststream_alloc)]
+use super::routes::PublishesUnder;
+#[cfg(ruststream_alloc)]
 use super::routes::RouteMeta;
-use super::routes::{RouteMetadata, RouteSubscription, impl_destination_declared};
+use super::routes::{RouteMetadata, RouteSubscription, impl_copies_under, impl_plain_route};
 #[cfg(ruststream_alloc)]
 use super::{SourceBatch, SourceMessage};
 #[cfg(ruststream_alloc)]
@@ -78,8 +84,7 @@ use crate::Serialized;
 /// What the reply position's transform stack does to the destination, projected against the
 /// publisher it runs over: [`Names`](crate::Names) where a transform decides where each
 /// reply goes, [`Reads`](crate::Reads) otherwise.
-#[cfg(ruststream_alloc)]
-type ReplyUse<Transforms, Cx, Options> =
+pub(super) type ReplyUse<Transforms, Cx, Options> =
     <Transforms as PublishTransform<ForReply<Cx>, Options>>::Destination;
 
 /// One reply-publishing registration whose reply travels the encoded wiring: the stack naming
@@ -228,6 +233,10 @@ macro_rules! impl_route_subscription {
             type Source = Source;
             type Copies = <Source as SubscriptionSource<Connected<B>>>::Copies;
             type Context = <Def as $def>::Context;
+
+            fn descriptor(&self) -> &Source {
+                &self.source
+            }
         }
     )+};
 }
@@ -238,7 +247,7 @@ impl_route_subscription!(
     BatchPublishingRoute<Source, Def, DecodeCodec, ReplySource, Extra, Size> via BatchPublishingDef,
 );
 
-impl_destination_declared!(
+impl_plain_route!(
     [Source, Def, DecodeCodec, ReplySource, Extra]
         PublishingRoute<Source, Def, DecodeCodec, ReplySource, Extra>,
     [Source, Def, DecodeCodec, ReplySource, Extra]
@@ -247,29 +256,49 @@ impl_destination_declared!(
         BatchPublishingRoute<Source, Def, DecodeCodec, ReplySource, Extra, Size>,
 );
 
+// A reply of ready bytes runs no publish layer, so only the copies are judged.
+impl_copies_under!(
+    [Source, Def, DecodeCodec, ReplySource, Extra]
+        RawReplyRoute<Source, Def, DecodeCodec, ReplySource, Extra>,
+);
+
+/// Implements [`PublishesUnder`] for the routes whose reply runs the publish layers too.
 #[cfg(ruststream_alloc)]
-impl<
-    B,
-    Source,
-    Def,
-    DecodeCodec,
-    ReplySource,
-    Extra,
-    State,
-    Leaf,
-    ReplyCodec,
-    Transforms,
-    RetryPipeline,
-> MountRoute<B, State, RetryPipeline>
-    for PublishingRoute<Source, Def, DecodeCodec, ReplySource, Extra>
+macro_rules! impl_replies_under {
+    ($($route:ident<$($param:ident),+> via $def:ident),+ $(,)?) => {$(
+        impl<B, Pipe, Via, $($param),+> PublishesUnder<B, Pipe, Via> for $route<$($param),+>
+        where
+            B: Broker,
+            Source: SubscriptionSource<Connected<B>>,
+            <Source::Copies as CopyPath>::Path: CopiesUnder<B, Pipe, Via, Source>,
+            Def: $def,
+            ReplySource: PublishPolicy<Connected<B>>,
+            ReplySource::Live: ReplyLeaf,
+            QueueOf<
+                <ReplySource::Live as ReplyLeaf>::Leaf,
+                ReplyOf<Def::Reply>,
+            >: FitsLayers<Pipe>,
+        {
+        }
+    )+};
+}
+
+#[cfg(ruststream_alloc)]
+impl_replies_under!(
+    PublishingRoute<Source, Def, DecodeCodec, ReplySource, Extra> via PublishingDef,
+    BatchPublishingRoute<Source, Def, DecodeCodec, ReplySource, Extra, Size> via BatchPublishingDef,
+);
+
+#[cfg(ruststream_alloc)]
+impl<B, Source, Def, DecodeCodec, ReplySource, Extra, State, Leaf, ReplyCodec, Transforms>
+    MountRoute<B, State> for PublishingRoute<Source, Def, DecodeCodec, ReplySource, Extra>
 where
     B: Broker + 'static,
     // The subscription side: the source opens against the connected form, and the definition's
     // handler runs over the messages it yields.
     Source: SubscriptionSource<Connected<B>> + MaybeSend + 'static,
-    Source::Copies:
-        CopyPathPairing<B, Def::Context, RetryPipeline> + CopyPathAddress<Connected<B>, Source>,
-    RetryPipeline: Clone,
+    <Source::Copies as CopyPath>::Path:
+        CopyPathPairing<B, Def::Context> + CopyPathAddress<Connected<B>, Source>,
     Source::Subscriber: MaybeSendSync + 'static,
     SourceMessage<B, Source>: Settle + 'static,
     State: MaybeSendSync + 'static,
@@ -293,20 +322,19 @@ where
     Transforms: PublishTransform<ForReply<Def::Context>, Leaf::Options> + MaybeSendSync + 'static,
 {
     type Context = Def::Context;
-    type Copies = Source::Copies;
+    type Copies = <Source::Copies as CopyPath>::Path;
 
     fn mount_one<G, PP, Sink, Slot>(
         self,
         global: &G,
         pipeline: &PP,
-        retry_pipeline: &RetryPipeline,
         sink: &mut Sink,
         setup: RetrySetup<B, Def::Context, Slot>,
     ) where
         G: BlanketLayer + Clone + MaybeSendSync + 'static,
         PP: PublishPipeline + Clone + MaybeSend + 'static,
         Sink: MountSink<B, State>,
-        Slot: RetrySlot<B, Def::Context, Source::Copies, RetryPipeline>,
+        Slot: RetrySlot<B, Def::Context, <Source::Copies as CopyPath>::Path>,
     {
         let Self {
             source,
@@ -333,7 +361,7 @@ where
                 channel,
             )
         });
-        let setup = setup.resolve::<Source::Copies, _>(retry_pipeline, &mut meta);
+        let setup = setup.resolve::<<Source::Copies as CopyPath>::Path>(&mut meta);
         sink.push_workers(
             meta,
             policies,
@@ -352,17 +380,30 @@ where
                 #[cfg(not(feature = "testing"))]
                 let publisher = pairing.await;
                 let publisher = publisher.map_err(BoxError::from)?;
-                let (subscriber, delivery, retry) = open_subscription::<B, _, Def::Context, _>(
+                let (subscriber, delivery, retry) = open_subscription::<B, _, Def::Context, _, _>(
                     source,
                     connected.as_ref(),
                     &scope,
                     &name,
                     setup,
+                    pipeline.clone(),
                 )
                 .await?;
-                let injections = Def::Injections::resolve(extra, connected.as_ref(), &subscriber)
-                    .await
-                    .map_err(BoxError::from)?;
+                // Asked once the subscription is open: a broker may learn the envelope of a name
+                // by subscribing.
+                let named = <ReplyUse<Transforms, Def::Context, Leaf::Options>>::NAMES;
+                let destination = (!named).then(|| def.reply_name());
+                refused(
+                    pipeline.counts_on_headers(),
+                    || keeps_headers(publisher.leaf(), destination),
+                    &name,
+                    destination,
+                    Publishes::Replies,
+                )?;
+                let injections =
+                    Def::Injections::resolve(extra, connected.as_ref(), &subscriber, &name)
+                        .await
+                        .map_err(BoxError::from)?;
                 let handler = PublishingHandler {
                     def,
                     codec,
@@ -380,15 +421,13 @@ where
 }
 
 #[cfg(ruststream_alloc)]
-impl<B, Source, Def, DecodeCodec, ReplySource, Extra, State, Live, RetryPipeline>
-    MountRoute<B, State, RetryPipeline>
+impl<B, Source, Def, DecodeCodec, ReplySource, Extra, State, Live> MountRoute<B, State>
     for RawReplyRoute<Source, Def, DecodeCodec, ReplySource, Extra>
 where
     B: Broker + 'static,
     Source: SubscriptionSource<Connected<B>> + MaybeSend + 'static,
-    Source::Copies:
-        CopyPathPairing<B, Def::Context, RetryPipeline> + CopyPathAddress<Connected<B>, Source>,
-    RetryPipeline: Clone,
+    <Source::Copies as CopyPath>::Path:
+        CopyPathPairing<B, Def::Context> + CopyPathAddress<Connected<B>, Source>,
     Source::Subscriber: MaybeSendSync + 'static,
     SourceMessage<B, Source>: Settle + 'static,
     State: MaybeSendSync + 'static,
@@ -406,20 +445,19 @@ where
     Live: Publisher + MaybeSendSync + 'static,
 {
     type Context = Def::Context;
-    type Copies = Source::Copies;
+    type Copies = <Source::Copies as CopyPath>::Path;
 
     fn mount_one<G, PP, Sink, Slot>(
         self,
         global: &G,
         pipeline: &PP,
-        retry_pipeline: &RetryPipeline,
         sink: &mut Sink,
         setup: RetrySetup<B, Def::Context, Slot>,
     ) where
         G: BlanketLayer + Clone + MaybeSendSync + 'static,
         PP: PublishPipeline + Clone + MaybeSend + 'static,
         Sink: MountSink<B, State>,
-        Slot: RetrySlot<B, Def::Context, Source::Copies, RetryPipeline>,
+        Slot: RetrySlot<B, Def::Context, <Source::Copies as CopyPath>::Path>,
     {
         let Self {
             source,
@@ -441,7 +479,7 @@ where
         meta.describe_reply(|channel| {
             PublishDescription::of::<Connected<B>, ReplySource>(&publisher, None, false, channel)
         });
-        let setup = setup.resolve::<Source::Copies, _>(retry_pipeline, &mut meta);
+        let setup = setup.resolve::<<Source::Copies as CopyPath>::Path>(&mut meta);
         sink.push_workers(
             meta,
             policies,
@@ -460,17 +498,19 @@ where
                 #[cfg(not(feature = "testing"))]
                 let publisher = pairing.await;
                 let publisher = publisher.map_err(BoxError::from)?;
-                let (subscriber, delivery, retry) = open_subscription::<B, _, Def::Context, _>(
+                let (subscriber, delivery, retry) = open_subscription::<B, _, Def::Context, _, _>(
                     source,
                     connected.as_ref(),
                     &scope,
                     &name,
                     setup,
+                    pipeline.clone(),
                 )
                 .await?;
-                let injections = Def::Injections::resolve(extra, connected.as_ref(), &subscriber)
-                    .await
-                    .map_err(BoxError::from)?;
+                let injections =
+                    Def::Injections::resolve(extra, connected.as_ref(), &subscriber, &name)
+                        .await
+                        .map_err(BoxError::from)?;
                 let handler = PublishingHandler {
                     def,
                     codec,
@@ -488,16 +528,14 @@ where
 }
 
 #[cfg(ruststream_alloc)]
-impl<B, Source, Def, DecodeCodec, ReplySource, Extra, Size, BatchReply, State, RetryPipeline>
-    MountRoute<B, State, RetryPipeline>
+impl<B, Source, Def, DecodeCodec, ReplySource, Extra, Size, BatchReply, State> MountRoute<B, State>
     for BatchPublishingRoute<Source, Def, DecodeCodec, ReplySource, Extra, Size>
 where
     B: Broker + 'static,
     // The subscription side: batches open against the connected form.
     Source: SubscriptionSource<Connected<B>> + MaybeSend + 'static,
-    Source::Copies:
-        CopyPathPairing<B, Def::Context, RetryPipeline> + CopyPathAddress<Connected<B>, Source>,
-    RetryPipeline: Clone,
+    <Source::Copies as CopyPath>::Path:
+        CopyPathPairing<B, Def::Context> + CopyPathAddress<Connected<B>, Source>,
     Source::Subscriber: BatchSubscriber + MaybeSendSync + 'static,
     SourceMessage<B, Source>: Settle + 'static,
     State: MaybeSendSync + 'static,
@@ -515,20 +553,19 @@ where
     BatchReply: ReplyPublisher<Def::Context> + 'static,
 {
     type Context = Def::Context;
-    type Copies = Source::Copies;
+    type Copies = <Source::Copies as CopyPath>::Path;
 
     fn mount_one<G, PP, Sink, Slot>(
         self,
         _global: &G,
         pipeline: &PP,
-        retry_pipeline: &RetryPipeline,
         sink: &mut Sink,
         setup: RetrySetup<B, Def::Context, Slot>,
     ) where
         G: BlanketLayer + Clone + MaybeSendSync + 'static,
         PP: PublishPipeline + Clone + MaybeSend + 'static,
         Sink: MountSink<B, State>,
-        Slot: RetrySlot<B, Def::Context, Source::Copies, RetryPipeline>,
+        Slot: RetrySlot<B, Def::Context, <Source::Copies as CopyPath>::Path>,
     {
         // Batch handlers are not wrapped by the per-message global stack, but they do pick up the
         // app's publish pipeline for their replies, so this whole mount is shared with the scope
@@ -557,7 +594,7 @@ where
                 channel,
             )
         });
-        let setup = setup.resolve::<Source::Copies, _>(retry_pipeline, &mut meta);
+        let setup = setup.resolve::<<Source::Copies as CopyPath>::Path>(&mut meta);
         let subscription = meta.name.clone();
         sink.push_batch::<_, _, _, _, Def::Context, _>(
             meta,
@@ -565,12 +602,13 @@ where
             workers,
             batch_size,
             async move |connected: Arc<Connected<B>>, scope: Arc<ScopeDelivery>, name: Arc<str>| {
-                let (subscriber, delivery, retry) = open_subscription::<B, _, Def::Context, _>(
+                let (subscriber, delivery, retry) = open_subscription::<B, _, Def::Context, _, _>(
                     source,
                     connected.as_ref(),
                     &scope,
                     &name,
                     setup,
+                    pipeline.clone(),
                 )
                 .await?;
                 warn_ignored_reply_name(
@@ -585,9 +623,18 @@ where
                 #[cfg(not(feature = "testing"))]
                 let publisher = pairing.await;
                 let publisher = publisher.map_err(BoxError::from)?;
-                let injections = Def::Injections::resolve(extra, connected.as_ref(), &subscriber)
-                    .await
-                    .map_err(BoxError::from)?;
+                let destination = Some(def.reply_name());
+                refused(
+                    pipeline.counts_on_headers(),
+                    || keeps_headers(publisher.leaf(), destination),
+                    &name,
+                    destination,
+                    Publishes::Replies,
+                )?;
+                let injections =
+                    Def::Injections::resolve(extra, connected.as_ref(), &subscriber, &name)
+                        .await
+                        .map_err(BoxError::from)?;
                 let handler: BatchPublishingHandler<_, _, _, PP, Size> = BatchPublishingHandler {
                     def,
                     codec,

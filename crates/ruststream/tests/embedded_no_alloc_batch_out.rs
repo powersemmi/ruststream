@@ -10,12 +10,8 @@
 #![cfg(not(ruststream_alloc))]
 
 use std::error::Error;
-use std::iter::once;
-use std::thread;
-use std::time::Duration;
 
 use assert_no_alloc::AllocDisabler;
-use futures::executor::block_on;
 use ruststream::codec::PostcardCodec;
 use ruststream::memory::local::{
     LocalMemoryBroker, LocalMemoryBus, LocalMemoryPublish, LocalMemorySource,
@@ -26,6 +22,11 @@ use ruststream::testing::embedded::TestApp;
 use ruststream::{OutSlot, Outgoing, Publisher, Serialized, subscriber};
 use serde::Deserialize;
 
+#[path = "support/embedded_batch.rs"]
+mod embedded_batch;
+
+use embedded_batch::{on_big_stack, publish_gated};
+
 /// Fails an allocation made while the harness polls the app.
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
@@ -35,10 +36,6 @@ type Bus = LocalMemoryBroker<4>;
 
 /// This test's bus.
 static BUS: LocalMemoryBus<4> = LocalMemoryBus::new();
-
-/// The stack a batch scenario is held to: the build without optimisation lays every frame of the
-/// settling out in full.
-const STACK: usize = 8 * 1024 * 1024;
 
 /// An ask, decoded by the codec; `0` holds the handler for a second.
 #[derive(Deserialize)]
@@ -78,6 +75,58 @@ async fn on_asks(asks: &[Ask], Out(audit): Out<impl Publisher, Audit>) -> Handle
     HandlerOutcome::ack()
 }
 
+/// The byte a board's books start from, chosen where its handler is mounted.
+trait Ledger: 'static {
+    const BASE: u8;
+}
+
+/// The boiler's books.
+struct Boiler;
+
+impl Ledger for Boiler {
+    const BASE: u8 = 100;
+}
+
+/// The slot the books are written through.
+#[derive(OutSlot)]
+#[publishes(Entry)]
+struct Books;
+
+/// The slot the copies of the books are written through.
+#[derive(OutSlot)]
+#[publishes(Entry)]
+struct Copies;
+
+/// Writes every ask to the books and to their copy.
+#[subscriber(LocalMemorySource::new("asks"))]
+async fn on_booked<L: Ledger>(
+    asks: &[Ask],
+    Out(books): Out<impl Publisher, Books>,
+    Out(copies): Out<impl Publisher, Copies>,
+) -> HandlerOutcome {
+    if asks.iter().any(|ask| ask.id == GATE) {
+        embassy_time::Timer::after(embassy_time::Duration::from_secs(1)).await;
+    }
+    for ask in asks {
+        let entry = Entry([L::BASE + ask.id]);
+        if books.message(&entry).publish().await.is_err()
+            || copies.message(&entry).publish().await.is_err()
+        {
+            return HandlerOutcome::retry();
+        }
+    }
+    HandlerOutcome::ack()
+}
+
+fn booked_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
+    EmbeddedApp::new().with_broker(bus, |b| {
+        b.with_codec(PostcardCodec)
+            .include(on_booked::<Boiler>.batch::<3>())
+            .out(Books, LocalMemoryPublish)
+            .out(Copies, LocalMemoryPublish)
+    })
+}
+
 #[ruststream::app(runtime = embassy)]
 fn audit_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
@@ -87,31 +136,20 @@ fn audit_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     })
 }
 
-/// Runs a scenario on a thread of the stack [`STACK`].
-fn on_big_stack(
-    scenario: impl AsyncFnOnce() -> Result<(), Box<dyn Error>> + Send + 'static,
-) -> Result<(), Box<dyn Error>> {
-    thread::Builder::new()
-        .stack_size(STACK)
-        .spawn(move || block_on(scenario()).map_err(|err| err.to_string()))?
-        .join()
-        .map_err(|_| "the batch scenario panicked")??;
-    Ok(())
-}
-
 #[test]
 fn a_batch_handler_publishes_through_its_slot_once_per_publish_without_allocation()
 -> Result<(), Box<dyn Error>> {
     on_big_stack(async || {
         let tb = TestApp::start(audit_app(Bus::new(&BUS))).await?;
-        for ask in once(&[GATE][..]).chain([&[1][..], &[2], &[3]]) {
+        publish_gated(&tb, &[GATE][..], [&[1], &[2], &[3]], async |ask| {
             tb.broker::<Bus>()
                 .message(&Sent(ask))
                 .to("asks")
                 .publish()
                 .await?;
-        }
-        tb.advance(Duration::from_secs(1)).await?;
+            Ok(())
+        })
+        .await?;
 
         let entries = tb.out::<Audit>().assert_called(4);
         assert_eq!(
@@ -132,6 +170,43 @@ fn a_batch_handler_publishes_through_its_slot_once_per_publish_without_allocatio
             outcomes.iter().all(|outcome| *outcome == Outcome::Ack),
             "every ask is acknowledged: {outcomes:?}",
         );
+        tb.shutdown().await?;
+        Ok(())
+    })
+}
+
+/// This test's bus for the handler generic over its books.
+static BOOKED_BUS: LocalMemoryBus<4> = LocalMemoryBus::new();
+
+#[test]
+fn a_generic_batch_handler_writes_through_two_slots_without_allocation()
+-> Result<(), Box<dyn Error>> {
+    on_big_stack(async || {
+        let tb = TestApp::start(booked_app(Bus::new(&BOOKED_BUS))).await?;
+        publish_gated(&tb, &[GATE][..], [&[1], &[2], &[3]], async |ask| {
+            tb.broker::<Bus>()
+                .message(&Sent(ask))
+                .to("asks")
+                .publish()
+                .await?;
+            Ok(())
+        })
+        .await?;
+
+        for entries in [
+            tb.out::<Books>().assert_called(4),
+            tb.out::<Copies>().assert_called(4),
+        ] {
+            assert_eq!(
+                entries
+                    .messages()
+                    .iter()
+                    .map(|entry| entry.payload().to_vec())
+                    .collect::<Vec<_>>(),
+                [vec![100 + GATE], vec![101], vec![102], vec![103]],
+                "the gate's entry first, then one per ask",
+            );
+        }
         tb.shutdown().await?;
         Ok(())
     })

@@ -5,32 +5,47 @@
 // A test drives the app on its own task; the app's cold path carries no Send.
 #![allow(clippy::future_not_send)]
 
+#[path = "../../runtime/tests/support/bare_queue.rs"]
+mod bare_queue;
 #[path = "../../runtime/tests/support/common.rs"]
 mod common;
 
 use std::convert::Infallible;
+use std::error::Error;
+use std::future::ready;
+use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use allocation_counter::measure;
+use opentelemetry::global;
 use opentelemetry::metrics::MeterProvider as _;
+use opentelemetry::trace::{Span as _, Tracer as _};
 use opentelemetry_sdk::metrics::data::{
     AggregatedMetrics, HistogramDataPoint, MetricData, ResourceMetrics, ScopeMetrics, SumDataPoint,
 };
 use opentelemetry_sdk::metrics::{InMemoryMetricExporter, Instrument, SdkMeterProvider, Stream};
 use opentelemetry_sdk::trace::SdkTracerProvider;
-use ruststream::memory::{MemoryBroker, MemoryPublish, Retention};
+use ruststream::memory::{
+    ConnectedMemoryBroker, MemoryBroker, MemoryPublish, MemoryPublisher, Retention,
+};
 use ruststream::otel::{Otel, PUBLISH_TIME_HEADER, RunningOtel};
 use ruststream::runtime::{
-    App, AppInfo, ForReply, HandlerOutcome, Names, Outgoing as OutgoingView, PublishContext,
-    PublishExt, PublishTransform, Reply, RustStream,
+    App, AppInfo, DefaultSlot, ForReply, HandlerOutcome, Names, Out, Outgoing as OutgoingView,
+    PublishContext, PublishExt, PublishLayer, PublishNext, PublishPipeline, PublishTransform,
+    RustStream,
 };
 use ruststream::testing::{TestApp, expect_published};
-use ruststream::{Broker, ConnectedBroker, HeaderMap, Str, nonzero, subscriber};
+use ruststream::{
+    FromFramework, HeaderMap, Outgoing, OutgoingFor, PairError, PublishOutcome, PublishPolicy,
+    Publisher, Str, nonzero, subscriber,
+};
+use serde::{Deserialize, Serialize};
 use tokio::runtime::Builder;
 use tokio::sync::Mutex;
 
+use bare_queue::BarePublish;
 use common::{Order, Wire, connected};
 
 #[subscriber("otel.orders")]
@@ -43,13 +58,42 @@ async fn reject(_order: &Order) -> HandlerOutcome {
     HandlerOutcome::drop()
 }
 
-/// Panics on every delivery; the drop policy keeps the service alive across the panic.
+/// What the panicking handler reads its telemetry through.
+struct Telemetry {
+    provider: SdkMeterProvider,
+    exporter: InMemoryMetricExporter,
+}
+
+/// Publishes the in-flight gauge as it reads during the delivery, then panics; the drop policy
+/// keeps the service alive across the panic.
 #[subscriber("otel.panics", on_failure(panic = drop))]
-async fn implode(order: &Order) -> HandlerOutcome {
+async fn implode(
+    order: &Order,
+    ctx: &mut Context<'_, (), Telemetry>,
+    Out(out): Out<impl Publisher>,
+) -> HandlerOutcome {
+    let Telemetry { provider, exporter } = ctx.state();
+    provider.force_flush().expect("flush failed");
+    let in_flight = i64_sum(exporter, "ruststream.messages.in_flight");
+    exporter.reset();
+    let reading = InFlight {
+        deliveries: in_flight,
+    };
+    out.message(&reading)
+        .to("otel.in_flight")
+        .publish()
+        .await
+        .expect("publish failed");
     // The test never publishes u32::MAX, so this always panics; the trailing expression keeps
     // the body typed as HandlerOutcome.
     assert_eq!(order.id, u32::MAX, "handler exploded");
     HandlerOutcome::ack()
+}
+
+/// The in-flight gauge as a handler reads it; `None` when nothing recorded it.
+#[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
+struct InFlight {
+    deliveries: Option<i64>,
 }
 
 #[subscriber("otel.requests", reply("otel.confirmations"))]
@@ -99,21 +143,22 @@ fn u64_sum(exporter: &InMemoryMetricExporter, name: &str) -> u64 {
 }
 
 /// The total of every i64 sum data point recorded under `name` (up-down counters).
-fn i64_sum(exporter: &InMemoryMetricExporter, name: &str) -> i64 {
-    exporter
+fn i64_sum(exporter: &InMemoryMetricExporter, name: &str) -> Option<i64> {
+    let values: Vec<i64> = exporter
         .get_finished_metrics()
         .expect("exporter drained")
         .iter()
         .flat_map(ResourceMetrics::scope_metrics)
         .flat_map(ScopeMetrics::metrics)
         .filter(|metric| metric.name() == name)
-        .map(|metric| match metric.data() {
+        .flat_map(|metric| match metric.data() {
             AggregatedMetrics::I64(MetricData::Sum(sum)) => {
-                sum.data_points().map(SumDataPoint::value).sum::<i64>()
+                sum.data_points().map(SumDataPoint::value).collect()
             }
-            _ => 0,
+            _ => Vec::new(),
         })
-        .sum()
+        .collect();
+    (!values.is_empty()).then(|| values.iter().sum())
 }
 
 /// Every value the u64 sum under `name` recorded for the attribute `key`, one per data point
@@ -245,15 +290,38 @@ async fn an_undecodable_payload_bumps_the_decode_failure_counter() {
     );
 }
 
-/// One point recorded under the u64 gauge `name` with `value` for the given state attribute.
-fn gauge_reports(exporter: &InMemoryMetricExporter, name: &str) -> bool {
-    exporter
+/// Every point of the u64 gauge `name` as its `state` attribute and its value, ordered by state.
+fn state_gauge(exporter: &InMemoryMetricExporter, name: &str) -> Vec<(String, u64)> {
+    let mut points: Vec<_> = exporter
         .get_finished_metrics()
         .expect("exporter drained")
         .iter()
         .flat_map(ResourceMetrics::scope_metrics)
         .flat_map(ScopeMetrics::metrics)
-        .any(|metric| metric.name() == name)
+        .filter(|metric| metric.name() == name)
+        .flat_map(|metric| match metric.data() {
+            AggregatedMetrics::U64(MetricData::Gauge(gauge)) => gauge
+                .data_points()
+                .flat_map(|point| {
+                    point
+                        .attributes()
+                        .filter(|kv| kv.key.as_str() == "state")
+                        .map(|kv| (kv.value.to_string(), point.value()))
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>(),
+            _ => Vec::new(),
+        })
+        .collect();
+    points.sort();
+    points
+}
+
+/// The gauge points of a service in `state`: that state reads 1 and the other three 0.
+fn only_state(state: &str) -> Vec<(String, u64)> {
+    ["failed", "running", "shutting_down", "stopped"]
+        .map(|name| (name.to_owned(), u64::from(name == state)))
+        .into()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -268,7 +336,33 @@ async fn init_installs_globals_and_shutdown_returns() {
         .otlp_endpoint("http://127.0.0.1:1")
         .init()
         .expect("bridge-less init failed");
+    let propagated = global::get_text_map_propagator(|propagator| {
+        propagator.fields().map(str::to_owned).collect::<Vec<_>>()
+    });
+    assert!(
+        propagated.iter().any(|field| field == "traceparent"),
+        "init must install the W3C propagator: {propagated:?}",
+    );
+    assert!(
+        global::tracer("probe")
+            .start("probe")
+            .span_context()
+            .is_valid(),
+        "init must install the tracer provider",
+    );
+    // A global meter is opaque, so the probe is a callback that only an installed provider runs
+    // when the integration's shutdown flushes it.
+    let collected = Arc::new(AtomicBool::new(false));
+    let probe = Arc::clone(&collected);
+    let _gauge = global::meter("probe")
+        .u64_observable_gauge("otel.globals.probe")
+        .with_callback(move |_| probe.store(true, Ordering::SeqCst))
+        .build();
     let _ = quiet.shutdown().await;
+    assert!(
+        collected.load(Ordering::SeqCst),
+        "init must install the meter provider",
+    );
 
     let bridged = Otel::builder()
         .service_name("otel-test")
@@ -283,9 +377,16 @@ async fn init_installs_globals_and_shutdown_returns() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_panicking_handler_does_not_leak_the_in_flight_gauge() {
     let (otel, provider, exporter) = otel_with_memory_exporter();
+    let telemetry = Telemetry {
+        provider: provider.clone(),
+        exporter: exporter.clone(),
+    };
     let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
+        .on_startup(async move |()| Ok::<_, Infallible>(telemetry))
         .layer(otel.consume_layer())
-        .with_broker(MemoryBroker::new(), |b| b.include(implode));
+        .with_broker(MemoryBroker::new(), |b| {
+            b.include(implode).out(DefaultSlot, MemoryPublish)
+        });
 
     let tb = TestApp::start(app).await.expect("harness start failed");
     tb.broker::<MemoryBroker>()
@@ -296,12 +397,19 @@ async fn a_panicking_handler_does_not_leak_the_in_flight_gauge() {
         .expect("publish failed");
     tb.broker::<MemoryBroker>()
         .subscriber("otel.panics")
-        .assert_called_once();
+        .assert_called_once()
+        .panicked();
+    tb.broker::<MemoryBroker>()
+        .published::<InFlight>("otel.in_flight")
+        .assert_called_once()
+        .with(&InFlight {
+            deliveries: Some(1),
+        });
 
     provider.force_flush().expect("flush failed");
     assert_eq!(
         i64_sum(&exporter, "ruststream.messages.in_flight"),
-        0,
+        Some(0),
         "a panic caught by the failure policy must still balance the in-flight gauge",
     );
     assert_eq!(
@@ -311,50 +419,36 @@ async fn a_panicking_handler_does_not_leak_the_in_flight_gauge() {
     );
 }
 
-/// Replies on a broker of its own that the test shuts down before the request arrives; the failed
-/// reply is acknowledged, so the handler runs once.
-#[subscriber("otel.failing", reply("otel.nowhere"))]
-async fn confirm_once(
-    order: &Order,
-    ctx: &mut Context<'_, (), Arc<AtomicBool>>,
-) -> Result<Order, HandlerOutcome> {
-    if ctx.state().swap(true, Ordering::SeqCst) {
-        return Err(HandlerOutcome::ack());
+/// Refuses every publish of the app.
+#[derive(Clone)]
+struct Refuses;
+
+impl PublishLayer for Refuses {
+    fn on_publish<'a, N: PublishPipeline, P: Publisher>(
+        &'a self,
+        _out: &'a mut OutgoingView<'_>,
+        _next: PublishNext<'a, N, P>,
+    ) -> impl Future<Output = Result<(), Box<dyn Error + Send + Sync>>> + Send + 'a {
+        ready(Err(io::Error::other("refused").into()))
     }
-    Ok(Order { id: order.id })
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_publish_keeps_error_type_low_cardinality() {
     let (otel, provider, exporter) = otel_with_memory_exporter();
-    let egress = MemoryBroker::new();
-    // An aliased connected clone of the reply's broker: shutting it down kills the shared bus,
-    // which is the only way a memory publish fails.
-    let bus_killer = egress.clone();
-    let egress = egress.bindable();
-    let to_egress = egress.bind(MemoryPublish);
     let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
-        .on_startup(async move |()| Ok::<_, Infallible>(Arc::new(AtomicBool::new(false))))
+        .publish_layer(Refuses)
         .publish_layer(otel.publish_layer())
-        .with_broker_labeled("egress", egress, |b| b)
-        .with_broker_labeled("ingress", MemoryBroker::new(), |b| {
-            b.include(confirm_once).out(Reply, to_egress)
-        });
+        .with_broker(MemoryBroker::new(), |b| b.include(confirm));
     let tb = TestApp::start(app).await.expect("harness start failed");
-    connected(&bus_killer)
-        .await
-        .shutdown()
-        .await
-        .expect("bus shutdown failed");
 
-    tb.broker_named("ingress")
-        .message(&Order { id: 5 })
-        .to("otel.failing")
+    tb.message(&Order { id: 5 })
+        .to("otel.requests")
         .publish()
         .await
         .expect("publish failed");
-    tb.broker_named("ingress")
-        .subscriber("otel.failing")
+    tb.broker::<MemoryBroker>()
+        .subscriber("otel.requests")
         .assert_called_once();
 
     provider.force_flush().expect("flush failed");
@@ -438,11 +532,17 @@ async fn publish_layer_records_per_publish_metrics_and_queue_time() {
     );
 
     otel.observe_health(running.health());
+    provider.force_flush().expect("flush failed");
+    assert_eq!(
+        state_gauge(&exporter, "ruststream.app.state"),
+        only_state("running"),
+    );
+    exporter.reset();
     running.shutdown().await.expect("graceful shutdown failed");
     provider.force_flush().expect("flush failed");
-    assert!(
-        gauge_reports(&exporter, "ruststream.app.state"),
-        "the health gauge must be collected",
+    assert_eq!(
+        state_gauge(&exporter, "ruststream.app.state"),
+        only_state("stopped"),
     );
     assert_eq!(u64_sum(&exporter, "messaging.client.sent.messages"), 1);
     assert_eq!(
@@ -689,4 +789,133 @@ fn a_destination_past_the_kept_ones_builds_only_what_it_records() {
         "a delivery to an uncached subscription allocates its name, the shared set and the \
          outcome set",
     );
+}
+
+/// One publisher for queues with headers and without: the `bare.` names have none.
+#[derive(Clone)]
+struct ByName(MemoryPublisher);
+
+impl Publisher for ByName {
+    type Payload = <MemoryPublisher as Publisher>::Payload;
+    type Error = <MemoryPublisher as Publisher>::Error;
+    type Options = <MemoryPublisher as Publisher>::Options;
+
+    async fn send<'msg>(
+        &self,
+        msg: OutgoingFor<'msg, Self::Payload>,
+        options: Option<&Self::Options>,
+        by: FromFramework,
+    ) -> PublishOutcome<'msg, Self::Error, Self::Payload> {
+        self.0.send(msg, options, by).await
+    }
+
+    fn carries_headers(&self, destination: &str) -> bool {
+        !destination.starts_with("bare.")
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ByNamePolicy;
+
+impl PublishPolicy<ConnectedMemoryBroker> for ByNamePolicy {
+    type Live = ByName;
+
+    fn pair(
+        self,
+        connected: &ConnectedMemoryBroker,
+    ) -> impl Future<Output = Result<Self::Live, PairError>> {
+        ready(Ok(ByName(connected.publisher())))
+    }
+}
+
+#[subscriber("otel.stamp.in", reply("otel.stamp.out"))]
+async fn relay(order: &Order) -> Order {
+    order.clone()
+}
+
+#[subscriber("otel.stamp.bare.in", reply("bare.otel.stamp.out"))]
+async fn relay_bare(order: &Order) -> Order {
+    order.clone()
+}
+
+/// The publish time stamped on the one reply published to `name`.
+fn stamp_of(tb: &TestApp<()>, name: &str) -> Option<String> {
+    let published = tb
+        .broker::<MemoryBroker>()
+        .published::<Order>(name)
+        .assert_called_once();
+    published.messages()[0]
+        .headers()
+        .get_str(PUBLISH_TIME_HEADER)
+        .map(str::to_owned)
+}
+
+/// Sends one order to each relay, then checks both replies are counted and only the one whose
+/// envelope has headers is stamped.
+async fn assert_stamps_where_carried(
+    tb: &TestApp<()>,
+    provider: &SdkMeterProvider,
+    exporter: &InMemoryMetricExporter,
+) {
+    for name in ["otel.stamp.in", "otel.stamp.bare.in"] {
+        tb.broker::<MemoryBroker>()
+            .message(&Order { id: 1 })
+            .to(name)
+            .publish()
+            .await
+            .expect("publish failed");
+    }
+
+    assert!(
+        stamp_of(tb, "otel.stamp.out").is_some(),
+        "a reply with headers carries the publish time",
+    );
+    assert_eq!(
+        stamp_of(tb, "bare.otel.stamp.out"),
+        None,
+        "a reply without headers leaves as it is",
+    );
+    provider.force_flush().expect("flush failed");
+    assert_eq!(
+        u64_sum(exporter, "messaging.client.sent.messages"),
+        2,
+        "both replies are counted",
+    );
+    assert_eq!(
+        sum_attr_values(exporter, "messaging.client.sent.messages", "error.type"),
+        Vec::<String>::new(),
+        "neither reply was refused",
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn publish_layer_stamps_only_a_queue_with_headers() {
+    let (otel, provider, exporter) = otel_with_memory_exporter();
+    let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
+        .publish_layer(otel.publish_layer())
+        .with_broker(MemoryBroker::new(), |b| {
+            b.include(relay)
+                .out_reply(MemoryPublish)
+                .include(relay_bare)
+                .out_reply(BarePublish)
+        });
+
+    let tb = TestApp::start(app).await.expect("harness start failed");
+    assert_stamps_where_carried(&tb, &provider, &exporter).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn publish_layer_stamps_by_what_the_publisher_answers_for_the_name() {
+    let (otel, provider, exporter) = otel_with_memory_exporter();
+    let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
+        .publish_layer(otel.publish_layer())
+        .with_broker(MemoryBroker::new(), |b| {
+            b.include(relay)
+                .out_reply(ByNamePolicy)
+                .include(relay_bare)
+                .out_reply(ByNamePolicy)
+        });
+
+    let tb = TestApp::start(app).await.expect("harness start failed");
+    assert_stamps_where_carried(&tb, &provider, &exporter).await;
 }

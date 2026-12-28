@@ -11,7 +11,7 @@ use crate::batch_inject::{BatchInjectDef, BatchInjectHandler};
 use crate::inject::{FromStartup, InjectCall, InjectHandler};
 use crate::input::{InputKind, Materialize};
 use crate::lifecycle::BoxError;
-use crate::redelivery::{ScopeDelivery, Undeclared, open_local_subscription, startup_failure};
+use crate::redelivery::{ScopeDelivery, Undeclared, open_local_subscription};
 use crate::{
     BatchSubscriber, Broker, BuildBatchContext, BuildContext, Connected, RetryDeclaration, Settle,
     Subscriber, SubscriptionSource,
@@ -22,7 +22,7 @@ use super::fold_batch::{OneTaskBatchRoute, OpenBatchRoute};
 use super::fold_plan::{OneTaskRoute, OpenOneTaskRoute};
 use super::routes_inject::{BatchInjectRoute, InjectRoute};
 
-impl<B, State, Source, M, Def, DecodeCodec, Extra> OpenOneTaskRoute<B, State>
+impl<B, State, Pipe, Source, M, Def, DecodeCodec, Extra> OpenOneTaskRoute<B, State, Pipe>
     for InjectRoute<Source, Def, DecodeCodec, Extra>
 where
     B: Broker,
@@ -51,6 +51,7 @@ where
         connected: &Connected<B>,
         scope: &ScopeDelivery,
         declaration: RetryDeclaration,
+        _pipeline: &Pipe,
     ) -> Result<OneTaskRoute<Self::Sub, Self::Body, Self::Cx>, BoxError> {
         let Self {
             source,
@@ -63,9 +64,9 @@ where
         let (name, subscriber, delivery) =
             open_local_subscription::<B, _, _>(source, connected, scope, declaration).await?;
         // Resolved before the loop starts, so every slot the body reaches is live.
-        let injections = Def::Injections::resolve(extra, connected, &subscriber)
+        let injections = Def::Injections::resolve(extra, connected, &subscriber, &name)
             .await
-            .map_err(|err| startup_failure("injections", &name, err))?;
+            .map_err(|err| err.startup_failure(&name))?;
         let handler = InjectHandler {
             def,
             codec,
@@ -83,7 +84,7 @@ where
     }
 }
 
-impl<B, State, Source, M, Def, DecodeCodec, Extra, Size> OpenBatchRoute<B, State>
+impl<B, State, Pipe, Source, M, Def, DecodeCodec, Extra, Size> OpenBatchRoute<B, State, Pipe>
     for BatchInjectRoute<Source, Def, DecodeCodec, Extra, Size>
 where
     B: Broker,
@@ -114,6 +115,7 @@ where
         connected: &Connected<B>,
         scope: &ScopeDelivery,
         declaration: RetryDeclaration,
+        _pipeline: &Pipe,
     ) -> Result<OneTaskBatchRoute<Self::Sub, Self::Body, Self::Cx>, BoxError> {
         let Self {
             source,
@@ -127,9 +129,9 @@ where
         let (name, subscriber, delivery) =
             open_local_subscription::<B, _, _>(source, connected, scope, declaration).await?;
         // Resolved before the loop starts, so every slot the body reaches is live.
-        let injections = Def::Injections::resolve(extra, connected, &subscriber)
+        let injections = Def::Injections::resolve(extra, connected, &subscriber, &name)
             .await
-            .map_err(|err| startup_failure("injections", &name, err))?;
+            .map_err(|err| err.startup_failure(&name))?;
         let handler =
             <Def::Input as BatchLane<DecodeCodec>>::injecting::<Def, M>(BatchInjectHandler {
                 def,

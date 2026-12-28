@@ -69,19 +69,22 @@ impl BlanketLayer for SlowHandlers {
 // --8<-- [end:layer]
 
 #[cfg(test)]
+#[path = "../support/captured_logs.rs"]
+mod captured_logs;
+
+#[cfg(test)]
 mod tests {
     use std::error::Error;
-    use std::io;
-    use std::sync::{Arc, Mutex, PoisonError};
     use std::time::Duration;
 
     use ruststream::memory::prelude::*;
     use ruststream::testing::TestApp;
     use serde::{Deserialize, Serialize};
     use tokio::time;
-    use tracing::subscriber;
+    use tracing::Level;
 
     use super::SlowHandlers;
+    use super::captured_logs::CapturedLogs;
     use crate::service::test_broker;
 
     #[derive(Debug, Deserialize, Serialize, Outgoing)]
@@ -97,40 +100,10 @@ mod tests {
         HandlerOutcome::ack()
     }
 
-    /// The formatted log lines, as an operator reads them.
-    #[derive(Clone, Default)]
-    struct Lines(Arc<Mutex<Vec<u8>>>);
-
-    impl io::Write for Lines {
-        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            self.0
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .extend_from_slice(buf);
-            Ok(buf.len())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    impl Lines {
-        fn text(&self) -> String {
-            String::from_utf8_lossy(&self.0.lock().unwrap_or_else(PoisonError::into_inner))
-                .into_owned()
-        }
-    }
-
     #[tokio::test(start_paused = true)]
     async fn only_the_slow_delivery_is_reported() -> Result<(), Box<dyn Error>> {
-        let lines = Lines::default();
-        let writer = lines.clone();
-        let logger = tracing_subscriber::fmt()
-            .with_writer(move || writer.clone())
-            .with_ansi(false)
-            .finish();
-        let _guard = subscriber::set_default(logger);
+        let lines = CapturedLogs::default();
+        let _guard = lines.install(Level::WARN);
 
         let app = RustStream::new(AppInfo::new("reports", "0.1.0"))
             .layer(SlowHandlers::over(Duration::from_millis(250)))

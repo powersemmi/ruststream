@@ -112,27 +112,10 @@ pub(crate) fn subscriber_metadata<D: SubscriberDef>(name: &str, def: &D) -> Hand
 #[cfg(test)]
 #[cfg(ruststream_alloc)]
 mod tests {
-    use core::future::ready;
-
     use super::{SubscriberDef, subscriber_metadata};
-    use crate::HeaderSet;
     use crate::Name;
-    use crate::context::Context;
-    use crate::dispatch::{Delivery, Workers};
-    use crate::handler::{Handler, HandlerOutcome};
+    use crate::dispatch::Workers;
     use crate::input::{Decoded, Provided};
-
-    struct Noop;
-
-    impl Handler<u32> for Noop {
-        fn handle(
-            &self,
-            _msg: &u32,
-            _ctx: &mut Context<'_>,
-        ) -> impl Future<Output = HandlerOutcome> {
-            ready(HandlerOutcome::ack())
-        }
-    }
 
     /// A hand-written def overriding nothing: pins the trait's default contract, which the
     /// macro-generated defs always override.
@@ -141,16 +124,14 @@ mod tests {
     impl SubscriberDef for ManualDef {
         type Input = Decoded<u32>;
         type Context = ();
-        type Handler = Noop;
+        type Handler = ();
         type Source = Name;
 
         fn source(&self) -> Name {
             Name::new("manual")
         }
 
-        fn into_handler(self) -> Noop {
-            Noop
-        }
+        fn into_handler(self) {}
     }
 
     /// A frame family standing in for a `Deserialized` input on the low-level def.
@@ -180,11 +161,10 @@ mod tests {
         assert_eq!(meta.name, "frames");
         assert!(meta.input_type.ends_with("Frame"), "{}", meta.input_type);
         assert!(meta.payload_schema.is_none());
-        def.into_handler();
     }
 
-    #[tokio::test]
-    async fn defaults_omit_metadata_and_dispatch_sequentially() {
+    #[test]
+    fn defaults_omit_metadata_and_dispatch_sequentially() {
         let def = ManualDef;
         assert_eq!(def.workers(), Workers::sequential());
         assert!(def.description().is_none());
@@ -196,13 +176,5 @@ mod tests {
         let meta = subscriber_metadata("manual", &def);
         assert_eq!(meta.name, "manual");
         assert_eq!(meta.input_type, "u32");
-
-        // Drive the consumed handler so source(), into_handler() and the Noop body are exercised.
-        let handler = def.into_handler();
-        let state = ();
-        let delivery = Delivery::empty();
-        let headers = HeaderSet::new();
-        let mut ctx = Context::new("manual", &headers, &state, (), &delivery);
-        assert!(handler.handle(&7u32, &mut ctx).await.is_ack());
     }
 }

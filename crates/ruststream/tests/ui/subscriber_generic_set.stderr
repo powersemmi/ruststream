@@ -1,0 +1,5 @@
+error: the type parameter `P` stands in the message set of an `Out`: the AsyncAPI document reads the schema of this type where the handler is declared, and a parameter has none there. Name a concrete type here; a parameter may stand in `State`, `Ctx`, an extractor of your own and the bounds of an `Out`
+  --> tests/ui/subscriber_generic_set.rs:26:48
+   |
+26 |     Out(out): Out<impl Publisher, Sent, (Note, P::Note)>,
+   |                                                ^

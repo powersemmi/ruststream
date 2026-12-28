@@ -8,13 +8,10 @@
 
 use std::cell::Cell;
 use std::error::Error;
-use std::iter::once;
 use std::rc::Rc;
-use std::thread;
 use std::time::Duration;
 
 use assert_no_alloc::AllocDisabler;
-use futures::executor::block_on;
 use ruststream::codec::PostcardCodec;
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemoryBus, LocalMemorySource};
 use ruststream::runtime::{
@@ -23,6 +20,11 @@ use ruststream::runtime::{
 use ruststream::testing::embedded::TestApp;
 use ruststream::{Outgoing, Serialized, subscriber};
 use serde::Deserialize;
+
+#[path = "support/embedded_batch.rs"]
+mod embedded_batch;
+
+use embedded_batch::{on_big_stack, publish_gated};
 
 /// Fails an allocation made while the harness polls the app.
 #[global_allocator]
@@ -33,10 +35,6 @@ type Bus = LocalMemoryBroker<4>;
 
 /// This test's bus.
 static BUS: LocalMemoryBus<4> = LocalMemoryBus::new();
-
-/// The stack a batch scenario with a store of retry copies is held to: the build without
-/// optimisation lays every frame of the settling out in full.
-const STACK: usize = 8 * 1024 * 1024;
 
 /// A reading, decoded by the codec; `-1` holds the handler for a second.
 #[derive(Deserialize)]
@@ -121,27 +119,15 @@ async fn publish_batch(
     to: &str,
     readings: [&'static [u8]; 3],
 ) -> Result<(), Box<dyn Error>> {
-    for reading in once(GATE).chain(readings) {
+    publish_gated(tb, GATE, readings, async |body| {
         tb.broker::<Bus>()
-            .message(&Sent(reading))
+            .message(&Sent(body))
             .to(to)
             .publish()
             .await?;
-    }
-    tb.advance(Duration::from_secs(1)).await?;
-    Ok(())
-}
-
-/// Runs a scenario on a thread of the stack [`STACK`].
-fn on_big_stack(
-    scenario: impl AsyncFnOnce() -> Result<(), Box<dyn Error>> + Send + 'static,
-) -> Result<(), Box<dyn Error>> {
-    thread::Builder::new()
-        .stack_size(STACK)
-        .spawn(move || block_on(scenario()).map_err(|err| err.to_string()))?
-        .join()
-        .map_err(|_| "the batch scenario panicked")??;
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 #[test]
@@ -173,9 +159,17 @@ fn an_element_of_a_decoded_batch_that_retries_is_kept_without_allocation()
         assert_eq!(total.0.get(), 40);
 
         tb.advance(Duration::from_secs(5)).await?;
-        tb.broker::<Bus>()
+        let batches = tb
+            .broker::<Bus>()
             .subscriber("hot")
-            .assert_batch_sizes(&[1, 3, 1]);
+            .assert_batch_sizes(&[1, 3, 1])
+            .batches_raw();
+        let copy: Vec<Vec<u8>> = batches[2].iter().map(|one| one.to_vec()).collect();
+        assert_eq!(
+            copy,
+            [HOT.to_vec()],
+            "the store keeps the bytes of the hot reading"
+        );
         tb.shutdown().await?;
         Ok(())
     })

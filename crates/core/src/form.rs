@@ -15,10 +15,11 @@ use crate::codec::CodecError;
 use crate::outgoing::{Outgoing, OutgoingName, Payload};
 #[cfg(not(feature = "alloc"))]
 use crate::publisher::Capped;
-use crate::publisher::{KeptPayload, Unbounded};
+use crate::publisher::{KeptPayload, Unbounded, WireForm};
 use crate::wire::{Serialized, WireBytes, WireFailure, value_failed};
 use crate::{
-    EncodeBuf, Headers, Lend, OutgoingMessage, PayloadBuf, PayloadEncode, PayloadForm, Take,
+    Bare, EncodeBuf, Headered, Headers, Lend, OutgoingMessage, PayloadBuf, PayloadEncode,
+    PayloadForm, PayloadOnly, Take,
 };
 
 /// The destination as the message that leaves reads it, kept in the spent stage's own slot
@@ -112,6 +113,7 @@ fn taken_payload(out: &mut Outgoing<'_>) -> PayloadBuf {
 impl PayloadForm for Lend {
     const LENDS: bool = true;
     type Room = Unbounded;
+    type Envelope = Headered;
 
     type Form<'a> = &'a [u8];
 
@@ -237,6 +239,7 @@ impl PayloadForm for Lend {
 
 impl PayloadForm for Take {
     const LENDS: bool = false;
+    type Envelope = Headered;
     #[cfg(feature = "alloc")]
     type Room = Unbounded;
     #[cfg(not(feature = "alloc"))]
@@ -370,10 +373,123 @@ impl PayloadForm for Take {
     fn reclaimed(_spent: &mut Self::Spent, _kept: &mut KeptPayload) {}
 }
 
+// A bare form is its wire form in everything but the envelope it names, so every item forwards.
+impl<Wire: WireForm> PayloadForm for Bare<Wire> {
+    const LENDS: bool = Wire::LENDS;
+    type Room = Wire::Room;
+    type Envelope = PayloadOnly;
+    type Form<'a> = Wire::Form<'a>;
+    type Encode<'a> = Wire::Encode<'a>;
+    type Spent = Wire::Spent;
+
+    #[inline]
+    fn encode_slot(buf: &mut EncodeBuf) -> Self::Encode<'_> {
+        Wire::encode_slot(buf)
+    }
+
+    #[inline]
+    fn encode_again<'s, 'a: 's>(slot: &'s mut Self::Encode<'a>) -> Self::Encode<'s> {
+        Wire::encode_again(slot)
+    }
+
+    #[inline]
+    fn encoded<'b, E>(encode: &E, buf: Self::Encode<'b>) -> Result<Self::Form<'b>, CodecError>
+    where
+        E: PayloadEncode,
+    {
+        Wire::encoded(encode, buf)
+    }
+
+    #[inline]
+    fn serialized<'v, T>(
+        value: &'v T,
+        buf: Self::Encode<'v>,
+    ) -> Result<Self::Form<'v>, WireFailure<T::Error>>
+    where
+        T: Serialized,
+    {
+        Wire::serialized(value, buf)
+    }
+
+    #[inline]
+    fn kept(payload: Self::Form<'_>) -> KeptPayload {
+        Wire::kept(payload)
+    }
+
+    #[inline]
+    fn restored(kept: KeptPayload, out: &mut Outgoing<'_>) {
+        Wire::restored(kept, out);
+    }
+
+    #[inline]
+    fn rebuilt<'a>(
+        name: OutgoingName<'a>,
+        payload: Self::Form<'a>,
+        headers: Headers,
+    ) -> Outgoing<'a> {
+        Wire::rebuilt(name, payload, headers)
+    }
+
+    #[inline]
+    fn leaving<'a>(out: &'a mut Outgoing<'_>) -> OutgoingMessage<'a, Self::Form<'a>> {
+        Wire::leaving(out)
+    }
+
+    #[inline]
+    #[cfg(not(feature = "alloc"))]
+    fn shortened<'short, 'long: 'short>(payload: Self::Form<'long>) -> Self::Form<'short> {
+        Wire::shortened(payload)
+    }
+
+    #[inline]
+    fn handed_on<'a>(
+        out: Outgoing<'a>,
+        spent: &'a mut Self::Spent,
+    ) -> OutgoingMessage<'a, Self::Form<'a>> {
+        Wire::handed_on(out, spent)
+    }
+
+    #[inline]
+    fn reclaimed(spent: &mut Self::Spent, kept: &mut KeptPayload) {
+        Wire::reclaimed(spent, kept);
+    }
+}
+
 #[cfg(all(test, feature = "alloc"))]
 mod tests {
     use crate::outgoing::Outgoing;
-    use crate::{Headers, Lend, PayloadBuf, PayloadForm, Take};
+    use crate::{Bare, EnvelopeKind, Headers, Lend, PayloadBuf, PayloadForm, Take};
+
+    fn carries<Form: PayloadForm>() -> bool {
+        <Form::Envelope as EnvelopeKind>::CARRIES_HEADERS
+    }
+
+    /// The bare forms name an envelope with no headers and hand the bytes on as their wire form
+    /// does.
+    #[test]
+    fn a_bare_form_is_payload_only_and_hands_on_the_same_bytes() {
+        assert!(carries::<Lend>() && carries::<Take>());
+        assert!(!carries::<Bare<Lend>>() && !carries::<Bare<Take>>());
+
+        let body = b"body".to_vec();
+        let mut lent = <Bare<Lend> as PayloadForm>::rebuilt("t".into(), &body, Headers::new());
+        assert_eq!(
+            <Bare<Lend> as PayloadForm>::leaving(&mut lent)
+                .payload()
+                .as_ptr(),
+            body.as_ptr(),
+        );
+
+        let produced = PayloadBuf::from(&b"body"[..]);
+        let wrote_at = produced.as_ptr();
+        let mut taken = <Bare<Take> as PayloadForm>::rebuilt("t".into(), produced, Headers::new());
+        assert_eq!(
+            <Bare<Take> as PayloadForm>::leaving(&mut taken)
+                .payload()
+                .as_ptr(),
+            wrote_at,
+        );
+    }
 
     #[test]
     fn the_terminal_hands_the_message_over_in_the_publisher_s_form() {

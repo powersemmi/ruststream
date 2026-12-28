@@ -26,6 +26,7 @@ pub struct PublishContext<'a, C = ()> {
     name: &'a str,
     headers: DeliveryHeaders<'a>,
     cx: &'a C,
+    carries_headers: bool,
 }
 
 impl<'a, C> PublishContext<'a, C> {
@@ -35,6 +36,17 @@ impl<'a, C> PublishContext<'a, C> {
             name,
             headers: headers.into(),
             cx,
+            carries_headers: true,
+        }
+    }
+
+    /// This view for a reply whose envelope keeps headers or does not.
+    pub(crate) const fn answering(&self, carries_headers: bool) -> Self {
+        Self {
+            name: self.name,
+            headers: self.headers,
+            cx: self.cx,
+            carries_headers,
         }
     }
 
@@ -62,6 +74,14 @@ impl<'a, C> PublishContext<'a, C> {
     /// mirroring [`Context::context`](crate::Context::context).
     pub fn context<K: crate::Field<C>>(&self, key: K) -> K::Value<'_> {
         key.get(self.cx)
+    }
+
+    /// Whether the reply's envelope keeps headers: `true` unless the runtime said otherwise.
+    /// Machinery.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn carries_headers(&self) -> bool {
+        self.carries_headers
     }
 }
 
@@ -291,9 +311,12 @@ impl<Rhs: DestinationUse> Either<Rhs> for Names {
 /// per-destination transforms that belong to the publisher itself - a Confluent / Avro envelope, a
 /// fixed content-type header, or stamping the delivery's trace / correlation id onto the reply
 /// (read it from `cx`). For cross-cutting
-/// *observation* across every publish (metrics), use the app-wide [`PublishLayer`](crate::PublishLayer) via
-/// [`RustStream::publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer) instead; the per-publisher
-/// transforms run first (closest to the value), then the app-wide publish pipeline, then the send.
+/// *observation* across publishes (metrics), use a [`PublishLayer`](crate::PublishLayer), added to
+/// the app with
+/// [`RustStream::publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer)
+/// or to a router with [`Router::publish_layer`](crate::Router::publish_layer), instead; the
+/// per-publisher transforms run first (closest to the value), then the publish layers, then the
+/// send.
 ///
 /// # Which positions a transform mounts on
 ///
@@ -401,18 +424,20 @@ impl<Rhs: DestinationUse> Either<Rhs> for Names {
 /// A destination the delivery already carries travels as the delivery's own buffer:
 /// [`HeaderMap::get_shared`](crate::HeaderMap::get_shared) hands the header value over as a
 /// counted handle, <code>[Str](crate::Str)::try_from</code> checks it is UTF-8, and `set_name`
-/// takes the result. Answering where the request asked therefore costs a reference count, not a copy of the
-/// address.
+/// takes the result. Sending a reply to an address the delivery names therefore costs a reference
+/// count, not a copy of the address. A reply to a requester needs no transform of your own:
+/// [`ToRequester`](crate::ToRequester) sends it to the request's `reply-to` with its
+/// `correlation-id`.
 ///
 /// ```
 /// use ruststream::Str;
 /// use ruststream::runtime::{ForReply, Names, Outgoing, PublishContext, PublishTransform};
 ///
-/// /// Answers where the request asked to be answered.
+/// /// Sends the reply to the queue of reports the delivery asks for in `report-to`.
 /// #[derive(Clone)]
-/// struct ReplyTo;
+/// struct ReportTo;
 ///
-/// impl<C, Options> PublishTransform<ForReply<C>, Options> for ReplyTo {
+/// impl<C, Options> PublishTransform<ForReply<C>, Options> for ReportTo {
 ///     type Destination = Names;
 ///
 ///     fn apply(
@@ -421,7 +446,7 @@ impl<Rhs: DestinationUse> Either<Rhs> for Names {
 ///         _options: &mut Option<Options>,
 ///         cx: &PublishContext<'_, C>,
 ///     ) {
-///         if let Some(to) = cx.headers().get_shared("reply-to")
+///         if let Some(to) = cx.headers().get_shared("report-to")
 ///             && let Ok(to) = Str::try_from(to)
 ///         {
 ///             out.set_name(to);
@@ -450,6 +475,13 @@ pub trait PublishTransform<K: ContextKind, Options = ()>: MaybeSendSync + Clone 
     /// `options` is `None` while nothing has set a field: the publish policy's own settings
     /// apply. Set one with `options.get_or_insert_with(Default::default).field = Some(..)`.
     fn apply(&self, out: &mut Outgoing<'_>, options: &mut Option<Options>, cx: &K::View<'_>);
+
+    /// Whether this transform reads [`PublishContext::carries_headers`]. A reply asks its
+    /// publisher only where one does. Machinery.
+    #[doc(hidden)]
+    fn reads_envelope(&self) -> bool {
+        false
+    }
 }
 
 /// The no-op [`PublishTransform`]: the default for a reply wiring with no static transforms.
@@ -483,6 +515,10 @@ where
     fn apply(&self, out: &mut Outgoing<'_>, options: &mut Option<Options>, cx: &K::View<'_>) {
         self.inner.apply(out, options, cx);
         self.outer.apply(out, options, cx);
+    }
+
+    fn reads_envelope(&self) -> bool {
+        self.inner.reads_envelope() || self.outer.reads_envelope()
     }
 }
 
@@ -524,6 +560,13 @@ pub trait BatchPublishTransform<C = (), Options = ()>: MaybeSendSync {
         options: &mut Option<Options>,
         cx: &PublishContext<'_, C>,
     );
+
+    /// Whether this transform reads [`PublishContext::carries_headers`]. A reply asks its
+    /// publisher only where one does. Machinery.
+    #[doc(hidden)]
+    fn reads_envelope(&self) -> bool {
+        false
+    }
 }
 
 /// The no-op [`BatchPublishTransform`]: the default for a reply wiring with no batch transforms.
@@ -564,6 +607,10 @@ where
         self.inner.apply(out, options, cx);
         self.outer.apply(out, options, cx);
     }
+
+    fn reads_envelope(&self) -> bool {
+        self.inner.reads_envelope() || self.outer.reads_envelope()
+    }
 }
 
 /// Adapts a per-message [`PublishTransform`] into a [`BatchPublishTransform`], applying it to each reply of
@@ -581,6 +628,10 @@ impl<C, Options, L: PublishTransform<ForReply<C>, Options>> BatchPublishTransfor
         cx: &PublishContext<'_, C>,
     ) {
         self.0.apply(out, options, cx);
+    }
+
+    fn reads_envelope(&self) -> bool {
+        self.0.reads_envelope()
     }
 }
 

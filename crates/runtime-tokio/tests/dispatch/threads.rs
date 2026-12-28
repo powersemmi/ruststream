@@ -7,6 +7,7 @@
 // A test drives the app on its own task; the app's cold path carries no Send.
 #![allow(clippy::future_not_send)]
 
+use super::key_order;
 use crate::common;
 
 use std::convert::Infallible;
@@ -20,7 +21,7 @@ use ruststream::prelude::*;
 use ruststream::testing::{Outcome, TestApp};
 use ruststream::{BuildContext, ContextField};
 use tokio::sync::Barrier;
-use tokio::{task, time};
+use tokio::time;
 
 /// A pool that ran its deliveries one at a time parks on the barrier forever; the deadline turns
 /// that into a failed assertion.
@@ -119,63 +120,16 @@ async fn the_threads_run_as_that_many_workers() {
 /// off the recorded deliveries.
 #[subscriber("keyed", threads(4, by_key))]
 async fn keyed(order: &Order) -> HandlerOutcome {
-    let _ = order.id;
-    task::yield_now().await;
+    key_order::work(order.id).await;
     HandlerOutcome::ack()
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[tokio::test(start_paused = true)]
 async fn keyed_threads_keep_each_key_in_order() {
     let app = RustStream::new(AppInfo::new("threads", "0.1.0"))
         .with_broker(MemoryBroker::new(), |b| b.include(keyed));
     let tb = TestApp::start(app).await.expect("startup");
-    keys_stay_in_order(&tb, "keyed").await;
-}
-
-/// Publishes two interleaved keys to `subject` and asserts each key's deliveries keep their order.
-async fn keys_stay_in_order(tb: &TestApp<()>, subject: &'static str) {
-    const PER_KEY: u32 = 10;
-    const BETA_BAND: u32 = 100;
-    let keyed_input = |key: &'static str, id: u32| {
-        let mut headers = HeaderMap::new();
-        headers.insert("partition-key", key);
-        (Order { id }, headers)
-    };
-    let inputs: Vec<_> = (1..=PER_KEY)
-        .flat_map(|id| {
-            [
-                keyed_input("alpha", id),
-                keyed_input("beta", id + BETA_BAND),
-            ]
-        })
-        .collect();
-    for result in join_all(inputs.iter().map(|(order, headers)| {
-        tb.message(order)
-            .with_headers(headers.clone())
-            .to(subject)
-            .publish()
-    }))
-    .await
-    {
-        result.expect("publish");
-    }
-    let seen: Vec<Order> = tb.broker::<MemoryBroker>().subscriber(subject).received();
-    for band in [0, BETA_BAND] {
-        let ids: Vec<u32> = seen
-            .iter()
-            .map(|order| order.id)
-            .filter(|id| (*id > band) && (*id <= band + PER_KEY))
-            .collect();
-        assert_eq!(
-            ids.len(),
-            PER_KEY as usize,
-            "the whole band arrives: {ids:?}"
-        );
-        assert!(
-            ids.windows(2).all(|w| w[0] < w[1]),
-            "per-key order lost in band {band} on {subject}: {ids:?}",
-        );
-    }
+    key_order::keys_stay_in_order(&tb, "keyed").await;
 }
 
 /// Passes the barrier only with three deliveries in flight at once. It names no threads of its
@@ -219,14 +173,13 @@ async fn a_router_chain_gives_threads_through_workers() {
 /// Names no threads of its own; the router chain keys them.
 #[subscriber("routed.keyed")]
 async fn routed_keyed(order: &Order) -> HandlerOutcome {
-    let _ = order.id;
-    task::yield_now().await;
+    key_order::work(order.id).await;
     HandlerOutcome::ack()
 }
 
 /// A router chain keys a subscription's threads through `Workers::threads_keyed`, so each key
 /// keeps its order.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[tokio::test(start_paused = true)]
 async fn a_router_chain_keys_threads_through_workers() {
     let router = Router::<MemoryBroker>::new()
         .include(routed_keyed)
@@ -234,7 +187,7 @@ async fn a_router_chain_keys_threads_through_workers() {
     let app = RustStream::new(AppInfo::new("threads", "0.1.0"))
         .with_broker(MemoryBroker::new(), |b| b.include_router(router));
     let tb = TestApp::start(app).await.expect("startup");
-    keys_stay_in_order(&tb, "routed.keyed").await;
+    key_order::keys_stay_in_order(&tb, "routed.keyed").await;
 }
 
 const RETRY_DELAY: Duration = Duration::from_secs(5);

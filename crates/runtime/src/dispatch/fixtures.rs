@@ -2,13 +2,11 @@
 
 use alloc::sync::Arc;
 use core::future::ready;
-use core::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
-use std::io;
+use core::sync::atomic::{AtomicU8, Ordering};
 
 use ruststream_core::__alloc::bytes::Bytes;
 
-use crate::{AckError, HeaderSet, IncomingMessage, Lend, OutgoingMessage, Publisher, Settle};
-use ruststream_core::{FromFramework, PublishMessageError, PublishOutcome};
+use crate::{AckError, HeaderSet, IncomingMessage, Settle};
 
 /// What a test delivery's transport does when asked to settle. The three cases differ in kind,
 /// not degree, so they are variants rather than a flag plus an error slot.
@@ -71,31 +69,5 @@ where
         self.settled
             .store(if requeue { 2 } else { 1 }, Ordering::SeqCst);
         ready(self.settlement.apply())
-    }
-}
-
-/// A publisher that always rejects, standing in for a broker that died between the nack and
-/// the deferred republish. It counts the publishes it refused.
-#[derive(Clone, Default)]
-pub(super) struct RejectingPublisher {
-    pub(super) attempts: Arc<AtomicUsize>,
-}
-
-impl Publisher for RejectingPublisher {
-    type Payload = Lend;
-    type Error = io::Error;
-    type Options = ();
-
-    fn send<'msg>(
-        &self,
-        msg: OutgoingMessage<'msg, &'msg [u8]>,
-        _options: Option<&Self::Options>,
-        _by: FromFramework,
-    ) -> impl Future<Output = PublishOutcome<'msg, Self::Error, Lend>> {
-        self.attempts.fetch_add(1, Ordering::SeqCst);
-        ready(Err(PublishMessageError::with_message(
-            io::Error::other("connection closed"),
-            msg,
-        )))
     }
 }

@@ -8,25 +8,33 @@
 use alloc::boxed::Box;
 #[cfg(ruststream_alloc)]
 use alloc::format;
+#[cfg(ruststream_alloc)]
+use alloc::vec::Vec;
 use core::fmt;
 use core::marker::PhantomData;
 use core::ops::Deref;
 use core::time::Duration;
 use ruststream_core::{Handover, MaybeSend, MaybeSendSync, MaybeSync, PlaceRoom, Places};
 
+#[cfg(ruststream_alloc)]
+use crate::PairError;
 use crate::codec::ActiveCodec as Codec;
-use crate::inject::FromStartup;
+use crate::inject::{FromStartup, ResolveError};
+#[cfg(ruststream_alloc)]
+use crate::metadata::OutgoingMessageMetadata;
 use crate::publish::{
     Admits, HeadersUnset, KeepsPlaces, KeptPlaces, MessageBody, MountResponseCodec, OutPipeline,
     PublishBuilder, PublishIdentity, ReadsResponses, RequestLeaf, SinkOutcome, SinkRefusal,
     SlotPending, SlotResponseCodec, TransactionScope, TypedTransaction, message_of,
 };
-use crate::slot::{ContainsMessage, OutSlot, PublishedThrough, SlotPublisher};
+#[cfg(ruststream_alloc)]
+use crate::publish::{LayerNeedsHeadersError, Publishes, keeps_headers, refused};
+use crate::slot::{ContainsMessage, OutMessages, OutSlot, PublishedThrough, SlotPublisher};
 #[cfg(feature = "testing")]
 use crate::testing::coordinator::{Anchor, Origin, paired, publishing_to};
 use crate::{
     Connected, FromFramework, HeaderSet, OutgoingDestination, OutgoingFor, OwnedTransactions,
-    PairError, PublishMessageError, PublishOutcome, PublishPolicy, Publisher, Requester,
+    PublishMessageError, PublishOutcome, PublishPolicy, Publisher, Requester,
     TransactionalPublisher,
 };
 // The slot forwards the deprecated trait too.
@@ -50,8 +58,10 @@ use crate::RequestReply;
 /// with [`OutEntry`], which projects `W`, `E` and `Pipe` so a mount the body never sees cannot
 /// change its signature. Spelling the entry is for pinning it to a concrete live value.
 ///
-/// `Pipe` is that publish path: the app's own publish pipeline (the
-/// [`publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer) chain) with the slot's
+/// `Pipe` is that publish path: the publish layers of the app
+/// ([`publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer))
+/// for a handler included in a broker scope, or of the router it is registered on
+/// ([`Router::publish_layer`](crate::Router::publish_layer)), with the slot's
 /// `.transform(..)` steps composed on top. It is [`PublishIdentity`] - nothing in the way, the
 /// bare leaf call - until a mount site names either.
 ///
@@ -222,7 +232,7 @@ impl<M: OutSlot, W: Publisher, E: SlotEncoding + MaybeSendSync, Pipe: OutPipelin
     /// # }
     /// ```
     // The builder rides the entry itself, so a publish issued here travels the slot's publish
-    // path - its transforms, then the app-wide pipeline - and is recorded against the slot by
+    // path - its transforms, then the publish layers - and is recorded against the slot by
     // the test harness on the way out.
     pub fn message<'a, T, Index>(
         &'a self,
@@ -253,7 +263,7 @@ impl<M: OutSlot, W: TransactionalPublisher, E: MaybeSendSync, Pipe: MaybeSendSyn
     /// what the slot's own does (the marker's dictionary, narrowed by the parameter's declared
     /// set), and publishes issued through it keep the slot's test-capture attribution. They go
     /// to the broker as they are: the scope opens on the attributed leaf, so the slot's
-    /// transforms and the app-wide pipeline stay on the direct publish path (see
+    /// transforms and the publish layers stay on the direct publish path (see
     /// [`TransactionScope`]).
     ///
     /// # Errors
@@ -290,9 +300,12 @@ impl<M: OutSlot, W: TransactionalPublisher, E: MaybeSendSync, Pipe: MaybeSendSyn
     ///     let Ok(scope) = journal.begin().await else {
     ///         return HandlerOutcome::retry();
     ///     };
-    ///     if scope.message(&Settled { id: order.id }).publish().await.is_err()
-    ///         || scope.commit().await.is_err()
-    ///     {
+    ///     if scope.message(&Settled { id: order.id }).publish().await.is_err() {
+    ///         // Dropped, the scope would leave the transaction open on the broker.
+    ///         let _ = scope.abort().await;
+    ///         return HandlerOutcome::retry();
+    ///     }
+    ///     if scope.commit().await.is_err() {
     ///         return HandlerOutcome::retry();
     ///     }
     ///     HandlerOutcome::ack()
@@ -423,6 +436,10 @@ impl<M: OutSlot, W: Publisher, E: Clone + MaybeSendSync, Pipe: OutPipeline<W>, B
 
     fn base_headers(&self) -> Option<&HeaderSet> {
         self.wired.base_headers()
+    }
+
+    fn carries_headers(&self, destination: &str) -> bool {
+        self.wired.carries_headers(destination)
     }
 }
 
@@ -559,6 +576,73 @@ impl<M, W, E, Pipe, Body> Slot<M, W, E, Pipe, Body> {
     }
 }
 
+/// The attachment of a slot whose bound names a publishing capability, so its publisher is known
+/// to be a `Publisher`. `Shape` says how the parameter declared its message set. Machinery;
+/// written by `#[subscriber]` alone.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct PublishingSlot<Attached, Shape> {
+    attached: Attached,
+    _shape: PhantomData<Shape>,
+}
+
+impl<Attached, Shape> PublishingSlot<Attached, Shape> {
+    #[must_use]
+    pub const fn new(attached: Attached) -> Self {
+        Self {
+            attached,
+            _shape: PhantomData,
+        }
+    }
+}
+
+/// The parameter names one set, or none. Machinery.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy)]
+pub struct SetBody;
+
+/// The parameter lists its message types inline. Machinery.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy)]
+pub struct ListedBody;
+
+/// The dictionary entries of the message set a slot's parameter declared. A list is no
+/// [`OutMessages`] set of its own, hence the `Shape`. Machinery.
+#[doc(hidden)]
+pub trait DeclaredBodies<M: OutSlot, Shape> {
+    #[cfg(ruststream_alloc)]
+    #[must_use]
+    fn declared() -> Vec<OutgoingMessageMetadata>;
+}
+
+impl<M: OutSlot, Set: OutMessages<M>> DeclaredBodies<M, SetBody> for Set {
+    #[cfg(ruststream_alloc)]
+    fn declared() -> Vec<OutgoingMessageMetadata> {
+        Set::outgoing()
+    }
+}
+
+macro_rules! impl_listed_bodies {
+    ($(($($body:ident),+))+) => {$(
+        impl<M: OutSlot, $($body: OutMessages<M>),+> DeclaredBodies<M, ListedBody> for ($($body,)+) {
+            #[cfg(ruststream_alloc)]
+            fn declared() -> Vec<OutgoingMessageMetadata> {
+                let mut declared = Vec::new();
+                $(declared.extend($body::outgoing());)+
+                declared
+            }
+        }
+    )+};
+}
+
+// As many as an `Out` parameter may list inline.
+impl_listed_bodies! {
+    (A0)
+    (A0, A1)
+    (A0, A1, A2)
+    (A0, A1, A2, A3)
+}
+
 /// The injected slot: pairs the marker's attached policy against the connected broker and
 /// stores the live value under the include site's publish path (its encode codec and the
 /// pipeline the mount composed). A failing pair surfaces at startup with the slot's name; an
@@ -577,7 +661,8 @@ where
         (policy, codec, pipeline): (Policy, E, Pipe),
         connected: &Connected<B>,
         _subscriber: &Sub,
-    ) -> Result<Self, PairError> {
+        _subscription: &str,
+    ) -> Result<Self, ResolveError> {
         let pairing = policy.pair(connected);
         #[cfg(feature = "testing")]
         let (live, origin) = paired(connected, pairing).await;
@@ -606,6 +691,83 @@ where
     }
 }
 
+// A hand-written `Handle` body names no capability to the macro, so only a `#[subscriber]` slot is
+// asked about its publish layers here: a `Bare` publisher fails the build in `OutPipeline::send`,
+// and one that picks by name answers at the publish. A `PublishDynStack` passes that build check,
+// so a list with a header layer over a `Bare` slot there is answered by the publisher.
+impl<B, Sub, Policy, E, Pipe, M, Body, Shape>
+    FromStartup<B, Sub, PublishingSlot<(Policy, E, Pipe), Shape>>
+    for Slot<M, <Policy as PublishPolicy<Connected<B>>>::Live, E, Pipe, Body>
+where
+    B: crate::Broker,
+    Sub: MaybeSync,
+    Policy: PublishPolicy<Connected<B>> + MaybeSend,
+    Policy::Live: Publisher,
+    E: MaybeSend,
+    Pipe: OutPipeline<Policy::Live> + MaybeSend,
+    M: OutSlot,
+    Body: DeclaredBodies<M, Shape>,
+{
+    async fn resolve(
+        slot: PublishingSlot<(Policy, E, Pipe), Shape>,
+        connected: &Connected<B>,
+        subscriber: &Sub,
+        subscription: &str,
+    ) -> Result<Self, ResolveError> {
+        let slot = <Self as FromStartup<B, Sub, (Policy, E, Pipe)>>::resolve(
+            slot.attached,
+            connected,
+            subscriber,
+            subscription,
+        )
+        .await?;
+        #[cfg(ruststream_alloc)]
+        slot.check_headers::<Shape>(subscription)?;
+        Ok(slot)
+    }
+}
+
+#[cfg(ruststream_alloc)]
+impl<M, W, E, Pipe, Body> Slot<M, W, E, Pipe, Body>
+where
+    M: OutSlot,
+    W: Publisher,
+    Pipe: OutPipeline<W>,
+{
+    /// Refuses a publish layer that needs headers where the slot's publisher writes none, as
+    /// far as startup knows the destinations.
+    fn check_headers<Shape>(&self, subscription: &str) -> Result<(), LayerNeedsHeadersError>
+    where
+        Body: DeclaredBodies<M, Shape>,
+    {
+        let Some(layer) = self.pipeline.counts_on_headers() else {
+            return Ok(());
+        };
+        let judge = |destination: Option<&str>| {
+            refused(
+                Some(layer),
+                || keeps_headers(self.wired.inner(), destination),
+                subscription,
+                destination,
+                Publishes::Slot(M::NAME),
+            )
+        };
+        // A transform that names the destination leaves the declared names unused.
+        let declared = (!self.pipeline.names_destination())
+            .then(<Body as DeclaredBodies<M, Shape>>::declared)
+            .unwrap_or_default();
+        // A template and a name left to the caller are not known before the publish.
+        let mut literal = declared
+            .iter()
+            .filter(|message| message.parameters.is_empty() && !message.channel.is_empty())
+            .peekable();
+        if literal.peek().is_none() {
+            return judge(None);
+        }
+        literal.try_for_each(|message| judge(Some(&message.channel)))
+    }
+}
+
 /// What one arena entry is, stated as the mount's choices rather than spelled out: the bound
 /// marker `M`, and the wired value, codec and publish path the include site gave it.
 ///
@@ -627,6 +789,7 @@ where
 /// # impl PublishedThrough<Audit> for Event {}
 /// # struct Journal;
 /// # impl OutSlot for Journal { const NAME: &'static str = "Journal"; type Destination = Reads; }
+/// # impl PublishedThrough<Journal> for Event {}
 ///
 /// struct Route;
 ///
@@ -641,8 +804,18 @@ where
 ///         outs: &Outs<(A, J)>,
 ///         _ctx: &mut Context<'_>,
 ///     ) -> Result<(), HandlerOutcome> {
-///         let scope = outs.get(Journal).begin().await;
-///         let _ = scope.is_ok();
+///         let Ok(scope) = outs.get(Journal).begin().await else {
+///             return Err(HandlerOutcome::retry());
+///         };
+///         let event = Event { id: order.id };
+///         if scope.message(&event).to("journal").publish().await.is_err() {
+///             // Dropped, the scope would leave the transaction open on the broker.
+///             let _ = scope.abort().await;
+///             return Err(HandlerOutcome::retry());
+///         }
+///         if scope.commit().await.is_err() {
+///             return Err(HandlerOutcome::retry());
+///         }
 ///         if outs
 ///             .get(Audit)
 ///             .message(&Event { id: order.id })
@@ -660,8 +833,9 @@ where
 /// ```
 ///
 /// The three projections are the include site's business, so nothing the mount does reaches the
-/// body's signature: a `.transform(..)` on the slot, an app-wide
-/// [`publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer), a `.codec(..)` override, or a
+/// body's signature: a `.transform(..)` on the slot, a publish layer of the app
+/// ([`publish_layer`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.RustStream.html#method.publish_layer))
+/// or of the router, a `.codec(..)` override, or a
 /// different broker behind the policy all land in [`Pipe`](Self::Pipe) and [`Enc`](Self::Enc)
 /// and leave the `where` clause alone.
 ///
@@ -693,7 +867,7 @@ pub trait OutEntry<M, Body = ()>: MaybeSendSync {
     /// codec then does not compile.
     type ResponseCodec: Codec;
 
-    /// The publish path every message leaving the entry travels: the app's publish pipeline with
+    /// The publish path every message leaving the entry travels: the publish layers with
     /// the slot's `.transform(..)` steps composed on top. It is stated over the wired value,
     /// because a transform there writes that publisher's own per-message options.
     type Pipe: OutPipeline<Self::Wire>

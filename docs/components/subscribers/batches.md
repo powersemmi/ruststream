@@ -16,8 +16,11 @@ The slice parameter is the whole declaration: a `&[T]` handler is a batch handle
 The broker builds the batches, natively or through the framework's client-side buffer, and the body sees each batch as delivered.
 A batch may hold fewer than `n` messages.
 The batch's return value settles every element with one of the [outcomes](./messages/handler-outcome.md): [`HandlerOutcome`](api:ruststream::runtime::HandlerOutcome), `()`, `Result<(), E>` or `Result<HandlerOutcome, E>`.
-A `Vec<HandlerOutcome>` settles each element on its own, [`retry_after`](./messages/retry-after.md) included; a vector of the wrong length is logged, and the elements it leaves unsettled are retried.
+In a `Result`, `Err(outcome)` settles every element by that outcome, and an error of any other type drops them all.
+A `Vec<HandlerOutcome>` settles each element on its own, [`retry_after`](./messages/retry-after.md) included; a vector of the wrong length is a bug in the handler and panics under the subscriber's panic [failure policy](./failure-policy.md).
+The same vector returned in `Err` settles element by element too.
 An element that fails to decode is settled by the decode failure policy and never reaches the body.
+A panic in the body settles the [whole batch](./failure-policy.md#a-panic-in-a-batch-handler).
 The body gets one context per batch, with the broker's subscription-scoped fields only.
 Per-message headers come with the elements when the parameter is [`&[Message<H, T>]`](api:ruststream::runtime::Message).
 App-wide and router middleware wrap single-message handlers and do not apply to batch handlers.

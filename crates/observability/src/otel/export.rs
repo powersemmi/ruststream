@@ -203,7 +203,10 @@ impl OtelBuilder {
     }
 
     /// Whether [`Otel::publish_layer`] stamps [`PUBLISH_TIME_HEADER`] onto outgoing messages
-    /// (default `true`), which is what feeds the consume side's queue-time histogram.
+    /// (default `true`), which is what feeds the consume side's queue-time histogram. A message
+    /// for a destination that keeps no headers
+    /// ([`Publisher::carries_headers`](ruststream_core::Publisher::carries_headers)) leaves
+    /// without it.
     pub const fn stamp_publish_time(mut self, enabled: bool) -> Self {
         self.stamp_publish_time = enabled;
         self
@@ -437,6 +440,11 @@ enum Providers {
 /// provider. Batch handlers bypass the per-message layer, so the batch dispatch records
 /// `ruststream.batch.size` through the meter of the first integration the process starts.
 ///
+/// The publish layer records what it wraps: the [`Out`](ruststream_runtime::Out) slots of a router
+/// mounted with `include_router` are recorded when the router carries the layer too
+/// ([`Router::publish_layer`](ruststream_runtime::Router::publish_layer)), and a layer on both
+/// records that router's replies and retry copies twice.
+///
 /// | Instrument | Kind | What it measures |
 /// |---|---|---|
 /// | `messaging.client.consumed.messages` | counter | deliveries received |
@@ -611,8 +619,13 @@ impl Otel {
 
     /// A publish-side middleware recording the per-publish metrics (and stamping the queue-time
     /// header unless disabled); add it with
-    /// [`RustStream::publish_layer`](ruststream_runtime_tokio::RustStream::publish_layer). It
+    /// [`RustStream::publish_layer`](ruststream_runtime_tokio::RustStream::publish_layer), and
+    /// with [`Router::publish_layer`](ruststream_runtime::Router::publish_layer) to a router
+    /// whose `Out` slots it must see. It
     /// records once the integration has started and stamps the header from the first publish.
+    ///
+    /// It serves queues with headers and without: every publish is recorded, and the header goes
+    /// only where the destination keeps headers.
     #[must_use]
     pub fn publish_layer(&self) -> OtelPublishLayer {
         publish_layer(&self.shared, self.config.stamp_publish_time)

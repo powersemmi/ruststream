@@ -5,17 +5,14 @@
 //! per marker, and the publisher type stays generic behind `OutEntry`, so the attachment at the
 //! include site decides it with nothing erased.
 
-use crate::common;
-
-use common::{connected, expect_id};
-
 use ruststream::memory::prelude::*;
+use ruststream::testing::TestApp;
 use serde::{Deserialize, Serialize};
 
 /// What crosses the two brokers. Declared here rather than taken from `common`, whose own
 /// declaration rides the `Outgoing` derive: the point of this file is that the publish side
 /// stands with the attribute off.
-#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 struct Event {
     id: u64,
 }
@@ -59,33 +56,32 @@ where
 
 /// The cross-broker case: the handler consumes one broker and its injected publisher targets
 /// another, through a token minted by the target broker's scope.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn a_bound_token_injects_a_foreign_brokers_publisher() {
-    let ingress_broker = MemoryBroker::new();
-    let ingress = ingress_broker.publisher();
-    // The observer reads the target broker's publish log, so that one keeps what it published.
-    let other = MemoryBroker::retaining(Retention::Messages(nonzero!(64))).bindable();
-    let observer = connected(other.broker()).await;
+    let ingress = MemoryBroker::new();
+    let other = MemoryBroker::new().bindable();
 
     // --8<-- [start:cross_broker]
     let to_other = other.bind(Publish);
     let app = RustStream::new(AppInfo::new("cross", "0.1.0"))
         // The target broker may mount its own handlers here.
-        .with_broker(other, |b| b)
-        .with_broker(ingress_broker, |b| {
+        .with_broker_labeled("other", other, |b| b)
+        .with_broker_labeled("ingress", ingress, |b| {
             b.include(subscriber("out.crossing", Crossing).build())
                 .out(DefaultSlot, to_other)
         });
     // --8<-- [end:cross_broker]
-    let running = app.start().await.expect("startup failed");
+    let tb = TestApp::start(app).await.expect("startup failed");
 
-    ingress
+    tb.broker_named("ingress")
         .message(&Event { id: 9 })
         .to("out.crossing")
         .publish()
         .await
         .expect("publish");
-    expect_id(&observer, "out.other", 9).await;
 
-    running.shutdown().await.expect("graceful shutdown failed");
+    tb.broker_named("other")
+        .published::<Event>("out.other")
+        .assert_called_once()
+        .with(&Event { id: 9 });
 }

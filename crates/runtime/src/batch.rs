@@ -17,10 +17,10 @@ use alloc::format;
 use alloc::string::String;
 #[cfg(ruststream_alloc)]
 use alloc::sync::Arc;
-use core::{any, fmt, marker::PhantomData, mem, num::NonZeroUsize};
-#[cfg(any(feature = "testing", all(test, feature = "json")))]
+use core::{any, fmt, marker::PhantomData, num::NonZeroUsize};
+#[cfg(all(test, feature = "json"))]
 use ruststream_core::__alloc::bytes::Bytes;
-use ruststream_core::{BatchSlot, MaybeSend, MaybeSendSync, MaybeSync};
+use ruststream_core::{BatchSlot, MaybeSend, MaybeSendSync};
 #[cfg(feature = "otel")]
 use std::slice;
 #[cfg(feature = "otel")]
@@ -36,18 +36,19 @@ use ruststream_core::diag::warn;
 #[cfg(all(test, feature = "json"))]
 use serde::de::DeserializeOwned;
 
-use crate::redelivery::RetryCopies;
 use crate::{BuildBatchContext, Settle};
 
 use super::context::Context;
-use super::dispatch::{Slot, Workers, settle_outcome};
+#[cfg(any(feature = "std", feature = "testing"))]
+use super::dispatch::Delivery;
+use super::dispatch::Workers;
 use super::failure::{FailurePolicies, FailurePolicy};
 use super::handle::Deserialized;
 use super::handler::{Continuation, HandlerOutcome, HandlerResult};
+use super::host::SendHost;
 #[cfg(not(ruststream_alloc))]
-use super::host::KeptCopies;
-use super::host::{HostDetach, PrepareKept, SendHost};
-use super::input::{DecodeWith, InputKind, REPORTED};
+use super::host::{HostDetach, KeptCopies};
+use super::input::{DecodeWith, InputKind};
 #[cfg(ruststream_alloc)]
 use super::metadata::HandlerMetadata;
 #[cfg(not(ruststream_alloc))]
@@ -58,8 +59,6 @@ use super::publish_failure::Fan;
 use super::publish_failure::Gathers;
 #[cfg(all(test, feature = "json"))]
 use crate::codec::ActiveCodec as Codec;
-#[cfg(feature = "testing")]
-use crate::testing::coordinator::Delivered;
 
 /// The settlement of one dispatched batch.
 ///
@@ -75,9 +74,8 @@ pub enum BatchResult {
     /// after the last message is settled.
     Uniform(HandlerOutcome),
     /// Settlement `i` settles slice element `i`, each with its own optional post-settle
-    /// continuation. A length mismatch with the dispatched batch is a bug in the handler: the
-    /// unmatched remainder is retried (an extra redelivery beats a silently lost message) and the
-    /// mismatch is logged.
+    /// continuation. A length mismatch with the dispatched batch is a bug in the handler and
+    /// panics under the subscriber's panic policy.
     PerElement(BatchVec<HandlerOutcome>),
 }
 
@@ -85,8 +83,10 @@ pub enum BatchResult {
 /// value.
 ///
 /// Implemented for [`BatchResult`] (identity), [`HandlerOutcome`] / `()` / `Result<(), E>` /
-/// `Result<HandlerOutcome, E>` (one outcome for the whole batch), and a per-element
-/// `BatchVec<HandlerOutcome>` where element `i` settles slice element `i`.
+/// `Result<HandlerOutcome, E>` (one outcome for the whole batch, `Err` drops), and a per-element
+/// `BatchVec<HandlerOutcome>` where element `i` settles slice element `i`. Under `#[subscriber]`
+/// an error that is a [`HandlerOutcome`] settles the whole batch by it, and one that is the
+/// per-element collection settles element by element: the expansion takes both before these impls.
 pub trait IntoBatchResult {
     /// Converts `self` into the settlement the dispatcher applies.
     fn into_batch_result(self) -> BatchResult;
@@ -257,15 +257,6 @@ impl Element {
             None => Self::Whole(outcome),
         }
     }
-
-    /// The status the element settles by.
-    #[cfg(feature = "testing")]
-    pub(crate) fn status(&self) -> HandlerResult {
-        match self {
-            Self::Whole(outcome) => outcome.outcome(),
-            Self::Part(status, _) => *status,
-        }
-    }
 }
 
 #[cfg(not(ruststream_alloc))]
@@ -413,7 +404,8 @@ pub trait BatchDef: Sized {
         Workers::sequential()
     }
 
-    /// The failure policy for a batch-handler panic and a per-element decode failure. The macro
+    /// The failure policy for a batch-handler panic, which settles the whole batch, and for a
+    /// per-element decode failure. The macro
     /// fills this in from the `on_failure(panic = .., decode = ..)` argument; the default fails
     /// fast on a panic and drops on a decode failure.
     fn failure_policies(&self) -> FailurePolicies {
@@ -470,48 +462,38 @@ pub(crate) fn batch_metadata<D: BatchDef>(name: &str, def: &D) -> HandlerMetadat
     meta
 }
 
-/// One batch as its handler takes it: what its context is built from, and what the harness
-/// records of it when the handler panics before settling anything.
+/// One batch as its handler takes it: what its context is built from, and what settles it when
+/// the handler panics.
 #[doc(hidden)]
 pub trait TakenBatch<C> {
     /// The batch's context, or `None` for a batch with nothing in it: such a batch runs nothing.
     fn context(&self) -> Option<C>;
 
-    /// The deliveries a panicking handler left unsettled, as the harness records them. Taken only
-    /// while a harness watches the dispatch; a batch that lends its values keeps the copies it
-    /// makes here for the record of its settlement, so each value is cloned once.
+    /// Called before the handler while a harness watches the dispatch: a batch that lends its
+    /// values copies them here, once, for the record of the call.
     #[cfg(feature = "testing")]
-    fn unsettled(&mut self) -> BatchVec<Delivered>;
+    fn watched(&mut self) {}
 
-    /// Drops whatever a handler that panicked left unsettled, so the storage is ready for the
-    /// next batch.
+    /// Drops whatever the batch holds, unsettled, so the storage is ready for the next one.
     fn discard(&mut self);
-}
 
-// The decoding forms collect the deliveries, and a batch's context is built from its first.
-impl<M, C> TakenBatch<C> for BatchVec<M>
-where
-    M: Settle,
-    C: BuildBatchContext<M>,
-{
-    fn context(&self) -> Option<C> {
-        self.first().map(C::build)
-    }
+    /// Finishes setting aside what the handler never sees, after a panic, and returns how many
+    /// messages the panic policy is left to settle.
+    #[cfg(any(feature = "std", feature = "testing"))]
+    fn recover<S>(&mut self, decode: FailurePolicy, ctx: &Context<'_, C, S>) -> usize;
 
-    #[cfg(feature = "testing")]
-    fn unsettled(&mut self) -> BatchVec<Delivered> {
-        self.iter()
-            .map(|msg| Delivered {
-                raw: Bytes::copy_from_slice(msg.payload()),
-                value: None,
-                settle: None,
-            })
-            .collect()
-    }
-
-    fn discard(&mut self) {
-        self.clear();
-    }
+    /// Settles what a panic left, by `outcome`, and empties the batch. With no `outcome`
+    /// (fail-fast) nothing is settled.
+    #[cfg(any(feature = "std", feature = "testing"))]
+    fn settle_left<'a, Host>(
+        &'a mut self,
+        outcome: Option<HandlerResult>,
+        name: &'a str,
+        delivery: &'a Delivery<C>,
+        host: &'a Host,
+    ) -> impl Future<Output = ()> + MaybeSend
+    where
+        Host: SendHost<C>;
 }
 
 /// The dispatch-side consumer of one batch the subscription delivered: decode, run the handler,
@@ -595,13 +577,13 @@ pub(crate) async fn handled<H, M, C, S, Host>(
     ctx: &mut Context<'_, C, S>,
     host: &Host,
 ) where
-    H: BatchHandler<BatchVec<M>, C, S, Taken = BatchVec<M>>,
+    H: BatchHandler<BatchVec<M>, C, S, Taken = Collected<M>>,
     M: MaybeSend,
     C: MaybeSendSync,
     S: MaybeSendSync,
     Host: SendHost<C>,
 {
-    let mut batch = batch;
+    let mut batch = Collected::from(batch);
     handler.handle_batch(&mut batch, scratch, ctx, host).await;
 }
 
@@ -683,19 +665,19 @@ where
     S: MaybeSendSync,
 {
     type Scratch = BatchVec<Input::Owned>;
-    type Taken = BatchVec<M>;
+    type Taken = Collected<M>;
 
-    fn taken(size: NonZeroUsize) -> BatchVec<M> {
-        BatchVec::with_room(size.get())
+    fn taken(size: NonZeroUsize) -> Collected<M> {
+        Collected::with_room(size.get())
     }
 
-    fn load(taken: &mut BatchVec<M>, slot: &mut Slot) {
-        slot.hand_over(taken);
+    fn load(taken: &mut Collected<M>, slot: &mut Slot) {
+        taken.load(slot);
     }
 
     async fn handle_batch<Host: SendHost<C>>(
         &self,
-        batch: &mut BatchVec<M>,
+        batch: &mut Collected<M>,
         values: &mut Self::Scratch,
         ctx: &mut Context<'_, C, S>,
         host: &Host,
@@ -781,19 +763,19 @@ where
     // buffer that outlived the batch could not hold them: this form builds its values vector per
     // batch, and the borrow is what forces it.
     type Scratch = ();
-    type Taken = BatchVec<M>;
+    type Taken = Collected<M>;
 
-    fn taken(size: NonZeroUsize) -> BatchVec<M> {
-        BatchVec::with_room(size.get())
+    fn taken(size: NonZeroUsize) -> Collected<M> {
+        Collected::with_room(size.get())
     }
 
-    fn load(taken: &mut BatchVec<M>, slot: &mut Slot) {
-        slot.hand_over(taken);
+    fn load(taken: &mut Collected<M>, slot: &mut Slot) {
+        taken.load(slot);
     }
 
     async fn handle_batch<Host: SendHost<C>>(
         &self,
-        batch: &mut BatchVec<M>,
+        batch: &mut Collected<M>,
         _scratch: &mut (),
         ctx: &mut Context<'_, C, S>,
         host: &Host,
@@ -806,12 +788,10 @@ where
         // The constructed values borrow the deliveries' payloads, so the deliveries stay owned
         // by `batch` and the values are dropped before anything settles. Rejections are settled
         // after the batch runs, which keeps the accepted values contiguous with no second pass.
-        let mut values = BatchVec::with_room(batch.len());
-        // (index into `batch`, its settlement); empty on the happy path, so nothing allocates.
-        let mut rejected: BatchVec<(usize, HandlerResult)> = BatchVec::new();
-        for (index, msg) in batch.iter().enumerate() {
+        let mut values = BatchVec::with_room(batch.deliveries.len());
+        for (index, msg) in batch.deliveries.iter().enumerate() {
             if let Some(outcome) = reported(msg, any::type_name::<F>(), self.decode, ctx) {
-                rejected.put((index, outcome));
+                batch.refused.put((index, outcome));
                 continue;
             }
             match F::from_payload(msg.payload()) {
@@ -826,7 +806,7 @@ where
                     );
                     let outcome =
                         rejection(&err, "batch payload construction failed", self.decode, ctx);
-                    rejected.put((index, outcome));
+                    batch.refused.put((index, outcome));
                 }
             }
         }
@@ -835,16 +815,18 @@ where
             record_batch_size(delivery.destination(subscription), values.len());
         }
         let mut held = Room::held();
-        let mut result = if values.is_empty() {
-            BatchResult::PerElement(BatchVec::new())
-        } else {
+        let ran = !values.is_empty();
+        let mut result = if ran {
             Room::step(&self.inner, &values, &mut held, ctx).await
+        } else {
+            BatchResult::PerElement(BatchVec::new())
         };
         drop(values);
-        if rejected.is_empty() {
+        batch.set_aside();
+        batch.settle_aside(subscription, delivery, host).await;
+        // A batch that refused every element never reached the body, and records no call.
+        if ran {
             settle_batch(batch, &mut result, subscription, delivery, host).await;
-        } else {
-            settle_split_batch(batch, rejected, &mut result, subscription, delivery, host).await;
         }
         Room::after(&mut held).await;
     }
@@ -886,171 +868,9 @@ pub(crate) fn record_batch_size(destination: &KeyValue, len: usize) {
     }
 }
 
-/// Decodes each element of one raw batch independently into `values`, returning the deliveries
-/// behind them: failures are settled per the `decode` [`FailurePolicy`] and never reach the
-/// handler; the rest pass through, each decoded value paired with its delivery (`values[i]`
-/// decodes element `i` of the returned batch). A `fail_fast` decode policy tears the service down
-/// via `ctx` and drops the offending element so it is not requeued into the failure.
-///
-/// `values` is the caller's buffer, emptied before it is filled: a buffer that already has the
-/// room for the batch reserves nothing, which is what keeps a batch off the allocator.
-///
-/// Takes `&mut Context` (rather than `&Context`) so the future stays `Send`: `Context` carries
-/// post-settle hooks (boxed `Send` futures that are not `Sync`), so holding a shared `&Context`
-/// across an `.await` would wrongly require `Context: Sync`.
-// The `&mut` is for Send-ness, not mutation (only `&self` methods are called), so the lint fires.
-#[allow(clippy::needless_pass_by_ref_mut)]
-// `Send` exactly where the runner's host is: a multi-thread runner's `Detach` is `Sync`.
-#[allow(clippy::future_not_send)]
-pub(crate) async fn decode_batch<M, Input, DecodeCodec, C, S, Host>(
-    batch: &mut BatchVec<M>,
-    values: &mut BatchVec<Input::Owned>,
-    codec: &DecodeCodec,
-    decode: FailurePolicy,
-    ctx: &mut Context<'_, C, S>,
-    host: &Host,
-) where
-    M: Settle,
-    Input: DecodeWith<DecodeCodec>,
-    DecodeCodec: MaybeSync,
-    C: BuildBatchContext<M> + MaybeSendSync + 'static,
-    S: MaybeSendSync,
-    Host: HostDetach<Kept: PrepareKept<C>, Retry: RetryCopies<C>>,
-{
-    let subscription = ctx.subscription();
-    // Taken before the loop: the settle below awaits, and a borrow of `ctx` held across it would
-    // demand `Context: Sync` (see the signature's note).
-    let delivery = ctx.delivery();
-    let rejected = decode_elements::<_, Input, _, _, _>(batch, values, codec, decode, ctx);
-    // Only batches that reach a handler count: a fully-rejected batch is short-circuited by the
-    // callers and would skew the size distribution with zeros.
-    #[cfg(feature = "otel")]
-    if !values.is_empty() {
-        record_batch_size(delivery.destination(subscription), values.len());
-    }
-    if rejected.is_empty() {
-        return;
-    }
-    // A rejected element is settled before the handler runs, as it always was, and the accepted
-    // remainder is put back on the way past it. A batch that has a rejection in it pays one
-    // allocation, for the room of a whole batch: the buffer goes back to the broker at the next
-    // hand-over, and a smaller one would make that fill allocate again.
-    #[cfg(ruststream_alloc)]
-    let all = {
-        let room = batch.capacity();
-        mem::replace(batch, BatchVec::with_capacity(room))
-    };
-    #[cfg(not(ruststream_alloc))]
-    let all = mem::take(batch);
-    let mut rejected = rejected.into_iter().peekable();
-    for (index, msg) in all.into_iter().enumerate() {
-        if rejected.peek().is_some_and(|(at, _)| *at == index) {
-            let (_, outcome) = rejected.next().expect("peeked");
-            settle_outcome(
-                &mut Slot::new(msg),
-                outcome,
-                subscription,
-                delivery,
-                host,
-                <C as BuildBatchContext<M>>::build,
-            )
-            .await;
-            continue;
-        }
-        batch.put(msg);
-    }
-}
-
-/// The decoding half of [`decode_batch`]: fills `values` with what decodes, and returns each
-/// element that does not as its index into `batch` and its settlement, in order.
-#[inline]
-fn decode_elements<M, Input, DecodeCodec, C, S>(
-    batch: &[M],
-    values: &mut BatchVec<Input::Owned>,
-    codec: &DecodeCodec,
-    decode: FailurePolicy,
-    ctx: &Context<'_, C, S>,
-) -> BatchVec<(usize, HandlerResult)>
-where
-    M: Settle,
-    Input: DecodeWith<DecodeCodec>,
-{
-    values.clear();
-    #[cfg(ruststream_alloc)]
-    values.reserve(batch.len());
-    // Empty while every element decodes, and an empty `Vec` holds no buffer: a batch that decodes
-    // whole is handed on exactly as it was delivered, so the accepted deliveries cost nothing to
-    // carry.
-    let mut rejected = BatchVec::new();
-    for (index, msg) in batch.iter().enumerate() {
-        if let Some(outcome) = reported(msg, Input::input_label(), decode, ctx) {
-            rejected.put((index, outcome));
-            continue;
-        }
-        match Input::decode(codec, msg) {
-            Ok(value) => values.put(value),
-            Err(err) => {
-                warn!(
-                    target: "ruststream::dispatch",
-                    subscription = %ctx.subscription(),
-                    message_type = Input::input_label(),
-                    error = %err,
-                    "codec decode failed",
-                );
-                rejected.put((index, rejection(&err, "batch decode failed", decode, ctx)));
-            }
-        }
-    }
-    rejected
-}
-
-/// The settlement of a batch element its broker reports as undecodable
-/// ([`IncomingMessage::decode_error`]), logged with the subscription, the element type and the
-/// reported error; `None` where the broker reports nothing and the lane reads the element itself.
-///
-/// Every batch lane asks here before it reads an element, so the handler never sees one its broker
-/// refused. A broker that keeps the default reports nothing, and the check folds away.
-pub(crate) fn reported<M, C, S>(
-    msg: &M,
-    message_type: &str,
-    decode: FailurePolicy,
-    ctx: &Context<'_, C, S>,
-) -> Option<HandlerResult>
-where
-    M: Settle,
-{
-    let err = msg.decode_error()?;
-    warn!(
-        target: "ruststream::dispatch",
-        subscription = %ctx.subscription(),
-        message_type,
-        error = %err,
-        "{}",
-        REPORTED,
-    );
-    Some(rejection(err, "batch decode failed", decode, ctx))
-}
-
-/// The settlement of one delivery the handler will never see, per the subscriber's decode policy.
-/// Shared by the payload decode, the header contract and a delivery its broker could not read,
-/// single or in a batch, which are the same class of bad external input. Not `async`: the outcome
-/// is decided before the delivery is settled, so the borrowed error never crosses an await.
-pub(crate) fn rejection<C, S>(
-    err: &impl fmt::Display,
-    reason: &str,
-    decode: FailurePolicy,
-    ctx: &Context<'_, C, S>,
-) -> HandlerResult {
-    match decode {
-        FailurePolicy::FailFast => {
-            ctx.fail_fast_with(reason, err);
-            HandlerResult::drop()
-        }
-        other => other.settlement().unwrap_or_else(HandlerResult::drop),
-    }
-}
-
 mod carried;
+mod collected;
+mod decode;
 mod lane;
 mod settle;
 mod store;
@@ -1062,10 +882,11 @@ pub(crate) use store::{BatchDrain, Gather};
 pub use store::{BatchSize, FitsBatch};
 
 pub(crate) use carried::{CarriedBatch, SourceCarriesBatch};
+pub(crate) use collected::Collected;
+pub(crate) use decode::{decode_batch, rejection, reported};
 pub(crate) use lane::BatchLane;
 use lane::RoomStep;
 pub(crate) use lane::{AnswersBatches, Injecting};
-use settle::settle_split_batch;
 pub(crate) use settle::{LentValues, lent_nothing, settle_batch, settle_lent_batch};
 
 #[cfg(all(test, feature = "json"))]

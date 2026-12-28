@@ -20,6 +20,7 @@ use tokio::task;
 
 /// An order placed by a customer, delivered on the `orders` channel.
 #[derive(Debug, Clone, Deserialize, JsonSchema, MessageInfo)]
+#[cfg_attr(test, derive(Serialize))]
 pub(crate) struct Order {
     pub(crate) id: u64,
     pub(crate) customer: String,
@@ -74,6 +75,9 @@ pub(crate) enum ServiceError {
     /// The order is not known to the store; retrying will not help.
     #[error("order {0} is unknown")]
     UnknownOrder(u64),
+    /// The order is larger than the store accepts; retrying will not help.
+    #[error("order {0} asks for more items than one order may carry")]
+    OverLimit(u64),
 }
 
 impl ServiceError {
@@ -83,6 +87,9 @@ impl ServiceError {
     }
 }
 // --8<-- [end:error]
+
+/// The most items the store accepts in one order.
+pub(crate) const MAX_QUANTITY: u32 = 1_000;
 
 /// A stand-in persistence layer. Cheap to clone (the state is `Arc`-backed), so handlers each hold
 /// their own handle to one shared store.
@@ -112,10 +119,14 @@ impl Repository {
         })
     }
 
-    /// Records an accepted order. Returns [`ServiceError::Unavailable`] on every other call to
-    /// demonstrate transient-failure handling.
-    pub(crate) async fn record_order(&self, id: u64) -> Result<(), ServiceError> {
+    /// Records an accepted order. An order over [`MAX_QUANTITY`] is refused for good with
+    /// [`ServiceError::OverLimit`]; every other call for the rest returns
+    /// [`ServiceError::Unavailable`], to demonstrate transient-failure handling.
+    pub(crate) async fn record_order(&self, id: u64, quantity: u32) -> Result<(), ServiceError> {
         task::yield_now().await;
+        if quantity > MAX_QUANTITY {
+            return Err(ServiceError::OverLimit(id));
+        }
         if self.inner.fail_next.fetch_xor(true, Ordering::Relaxed) {
             return Err(ServiceError::Unavailable);
         }

@@ -12,8 +12,10 @@
 // The scenarios drive brokers of their own that have no in-process mode. With `testing` on, the
 // embedded app asks every broker for one, so they build in the embassy-alone legs.
 #[cfg(not(feature = "testing"))]
-mod scenarios {
+mod support;
 
+#[cfg(not(feature = "testing"))]
+mod scenarios {
     use core::cell::Cell;
     use core::convert::Infallible;
     use core::error::Error;
@@ -26,11 +28,12 @@ mod scenarios {
     use std::alloc::System;
     use std::sync::Mutex;
 
-    use embassy_executor::{Executor, Spawner};
-    use embassy_futures::yield_now;
+    use embassy_executor::Spawner;
+
     use embassy_sync::blocking_mutex::raw::NoopRawMutex;
     use embassy_sync::channel::{Channel, Receiver};
-    use embassy_time::{Duration as Ticks, MockDriver};
+
+    use crate::support::{advance, passed, run, settle};
     use futures_core::Stream;
     use ruststream_core::IncomingMessage;
     use ruststream_core::{
@@ -47,8 +50,6 @@ mod scenarios {
 
     #[global_allocator]
     static ALLOCATOR: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
-
-    const SETTLE_ROUNDS: usize = 8;
 
     /// How long every handler works on the clock.
     const WORK: Duration = Duration::from_secs(10);
@@ -377,21 +378,6 @@ mod scenarios {
             .expect("the app stops cleanly");
     }
 
-    async fn settle() {
-        for _ in 0..SETTLE_ROUNDS {
-            yield_now().await;
-        }
-    }
-
-    async fn advance(by: Duration) {
-        MockDriver::get().advance(Ticks::try_from(by).expect("the step fits the clock"));
-        settle().await;
-    }
-
-    fn passed(check: &str) {
-        println!("test {check} ... ok");
-    }
-
     async fn check_pool(spawner: Spawner, stand: &'static Stand) {
         spawner.spawn(run_pooled(stand).expect("the app task is free"));
         settle().await;
@@ -503,7 +489,6 @@ mod scenarios {
 
     pub(super) fn main() {
         static STAND: StaticCell<Stand> = StaticCell::new();
-        static EXECUTOR: StaticCell<Executor> = StaticCell::new();
 
         let stand: &'static Stand = STAND.init(Stand {
             pooled_wire: Wire::new(),
@@ -518,7 +503,7 @@ mod scenarios {
             record: Record::new(),
             done: Cell::new(false),
         });
-        EXECUTOR.init(Executor::new()).run_until(
+        run(
             |spawner: Spawner| {
                 spawner.spawn(drive(spawner, stand).expect("the driver task is free"));
             },

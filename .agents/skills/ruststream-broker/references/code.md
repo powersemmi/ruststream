@@ -369,6 +369,59 @@ impl FromName for MySubscribeOptions {
 Users then write the descriptor straight into the attribute, builder chain and all:
 `#[subscriber(MySubscribeOptions::new("orders.*").durable("worker"))]`.
 
+## Counted deliveries and envelopes without headers
+
+A stream whose broker counts the deliveries in one of its two read modes:
+
+```rust
+use ruststream::{AddressedCopies, Counted, CountsDeliveries, SubscriptionSource};
+
+impl SubscriptionSource<ConnectedMyBroker> for MyStream {
+    type Subscriber = MySubscriber;
+    type Copies = Counted<AddressedCopies>;
+    // `name` and `subscribe` as above; `RedeliveryAddressed` as above
+}
+
+impl CountsDeliveries<ConnectedMyBroker> for MyStream {
+    fn uncounted(&self) -> Option<&'static str> {
+        match self.mode {
+            ReadMode::Pending => None,
+            ReadMode::Fresh => Some("the `fresh` read mode hands an entry out once"),
+        }
+    }
+}
+```
+
+A list that holds payloads alone declares `type Copies = Bare<AddressedCopies>;` on its descriptor,
+and the publisher that pushes to it declares the same about its envelope. It refuses a message with
+headers rather than lose them; the runtime takes them off a retry copy before it sends one:
+
+```rust
+use ruststream::{
+    Bare, BytesMut, FromFramework, OutgoingMessage, PublishMessageError, PublishOutcome, Publisher, Take,
+};
+
+impl Publisher for MyListPublisher {
+    type Payload = Bare<Take>;
+    type Error = MyError;
+    type Options = ();
+
+    async fn send<'msg>(
+        &self,
+        msg: OutgoingMessage<'msg, BytesMut>,
+        _options: Option<&()>,
+        _by: FromFramework,
+    ) -> PublishOutcome<'msg, MyError, Bare<Take>> {
+        if !msg.headers().is_empty() {
+            return Err(PublishMessageError::with_message(MyError::HeadersUnsupported, msg));
+        }
+        let (name, payload, _) = msg.into_parts();
+        let pushed = self.client.push(name, payload.freeze()).await;
+        pushed.map_err(|error| PublishMessageError::from(MyError::publish(error)))
+    }
+}
+```
+
 ## Settings in your own vocabulary
 
 Core exposes one hook, `map_source`, a transform over the source the mount site is building, and
@@ -519,6 +572,28 @@ that: a per-delivery context does not implement `BuildBatchContext`, so a batch 
 it. Nothing subscription-scoped to offer means no impl at all - `()` is the default.
 
 ## Conformance
+
+Two checks of `conformance::retry` hold the declarations above, run in process and live.
+`redelivery_address` publishes a retry copy to the address an addressed descriptor reports, with the
+headers the publisher says it writes there, and holds a reported count to one more per delivery,
+except on a `Counted` descriptor, whose count is for `counted` to check.
+`counted` retries a message at once and after a delay, and expects the broker's count to grow. For
+a value whose `uncounted` answers `Some` it expects a delay of the broker's own to advance the retry
+header instead. Run it for every mode and wrapper.
+
+```rust
+use ruststream::conformance::retry;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn counted_conformance() {
+    retry::counted(
+        || MyBroker::new("my://localhost"),
+        |name| MyStream::new(name),
+        |connected| connected.publisher(),
+    )
+    .await;
+}
+```
 
 The suites are written against the traits, so they run unchanged in process (the broker's
 `InProcess` transition, whose connected form is the `TestableBroker`) and against a real server

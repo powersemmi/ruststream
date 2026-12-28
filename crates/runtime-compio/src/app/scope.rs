@@ -144,9 +144,7 @@ where
         sink: &mut CoreSink<B, State>,
         _hooks: &mut Vec<LifecycleHook<State>>,
     ) {
-        // A router hands its own publish path down, so what the scope names here is the
-        // fallback for a bare registration list mounted directly.
-        self.0.mount(global, pipeline, &PublishIdentity, sink);
+        self.0.mount(global, pipeline, sink);
     }
 }
 
@@ -255,6 +253,11 @@ impl<B: SendBroker, Layers, C, State, Pipeline, Pre>
     /// The app's global stack must be a [`BlanketLayer`] (it applies to handlers whose concrete
     /// types the router hides), which every bundled layer and any
     /// [`Stack`](crate::Stack) of them satisfies.
+    ///
+    /// The app's publish layers ([`publish_layer`](crate::RustStream::publish_layer)) wrap the
+    /// router's replies, batch replies, retry copies and dead letters. Its [`Out`](crate::Out)
+    /// slots run the layers added with [`Router::publish_layer`](crate::Router::publish_layer)
+    /// alone.
     #[allow(clippy::type_complexity)] // the grown scope's own type
     pub fn include_router<R>(
         self,

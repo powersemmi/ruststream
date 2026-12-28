@@ -808,6 +808,10 @@ impl<P: Requester, M: OutSlot> Publisher for RequestLeaf<'_, P, M> {
         });
         Ok(())
     }
+
+    fn carries_headers(&self, destination: &str) -> bool {
+        self.publisher.carries_headers(destination)
+    }
 }
 
 /// What waits for the response to a request sent through a slot: the broker's own, reporting its

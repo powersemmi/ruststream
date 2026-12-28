@@ -5,14 +5,16 @@
 #![allow(clippy::future_not_send)]
 
 use alloc::rc::Rc;
-use core::any::type_name;
+use core::any::{TypeId, type_name};
 use core::future::ready;
 
 use ruststream_runtime::testing::{InProcess, InProcessRun};
 use ruststream_runtime::{OpenRoutes, RunRoutes};
 
 use crate::app::RunError;
+use crate::control::Control;
 use crate::mounts::{BrokerMount, CloseAll, ConnectSlot, Linked, OpenLinked, SharedConnection};
+use crate::stand_ins::{OpenedStandIns, StandInList};
 
 /// The app's brokers, started in process: every broker connected through its in-process
 /// transition and noted in the harness's run, then every route opened under its broker's scope,
@@ -38,21 +40,38 @@ pub trait StartInProcess<State>: Sized {
         run: &InProcessRun,
     ) -> impl Future<Output = Result<Self::Linked, RunError>>;
 
-    /// Connects every broker in process, then opens every route.
-    fn start_in_process(
-        self,
-        run: &InProcessRun,
-    ) -> impl Future<Output = Result<(Self::Connections, Self::Opened), RunError>> {
-        async move {
-            let (connections, opened) = self.connect_in_process(run).await?.open().await;
-            match opened {
-                Ok(opened) => Ok((connections, opened)),
-                Err(err) => {
-                    // The broker connected last closes first.
-                    connections.close_all().await;
-                    Err(err)
-                }
-            }
+    /// How many brokers of the type `broker` the app registers.
+    fn count_brokers(&self, broker: TypeId) -> usize;
+}
+
+/// Connects every broker of `tree` in process, opens the harness's stand-ins, then every route of
+/// the app, so a stand-in is there for the first message the app sends.
+pub(crate) async fn start_with_stand_ins<'c, State, Tree>(
+    tree: Tree,
+    run: &InProcessRun,
+    stand_ins: StandInList<State>,
+    control: &'c Control,
+) -> Result<(Tree::Connections, (OpenedStandIns<'c, State>, Tree::Opened)), RunError>
+where
+    Tree: StartInProcess<State>,
+{
+    stand_ins.check(&tree)?;
+    let linked = tree.connect_in_process(run).await?;
+    let stand_ins = match stand_ins.open(run, control).await {
+        Ok(stand_ins) => stand_ins,
+        Err(err) => {
+            linked.connections().close_all().await;
+            return Err(err);
+        }
+    };
+    let (connections, opened) = linked.open().await;
+    match opened {
+        Ok(opened) => Ok((connections, (stand_ins, opened))),
+        Err(err) => {
+            drop(stand_ins);
+            // The broker connected last closes first.
+            connections.close_all().await;
+            Err(err)
         }
     }
 }
@@ -65,6 +84,10 @@ impl<State> StartInProcess<State> for () {
     fn connect_in_process(self, _run: &InProcessRun) -> impl Future<Output = Result<(), RunError>> {
         ready(Ok(()))
     }
+
+    fn count_brokers(&self, _broker: TypeId) -> usize {
+        0
+    }
 }
 
 impl<State, B, Routes, Slot> StartInProcess<State> for BrokerMount<B, Routes, Slot>
@@ -76,6 +99,10 @@ where
     type Connections = SharedConnection<B, Slot>;
     type Opened = Routes::Opened;
     type Linked = Linked<B, Routes, Slot>;
+
+    fn count_brokers(&self, broker: TypeId) -> usize {
+        usize::from(TypeId::of::<B>() == broker)
+    }
 
     async fn connect_in_process(self, run: &InProcessRun) -> Result<Self::Linked, RunError> {
         let Self {
@@ -121,6 +148,10 @@ where
     type Connections = (Later::Connections, Earlier::Connections);
     type Opened = (Later::Opened, Earlier::Opened);
     type Linked = (Later::Linked, Earlier::Linked);
+
+    fn count_brokers(&self, broker: TypeId) -> usize {
+        self.0.count_brokers(broker) + self.1.count_brokers(broker)
+    }
 
     async fn connect_in_process(self, run: &InProcessRun) -> Result<Self::Linked, RunError> {
         let (later, earlier) = self;

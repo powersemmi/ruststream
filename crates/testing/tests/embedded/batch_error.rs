@@ -9,14 +9,14 @@
 // The apps and their handlers are not `Send`: the harness polls them inside the test's future.
 #![allow(clippy::future_not_send)]
 
+use super::embedded_batch::{hold_if, publish_gated};
+
 use std::error::Error;
-use std::iter::once;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use embassy_futures::block_on;
-use embassy_time::{Duration as EmbassyDuration, Timer};
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};
 use ruststream::nonzero;
 use ruststream::runtime::{
@@ -58,9 +58,7 @@ struct TallyCells {
 
 /// Holds the handler for a second of the mock clock on a `gate` job.
 async fn hold_on_gate(jobs: &[Job<'_>]) {
-    if jobs.iter().any(|job| job.0 == b"gate") {
-        Timer::after(EmbassyDuration::from_secs(1)).await;
-    }
+    hold_if(jobs.iter().any(|job| job.0 == b"gate")).await;
 }
 
 /// The first call asks a retry for the batch and reads no failure; later calls ask the same with
@@ -114,16 +112,19 @@ async fn start_fan_app() -> Result<(TestApp, Tally), Box<dyn Error>> {
 }
 
 /// Publishes a gate, then `jobs` behind it, and lets the gate open: the jobs arrive as one batch.
-async fn publish_jobs(tb: &TestApp, jobs: &[&'static [u8]]) -> Result<(), Box<dyn Error>> {
-    for job in once(&b"gate"[..]).chain(jobs.iter().copied()) {
+async fn publish_jobs<const N: usize>(
+    tb: &TestApp,
+    jobs: [&'static [u8]; N],
+) -> Result<(), Box<dyn Error>> {
+    publish_gated(tb, &b"gate"[..], jobs, async |body| {
         tb.broker::<Bus>()
-            .message(&Sent(job))
+            .message(&Sent(body))
             .to("fan")
             .publish()
             .await?;
-    }
-    tb.advance(Duration::from_secs(1)).await?;
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 #[test]
@@ -133,8 +134,8 @@ fn a_uniform_error_reads_every_failed_copy_of_the_batch_once_after_the_last_copy
         let (tb, tally) = start_fan_app().await?;
         // Two records go to the first batch's copies, so of the next three jobs one waits for its
         // delay and two find no record.
-        publish_jobs(&tb, &[b"1", b"2"]).await?;
-        publish_jobs(&tb, &[b"3", b"4", b"5"]).await?;
+        publish_jobs(&tb, [b"1", b"2"]).await?;
+        publish_jobs(&tb, [b"3", b"4", b"5"]).await?;
         assert_eq!(
             tally.0.errors.load(Ordering::SeqCst),
             0,
@@ -167,8 +168,8 @@ fn a_uniform_batch_where_every_copy_failed_calls_the_error_and_not_the_follow_up
 -> Result<(), Box<dyn Error>> {
     block_on(async {
         let (tb, tally) = start_fan_app().await?;
-        publish_jobs(&tb, &[b"1", b"2", b"3"]).await?;
-        publish_jobs(&tb, &[b"4", b"5", b"6"]).await?;
+        publish_jobs(&tb, [b"1", b"2", b"3"]).await?;
+        publish_jobs(&tb, [b"4", b"5", b"6"]).await?;
 
         assert_eq!(tally.0.errors.load(Ordering::SeqCst), 1);
         assert_eq!(tally.0.lost.load(Ordering::SeqCst), 456);

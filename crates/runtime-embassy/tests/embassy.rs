@@ -8,6 +8,8 @@
 // subscriber on purpose: that is what the body is held to here.
 #![allow(clippy::future_not_send)]
 
+mod support;
+
 use core::cell::Cell;
 use core::convert::Infallible;
 use core::future::ready;
@@ -17,9 +19,7 @@ use core::time::Duration;
 use std::alloc::System;
 use std::sync::Arc;
 
-use embassy_executor::{Executor, Spawner};
-use embassy_futures::yield_now;
-use embassy_time::{Duration as Ticks, MockDriver};
+use embassy_executor::Spawner;
 use ruststream_core::Broker;
 use ruststream_core::IncomingMessage;
 use ruststream_core::{
@@ -42,6 +42,7 @@ use ruststream_runtime_embassy::frames::{
 use ruststream_runtime_embassy::{Control, EmbassyClock, Health};
 use static_cell::StaticCell;
 use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
+use support::{advance, passed, run, settle};
 
 // Counts every allocation of the process, so the driver reads how many one delivery made.
 #[global_allocator]
@@ -94,11 +95,6 @@ impl Detach for CountDetached {
 
 /// How long the handler waits on the clock before it finishes.
 const HANDLER_WAIT: Duration = Duration::from_secs(10);
-
-/// Executor rounds the driver yields after each step. A round polls every task that was woken
-/// before it began, and the longest chain a step starts (the timer wakes the subscription task,
-/// which finishes the handler, settles and parks again) takes two; the rest is margin.
-const SETTLE_ROUNDS: usize = 8;
 
 /// The batch size of the app's batch subscription.
 const BURST: NonZeroUsize = NonZeroUsize::new(4).expect("four is not zero");
@@ -456,24 +452,6 @@ async fn subscription(subscriber: FrameSubscriber, probe: &'static Probe) {
     probe.ended.set(true);
 }
 
-/// Lets every task the last step woke run until it parks again.
-async fn settle() {
-    for _ in 0..SETTLE_ROUNDS {
-        yield_now().await;
-    }
-}
-
-/// Moves the mock clock and lets the woken tasks run.
-async fn advance(by: Duration) {
-    MockDriver::get().advance(Ticks::try_from(by).expect("the step fits the clock"));
-    settle().await;
-}
-
-/// Reports one passed check the way the test harness does.
-fn passed(check: &str) {
-    println!("test {check} ... ok");
-}
-
 /// Publishes, moves the clock, reads what the body did, and lets the executor return.
 ///
 /// Everything between the publish and the ack is read before the first report, so the count of
@@ -684,7 +662,6 @@ const BATCH_ALLOCATIONS: usize = 1;
 
 fn main() {
     static PROBE: StaticCell<Probe> = StaticCell::new();
-    static EXECUTOR: StaticCell<Executor> = StaticCell::new();
 
     let probe: &'static Probe = PROBE.init(Probe {
         frames: Frames::new(),
@@ -710,7 +687,7 @@ fn main() {
             ended: Cell::new(false),
         },
     });
-    EXECUTOR.init(Executor::new()).run_until(
+    run(
         |spawner: Spawner| {
             let subscriber = FrameSubscriber::new(&probe.frames, &probe.settled);
             spawner.spawn(subscription(subscriber, probe).expect("the subscription task is free"));

@@ -8,19 +8,17 @@ use ruststream_core::__alloc::bytes::Bytes;
 use ruststream_core::MaybeSendSync;
 use ruststream_core::diag::error;
 
-use super::{BatchResult, UniformFan};
+use super::{BatchResult, Collected, UniformFan};
 #[cfg(not(ruststream_alloc))]
 use super::{Element, Gathers};
+#[cfg(any(feature = "std", feature = "testing"))]
+use crate::batch::Gather;
 use crate::batch::{BatchDrain, BatchVec};
 use crate::dispatch::{Delivery, Slot, settle_outcome, settle_reacting};
-#[cfg(not(ruststream_alloc))]
-use crate::handler::Continuation;
 use crate::handler::{HandlerOutcome, HandlerResult};
 #[cfg(not(ruststream_alloc))]
 use crate::host::KeptCopies;
 use crate::host::{HostDetach, PrepareKept, detach_continuation};
-#[cfg(not(ruststream_alloc))]
-use crate::publish_failure::ErrorHook;
 use crate::publish_failure::Reaction;
 use crate::redelivery::RetryCopies;
 #[cfg(feature = "testing")]
@@ -42,11 +40,11 @@ use crate::{BuildBatchContext, Settle};
 /// The outcome without an `.error` is the common one and settles inline in the caller's loop, as
 /// a batch did before the hook existed; only an element that registered one calls out.
 macro_rules! settle_element {
-    ($msg:expr, $outcome:expr, $subscription:expr, $delivery:expr, $host:expr) => {{
+    ($slot:expr, $outcome:expr, $subscription:expr, $delivery:expr, $host:expr) => {{
         let (status, after, error) = $outcome.into_parts();
         if let Some(error) = error {
             settle_reacting(
-                &mut Slot::new($msg),
+                $slot,
                 status,
                 Some(Reaction::new(error, after)),
                 $subscription,
@@ -56,15 +54,7 @@ macro_rules! settle_element {
             )
             .await;
         } else {
-            settle_outcome(
-                &mut Slot::new($msg),
-                status,
-                $subscription,
-                $delivery,
-                $host,
-                C::build,
-            )
-            .await;
+            settle_outcome($slot, status, $subscription, $delivery, $host, C::build).await;
             // The continuation runs after this element is settled, on the tracked set so a
             // graceful shutdown drains it. At-most-once: a lost or panicking continuation never
             // redelivers the already-settled message.
@@ -79,22 +69,22 @@ macro_rules! settle_element {
 /// own, or the part of the `.error` its mount's fan gathers.
 #[cfg(ruststream_alloc)]
 macro_rules! settle_slot {
-    ($msg:expr, $element:expr, $subscription:expr, $delivery:expr, $host:expr) => {
-        settle_element!($msg, $element, $subscription, $delivery, $host)
+    ($slot:expr, $element:expr, $subscription:expr, $delivery:expr, $host:expr) => {
+        settle_element!($slot, $element, $subscription, $delivery, $host)
     };
 }
 
 /// See the `alloc` form.
 #[cfg(not(ruststream_alloc))]
 macro_rules! settle_slot {
-    ($msg:expr, $element:expr, $subscription:expr, $delivery:expr, $host:expr) => {
+    ($slot:expr, $element:expr, $subscription:expr, $delivery:expr, $host:expr) => {
         match $element {
             Element::Whole(outcome) => {
-                settle_element!($msg, outcome, $subscription, $delivery, $host)
+                settle_element!($slot, outcome, $subscription, $delivery, $host)
             }
             Element::Part(status, index) => {
                 settle_reacting(
-                    &mut Slot::new($msg),
+                    $slot,
                     status,
                     Some(Reaction::part(index)),
                     $subscription,
@@ -108,182 +98,51 @@ macro_rules! settle_slot {
     };
 }
 
-/// Settles a batch whose rejected elements were deferred past the handler call: each rejected
-/// index settles by its recorded outcome, and the accepted remainder settles by the handler's
-/// [`BatchResult`] in order, exactly as [`settle_batch`] applies it.
-// `Send` exactly where the runner's host is: a multi-thread runner's `Detach` is `Sync`.
-#[allow(clippy::future_not_send)]
-pub(super) async fn settle_split_batch<M, C, Host>(
-    batch: &mut BatchVec<M>,
-    rejected: BatchVec<(usize, HandlerResult)>,
-    result: &mut BatchResult,
-    subscription: &str,
-    delivery: &Delivery<C>,
-    host: &Host,
-) where
-    M: Settle,
-    C: BuildBatchContext<M> + MaybeSendSync + 'static,
-    Host: HostDetach<Kept: PrepareKept<C>, Retry: RetryCopies<C>>,
-{
-    let accepted_len = batch.len() - rejected.len();
-    // Fan the uniform outcome out over the accepted elements only; the rejects keep their own
-    // settlements.
-    #[cfg(ruststream_alloc)]
-    let mut accepted_results = Settlements::of(result, accepted_len, subscription, false);
-    #[cfg(not(ruststream_alloc))]
-    let mut accepted_results = Settlements::of(
-        result,
-        accepted_len,
-        subscription,
-        host.kept().and_then(KeptCopies::fan).is_some(),
-    );
-    #[cfg(not(ruststream_alloc))]
-    accepted_results.gather(host).await;
-    // The body saw the accepted elements, so they are the call the harness records. A batch that
-    // refused every element never reached the body, and records nothing.
-    #[cfg(feature = "testing")]
-    let mut log = (accepted_len > 0).then(|| BatchLog::of_accepted(batch, &rejected));
-    let mut rejected = rejected.into_iter().peekable();
-    for (index, msg) in batch.drain(..).enumerate() {
-        if rejected.peek().is_some_and(|(at, _)| *at == index) {
-            let (_, outcome) = rejected.next().expect("peeked");
-            settle_outcome(
-                &mut Slot::new(msg),
-                outcome,
-                subscription,
-                delivery,
-                host,
-                C::build,
-            )
-            .await;
-            continue;
-        }
-        #[cfg(ruststream_alloc)]
-        let result = accepted_results
-            .next()
-            .unwrap_or_else(HandlerOutcome::retry);
-        #[cfg(not(ruststream_alloc))]
-        let result = accepted_results
-            .next()
-            .unwrap_or_else(|| Element::Whole(HandlerOutcome::retry()));
-        #[cfg(feature = "testing")]
-        if let Some(log) = log.as_mut() {
-            #[cfg(ruststream_alloc)]
-            log.settled(result.outcome());
-            #[cfg(not(ruststream_alloc))]
-            log.settled(result.status());
-        }
-        settle_slot!(msg, result, subscription, delivery, host);
-    }
-    #[cfg(feature = "testing")]
-    if let Some(log) = log {
-        log.record(subscription);
-    }
+/// Hands out the deliveries of a batch to settle one at a time, each out of the slot it lends.
+///
+/// Dropped before it is done (a settle panicked), it leaves the deliveries not yet taken aside,
+/// for the panic policy. A delivery a broker's `ack` / `nack` already took is consumed by type and
+/// cannot be settled again.
+struct Settling<'b, M> {
+    waiting: BatchDrain<'b, M>,
+    now: Slot<M>,
+    #[cfg(any(feature = "std", feature = "testing"))]
+    aside: &'b mut BatchVec<(Slot<M>, Option<HandlerResult>)>,
 }
 
-/// The outcomes of a split batch's accepted elements, in order. The handler's result stays where
-/// the caller holds it: a batch's outcomes are the largest thing a settling carries, and every
-/// frame of the settling that owned a copy would keep a full-size one for the whole batch.
-enum Settlements<'r> {
-    /// One outcome handed out element by element.
-    Uniform { fan: UniformFan, left: usize },
-    /// The handler's own outcomes, one per element.
-    Each {
-        results: BatchDrain<'r, HandlerOutcome>,
-        /// The `.error` and `.then` the outcomes share, until the mount's fan takes them.
-        #[cfg(not(ruststream_alloc))]
-        shared: Option<(ErrorHook, Option<Continuation>)>,
-        /// The index of the next element, once the fan holds the shared `.error`.
-        #[cfg(not(ruststream_alloc))]
-        parts: Option<usize>,
-        /// How many elements the fan waits for.
-        #[cfg(not(ruststream_alloc))]
-        elements: usize,
-    },
-}
-
-impl<'r> Settlements<'r> {
-    // `fanned`: whether the mount gathers a uniform outcome's `.error`, which then leaves the last
-    // element for the fan.
-    #[cfg_attr(ruststream_alloc, allow(unused_variables))]
-    fn of(
-        result: &'r mut BatchResult,
-        accepted_len: usize,
-        subscription: &str,
-        fanned: bool,
+impl<'b, M> Settling<'b, M> {
+    #[cfg_attr(
+        not(any(feature = "std", feature = "testing")),
+        allow(unused_variables, clippy::needless_pass_by_ref_mut)
+    )]
+    fn new(
+        deliveries: &'b mut BatchVec<M>,
+        aside: &'b mut BatchVec<(Slot<M>, Option<HandlerResult>)>,
     ) -> Self {
-        match result {
-            BatchResult::Uniform(outcome) => Self::Uniform {
-                fan: UniformFan::new(mem::replace(outcome, HandlerOutcome::ack()), accepted_len),
-                left: accepted_len,
-            },
-            BatchResult::PerElement(results) => {
-                check_outcome_count(results, accepted_len, subscription);
-                #[cfg(not(ruststream_alloc))]
-                let shared = if fanned {
-                    results.last_mut().and_then(HandlerOutcome::take_shared)
-                } else {
-                    None
-                };
-                Self::Each {
-                    results: results.drain(..),
-                    #[cfg(not(ruststream_alloc))]
-                    shared,
-                    #[cfg(not(ruststream_alloc))]
-                    parts: None,
-                    #[cfg(not(ruststream_alloc))]
-                    elements: accepted_len,
-                }
-            }
+        Self {
+            waiting: deliveries.drain(..),
+            now: Slot::empty(),
+            #[cfg(any(feature = "std", feature = "testing"))]
+            aside,
         }
     }
 
-    /// Hands the uniform outcome's `.error` to the mount's fan, when the host has one.
-    #[cfg(not(ruststream_alloc))]
-    // `Send` exactly where the runner's host is.
-    #[allow(clippy::future_not_send)]
-    async fn gather<Host: HostDetach>(&mut self, host: &Host) {
-        let Some(gatherer) = host.kept().and_then(KeptCopies::fan) else {
-            return;
-        };
-        match self {
-            Self::Uniform { fan, left } => fan.gather(host, *left).await,
-            Self::Each {
-                shared,
-                parts,
-                elements,
-                ..
-            } => {
-                if let Some((error, after)) = shared.take() {
-                    gatherer.begin(error, after, *elements).await;
-                    *parts = Some(0);
-                }
-            }
-        }
+    fn next(&mut self) -> Option<&mut Slot<M>> {
+        let msg = self.waiting.next()?;
+        self.now = Slot::new(msg);
+        Some(&mut self.now)
     }
+}
 
-    #[cfg(ruststream_alloc)]
-    fn next(&mut self) -> Option<HandlerOutcome> {
-        match self {
-            Self::Uniform { fan, left } => {
-                *left = left.checked_sub(1)?;
-                Some(fan.element(*left == 0))
-            }
-            Self::Each { results } => results.next(),
+// Where nothing catches a panic there is no one to leave them to.
+#[cfg(any(feature = "std", feature = "testing"))]
+impl<M> Drop for Settling<'_, M> {
+    fn drop(&mut self) {
+        if self.now.is_filled() {
+            self.aside.put((Slot::new(self.now.take()), None));
         }
-    }
-
-    #[cfg(not(ruststream_alloc))]
-    fn next(&mut self) -> Option<Element> {
-        match self {
-            Self::Uniform { fan, left } => {
-                *left = left.checked_sub(1)?;
-                Some(fan.slot(*left == 0))
-            }
-            Self::Each { results, parts, .. } => {
-                let outcome = results.next()?;
-                Some(Element::of(outcome, parts))
-            }
+        for msg in &mut self.waiting {
+            self.aside.put((Slot::new(msg), None));
         }
     }
 }
@@ -293,7 +152,7 @@ impl<'r> Settlements<'r> {
 // `Send` exactly where the runner's host is: a multi-thread runner's `Detach` is `Sync`.
 #[allow(clippy::future_not_send)]
 pub(crate) fn settle_batch<'a, M, C, Host>(
-    accepted: &'a mut BatchVec<M>,
+    batch: &'a mut Collected<M>,
     result: &'a mut BatchResult,
     subscription: &'a str,
     delivery: &'a Delivery<C>,
@@ -306,18 +165,13 @@ where
 {
     // Not an `async fn`: a frame of its own would sit between the caller and the settling for
     // nothing.
-    settle_lent_batch(
-        accepted,
-        result,
-        subscription,
-        delivery,
-        host,
-        lent_nothing(),
-    )
+    settle_lent_batch(batch, result, subscription, delivery, host, lent_nothing())
 }
 
 /// Warns where the handler returned a different number of outcomes than the batch has elements:
 /// an unmatched delivery is retried, and an outcome past the last delivery is dropped.
+///
+/// A handler body never gets here with a wrong length: that panics under the panic policy.
 #[inline]
 fn check_outcome_count(results: &BatchVec<HandlerOutcome>, expected: usize, subscription: &str) {
     if results.len() != expected {
@@ -364,7 +218,7 @@ pub(crate) const fn lent_nothing() -> LentValues {
 // futures, which the recursion limit of an app counts.
 #[allow(clippy::cognitive_complexity)]
 pub(crate) async fn settle_lent_batch<M, C, Host>(
-    accepted: &mut BatchVec<M>,
+    batch: &mut Collected<M>,
     result: &mut BatchResult,
     subscription: &str,
     delivery: &Delivery<C>,
@@ -378,9 +232,14 @@ pub(crate) async fn settle_lent_batch<M, C, Host>(
     // Every batch form funnels its batch through here, which is the one place that knows both
     // the deliveries and the settlements they got; the harness reads the batch off it.
     #[cfg(feature = "testing")]
-    let mut batch = BatchLog::of(accepted.iter(), lent);
+    {
+        batch.log = Some(BatchLog::of(batch.deliveries.iter(), lent));
+    }
     #[cfg(not(feature = "testing"))]
     let LentValues = lent;
+    let accepted = batch.deliveries.len();
+    #[cfg(feature = "testing")]
+    let log = &mut batch.log;
     match result {
         BatchResult::Uniform(outcome) => {
             let (status, after, error) = mem::replace(outcome, HandlerOutcome::ack()).into_parts();
@@ -394,34 +253,30 @@ pub(crate) async fn settle_lent_batch<M, C, Host>(
                 if let Some(after) = after {
                     own = own.and_after_boxed(after);
                 }
-                let mut fan = UniformFan::new(own, accepted.len());
+                let mut fan = UniformFan::new(own, accepted);
                 // Where the mount gathers the outcome, each element carries a part of the
                 // `.error`; otherwise the last element carries it.
                 #[cfg(not(ruststream_alloc))]
-                fan.gather(host, accepted.len()).await;
-                let last = accepted.len().saturating_sub(1);
-                for (index, msg) in accepted.drain(..).enumerate() {
+                fan.gather(host, accepted).await;
+                let last = accepted.saturating_sub(1);
+                let mut settling = Settling::new(&mut batch.deliveries, &mut batch.aside);
+                let mut index = 0;
+                while let Some(slot) = settling.next() {
                     #[cfg(feature = "testing")]
-                    batch.settled(status);
+                    mark(log, status);
                     #[cfg(ruststream_alloc)]
                     let own = fan.element(index == last);
                     #[cfg(not(ruststream_alloc))]
                     let own = fan.slot(index == last);
-                    settle_slot!(msg, own, subscription, delivery, host);
+                    index += 1;
+                    settle_slot!(slot, own, subscription, delivery, host);
                 }
             } else {
-                for msg in accepted.drain(..) {
+                let mut settling = Settling::new(&mut batch.deliveries, &mut batch.aside);
+                while let Some(slot) = settling.next() {
                     #[cfg(feature = "testing")]
-                    batch.settled(status);
-                    settle_outcome(
-                        &mut Slot::new(msg),
-                        status,
-                        subscription,
-                        delivery,
-                        host,
-                        C::build,
-                    )
-                    .await;
+                    mark(log, status);
+                    settle_outcome(slot, status, subscription, delivery, host, C::build).await;
                 }
                 // The one uniform continuation runs after the whole batch is settled, on the
                 // tracked set so a graceful shutdown drains it (at-most-once, like the
@@ -432,29 +287,32 @@ pub(crate) async fn settle_lent_batch<M, C, Host>(
             }
         }
         BatchResult::PerElement(results) => {
-            check_outcome_count(results, accepted.len(), subscription);
+            check_outcome_count(results, accepted, subscription);
             // A uniform outcome the macro fanned out leaves its `.error` on the last element
             // for the mount's fan, which then carries it for every element.
             #[cfg(not(ruststream_alloc))]
-            let mut parts = share_error(results, accepted.len(), host).await;
+            let mut parts = share_error(results, accepted, host).await;
             let mut results = results.drain(..);
-            for msg in accepted.drain(..) {
+            let mut settling = Settling::new(&mut batch.deliveries, &mut batch.aside);
+            while let Some(slot) = settling.next() {
                 // An unmatched message gets retried: an extra redelivery beats losing it.
                 let result = results.next().unwrap_or_else(HandlerOutcome::retry);
                 #[cfg(feature = "testing")]
-                batch.settled(result.outcome());
+                mark(log, result.outcome());
                 #[cfg(ruststream_alloc)]
-                settle_element!(msg, result, subscription, delivery, host);
+                settle_element!(slot, result, subscription, delivery, host);
                 #[cfg(not(ruststream_alloc))]
                 {
                     let element = Element::of(result, &mut parts);
-                    settle_slot!(msg, element, subscription, delivery, host);
+                    settle_slot!(slot, element, subscription, delivery, host);
                 }
             }
         }
     }
     #[cfg(feature = "testing")]
-    batch.record(subscription);
+    if let Some(log) = batch.log.take() {
+        log.record(subscription, false);
+    }
 }
 
 /// Hands the `.error` a uniform outcome shares between its elements, which the macro left on the
@@ -473,6 +331,14 @@ async fn share_error<Host: HostDetach>(
     Some(0)
 }
 
+/// Marks the next element of the log under way with its settlement.
+#[cfg(feature = "testing")]
+fn mark(log: &mut Option<BatchLog>, status: HandlerResult) {
+    if let Some(log) = log {
+        log.settled(status);
+    }
+}
+
 /// The batch a settle is applying, captured for the harness: the payloads before the
 /// deliveries are consumed, then one settlement per element as it is applied.
 ///
@@ -480,7 +346,7 @@ async fn share_error<Host: HostDetach>(
 /// complete once the last of them is applied - so the log holds a count of its own for as long
 /// as it lives, and a quiescence wait cannot return between the final settle and the record.
 #[cfg(feature = "testing")]
-struct BatchLog {
+pub(super) struct BatchLog {
     deliveries: Bookkept<BatchVec<Delivered>>,
     settled: usize,
     _pending: PendingRecord,
@@ -488,7 +354,10 @@ struct BatchLog {
 
 #[cfg(feature = "testing")]
 impl BatchLog {
-    fn of<'m, M: Settle + 'm>(accepted: impl IntoIterator<Item = &'m M>, lent: LentValues) -> Self {
+    pub(super) fn of<'m, M: Settle + 'm>(
+        accepted: impl IntoIterator<Item = &'m M>,
+        lent: LentValues,
+    ) -> Self {
         let mut lent = lent.into_iter();
         Self {
             deliveries: harness_section(|| {
@@ -508,18 +377,6 @@ impl BatchLog {
         }
     }
 
-    /// The log of a split batch: the deliveries the body saw, which are the ones not `rejected`.
-    fn of_accepted<M: Settle>(batch: &[M], rejected: &[(usize, HandlerResult)]) -> Self {
-        Self::of(
-            batch
-                .iter()
-                .enumerate()
-                .filter(|(index, _)| rejected.binary_search_by_key(index, |&(at, _)| at).is_err())
-                .map(|(_, msg)| msg),
-            lent_nothing(),
-        )
-    }
-
     fn settled(&mut self, status: HandlerResult) {
         if let Some(one) = self.deliveries.get_mut(self.settled) {
             one.settle = Some(status);
@@ -527,7 +384,52 @@ impl BatchLog {
         self.settled += 1;
     }
 
-    fn record(self, subscription: &str) {
-        coordinator::record_batch(subscription, self.deliveries.into_inner());
+    /// Marks the last `left` elements, the ones an interrupted settling had still to settle,
+    /// with what the panic policy settles them by.
+    pub(super) fn interrupted(&mut self, left: usize, outcome: Option<HandlerResult>) {
+        // The element being settled was marked before its settle. Where the broker had taken it
+        // by the panic, it is not in the tail and its settlement never completed.
+        if let Some(last) = self
+            .settled
+            .checked_sub(1)
+            .and_then(|at| self.deliveries.get_mut(at))
+        {
+            last.settle = None;
+        }
+        let from = self.deliveries.len().saturating_sub(left);
+        for one in self.deliveries.iter_mut().skip(from) {
+            one.settle = outcome;
+        }
+    }
+
+    pub(super) fn record(self, subscription: &str, panicked: bool) {
+        coordinator::record_batch(subscription, self.deliveries.into_inner(), panicked);
+    }
+}
+
+#[cfg(all(test, feature = "testing", feature = "json"))]
+mod tests {
+    use alloc::vec::Vec;
+
+    use super::{BatchLog, lent_nothing};
+    use crate::handler::HandlerResult;
+    use crate::testkit::unreadable::Unreadable;
+
+    /// The element whose settle the panic cut off was marked before it: where the broker had
+    /// taken it, it is not in the tail, and it must not read as settled.
+    #[test]
+    fn an_interrupted_log_unmarks_the_settle_that_never_completed() {
+        let deliveries = [b"1", b"2", b"3"].map(|payload| Unreadable::new(payload));
+        let mut log = BatchLog::of(&deliveries, lent_nothing());
+        log.settled(HandlerResult::Ack);
+        log.settled(HandlerResult::Ack);
+
+        log.interrupted(1, Some(HandlerResult::retry()));
+
+        let settles: Vec<_> = log.deliveries.iter().map(|one| one.settle).collect();
+        assert_eq!(
+            settles,
+            [Some(HandlerResult::Ack), None, Some(HandlerResult::retry())]
+        );
     }
 }

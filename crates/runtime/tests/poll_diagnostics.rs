@@ -12,11 +12,10 @@
 #![allow(clippy::future_not_send)]
 
 use crate::common;
+use crate::log_capture::Captured;
 
 use std::hint::black_box;
-use std::io;
 use std::num::NonZeroU32;
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use common::Order;
@@ -27,9 +26,6 @@ use ruststream::prelude::*;
 use ruststream::runtime::PollDiagnostics;
 use ruststream::testing::TestApp;
 use tokio::time;
-use tracing::subscriber;
-use tracing::subscriber::DefaultGuard;
-use tracing_subscriber::fmt::MakeWriter;
 
 /// Two million dependent multiply-adds: at least two million cycles on any machine, so well over
 /// the thresholds the slow cases set, and deterministic in what it computes.
@@ -77,48 +73,6 @@ async fn publish(tb: &TestApp<()>, to: &str, count: u32) {
             .publish()
             .await
             .expect("publish");
-    }
-}
-
-/// The log lines written while the guard lives, as text.
-#[derive(Clone, Default)]
-struct Captured(Arc<Mutex<Vec<u8>>>);
-
-impl Captured {
-    fn install(&self) -> DefaultGuard {
-        let subscriber = tracing_subscriber::fmt()
-            .with_writer(self.clone())
-            .with_ansi(false)
-            .with_max_level(tracing::Level::WARN)
-            .finish();
-        subscriber::set_default(subscriber)
-    }
-
-    fn text(&self) -> String {
-        let bytes = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        String::from_utf8_lossy(&bytes).into_owned()
-    }
-}
-
-impl io::Write for Captured {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> MakeWriter<'a> for Captured {
-    type Writer = Self;
-
-    fn make_writer(&'a self) -> Self::Writer {
-        self.clone()
     }
 }
 

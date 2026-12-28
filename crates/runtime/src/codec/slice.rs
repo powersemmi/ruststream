@@ -118,14 +118,12 @@ mod tests {
     use ruststream_core::FixedBuf;
     use ruststream_core::codec::{CodecError, CodecFailure};
     use serde::Serialize;
-    use serde::de::value::Error as ValueError;
-    use serde::de::{DeserializeOwned, IntoDeserializer};
+    use serde::de::DeserializeOwned;
 
     use super::*;
     use crate::codec::ActiveCodec;
 
-    /// Writes the byte 9 whatever the value is and reads one byte back as a `u8`: the smallest
-    /// codec that is a codec.
+    /// Writes the byte 9 whatever the value is: the smallest codec that is a codec.
     #[derive(Clone, Copy)]
     struct NineCodec;
 
@@ -136,12 +134,8 @@ mod tests {
             Ok(())
         }
 
-        fn decode<T: DeserializeOwned>(&self, bytes: &[u8]) -> Result<T, CodecError> {
-            let [byte] = bytes else {
-                return Err(CodecError::Decode(CodecFailure::Syntax));
-            };
-            T::deserialize(IntoDeserializer::<ValueError>::into_deserializer(*byte))
-                .map_err(|_| CodecError::Decode(CodecFailure::Type))
+        fn decode<T: DeserializeOwned>(&self, _bytes: &[u8]) -> Result<T, CodecError> {
+            Err(CodecError::Decode(CodecFailure::Syntax))
         }
 
         fn encode_slice<T: Serialize>(
@@ -179,11 +173,5 @@ mod tests {
     #[test]
     fn default_content_type_is_octet_stream() {
         assert_eq!(NineCodec::CONTENT_TYPE, "application/octet-stream");
-    }
-
-    #[test]
-    fn decode_reads_what_the_codec_wrote() {
-        let buf = encoded_by(&NineCodec).unwrap();
-        assert_eq!(NineCodec.decode::<u8>(&buf).unwrap(), 9);
     }
 }

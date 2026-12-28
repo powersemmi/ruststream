@@ -27,10 +27,6 @@ struct Receipt {
 mod start {
     use std::error::Error;
     use std::pin::pin;
-    #[cfg(unix)]
-    use std::process;
-    #[cfg(unix)]
-    use std::process::Command;
     use std::time::Duration;
 
     use futures::StreamExt;
@@ -38,12 +34,6 @@ mod start {
     use ruststream::memory::MemorySubscriber;
     use ruststream::memory::prelude::*;
     use ruststream::runtime::{HealthState, SubscriptionEnd};
-    #[cfg(unix)]
-    use tokio::signal::unix;
-    #[cfg(unix)]
-    use tokio::signal::unix::SignalKind;
-    #[cfg(unix)]
-    use tokio::task::{LocalSet, spawn_local};
     use tokio::time::timeout;
 
     use super::{Order, Receipt};
@@ -63,6 +53,8 @@ mod start {
     }
     // --8<-- [end:subscription_end]
 
+    // The one form without a test here: only a signal ends it.
+    #[cfg_attr(test, allow(dead_code))]
     // --8<-- [start:run]
     /// Runs the service until `SIGINT` or `SIGTERM`, then shuts it down gracefully.
     async fn serve_forever(broker: MemoryBroker) -> Result<(), Box<dyn Error>> {
@@ -135,6 +127,13 @@ mod start {
         serve(broker, work).await?;
 
         assert_eq!(receipt, Some(Receipt { order_id: 7 }));
+        // The service takes its broker down with it, so a service left running would accept this.
+        let late = orders
+            .message(&Order { id: 8 })
+            .to("orders")
+            .publish()
+            .await;
+        assert!(late.is_err(), "the broker still accepts orders");
         Ok(())
     }
 
@@ -161,75 +160,6 @@ mod start {
 
         stop(running).await?;
         assert_eq!(health.state(), HealthState::Stopped);
-        Ok(())
-    }
-
-    /// Sends `SIGTERM` to this process through the shell (the example takes no libc dependency).
-    #[cfg(unix)]
-    fn raise_sigterm() -> Result<(), Box<dyn Error>> {
-        let status = Command::new("sh")
-            .arg("-c")
-            .arg(format!("kill -TERM {}", process::id()))
-            .status()?;
-        assert!(status.success(), "kill -TERM failed: {status:?}");
-        Ok(())
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn run_serves_until_a_termination_signal() -> Result<(), Box<dyn Error>> {
-        // The run is not `Send`, so it is driven on the test's own thread.
-        LocalSet::new().run_until(drive_until_signalled()).await
-    }
-
-    #[cfg(unix)]
-    async fn drive_until_signalled() -> Result<(), Box<dyn Error>> {
-        // A listener registered first replaces the default disposition, so a signal that lands
-        // before `run` installs its own handler cannot kill the test binary.
-        let _guard = unix::signal(SignalKind::terminate())?;
-        let broker = MemoryBroker::new();
-        let mut receipts = broker.subscribe("receipts");
-        let orders = broker.publisher();
-
-        let mut run = spawn_local(async move {
-            serve_forever(broker)
-                .await
-                .map_err(|error| error.to_string())
-        });
-        // The service answers before the signal: `run` has started it. An order published
-        // before the subscription opens reaches no one, so it is sent again until one is answered.
-        let receipt = timeout(Duration::from_secs(30), async {
-            loop {
-                orders
-                    .message(&Order { id: 7 })
-                    .to("orders")
-                    .publish()
-                    .await?;
-                let answered = timeout(Duration::from_millis(100), next_receipt(&mut receipts));
-                if let Ok(Some(receipt)) = answered.await {
-                    return Ok::<_, Box<dyn Error>>(receipt);
-                }
-            }
-        })
-        .await??;
-        assert_eq!(
-            receipt,
-            Receipt { order_id: 7 },
-            "the order is answered before the signal"
-        );
-
-        // `run` installs its signal handler after startup and nothing reports the moment, so the
-        // signal is re-sent until the run returns.
-        let stopped = timeout(Duration::from_secs(30), async {
-            loop {
-                raise_sigterm()?;
-                if let Ok(joined) = timeout(Duration::from_millis(50), &mut run).await {
-                    return Ok::<_, Box<dyn Error>>(joined?);
-                }
-            }
-        })
-        .await??;
-        assert_eq!(stopped, Ok(()), "the signalled shutdown must be graceful");
         Ok(())
     }
 

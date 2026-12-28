@@ -8,20 +8,19 @@
 // A thread-mode embassy task is never sent anywhere, and the app holds a bus that is not `Send`.
 #![allow(clippy::future_not_send)]
 
+#[path = "../support/mod.rs"]
+mod support;
+
 use core::cell::Cell;
 use core::num::NonZeroUsize;
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use embassy_executor::{Executor, Spawner};
-use embassy_futures::yield_now;
+use embassy_executor::Spawner;
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};
 use ruststream::runtime::{EmbeddedApp, HandlerOutcome, MountSteps, Mounts, SubscriberSettings};
-use ruststream::{Broker, Deserialized, FromFramework, OutgoingMessage, Publisher, subscriber};
-use ruststream_core::__alloc::bytes::BytesMut;
+use ruststream::{Deserialized, subscriber};
 use static_cell::StaticCell;
-
-/// Executor rounds a step yields: a round polls every task woken before it began.
-const SETTLE_ROUNDS: usize = 8;
+use support::{publish, run, settle};
 
 /// The board's bus: each subscription holds four messages.
 type Bus = LocalMemoryBroker<4>;
@@ -94,46 +93,26 @@ struct Stand {
     done: Cell<bool>,
 }
 
-/// Lets every task the last step woke run until it parks again.
-async fn settle() {
-    for _ in 0..SETTLE_ROUNDS {
-        yield_now().await;
-    }
-}
-
-async fn publish(bus: &Bus, to: &'static str) {
-    let connected = bus.clone().connect().await.expect("the bus connects");
-    connected
-        .publisher()
-        .send(
-            OutgoingMessage::produced(to, BytesMut::from(&b"x"[..])),
-            None,
-            FromFramework::__VALUE,
-        )
-        .await
-        .expect("the bus takes the message");
-}
-
 async fn check_cooperation(spawner: Spawner, stand: &'static Stand) {
     spawner.spawn(app::task(stand.bus.clone()).expect("the app task is free"));
     settle().await;
 
-    publish(&stand.bus, "bus/spin").await;
+    publish(&stand.bus, "bus/spin", b"x").await;
     settle().await;
     let spun = SPINS.load(Ordering::Relaxed);
-    publish(&stand.bus, "bus/calm").await;
+    publish(&stand.bus, "bus/calm", b"x").await;
     settle().await;
     let calmed = CALMS.load(Ordering::Relaxed);
-    publish(&stand.bus, "bus/kept").await;
+    publish(&stand.bus, "bus/kept", b"x").await;
     settle().await;
     let kept_spins = KEPT.load(Ordering::Relaxed);
-    publish(&stand.bus, "bus/calm").await;
+    publish(&stand.bus, "bus/calm", b"x").await;
     settle().await;
     let calmed_again = CALMS.load(Ordering::Relaxed);
-    publish(&stand.bus, "bus/batch").await;
+    publish(&stand.bus, "bus/batch", b"x").await;
     settle().await;
     let batch_spins = BATCHES.load(Ordering::Relaxed);
-    publish(&stand.bus, "bus/calm").await;
+    publish(&stand.bus, "bus/calm", b"x").await;
     settle().await;
     let calmed_last = CALMS.load(Ordering::Relaxed);
 
@@ -160,13 +139,12 @@ async fn drive(spawner: Spawner, stand: &'static Stand) {
 
 fn main() {
     static STAND: StaticCell<Stand> = StaticCell::new();
-    static EXECUTOR: StaticCell<Executor> = StaticCell::new();
 
     let stand: &'static Stand = STAND.init(Stand {
         bus: Bus::new(),
         done: Cell::new(false),
     });
-    EXECUTOR.init(Executor::new()).run_until(
+    run(
         |spawner: Spawner| {
             spawner.spawn(drive(spawner, stand).expect("the driver task is free"));
         },

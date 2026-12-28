@@ -20,6 +20,7 @@ A handler parameter `State(prices): State<Prices>` resolves through that impl be
 A field that is expensive to clone goes behind an `Arc`, so a delivery pays one reference count.
 A handler can also borrow the whole state with [`ctx.state()`](api:ruststream::runtime::Context::state) from its `&mut Context<'_, (), AppState>` parameter, with no clone.
 A hand-written `FromRef` impl builds a value from several fields.
+A state generic over the service's adapters is covered in [Static ports](./static-ports.md).
 A dependency-injection container fills the same role: [froodi](./froodi.md) with RustStream support, or [shaku](./shaku.md) wired by hand.
 
 ## Example

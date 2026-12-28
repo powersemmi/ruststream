@@ -8,28 +8,23 @@
 // A thread-mode embassy task is never sent anywhere, and the app holds a bus that is not `Send`.
 #![allow(clippy::future_not_send)]
 
+mod support;
+
 use core::cell::Cell;
 use core::sync::atomic::{AtomicU32, Ordering};
 use core::time::Duration;
 use std::alloc::System;
 
-use embassy_executor::{Executor, Spawner};
-use embassy_futures::yield_now;
-use embassy_time::{Duration as Ticks, MockDriver};
+use embassy_executor::Spawner;
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};
 use ruststream::runtime::{EmbeddedApp, HandlerOutcome, MountSteps, Mounts, RETRY_COUNT_HEADER};
-use ruststream::{
-    Broker, Deserialized, FromFramework, HeaderMap, OutgoingMessage, Publisher, Str, subscriber,
-};
-use ruststream_core::__alloc::bytes::BytesMut;
+use ruststream::{Deserialized, HeaderMap, Str, subscriber};
 use static_cell::StaticCell;
 use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
+use support::{advance, passed, publish, run, settle};
 
 #[global_allocator]
 static ALLOCATOR: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
-
-/// Executor rounds a step yields: a round polls every task woken before it began.
-const SETTLE_ROUNDS: usize = 8;
 
 /// The delay the handler asks its retries for.
 const LATER: Duration = Duration::from_secs(5);
@@ -76,40 +71,9 @@ struct Stand {
     done: Cell<bool>,
 }
 
-/// Lets every task the last step woke run until it parks again.
-async fn settle() {
-    for _ in 0..SETTLE_ROUNDS {
-        yield_now().await;
-    }
-}
-
-/// Moves the mock clock and lets what fell due run.
-async fn advance(by: Duration) {
-    MockDriver::get().advance(Ticks::try_from(by).expect("the step fits the clock"));
-    settle().await;
-}
-
-/// Reports one passed check the way the test harness does.
-fn passed(check: &str) {
-    println!("test {check} ... ok");
-}
-
-async fn publish(bus: &Bus, job: u8) {
-    let connected = bus.clone().connect().await.expect("the bus connects");
-    connected
-        .publisher()
-        .send(
-            OutgoingMessage::produced("bus/jobs", BytesMut::from(&[job][..])),
-            None,
-            FromFramework::__VALUE,
-        )
-        .await
-        .expect("the bus takes the message");
-}
-
 /// Allocations one delivery of `job` makes on its way through the app, its publish excluded.
 async fn allocations_of(bus: &Bus, job: u8) -> usize {
-    publish(bus, job).await;
+    publish(bus, "bus/jobs", &[job]).await;
     let delivery = Region::new(ALLOCATOR);
     settle().await;
     delivery.change().allocations
@@ -131,7 +95,7 @@ async fn check_retries(spawner: Spawner, stand: &'static Stand) {
     settle().await;
 
     // A copy waits for its delay on the clock, then reaches the subscription again.
-    publish(&stand.bus, b'w').await;
+    publish(&stand.bus, "bus/jobs", b"w").await;
     settle().await;
     let before_due = seen(b'w');
     advance(ALMOST).await;
@@ -171,13 +135,12 @@ async fn drive(spawner: Spawner, stand: &'static Stand) {
 
 fn main() {
     static STAND: StaticCell<Stand> = StaticCell::new();
-    static EXECUTOR: StaticCell<Executor> = StaticCell::new();
 
     let stand: &'static Stand = STAND.init(Stand {
         bus: Bus::new(),
         done: Cell::new(false),
     });
-    EXECUTOR.init(Executor::new()).run_until(
+    run(
         |spawner: Spawner| {
             spawner.spawn(drive(spawner, stand).expect("the driver task is free"));
         },

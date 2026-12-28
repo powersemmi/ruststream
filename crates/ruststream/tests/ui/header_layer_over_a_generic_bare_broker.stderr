@@ -1,0 +1,29 @@
+error[E0271]: type mismatch resolving `<Bare<Take> as PayloadForm>::Envelope == Headered`
+  --> tests/ui/header_layer_over_a_generic_bare_broker.rs:47:28
+   |
+47 |     let _ = broker_layered(BareBroker::default());
+   |             -------------- ^^^^^^^^^^^^^^^^^^^^^ expected `Headered`, found `PayloadOnly`
+   |             |
+   |             required by a bound introduced by this call
+   |
+note: required by a bound in `broker_layered`
+  --> tests/ui/header_layer_over_a_generic_bare_broker.rs:39:40
+   |
+32 | fn broker_layered<B>(broker: B) -> impl App
+...
+39 |         Publisher<Payload: PayloadForm<Envelope = Headered>> + Send + Sync + 'static,
+   |                                        ^^^^^^^^^^^^^^^^^^^ required by this bound in `broker_layered`
+
+error[E0271]: type mismatch resolving `<Bare<Take> as PayloadForm>::Envelope == Headered`
+  --> tests/ui/header_layer_over_a_generic_bare_broker.rs:47:13
+   |
+47 |     let _ = broker_layered(BareBroker::default());
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Headered`, found `PayloadOnly`
+   |
+note: required by a bound in `broker_layered`
+  --> tests/ui/header_layer_over_a_generic_bare_broker.rs:39:40
+   |
+32 | fn broker_layered<B>(broker: B) -> impl App
+...
+39 |         Publisher<Payload: PayloadForm<Envelope = Headered>> + Send + Sync + 'static,
+   |                                        ^^^^^^^^^^^^^^^^^^^ required by this bound in `broker_layered`

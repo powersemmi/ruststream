@@ -17,7 +17,7 @@ A publish in the handler body returns a `Result`; for these three, `.error` give
 The continuation receives [`Failures`](api:ruststream::runtime::Failures), one [`Failed`](api:ruststream::runtime::Failed) per message that did not go out.
 `error()` is the cause.
 When the publisher fails, it is the publisher's own error: downcast it to the broker's error type to tell a transient failure, such as a refused connection, from a permanent one, such as a message the broker rejected.
-In an app with [publish layers](../middleware/publish-layer.md), the cause is the error the layers returned: the publisher's own, passed on, or that of a layer that refused the message.
+Where [publish layers](../middleware/publish-layer.md) run, the app's or a router's, the cause is the error the layers returned: the publisher's own, passed on, or that of a layer that refused the message.
 A reply hands it over as it is; a retry or dead-letter copy that went through the layers hands over a [`PipelinePublishError`](api:ruststream::runtime::PipelinePublishError), and the cause is its `source()`.
 A reply that fails to encode never reaches the publisher, and its cause is the encode error, such as the codec's [`CodecError`](api:ruststream::codec::CodecError).
 On the embedded runtime, a delayed retry copy that finds the mount's store of copies full fails with [`NoFreeRecordError`](api:ruststream::runtime::NoFreeRecordError).

@@ -8,7 +8,7 @@
 
 use core::any::type_name;
 use core::marker::PhantomData;
-use ruststream_core::{MaybeSendSync, MaybeSync};
+use ruststream_core::{FitsLayers, MaybeSendSync, MaybeSync};
 use serde::Serialize;
 
 use crate::batch::AnswersBatches;
@@ -17,8 +17,9 @@ use crate::inject::FromStartup;
 use crate::input::{InputKind, Materialize};
 use crate::lifecycle::BoxError;
 use crate::publish::{
-    BatchPublishTransform, BatchTransformIdentity, Direct, ForReply, PublishCodec, PublishIdentity,
-    PublishTransform, RawReplyWiring, ReplyWiring, TypedPublisher,
+    BatchPublishTransform, BatchTransformIdentity, Direct, ForReply, NamesDestination,
+    PublishCodec, PublishPipeline, PublishTransform, Publishes, RawReplyWiring, ReplyWiring,
+    SendThrough, TypedPublisher, keeps_headers, refused,
 };
 use crate::publishing::{EncodeReply, PublishingCall, PublishingHandler, warn_ignored_reply_name};
 use crate::redelivery::{ScopeDelivery, Undeclared, open_local_subscription, startup_failure};
@@ -26,25 +27,27 @@ use crate::redelivery::{ScopeDelivery, Undeclared, open_local_subscription, star
 use crate::testing::coordinator::Origin;
 use crate::{
     BatchSubscriber, Broker, BuildBatchContext, BuildContext, Connected, PublishPolicy, Publisher,
-    RetryDeclaration, Serialized, Settle, Subscriber, SubscriptionSource,
+    QueueOf, ReplyLeaf, ReplyOf, RetryDeclaration, Serialized, Settle, Subscriber,
+    SubscriptionSource,
 };
 
 use super::fold_batch::{OneTaskBatchRoute, OpenBatchRoute};
 use super::fold_plan::{OneTaskRoute, OpenOneTaskRoute};
 use super::local::LocalPipeline;
-use super::routes_publish::{BatchPublishingRoute, PublishingRoute, RawReplyRoute};
+use super::routes_publish::{BatchPublishingRoute, PublishingRoute, RawReplyRoute, ReplyUse};
 
 /// The live typed stack an encoded reply wiring pairs into on broker `B`.
 type LocalStack<Policy, B, Enc, PL> =
     TypedPublisher<<Policy as PublishPolicy<Connected<B>>>::Live, <Enc as PublishCodec>::Codec, PL>;
 
 /// The local handler of a reply definition whose reply leaves through `Wiring`.
-type LocalReply<Def, DecodeCodec, Wiring> =
-    PublishingHandler<Def, DecodeCodec, Wiring, LocalPipeline>;
+type LocalReply<Def, DecodeCodec, Wiring, Pipe> =
+    PublishingHandler<Def, DecodeCodec, Wiring, LocalPipeline<Pipe>>;
 
 // A single-message reply runs the per-message transforms only, as on the multi-thread runner,
 // so its wiring carries no batch stack.
-impl<B, State, Source, M, Def, DecodeCodec, Policy, Enc, PL, Extra> OpenOneTaskRoute<B, State>
+impl<B, State, Pipe, Source, M, Def, DecodeCodec, Policy, Enc, PL, Extra>
+    OpenOneTaskRoute<B, State, Pipe>
     for PublishingRoute<
         Source,
         Def,
@@ -66,13 +69,16 @@ where
     Def::Context: BuildContext<M> + MaybeSendSync + 'static,
     Policy: PublishPolicy<Connected<B>>,
     Policy::Live: Publisher,
+    QueueOf<Policy::Live, ReplyOf<Def::Reply>>: FitsLayers<Pipe>,
     Enc: PublishCodec<Codec: Clone>,
     PL: PublishTransform<ForReply<Def::Context>, <Policy::Live as Publisher>::Options>,
+    Pipe: PublishPipeline + Clone + 'static,
+    LocalPipeline<Pipe>: SendThrough<Policy::Live>,
 {
     type Source = Source;
     type Declaration = Undeclared;
     type Sub = Source::Subscriber;
-    type Body = LocalReply<Def, DecodeCodec, LocalStack<Policy, B, Enc, PL>>;
+    type Body = LocalReply<Def, DecodeCodec, LocalStack<Policy, B, Enc, PL>, Pipe>;
     type Cx = Def::Context;
 
     fn source(&self) -> &Source {
@@ -84,6 +90,7 @@ where
         connected: &Connected<B>,
         scope: &ScopeDelivery,
         declaration: RetryDeclaration,
+        pipeline: &Pipe,
     ) -> Result<OneTaskRoute<Self::Sub, Self::Body, Self::Cx>, BoxError> {
         let Self {
             source,
@@ -106,14 +113,26 @@ where
             .pair_local(connected)
             .await
             .map_err(|err| startup_failure("reply publisher", &name, err))?;
-        let injections = Def::Injections::resolve(extra, connected, &subscriber)
+        // Asked once the subscription is open: a broker may learn the envelope of a name by
+        // subscribing.
+        let named = <ReplyUse<PL, Def::Context, <Policy::Live as Publisher>::Options>>::NAMES;
+        let destination = (!named).then(|| def.reply_name());
+        refused(
+            pipeline.counts_on_headers(),
+            || keeps_headers(publisher.leaf(), destination),
+            &name,
+            destination,
+            Publishes::Replies,
+        )
+        .map_err(|err| startup_failure("publish layer", &name, err))?;
+        let injections = Def::Injections::resolve(extra, connected, &subscriber, &name)
             .await
-            .map_err(|err| startup_failure("injections", &name, err))?;
+            .map_err(|err| err.startup_failure(&name))?;
         let handler = PublishingHandler {
             def,
             codec,
             publisher,
-            pipeline: LocalPipeline(PublishIdentity),
+            pipeline: LocalPipeline(pipeline.clone()),
             injections,
             decode: policies.decode,
             #[cfg(feature = "testing")]
@@ -130,7 +149,7 @@ where
     }
 }
 
-impl<B, State, Source, M, Def, DecodeCodec, Policy, Extra> OpenOneTaskRoute<B, State>
+impl<B, State, Pipe, Source, M, Def, DecodeCodec, Policy, Extra> OpenOneTaskRoute<B, State, Pipe>
     for RawReplyRoute<Source, Def, DecodeCodec, RawReplyWiring<Policy>, Extra>
 where
     B: Broker,
@@ -146,11 +165,13 @@ where
     Def::Context: BuildContext<M> + MaybeSendSync + 'static,
     Policy: PublishPolicy<Connected<B>>,
     Policy::Live: Publisher,
+    Pipe: Clone + MaybeSendSync + 'static,
+    LocalPipeline<Pipe>: SendThrough<Policy::Live>,
 {
     type Source = Source;
     type Declaration = Undeclared;
     type Sub = Source::Subscriber;
-    type Body = LocalReply<Def, DecodeCodec, Policy::Live>;
+    type Body = LocalReply<Def, DecodeCodec, Policy::Live, Pipe>;
     type Cx = Def::Context;
 
     fn source(&self) -> &Source {
@@ -162,6 +183,7 @@ where
         connected: &Connected<B>,
         scope: &ScopeDelivery,
         declaration: RetryDeclaration,
+        pipeline: &Pipe,
     ) -> Result<OneTaskRoute<Self::Sub, Self::Body, Self::Cx>, BoxError> {
         let Self {
             source,
@@ -184,14 +206,14 @@ where
             .pair_local(connected)
             .await
             .map_err(|err| startup_failure("reply publisher", &name, err))?;
-        let injections = Def::Injections::resolve(extra, connected, &subscriber)
+        let injections = Def::Injections::resolve(extra, connected, &subscriber, &name)
             .await
-            .map_err(|err| startup_failure("injections", &name, err))?;
+            .map_err(|err| err.startup_failure(&name))?;
         let handler = PublishingHandler {
             def,
             codec,
             publisher,
-            pipeline: LocalPipeline(PublishIdentity),
+            pipeline: LocalPipeline(pipeline.clone()),
             injections,
             decode: policies.decode,
             #[cfg(feature = "testing")]
@@ -216,8 +238,8 @@ type LocalBatchStack<Policy, B, Enc, PL, BL> = TypedPublisher<
     BL,
 >;
 
-impl<B, State, Source, M, Def, DecodeCodec, Policy, Enc, PL, BL, Extra, Size>
-    OpenBatchRoute<B, State>
+impl<B, State, Pipe, Source, M, Def, DecodeCodec, Policy, Enc, PL, BL, Extra, Size>
+    OpenBatchRoute<B, State, Pipe>
     for BatchPublishingRoute<
         Source,
         Def,
@@ -247,10 +269,12 @@ where
     Def::Context: BuildBatchContext<M> + MaybeSendSync + 'static,
     Policy: PublishPolicy<Connected<B>>,
     Policy::Live: Publisher,
+    QueueOf<Policy::Live, ReplyOf<Def::Reply>>: FitsLayers<Pipe>,
     Enc: PublishCodec<Codec: Clone>,
     PL: MaybeSendSync,
     BL: BatchPublishTransform<Def::Context, <Policy::Live as Publisher>::Options>,
     Size: ReplyLoss,
+    Pipe: PublishPipeline + Clone + 'static,
 {
     type Source = Source;
     type Declaration = Undeclared;
@@ -262,7 +286,7 @@ where
         Size,
         <Source::Subscriber as BatchSubscriber>::Batch,
         State,
-    >>::Answering<PublishIdentity>;
+    >>::Answering<Pipe>;
     type Cx = Def::Context;
 
     fn source(&self) -> &Source {
@@ -274,6 +298,7 @@ where
         connected: &Connected<B>,
         scope: &ScopeDelivery,
         declaration: RetryDeclaration,
+        pipeline: &Pipe,
     ) -> Result<OneTaskBatchRoute<Self::Sub, Self::Body, Self::Cx>, BoxError> {
         let Self {
             source,
@@ -297,14 +322,23 @@ where
             .pair_local(connected)
             .await
             .map_err(|err| startup_failure("reply publisher", &name, err))?;
-        let injections = Def::Injections::resolve(extra, connected, &subscriber)
+        let destination = Some(def.reply_name());
+        refused(
+            pipeline.counts_on_headers(),
+            || keeps_headers(publisher.leaf(), destination),
+            &name,
+            destination,
+            Publishes::Replies,
+        )
+        .map_err(|err| startup_failure("publish layer", &name, err))?;
+        let injections = Def::Injections::resolve(extra, connected, &subscriber, &name)
             .await
-            .map_err(|err| startup_failure("injections", &name, err))?;
+            .map_err(|err| err.startup_failure(&name))?;
         let handler = BatchPublishingHandler {
             def,
             codec,
             publisher,
-            pipeline: PublishIdentity,
+            pipeline: pipeline.clone(),
             injections,
             decode: policies.decode,
             #[cfg(feature = "testing")]

@@ -123,9 +123,9 @@ fn an_unrestricted_declaration_documents_the_whole_dictionary() {
 /// aborts through the slot never reaches the bus.
 #[tokio::test]
 async fn a_slot_publisher_delegates_the_transaction_protocol() {
-    use futures::StreamExt;
+    use futures::{FutureExt as _, StreamExt as _};
 
-    use crate::Subscriber;
+    use crate::{IncomingMessage as _, Subscriber};
     use ruststream::memory::MemoryBroker;
 
     let broker = MemoryBroker::new();
@@ -142,9 +142,28 @@ async fn a_slot_publisher_delegates_the_transaction_protocol() {
     .expect("publish failed");
     slot.abort().await.expect("abort failed");
 
+    // A second transaction, so a first one that was left open would show up here.
+    slot.begin_transaction().await.expect("begin failed");
+    slot.send(
+        OutgoingMessage::new("slots.ledger", b"kept"),
+        None,
+        FromFramework::__VALUE,
+    )
+    .await
+    .expect("publish failed");
+    slot.commit().await.expect("commit failed");
+
     let mut stream = core::pin::pin!(subscriber.stream());
-    assert!(
-        futures::poll!(stream.next()).is_pending(),
+    // The in-memory bus delivers at once, so one poll tells a lost commit from a slow one.
+    let first = stream
+        .next()
+        .now_or_never()
+        .expect("the commit publishes what the transaction staged")
+        .expect("the stream stays open")
+        .expect("delivery");
+    assert_eq!(
+        first.payload(),
+        b"kept",
         "an aborted transaction discards what it staged",
     );
 }

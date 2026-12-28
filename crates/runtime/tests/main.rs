@@ -1,12 +1,21 @@
 //! The runtime's integration suite, one test binary: each directory is named for the module of
 //! the crate it covers.
 
+#[path = "support/bare_queue.rs"]
+mod bare_queue;
 #[path = "support/carrying.rs"]
 mod carrying;
 #[path = "support/common.rs"]
 mod common;
+#[path = "support/copied_queue.rs"]
+mod copied_queue;
+#[cfg(feature = "json")]
+#[path = "support/local_run.rs"]
+mod local_run;
 #[path = "support/log_capture.rs"]
 mod log_capture;
+#[path = "support/priority_broker.rs"]
+mod priority_broker;
 
 mod batch;
 mod codec;

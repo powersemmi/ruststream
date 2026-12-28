@@ -131,13 +131,14 @@ async fn a_registration_layer_wraps_only_the_registration_it_follows() {
         .with_broker(MemoryBroker::new(), |b| b.include_router(routes));
     let tb = TestApp::start(app).await.expect("startup failed");
 
-    drive_all(&tb, &["rm-a", "rm-b"]).await;
-
+    drive_all(&tb, &["rm-a"]).await;
     assert_eq!(
         hits.load(Ordering::SeqCst),
         1,
-        "the layer rides the registration named before it, and no other",
+        "the layer rides the registration named before it",
     );
+    drive_all(&tb, &["rm-b"]).await;
+    assert_eq!(hits.load(Ordering::SeqCst), 1, "and no other");
 }
 
 #[subscriber("rc-in", reply("rc-out"))]

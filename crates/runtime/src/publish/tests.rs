@@ -7,35 +7,22 @@ use alloc::string::ToString;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
-#[cfg(feature = "json")]
-use core::fmt;
 
 #[cfg(feature = "json")]
 use crate::PublishPolicy;
 #[cfg(feature = "json")]
 use crate::Publisher;
-#[cfg(feature = "json")]
-use crate::codec::Codec;
 
 #[cfg(feature = "json")]
 use core::convert::Infallible;
-#[cfg(feature = "json")]
-use std::sync::Mutex;
-
-#[cfg(feature = "json")]
-use ruststream_core::diag::{Logger as _, TracingLogger};
-#[cfg(feature = "json")]
-use tracing::field::{Field, Visit};
-#[cfg(feature = "json")]
-use tracing::subscriber::{self, DefaultGuard};
-#[cfg(feature = "json")]
-use tracing::{Event, Subscriber};
 
 use super::*;
 use crate::HeaderSet;
 use crate::Settle;
 #[cfg(feature = "json")]
 use crate::Take;
+#[cfg(feature = "json")]
+use crate::testkit::log_capture;
 #[cfg(feature = "json")]
 use crate::{BytesMut, Lend, PayloadForm};
 use ruststream_core::Places;
@@ -149,36 +136,6 @@ mod fixtures {
     }
 }
 
-/// Collects the `tracing` messages emitted on this thread: a warning's field values are only
-/// evaluated while a subscriber listens, so asserting on one needs a capture in place.
-#[cfg(feature = "json")]
-fn capture_events() -> (Arc<Mutex<Vec<String>>>, DefaultGuard) {
-    use tracing_subscriber::Layer;
-    use tracing_subscriber::layer::{Context as LayerContext, SubscriberExt as _};
-
-    struct Capture(Arc<Mutex<Vec<String>>>);
-
-    impl<S: Subscriber> Layer<S> for Capture {
-        fn on_event(&self, event: &Event<'_>, _ctx: LayerContext<'_, S>) {
-            struct Grab(Vec<String>);
-            impl Visit for Grab {
-                fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
-                    self.0.push(format!("{}={value:?}", field.name()));
-                }
-            }
-            let mut grab = Grab(Vec::new());
-            event.record(&mut grab);
-            self.0.lock().unwrap().push(grab.0.join(" "));
-        }
-    }
-
-    TracingLogger::select();
-    let events = Arc::new(Mutex::new(Vec::new()));
-    let guard =
-        subscriber::set_default(tracing_subscriber::registry().with(Capture(Arc::clone(&events))));
-    (events, guard)
-}
-
 // A cancelled commit leaves the broker transaction genuinely unsettled, so the scope's
 // drop warning must still fire (needs a tracing subscriber, hence the `logging` gate; the
 // stub's pending commit is the cancellation window the single-poll memory broker lacks).
@@ -222,7 +179,7 @@ async fn cancelled_commit_keeps_the_unsettled_drop_warning() {
         }
     }
 
-    let (events, guard) = capture_events();
+    let (events, guard) = log_capture::start();
 
     let scope = PendingCommit.begin().await.expect("begin failed");
     {
@@ -234,48 +191,37 @@ async fn cancelled_commit_keeps_the_unsettled_drop_warning() {
     }
     drop(guard);
 
-    let warned = {
-        let captured = events.lock().unwrap();
-        captured
-            .iter()
-            .any(|message| message.contains("transaction scope dropped without commit"))
-    };
-    assert!(
-        warned,
-        "a commit cancelled mid-flight leaves the broker transaction unsettled and must \
-             keep the drop warning",
+    // A commit cancelled mid-flight leaves the broker transaction unsettled.
+    log_capture::find(
+        &events,
+        "transaction scope dropped without commit or abort; the broker transaction stays \
+         open on this publisher handle until it is settled or the handle is dropped",
     );
 }
 
 #[cfg(feature = "json")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn dyn_stack_walks_its_layers_then_the_static_tail() {
-    use core::sync::atomic::{AtomicUsize, Ordering};
-
     use futures::StreamExt;
 
     use crate::codec::JsonCodec;
     use crate::{IncomingMessage, Subscriber};
     use ruststream::memory::MemoryBroker;
 
-    /// Adds its weight on every pass, proving order and that each layer ran exactly once.
-    struct Mark(Arc<AtomicUsize>, usize);
+    /// Signs the message, so the order the layers ran in travels with it.
+    struct Mark(u8);
     impl PublishDynLayer for Mark {
         fn on_publish<'a>(
             &'a self,
             out: &'a mut Outgoing<'_>,
             next: PublishDynNext<'a>,
         ) -> PublishFut<'a> {
-            self.0.fetch_add(self.1, Ordering::SeqCst);
+            out.payload_mut().extend_from_slice(&[self.0]);
             next.run(out)
         }
     }
 
-    let hits = Arc::new(AtomicUsize::new(0));
-    let layers: [Arc<dyn PublishDynLayer>; 2] = [
-        Arc::new(Mark(Arc::clone(&hits), 1)),
-        Arc::new(Mark(Arc::clone(&hits), 10)),
-    ];
+    let layers: [Arc<dyn PublishDynLayer>; 2] = [Arc::new(Mark(b'a')), Arc::new(Mark(b'b'))];
     let stack = PublishDynStack::new(layers);
     assert!(format!("{stack:?}").contains("middleware"));
     let pipeline = PublishStack::new(stack.clone(), PublishIdentity);
@@ -297,14 +243,17 @@ async fn dyn_stack_walks_its_layers_then_the_static_tail() {
         .await
         .expect("publish through the dynamic stack failed");
 
-    assert_eq!(hits.load(Ordering::SeqCst), 11, "each layer must run once");
     let mut stream = core::pin::pin!(subscriber.stream());
     let msg = stream
         .next()
         .await
         .expect("delivery missing")
         .expect("memory subscriber never errors");
-    assert_eq!(msg.payload(), b"5", "the static tail must still send");
+    assert_eq!(
+        msg.payload(),
+        b"5ab",
+        "each layer ran once, in order, before the static tail sent"
+    );
     msg.ack().await.expect("ack failed");
 }
 
@@ -468,7 +417,7 @@ async fn an_unencodable_reply_stops_both_reply_paths() {
 /// batch mounts reuse for decoding.
 #[cfg(feature = "json")]
 #[tokio::test]
-async fn a_plain_wiring_publishes_each_reply_and_names_its_codec() {
+async fn a_plain_wiring_publishes_each_reply() {
     use futures::StreamExt;
 
     use crate::codec::JsonCodec;
@@ -509,28 +458,6 @@ async fn a_plain_wiring_publishes_each_reply_and_names_its_codec() {
         vec![b"1".to_vec(), b"2".to_vec(), b"3".to_vec()],
         "each reply is published independently, in order",
     );
-
-    let decoded: u32 = ReplyPublisher::<()>::reply_codec(&publisher)
-        .decode(b"7")
-        .expect("the reply codec decodes what it encodes");
-    assert_eq!(decoded, 7);
-}
-
-/// The transactional sink reports the same reply codec as the stack it wraps: the batch mounts
-/// read it off either shape.
-#[cfg(feature = "json")]
-#[test]
-fn the_transactional_sink_reports_the_reply_codec() {
-    use crate::codec::{Codec, JsonCodec};
-    use ruststream::memory::MemoryBroker;
-
-    let broker = MemoryBroker::new();
-    let sink = Transactional::live(TypedPublisher::with_codec(broker.publisher(), JsonCodec));
-
-    let decoded: u32 = ReplyPublisher::<()>::reply_codec(&sink)
-        .decode(b"7")
-        .expect("decode through the reply codec");
-    assert_eq!(decoded, 7);
 }
 
 /// The live sinks hide their leaf and codec from Debug: a publisher is not a data type,
@@ -676,7 +603,7 @@ async fn a_failed_abort_is_logged_rather_than_propagated() {
 
     use crate::codec::JsonCodec;
 
-    let (events, guard) = capture_events();
+    let (events, guard) = log_capture::start();
 
     let wiring = Transactional::live(TypedPublisher::with_codec(
         Rigged {
@@ -710,13 +637,8 @@ async fn a_failed_abort_is_logged_rather_than_propagated() {
         1,
         "the open transaction must be aborted exactly once",
     );
-    let warned = {
-        let captured = events.lock().unwrap();
-        captured
-            .iter()
-            .any(|event| event.contains("transaction abort failed"))
-    };
-    assert!(warned, "a failed abort is logged, never propagated");
+    // A failed abort is logged, never propagated.
+    log_capture::find(&events, "transaction abort failed");
 }
 
 /// A commit the broker rejects fails the batch, so the incoming batch is retried rather

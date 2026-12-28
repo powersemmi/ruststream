@@ -1,0 +1,19 @@
+error[E0277]: `CountsDeliveries` is for a descriptor that declares `Copies = Counted<..>`, and this one declares `AddressedCopies`
+  --> tests/ui/retry_counts_without_counted_copies.rs:25:6
+   |
+25 | impl CountsDeliveries<ConnectedMemoryBroker> for Stream {
+   |      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this copy path says the broker keeps no count
+   |
+   = help: the trait `CountedPath` is not implemented for `AddressedCopies`
+   = note: declare `Counted<..>` if the broker counts the deliveries, or remove the `CountsDeliveries` impl
+   = note: a copy path chosen by a type parameter is bounded by `CountedPath`
+help: the trait `CountedPath` is implemented for `Counted<Path>`
+  --> $WORKSPACE/crates/core/src/subscription/retry.rs
+   |
+   | impl<Path: Countable> CountedPath for Counted<Path> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `CountsDeliveries`
+  --> $WORKSPACE/crates/core/src/subscription.rs
+   |
+   | pub trait CountsDeliveries<C: ConnectedBroker>: SubscriptionSource<C, Copies: CountedPath> {
+   |                                                                               ^^^^^^^^^^^ required by this bound in `CountsDeliveries`

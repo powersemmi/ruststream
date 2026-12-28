@@ -12,7 +12,9 @@ use compio::runtime::JoinHandle;
 use futures::channel::mpsc;
 use futures::{Stream, StreamExt, stream};
 use ruststream_core::{BatchStream, BatchSubscriber, Settle, Subscriber};
-use ruststream_runtime::{BatchHandler, Context, SendHost, Workers};
+use ruststream_runtime::{
+    BatchHandler, Context, Delivery, FailurePolicy, HandlerResult, SendHost, TakenBatch, Workers,
+};
 use ruststream_runtime_compio::dispatch::{
     Fabric, Layout, Mount, spawn_batch_dispatch, spawn_dispatch_workers,
 };
@@ -142,31 +144,68 @@ where
     }
 }
 
+/// The storage of a test batch handler: what a panic leaves is settled message by message.
+struct MsgBatch(Vec<Msg>);
+
+impl TakenBatch<()> for MsgBatch {
+    fn context(&self) -> Option<()> {
+        (!self.0.is_empty()).then_some(())
+    }
+
+    fn discard(&mut self) {
+        self.0.clear();
+    }
+
+    fn recover<State>(&mut self, _decode: FailurePolicy, _ctx: &Context<'_, (), State>) -> usize {
+        self.0.len()
+    }
+
+    async fn settle_left<'a, Host>(
+        &'a mut self,
+        outcome: Option<HandlerResult>,
+        _name: &'a str,
+        _delivery: &'a Delivery<()>,
+        _host: &'a Host,
+    ) where
+        Host: SendHost<()>,
+    {
+        for msg in self.0.drain(..) {
+            match outcome {
+                None => Ok(()),
+                Some(HandlerResult::Ack) => msg.ack().await,
+                Some(HandlerResult::Nack { requeue }) => msg.nack(requeue).await,
+                Some(HandlerResult::NackAfter { .. }) => msg.nack(true).await,
+            }
+            .expect("the test delivery settles");
+        }
+    }
+}
+
 /// Reports every delivery of a batch and settles it, as the batch adapters do.
 struct ReportingBatches(mpsc::UnboundedSender<Seen>);
 
 impl BatchHandler<Vec<Msg>, (), ()> for ReportingBatches {
     type Scratch = ();
-    type Taken = Vec<Msg>;
+    type Taken = MsgBatch;
 
-    fn taken(size: NonZeroUsize) -> Vec<Msg> {
-        Vec::with_capacity(size.get())
+    fn taken(size: NonZeroUsize) -> MsgBatch {
+        MsgBatch(Vec::with_capacity(size.get()))
     }
 
-    fn load(taken: &mut Vec<Msg>, slot: &mut Vec<Msg>) {
-        taken.append(slot);
+    fn load(taken: &mut MsgBatch, slot: &mut Vec<Msg>) {
+        taken.0.append(slot);
     }
 
     fn handle_batch<Host: SendHost<()>>(
         &self,
-        batch: &mut Vec<Msg>,
+        batch: &mut MsgBatch,
         _scratch: &mut (),
         _ctx: &mut Context<'_, (), ()>,
         _host: &Host,
     ) -> impl Future<Output = ()> + Send {
         let seen = self.0.clone();
         async move {
-            for msg in batch.drain(..) {
+            for msg in batch.0.drain(..) {
                 let _ = seen.unbounded_send(Seen {
                     position: msg.position(),
                     key: msg.key.clone(),

@@ -76,7 +76,18 @@ impl LocalMemorySource {
     /// # Examples
     ///
     /// ```
+    /// use futures::StreamExt;
+    /// use ruststream::{Outgoing, Serialized};
     /// use ruststream_memory::local::prelude::*;
+    /// use ruststream_runtime::PublishExt;
+    ///
+    /// #[derive(Outgoing, Serialized)]
+    /// #[outgoing(name = "sensors/temp")]
+    /// struct Reading(Vec<u8>);
+    ///
+    /// #[derive(Outgoing, Serialized)]
+    /// #[outgoing(name = "actuator/cmd")]
+    /// struct Command(Vec<u8>);
     ///
     /// /// The descriptors of the firmware's subscriptions, declared before the bus connects.
     /// fn subscriptions() -> [LocalMemorySource; 2] {
@@ -86,11 +97,38 @@ impl LocalMemorySource {
     /// let opened = embassy_futures::block_on(async {
     ///     let connected = LocalMemoryBroker::<4>::new().connect().await?;
     ///     let [readings, commands] = subscriptions();
-    ///     readings.subscribe(&connected).await?;
-    ///     commands.subscribe(&connected).await?;
+    ///     let mut readings = readings.subscribe(&connected).await?;
+    ///     let mut commands = commands.subscribe(&connected).await?;
+    ///
+    ///     let publisher = connected.publisher();
+    ///     publisher
+    ///         .message(&Reading(vec![21]))
+    ///         .publish()
+    ///         .await
+    ///         .expect("the bus is open and has room");
+    ///     publisher
+    ///         .message(&Command(vec![1]))
+    ///         .publish()
+    ///         .await
+    ///         .expect("the bus is open and has room");
+    ///
+    ///     let mut temperatures = core::pin::pin!(readings.stream());
+    ///     let mut orders = core::pin::pin!(commands.stream());
+    ///     let Some(Ok(reading)) = temperatures.next().await else {
+    ///         unreachable!("the bus is open and its stream yields no error");
+    ///     };
+    ///     let Some(Ok(command)) = orders.next().await else {
+    ///         unreachable!("the bus is open and its stream yields no error");
+    ///     };
+    ///     assert_eq!(reading.payload(), [21]);
+    ///     assert_eq!(command.payload(), [1]);
+    ///     reading.ack().await.expect("the bus settles");
+    ///     command.ack().await.expect("the bus settles");
+    ///
+    ///     // Both subscriptions are still open, and the shutdown closes them.
     ///     connected.shutdown().await
     /// })?;
-    /// assert_eq!(opened.subscriptions_closed(), 0);
+    /// assert_eq!(opened.subscriptions_closed(), 2);
     /// # Ok::<(), LocalMemoryError>(())
     /// ```
     #[must_use]
@@ -532,24 +570,6 @@ mod tests {
             .unwrap();
     }
 
-    #[test]
-    fn nack_with_requeue_brings_the_delivery_back_counted() {
-        block_on(async {
-            let (connected, mut subscriber) = open("cmd").await;
-            publish(&connected, "cmd", b"open").await;
-            let mut stream = pin!(subscriber.stream());
-            let first = waiting(&mut stream).unwrap();
-            assert_eq!(first.redelivery_count(), Some(1));
-            first.nack(true).await.unwrap();
-
-            let again = waiting(&mut stream).unwrap();
-            assert_eq!(again.payload(), b"open");
-            assert_eq!(again.redelivery_count(), Some(2));
-            again.ack().await.unwrap();
-            assert!(stream.next().now_or_never().is_none());
-        });
-    }
-
     /// What the runtime publishes for a delivery it retries: the payload under the retry header.
     fn copied(count: &'static str) -> OutgoingMessage<'static, BytesMut> {
         let mut headers = HeaderMap::new();
@@ -705,8 +725,10 @@ mod tests {
             drop(dropped);
             let last = waiting(&mut stream).unwrap();
             counts.push(last.redelivery_count());
+            assert_eq!(last.payload(), b"open");
             last.ack().await.unwrap();
             assert_eq!(counts, [Some(1), Some(2), Some(3), Some(4)]);
+            assert!(stream.next().now_or_never().is_none());
         });
     }
 

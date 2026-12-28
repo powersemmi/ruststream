@@ -63,7 +63,10 @@ pub(crate) const fn static_text(name: &NameText) -> Option<&'static str> {
 }
 
 pub(crate) use retry::copy_path;
-pub use retry::{AddressedCopies, BrokerMoves, CopyPath, NamedCopies, RetryDeclaration};
+pub use retry::{
+    AddressedCopies, AddressesCopies, BrokerMoves, CopyPath, Counted, CountedPath, NamedCopies,
+    RetryDeclaration,
+};
 pub use sources::{FromName, Name, StartAt, Unnamed};
 
 /// A description of one subscription, resolved against a connected broker at startup.
@@ -133,7 +136,8 @@ pub trait SubscriptionSource<C: ConnectedBroker> {
     type Subscriber: Subscriber;
 
     /// Who publishes the copies this subscription's retries are made of, and who names where
-    /// they go: [`AddressedCopies`], [`NamedCopies`] or [`BrokerMoves`].
+    /// they go: [`AddressedCopies`], [`NamedCopies`], [`Bare`](crate::Bare) over either,
+    /// [`Counted`] over any of these four, or [`BrokerMoves`].
     ///
     /// Answer [`AddressedCopies`] where one subscription reads one destination this process can
     /// publish to, and implement [`RedeliveryAddressed`] beside it - the copy path requires it.
@@ -144,6 +148,12 @@ pub trait SubscriptionSource<C: ConnectedBroker> {
     /// an SQS redrive policy, a Pulsar `DeadLetterPolicy`); that makes `.out_retry(..)` a
     /// compile error at every mount site of this descriptor, because there is no publisher of
     /// this process's to customise.
+    ///
+    /// Wrap [`AddressedCopies`] or [`NamedCopies`] in [`Bare`](crate::Bare) where the
+    /// subscription reads the payload alone: a count written on a copy is never read back,
+    /// whichever publisher sends it. Wrap any of these four in [`Counted`] where the broker also
+    /// counts the deliveries of the subscription itself, and implement
+    /// [`CountsDeliveries`](crate::CountsDeliveries) beside it.
     type Copies: CopyPath;
 
     /// The name (subject / channel) this subscription binds to.
@@ -347,7 +357,7 @@ pub trait SubscriptionSource<C: ConnectedBroker> {
     ///
     /// ```
     /// # #[cfg(feature = "asyncapi")]
-    /// # fn demo() -> Result<(), ruststream::asyncapi::BindingError> {
+    /// # fn main() -> Result<(), ruststream::asyncapi::BindingError> {
     /// use ruststream::asyncapi::{Binding, Bindings};
     /// use ruststream::memory::MemoryBroker;
     /// use ruststream::{Connected, SubscriptionSource};
@@ -382,6 +392,8 @@ pub trait SubscriptionSource<C: ConnectedBroker> {
     /// # assert!(!queue.channel_bindings().is_empty());
     /// # Ok(())
     /// # }
+    /// # #[cfg(not(feature = "asyncapi"))]
+    /// # fn main() {}
     /// ```
     fn channel_bindings(&self) -> Bindings {
         Bindings::new()
@@ -399,7 +411,7 @@ pub trait SubscriptionSource<C: ConnectedBroker> {
     ///
     /// ```
     /// # #[cfg(feature = "asyncapi")]
-    /// # fn demo() -> Result<(), ruststream::asyncapi::BindingError> {
+    /// # fn main() -> Result<(), ruststream::asyncapi::BindingError> {
     /// use ruststream::asyncapi::{Binding, Bindings};
     /// use serde::Serialize;
     ///
@@ -421,6 +433,8 @@ pub trait SubscriptionSource<C: ConnectedBroker> {
     /// # assert!(!NatsQueue { group: "workers".into() }.operation_bindings().is_empty());
     /// # Ok(())
     /// # }
+    /// # #[cfg(not(feature = "asyncapi"))]
+    /// # fn main() {}
     /// ```
     fn operation_bindings(&self) -> Bindings {
         Bindings::new()
@@ -437,7 +451,7 @@ pub trait SubscriptionSource<C: ConnectedBroker> {
     ///
     /// ```
     /// # #[cfg(feature = "asyncapi")]
-    /// # fn demo() -> Result<(), ruststream::asyncapi::BindingError> {
+    /// # fn main() -> Result<(), ruststream::asyncapi::BindingError> {
     /// use ruststream::asyncapi::{Binding, Bindings};
     /// use serde::Serialize;
     ///
@@ -460,6 +474,8 @@ pub trait SubscriptionSource<C: ConnectedBroker> {
     /// # assert!(!KafkaTopic.message_bindings().is_empty());
     /// # Ok(())
     /// # }
+    /// # #[cfg(not(feature = "asyncapi"))]
+    /// # fn main() {}
     /// ```
     fn message_bindings(&self) -> Bindings {
         Bindings::new()
@@ -468,7 +484,8 @@ pub trait SubscriptionSource<C: ConnectedBroker> {
 
 /// A subscription descriptor that knows where a publish reaches it again.
 ///
-/// The other half of [`AddressedCopies`]: a descriptor declaring that copy path implements
+/// The other half of [`AddressedCopies`]: a descriptor declaring that copy path, or
+/// [`Counted`] over it, implements
 /// this too, so the destination of a retry copy is a property of the descriptor's type
 /// rather than an answer the runtime has to check at startup. A descriptor that cannot name
 /// one destination declares [`NamedCopies`] instead and the mount site names it.
@@ -488,7 +505,8 @@ pub trait SubscriptionSource<C: ConnectedBroker> {
 /// # Examples
 ///
 /// ```
-/// # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
+/// # #[tokio::main(flavor = "current_thread")]
+/// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// use ruststream::memory::{MemoryBroker, MemorySource};
 /// use ruststream::{Broker, RedeliveryAddress, RedeliveryAddressed};
 ///
@@ -512,7 +530,7 @@ pub trait SubscriptionSource<C: ConnectedBroker> {
                     one"
 )]
 pub trait RedeliveryAddressed<C: ConnectedBroker>:
-    SubscriptionSource<C, Copies = AddressedCopies>
+    SubscriptionSource<C, Copies: AddressesCopies>
 {
     /// Where a publish reaches this subscription again.
     ///
@@ -524,6 +542,98 @@ pub trait RedeliveryAddressed<C: ConnectedBroker>:
         &self,
         connected: &C,
     ) -> impl Future<Output = Result<RedeliveryAddress, C::Error>>;
+}
+
+/// A [`Counted`] descriptor that says which of its values count their deliveries.
+///
+/// [`Copies`](SubscriptionSource::Copies) speaks for the descriptor type, and one type may have
+/// modes that keep no count. So a `max_attempts(..)` cap or a dead letter mounts over `Counted<..>`
+/// only where the descriptor implements this trait, a descriptor with no modes included. A
+/// registration that declares neither does not ask, and mounts without it.
+///
+/// A descriptor that wraps another implements it where the wrapped one does, and forwards the
+/// answer.
+///
+/// The runtime asks at startup, before the subscription opens and before the declaration is
+/// [taken into the descriptor](SubscriptionSource::declare_retry).
+///
+/// # Examples
+///
+/// A stream with two read modes, only one of which keeps a count:
+///
+/// ```
+/// use std::borrow::Cow;
+///
+/// use ruststream::{
+///     AddressedCopies, Counted, CountsDeliveries, RedeliveryAddress, RedeliveryAddressed,
+///     Subscribe, SubscriptionSource,
+/// };
+///
+/// /// Which entries of its group a subscription reads.
+/// #[derive(Debug, Clone, Copy)]
+/// enum ReadMode {
+///     /// Claims the entries nobody acknowledged, which the server counts.
+///     Pending,
+///     /// Reads new entries only.
+///     Fresh,
+/// }
+///
+/// /// A broker crate's stream descriptor.
+/// #[derive(Debug, Clone)]
+/// struct Entries {
+///     stream: Cow<'static, str>,
+///     mode: ReadMode,
+/// }
+///
+/// impl<C: Subscribe> SubscriptionSource<C> for Entries {
+///     type Subscriber = C::Subscriber;
+///     type Copies = Counted<AddressedCopies>;
+///
+///     fn name(&self) -> &str {
+///         &self.stream
+///     }
+///
+///     async fn subscribe(self, connected: &C) -> Result<Self::Subscriber, C::Error> {
+///         connected.subscribe(&self.stream).await
+///     }
+/// }
+///
+/// impl<C: Subscribe> CountsDeliveries<C> for Entries {
+///     fn uncounted(&self) -> Option<&'static str> {
+///         match self.mode {
+///             ReadMode::Pending => None,
+///             ReadMode::Fresh => Some("the `fresh` read mode hands an entry out once"),
+///         }
+///     }
+/// }
+///
+/// impl<C: Subscribe> RedeliveryAddressed<C> for Entries {
+///     async fn redelivery_address(&self, _connected: &C) -> Result<RedeliveryAddress, C::Error> {
+///         Ok(RedeliveryAddress::new(self.stream.clone()))
+///     }
+/// }
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` declares `Copies = Counted<..>` but does not say which of its modes count",
+    label = "nothing says whether this value of the descriptor counts its deliveries",
+    note = "implement `CountsDeliveries` beside `SubscriptionSource`: `uncounted` returns `None` \
+            where this value counts, and `Some(why)` where it does not",
+    note = "a descriptor that wraps another implements it and forwards the wrapped one's answer"
+)]
+pub trait CountsDeliveries<C: ConnectedBroker>: SubscriptionSource<C, Copies: CountedPath> {
+    /// Why this value of the descriptor keeps no count of its deliveries, although
+    /// [`Copies`](SubscriptionSource::Copies) is [`Counted`]; `None` where this value counts.
+    ///
+    /// The text names the mode and why, in words an operator reads in a startup error. For such a
+    /// value a retry header is the only source of the count left, and under
+    /// [`Bare`](crate::Bare) there is none.
+    ///
+    /// The runtime does not override a delay the broker offers. So in a mode this method names,
+    /// either [`supports_nack_after`](crate::Settle::supports_nack_after) answers `false`, and the
+    /// runtime publishes the delayed copy, or the delivery that comes back after
+    /// [`nack_after`](crate::Settle::nack_after) carries `x-ruststream-retry-count` advanced by
+    /// one. Otherwise a cap is never reached and the message circles.
+    fn uncounted(&self) -> Option<&'static str>;
 }
 
 /// The name a deferred redelivery of one subscription is published to.

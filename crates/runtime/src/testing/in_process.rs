@@ -125,6 +125,13 @@ impl InProcessRun {
             testable: Rc::downgrade(&shared),
             connected: Rc::downgrade(&typed),
         });
+        drop(brokers);
+        self.scope(scope_id)
+    }
+
+    /// The scope the routes of the broker registered at `scope_id` open under.
+    #[must_use]
+    pub fn scope(&self, scope_id: usize) -> ScopeDelivery {
         ScopeDelivery::new().with_harness(Arc::clone(&self.hooks), scope_id, 0)
     }
 

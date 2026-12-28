@@ -18,7 +18,7 @@ use std::future::ready;
 
 use ruststream::codec::{Codec, CodecError};
 use ruststream::memory::prelude::*;
-use ruststream::testing::TestApp;
+use ruststream::testing::{Outcome, TestApp};
 use serde::{Deserialize, Serialize};
 
 // --8<-- [start:models]
@@ -217,10 +217,10 @@ mod tests {
             .await?;
         tb.settle().await?;
 
-        broker
-            .subscriber("orders")
-            .assert_called(2)
-            .settled(HandlerOutcome::ack());
+        assert_eq!(
+            broker.subscriber("orders").outcomes(),
+            [Outcome::Ack, Outcome::Ack]
+        );
         Ok(())
     }
 }

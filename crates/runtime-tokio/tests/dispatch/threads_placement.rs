@@ -10,10 +10,10 @@
 #![allow(clippy::future_not_send)]
 
 use crate::common;
+use crate::copies_elsewhere::CopiedSubscription;
 
 use std::collections::{BTreeMap, HashSet};
 use std::convert::Infallible;
-use std::future::ready;
 use std::pin::pin;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
@@ -22,13 +22,9 @@ use std::{future, thread};
 
 use common::Order;
 use futures::{Stream, StreamExt};
-use ruststream::Settle;
 use ruststream::memory::prelude::*;
 use ruststream::memory::{MemoryMessage, MemoryPublisher};
-use ruststream::{
-    AckError, AddressedCopies, Outgoing, RedeliveryAddress, RedeliveryAddressed, Subscribe,
-    Subscriber, SubscriptionSource,
-};
+use ruststream::{Outgoing, Settle, Subscriber};
 use serde::{Deserialize, Serialize};
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::Notify;
@@ -565,83 +561,6 @@ fn the_shutdown_timeout_cancels_a_delivery_on_its_thread() {
         told.recv_timeout(DEADLINE).is_ok(),
         "the delivery kept running on its thread after the shutdown timeout"
     );
-}
-
-/// A subscription whose deliveries report no native delayed redelivery, so a `retry_after` takes
-/// the runtime's own copy path; the copy goes to `copies`, where the test reads it.
-#[derive(Debug, Clone)]
-struct CopiedSubscription;
-
-impl CopiedSubscription {
-    const fn new() -> Self {
-        Self
-    }
-}
-
-impl<C: Subscribe> SubscriptionSource<C> for CopiedSubscription
-where
-    C::Subscriber: Subscriber,
-{
-    type Subscriber = UnsettledSubscriber<C::Subscriber>;
-    type Copies = AddressedCopies;
-
-    // The returned lifetime is fixed by the trait, so it cannot be narrowed to `&'static str`.
-    #[allow(clippy::unnecessary_literal_bound)]
-    fn name(&self) -> &str {
-        "retried"
-    }
-
-    async fn subscribe(self, connected: &C) -> Result<Self::Subscriber, C::Error> {
-        Ok(UnsettledSubscriber(connected.subscribe("retried").await?))
-    }
-}
-
-impl<C: Subscribe> RedeliveryAddressed<C> for CopiedSubscription
-where
-    C::Subscriber: Subscriber,
-{
-    fn redelivery_address(
-        &self,
-        _connected: &C,
-    ) -> impl Future<Output = Result<RedeliveryAddress, C::Error>> {
-        ready(Ok(RedeliveryAddress::new("copies")))
-    }
-}
-
-/// The broker's subscriber with its native delayed redelivery taken away.
-struct UnsettledSubscriber<S>(S);
-
-impl<S: Subscriber> Subscriber for UnsettledSubscriber<S> {
-    type Message = UnsettledMessage<S::Message>;
-    type Error = S::Error;
-
-    fn stream(&mut self) -> impl Stream<Item = Result<Self::Message, Self::Error>> + Send + '_ {
-        self.0.stream().map(|item| item.map(UnsettledMessage))
-    }
-}
-
-/// A delivery that settles like the broker's own but keeps the trait default for
-/// [`Settle::supports_nack_after`].
-struct UnsettledMessage<M>(M);
-
-impl<M: IncomingMessage> IncomingMessage for UnsettledMessage<M> {
-    fn payload(&self) -> &[u8] {
-        self.0.payload()
-    }
-
-    fn headers(&self) -> &HeaderMap {
-        self.0.headers()
-    }
-}
-
-impl<M: Settle> Settle for UnsettledMessage<M> {
-    async fn ack(self) -> Result<(), AckError> {
-        self.0.ack().await
-    }
-
-    async fn nack(self, requeue: bool) -> Result<(), AckError> {
-        self.0.nack(requeue).await
-    }
 }
 
 /// How long the computing delivery holds its thread.

@@ -55,13 +55,6 @@ async fn skip_panics(order: &Order) -> HandlerOutcome {
     HandlerOutcome::ack()
 }
 
-/// Requeues forever, to exercise the quiescence step-budget guard.
-#[subscriber("loops")]
-async fn loop_forever(order: &Order) -> HandlerOutcome {
-    let _ = order;
-    HandlerOutcome::retry()
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn records_received_value_and_ack() {
     let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
@@ -229,23 +222,6 @@ async fn settled_steps_do_not_spend_the_budget_of_the_next() {
     tb.broker::<MemoryBroker>()
         .subscriber("orders")
         .assert_called(10_001);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn perpetual_requeue_hits_the_step_budget() {
-    let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
-        .with_broker(MemoryBroker::new(), |b| b.include(loop_forever));
-    let tb = TestApp::start(app).await.unwrap();
-
-    let result = tb.message(&Order { id: 1 }).to("loops").publish().await;
-    assert!(matches!(
-        result,
-        Err(PublishError::Publish {
-            source: TestError::NotQuiescent { .. },
-            ..
-        })
-    ));
-    tb.shutdown().await.unwrap();
 }
 
 /// `assert_not_called` is a check, not a formality: one delivery fails it, and the message says

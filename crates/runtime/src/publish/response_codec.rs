@@ -101,6 +101,7 @@ where
     Path: OutPipeline<W>,
     ResponseCodec: Codec,
 {
+    type Layers = Path::Layers;
     type Error<E: StdError + Send + Sync + 'static> = Path::Error<E>;
 
     fn from_publish_error<E: StdError + Send + Sync + 'static>(err: E) -> Self::Error<E> {
@@ -109,6 +110,14 @@ where
 
     fn withheld<E: StdError + Send + Sync + 'static>() -> Option<Self::Error<E>> {
         Path::withheld()
+    }
+
+    fn counts_on_headers(&self) -> Option<&'static str> {
+        self.path.counts_on_headers()
+    }
+
+    fn names_destination(&self) -> bool {
+        self.path.names_destination()
     }
 
     // The path's own future: a frame of its own would sit between a publish and its path for

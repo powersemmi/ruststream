@@ -1,142 +1,62 @@
-//! Integration tests for the typed per-delivery `Context`: a broker-contributed field (built from
-//! the message via `BuildContext`) reaching the handler by key, and a middleware-written scratch
-//! value reaching a downstream handler and being isolated per delivery. Both use the in-memory
-//! broker with hand-written handlers (which can name a context type; macro handlers use the
-//! default `()` context).
+//! Integration tests for the typed per-delivery `Context`: a broker-contributed field (the
+//! in-memory broker's log position) reaching the handler by key, and a middleware-written scratch
+//! value reaching a downstream handler and being isolated per delivery.
 //!
-//! What a delivery context carries never leaves the handler, so these suites keep their own
-//! collector next to the harness assertions: the harness records what arrived and how it settled,
-//! the collector records what the handler read out of the context.
+//! What a delivery context carries never leaves the handler, so each handler shows what it read in
+//! a reply or in how it settles.
 
 use crate::common;
 
-use common::Wire;
-use std::convert::Infallible;
+use common::Order;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
 
-use futures::{Stream, StreamExt};
-use ruststream::memory::{MemoryBroker, MemoryMessage, MemorySubscriber};
-use ruststream::runtime::{
-    AppInfo, Context, Handler, HandlerExt, HandlerMetadata, HandlerOutcome, Layer, RustStream,
-};
-use ruststream::testing::TestApp;
-use ruststream::{AckError, BuildContext, Field, FieldMut, HeaderMap, IncomingMessage, Settle};
+use ruststream::memory::prelude::*;
+use ruststream::runtime::{Handler, Layer};
+use ruststream::testing::{Outcome, TestApp};
+use ruststream::{BuildContext, Field, FieldMut, Outgoing};
+use serde::{Deserialize, Serialize};
 
-/// A broker that attaches native per-delivery metadata: `TaggedMessage` carries a tag, and the
-/// `TagContext` reads it off the message via `BuildContext`, standing in for an offset / commit
-/// token / reply-to handle a real broker would expose.
-struct TaggedMessage {
-    inner: MemoryMessage,
-    tag: u32,
+/// What a handler read out of its delivery context.
+#[derive(Debug, Outgoing, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+struct Seen {
+    value: usize,
 }
 
-impl IncomingMessage for TaggedMessage {
-    fn payload(&self) -> &[u8] {
-        self.inner.payload()
-    }
-
-    fn headers(&self) -> &HeaderMap {
-        self.inner.headers()
-    }
-}
-
-impl Settle for TaggedMessage {
-    async fn ack(self) -> Result<(), AckError> {
-        self.inner.ack().await
-    }
-
-    async fn nack(self, requeue: bool) -> Result<(), AckError> {
-        self.inner.nack(requeue).await
-    }
-}
-
-/// The broker's typed per-delivery context, built from the message.
-struct TagContext {
-    tag: u32,
-}
-
-impl BuildContext<TaggedMessage> for TagContext {
-    fn build(msg: &TaggedMessage) -> Self {
-        Self { tag: msg.tag }
-    }
-}
-
-/// The compile-time key reading the tag out of [`TagContext`].
-#[derive(Clone, Copy)]
-struct Tag;
-
-impl Field<TagContext> for Tag {
-    type Value<'a> = u32;
-    fn get(self, cx: &TagContext) -> u32 {
-        cx.tag
-    }
-}
-
-/// A subscriber that yields `TaggedMessage`s, numbering each delivery so the contributed tag
-/// differs per message (proving delivery as well as per-delivery freshness).
-struct TaggedSubscriber {
-    inner: MemorySubscriber,
-    next_tag: u32,
-}
-
-impl ruststream::Subscriber for TaggedSubscriber {
-    type Message = TaggedMessage;
-    type Error = Infallible;
-
-    fn stream(&mut self) -> impl Stream<Item = Result<Self::Message, Self::Error>> + Send + '_ {
-        self.inner.stream().map(|item| {
-            self.next_tag += 1;
-            item.map(|inner| TaggedMessage {
-                inner,
-                tag: self.next_tag,
-            })
-        })
+#[subscriber("orders", reply("positions"))]
+async fn locate(_order: &Order, Ctx(at): Ctx<Position>) -> Result<Seen, HandlerOutcome> {
+    match at {
+        MemoryPosition::Sequence(value) => Ok(Seen { value }),
+        _ => Err(HandlerOutcome::drop()),
     }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn broker_contributed_field_reaches_handler_by_key() {
-    let seen: Arc<Mutex<Vec<u32>>> = Arc::new(Mutex::new(Vec::new()));
-    let seen_clone = Arc::clone(&seen);
-
-    let bus = MemoryBroker::new();
-    let app = RustStream::new(AppInfo::new("svc", "0.1.0")).with_broker(bus.clone(), |b| {
-        let subscriber = TaggedSubscriber {
-            inner: bus.subscribe("orders"),
-            next_tag: 0,
-        };
-        b.handle(
-            subscriber,
-            move |_msg: &TaggedMessage, ctx: &mut Context<'_, TagContext>| {
-                // The broker-contributed field is read off the typed context by key.
-                let tag = ctx.context(Tag);
-                let seen = Arc::clone(&seen_clone);
-                async move {
-                    seen.lock().expect("poisoned").push(tag);
-                    HandlerOutcome::ack()
-                }
-            },
-            HandlerMetadata::raw("orders"),
-        )
-    });
-
+    let app = RustStream::new(AppInfo::new("svc", "0.1.0")).with_broker(
+        MemoryBroker::retaining(Retention::Messages(nonzero!(8))),
+        |b| b.include(locate),
+    );
     let tb = TestApp::start(app).await.expect("startup failed");
 
-    for payload in [b"a", b"b"] {
-        tb.message(&Wire::of(payload))
+    for id in [1, 2] {
+        tb.message(&Order { id })
             .to("orders")
             .publish()
             .await
             .expect("publish");
     }
 
-    tb.broker::<MemoryBroker>()
+    let handle = tb.broker::<MemoryBroker<Retaining>>();
+    handle
         .subscriber("orders")
         .assert_called(2)
         .settled(HandlerOutcome::ack());
-    // Each delivery is built a fresh context from its own message, so each sees its own tag.
-    assert_eq!(*seen.lock().expect("poisoned"), vec![1, 2]);
+    // Each delivery is built a fresh context from its own message, so each sees its own position.
+    assert_eq!(
+        handle.published::<Seen>("positions").decoded(),
+        [Seen { value: 0 }, Seen { value: 1 }]
+    );
 }
 
 /// A per-delivery scratch context a middleware writes and a downstream handler reads.
@@ -212,47 +132,37 @@ where
     }
 }
 
+/// Settles by the stamp it reads, so the outcomes tell which value each delivery saw.
+#[subscriber("orders")]
+async fn stamped(_order: &Order, ctx: &mut Context<'_, Scratch>) -> HandlerOutcome {
+    match ctx.context(Stamp) {
+        Some(0) => HandlerOutcome::ack(),
+        _ => HandlerOutcome::drop(),
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn middleware_written_scratch_reaches_downstream_handler_and_is_isolated() {
-    let seen: Arc<Mutex<Vec<u32>>> = Arc::new(Mutex::new(Vec::new()));
-    let seen_clone = Arc::clone(&seen);
     let counter = Arc::new(AtomicU32::new(0));
-
-    let bus1 = MemoryBroker::new();
-    let app = RustStream::new(AppInfo::new("svc", "0.1.0")).with_broker(bus1.clone(), |b| {
-        let subscriber = bus1.subscribe("orders");
-        let handler = {
-            let layer = StampLayer {
-                counter: Arc::clone(&counter),
-            };
-            (move |_msg: &MemoryMessage, ctx: &mut Context<'_, Scratch>| {
-                // The layer ran first and wrote a per-delivery stamp; the downstream handler reads
-                // it back from the same context by key.
-                let stamp = ctx.context(Stamp).copied();
-                let seen = Arc::clone(&seen_clone);
-                async move {
-                    seen.lock().expect("poisoned").extend(stamp);
-                    HandlerOutcome::ack()
-                }
-            })
-            .with(layer)
-        };
-        b.handle(subscriber, handler, HandlerMetadata::raw("orders"))
-    });
-
+    let router = Router::<MemoryBroker>::new()
+        .include(stamped)
+        .layer(StampLayer {
+            counter: Arc::clone(&counter),
+        });
+    let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
+        .with_broker(MemoryBroker::new(), |b| b.include_router(router));
     let tb = TestApp::start(app).await.expect("startup failed");
 
-    for payload in [b"a", b"b"] {
-        tb.message(&Wire::of(payload))
+    for id in [1, 2] {
+        tb.message(&Order { id })
             .to("orders")
             .publish()
             .await
             .expect("publish");
     }
 
-    tb.broker::<MemoryBroker>()
-        .subscriber("orders")
-        .assert_called(2)
-        .settled(HandlerOutcome::ack());
-    assert_eq!(*seen.lock().expect("poisoned"), vec![0, 1]);
+    assert_eq!(
+        tb.broker::<MemoryBroker>().subscriber("orders").outcomes(),
+        [Outcome::Ack, Outcome::Drop]
+    );
 }

@@ -234,7 +234,9 @@ mod fixed_tests {
 
         assert_eq!(entries.len(), 4);
         assert!(entries[0].is_ack());
-        assert!(!entries[1].is_ack());
+        assert!(entries[1].is_drop());
+        assert!(entries[2].is_ack());
+        assert!(entries[3].is_retry());
     }
 
     #[test]

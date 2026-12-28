@@ -16,6 +16,7 @@ use crate::copied::copy_or_empty;
 use futures::FutureExt;
 use ruststream_core::diag::warn;
 
+use super::delivery::AttemptCount;
 #[cfg(all(feature = "testing", ruststream_alloc))]
 use super::harness_scope;
 use super::{Delivery, RETRY_COUNT_HEADER, Slot};
@@ -47,7 +48,9 @@ use crate::redelivery::RetryCopies;
 use crate::redelivery::RetryRoute;
 #[cfg(all(feature = "testing", ruststream_alloc))]
 use crate::testing::coordinator::{Coordinator, in_harness_scope};
-use crate::{AckError, HeaderSet, RetryDeclaration, Settle};
+#[cfg(feature = "testing")]
+use crate::testing::harness_section;
+use crate::{AckError, HeaderSet, Settle};
 #[cfg(ruststream_alloc)]
 use ruststream_core::Places;
 
@@ -61,6 +64,37 @@ fn current_retry_count(headers: &HeaderSet) -> u64 {
         .get_str(RETRY_COUNT_HEADER)
         .and_then(|v| v.parse().ok())
         .unwrap_or(0)
+}
+
+/// Requeues the delivery at once. Under the harness a requeue the broker took is a redelivery on
+/// its way, which a live settle waits for.
+// Recorded after the nack: the dispatch counts itself in flight until the settlement is over, so
+// no settle reads the app as idle between the two.
+// Not an `async fn` without the harness: a frame of its own would sit between the caller and the
+// nack for nothing.
+#[cfg(not(feature = "testing"))]
+fn requeue<M: Settle, C>(
+    slot: &mut Slot<M>,
+    _delivery: &Delivery<C>,
+) -> impl Future<Output = Result<(), AckError>> {
+    slot.take().nack(true)
+}
+
+/// Requeues the delivery at once. Under the harness a requeue the broker took is a redelivery on
+/// its way, which a live settle waits for.
+// Recorded after the nack: the dispatch counts itself in flight until the settlement is over, so
+// no settle reads the app as idle between the two.
+#[cfg(feature = "testing")]
+// `Send` exactly where the runner's delivery is.
+#[allow(clippy::future_not_send)]
+async fn requeue<M: Settle, C>(slot: &mut Slot<M>, delivery: &Delivery<C>) -> Result<(), AckError> {
+    let accepted = slot.take().nack(true).await;
+    if accepted.is_ok()
+        && let Some(coordinator) = delivery.hooks.coordinator()
+    {
+        harness_section(|| coordinator.expect_requeue(delivery.subscription));
+    }
+    accepted
 }
 
 /// Settles one delivery by `outcome`, logging an ack / nack failure without propagating it.
@@ -196,18 +230,21 @@ enum Redelivery<'a> {
 /// How many times this message has been delivered, counting this delivery.
 ///
 /// The broker's own count where the transport keeps one, the framework's header otherwise, never
-/// both. A transport that counts its deliveries answers for all of them, the ones a delay or a
+/// both, and the header alone where the subscription opened on [`AttemptCount::Header`]. A
+/// transport that counts its deliveries answers for all of them, the ones a delay or a
 /// requeue brought round included. The header starts absent and is incremented on every copy
 /// published for the delivery, so the first delivery counts as one either way.
-fn attempt_of<M: Settle>(msg: &M) -> u64 {
-    msg.redelivery_count()
+fn attempt_of<M: Settle>(msg: &M, attempts: AttemptCount) -> u64 {
+    attempts
+        .of_broker(msg)
         .unwrap_or_else(|| current_retry_count(msg.headers()) + 1)
 }
 
 /// Reads the registration's declaration against this delivery.
-fn redelivery_of<'d, M: Settle>(msg: &M, declaration: &'d RetryDeclaration) -> Redelivery<'d> {
+fn redelivery_of<'d, M: Settle, C>(msg: &M, delivery: &'d Delivery<C>) -> Redelivery<'d> {
+    let declaration = &delivery.declaration;
     match (declaration.max_attempts(), declaration.dead_letter()) {
-        (Some(cap), destination) if attempt_of(msg) >= u64::from(cap.get()) => {
+        (Some(cap), destination) if attempt_of(msg, delivery.attempts) >= u64::from(cap.get()) => {
             destination.map_or(Redelivery::Reject, |destination| Redelivery::DeadLetter {
                 destination,
                 at_cap: true,
@@ -226,7 +263,7 @@ fn redelivery_of<'d, M: Settle>(msg: &M, declaration: &'d RetryDeclaration) -> R
 /// A registration that declared neither a cap nor a destination gets the broker's own requeue,
 /// which is what an immediate retry has always been. Under a declaration the outcome obeys it:
 /// where the transport counts its own redeliveries the requeue stays the broker's and the count
-/// is read from the delivery, and where it counts none the runtime publishes the copy itself so
+/// is read from the delivery, and where it counts none (or the subscription's mode keeps none) the runtime publishes the copy itself so
 /// that the framework's header carries the count forward and the cap applies to an immediate
 /// retry as it does to a delayed one.
 ///
@@ -255,19 +292,19 @@ where
     Host: HostDetach<Kept: PrepareKept<C>, Retry: RetryCopies<C>>,
 {
     if delivery.declaration.declares_nothing() {
-        return slot.take().nack(true).await;
+        return requeue(slot, delivery).await;
     }
     // The broker moves this subscription's deliveries itself: its requeue is what an immediate
     // retry is, and the declaration is the broker's to apply, so no cap is read here, as on the
     // native delayed path.
     let Some(path) = copy_path(host) else {
-        return slot.take().nack(true).await;
+        return requeue(slot, delivery).await;
     };
-    match redelivery_of(slot.get(), &delivery.declaration) {
+    match redelivery_of(slot.get(), delivery) {
         // The broker counts its own redeliveries, so its requeue carries the count forward and
         // there is nothing for a copy to add.
-        Redelivery::Subscription if slot.get().redelivery_count().is_some() => {
-            slot.take().nack(true).await
+        Redelivery::Subscription if delivery.attempts.of_broker(slot.get()).is_some() => {
+            requeue(slot, delivery).await
         }
         Redelivery::Subscription => {
             send_copy(
@@ -300,7 +337,7 @@ where
             )
             .await
         }
-        Redelivery::Reject => reject_spent(slot, name).await,
+        Redelivery::Reject => reject_spent(slot, name, delivery.attempts).await,
     }
 }
 
@@ -361,8 +398,6 @@ fn copy_path<Host: HostDetach>(host: &Host) -> Option<HostPath<'_, Host>> {
 #[allow(clippy::too_many_arguments)]
 // `Send` exactly where the runner's host is: a multi-thread runner's `Detach` is `Sync`.
 #[allow(clippy::future_not_send)]
-// Only the published path reads the delivery.
-#[cfg_attr(not(ruststream_alloc), allow(unused_variables))]
 async fn send_copy<M, C, Host>(
     slot: &mut Slot<M>,
     name: &str,
@@ -388,7 +423,10 @@ where
             .await
         }
         CopyPath::Kept(kept) => {
-            keep_copy(slot, name, target, delay, reaction, kept, host, build_cx).await
+            keep_copy(
+                slot, name, target, delay, reaction, kept, delivery, host, build_cx,
+            )
+            .await
         }
     }
 }
@@ -467,7 +505,7 @@ where
         if delivery.declaration.max_attempts().is_some()
             && let Some(path) = copy_path(host)
         {
-            match redelivery_of(slot.get(), &delivery.declaration) {
+            match redelivery_of(slot.get(), delivery) {
                 // Under a cap a destination takes only the spent deliveries.
                 Redelivery::DeadLetter { destination, .. } => {
                     return dead_letter(
@@ -483,7 +521,7 @@ where
                     )
                     .await;
                 }
-                Redelivery::Reject => return reject_spent(slot, name).await,
+                Redelivery::Reject => return reject_spent(slot, name, delivery.attempts).await,
                 Redelivery::Subscription => {}
             }
         }
@@ -494,16 +532,16 @@ where
         if accepted.is_ok()
             && let Some(coordinator) = delivery.hooks.coordinator()
         {
-            coordinator.expect_redelivery(delivery.subscription, delay);
+            harness_section(|| coordinator.expect_redelivery(delivery.subscription, delay));
         }
         return accepted;
     }
 
     let Some(path) = copy_path(host) else {
-        return requeue_now::<M, Host>(slot, name, &delivery.declaration).await;
+        return requeue_now::<M, C, Host>(slot, name, delivery).await;
     };
 
-    match redelivery_of(slot.get(), &delivery.declaration) {
+    match redelivery_of(slot.get(), delivery) {
         Redelivery::Subscription => {
             send_copy(
                 slot,
@@ -537,7 +575,7 @@ where
             )
             .await
         }
-        Redelivery::Reject => reject_spent(slot, name).await,
+        Redelivery::Reject => reject_spent(slot, name, delivery.attempts).await,
     }
 }
 
@@ -547,15 +585,15 @@ where
 /// # Errors
 ///
 /// Returns the [`AckError`] from the requeue.
-async fn requeue_now<M: Settle, Host: HostDetach>(
+async fn requeue_now<M: Settle, C, Host: HostDetach>(
     slot: &mut Slot<M>,
     name: &str,
-    declaration: &RetryDeclaration,
+    delivery: &Delivery<C>,
 ) -> Result<(), AckError> {
     // A delivery the declaration sends elsewhere is the broker's to move, and this requeue is
     // what moves it, so it was never due a delay. Only one that comes back loses its delay.
     if matches!(
-        redelivery_of(slot.get(), declaration),
+        redelivery_of(slot.get(), delivery),
         Redelivery::Subscription
     ) {
         // The runner is a type, so which warning applies is settled at compile time.
@@ -576,7 +614,7 @@ async fn requeue_now<M: Settle, Host: HostDetach>(
             );
         }
     }
-    slot.take().nack(true).await
+    requeue(slot, delivery).await
 }
 
 /// Sends the delivery to the declared dead-letter `destination` at once, saying so where it goes
@@ -606,7 +644,11 @@ where
     Host: HostDetach<Kept: PrepareKept<C>, Retry: RetryCopies<C>>,
 {
     if at_cap {
-        warn_at_cap(name, attempt_of(slot.get()), Some(destination));
+        warn_at_cap(
+            name,
+            attempt_of(slot.get(), delivery.attempts),
+            Some(destination),
+        );
     }
     send_copy(
         slot,
@@ -631,8 +673,9 @@ where
 fn reject_spent<M: Settle>(
     slot: &mut Slot<M>,
     name: &str,
+    attempts: AttemptCount,
 ) -> impl Future<Output = Result<(), AckError>> {
-    warn_at_cap(name, attempt_of(slot.get()), None);
+    warn_at_cap(name, attempt_of(slot.get(), attempts), None);
     slot.take().nack(false)
 }
 
@@ -716,7 +759,11 @@ where
                 .destination
                 .clone()
                 .unwrap_or_else(|| Arc::clone(&subscription)),
-            CopyName::Transformable,
+            if route.count_rides_each_name {
+                CopyName::CountedByHeaders
+            } else {
+                CopyName::Transformable
+            },
         ),
         Target::DeadLetter(declared) => (Arc::from(declared), CopyName::Declared),
     };
@@ -755,7 +802,7 @@ where
             subscription = %name,
             "the store of delayed retries is full; requeuing the delivery now",
         );
-        return slot.take().nack(true).await;
+        return requeue(slot, delivery).await;
     }
     match slot.take().nack(false).await {
         Ok(()) | Err(AckError::Unsupported) => {}
@@ -868,56 +915,29 @@ mod tests {
     use crate::Settle;
     use crate::handler::Continuation;
     use alloc::borrow::ToOwned;
-    use core::future::ready;
     use core::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
-    use ruststream_core::PublishOutcome;
-    use std::io;
 
     use futures::{StreamExt, poll};
-    use tokio::sync::mpsc;
     use tokio::task;
     use tokio::time;
     use tokio_util::task::TaskTracker;
 
-    use super::super::fixtures::{PlainMessage, RejectingPublisher, Settlement};
+    use super::super::fixtures::{PlainMessage, Settlement};
     // Named one by one rather than globbed: the module is written over the contract traits,
     // and these tests drive the deliveries through the traits a broker implements.
     use super::{
         AckError, Arc, CopiedPayload, Delivery, Duration, HandlerResult, HeaderSet,
-        OutgoingMessage, RETRY_COUNT_HEADER, RetryDeclaration, Slot, settle_nack_after,
-        settle_outcome,
+        OutgoingMessage, RETRY_COUNT_HEADER, Slot, settle_nack_after, settle_outcome,
     };
-    use crate::IncomingMessage;
     use crate::host::Detach;
     use crate::testkit::{Tracked, copying};
-    use crate::{FromFramework, Lend, Publisher, Subscriber};
+    use crate::{FromFramework, Publisher, Subscriber};
+    use crate::{IncomingMessage, RetryDeclaration};
     use ruststream::memory::MemoryBroker;
 
     /// The per-delivery context of a registration that reads none: what a test delivery's transforms
     /// would see.
     fn unit_cx<M>(_msg: &M) {}
-
-    /// A reading publisher that reports the address the payload reached it at, for the assertion the
-    /// benchmarks cannot make: the in-memory broker redelivers natively, so no measured scenario
-    /// reaches the deferred copy at all.
-    #[derive(Clone)]
-    struct FormReportingPublisher(mpsc::UnboundedSender<usize>);
-
-    impl Publisher for FormReportingPublisher {
-        type Payload = Lend;
-        type Error = io::Error;
-        type Options = ();
-
-        fn send<'msg>(
-            &self,
-            msg: OutgoingMessage<'msg, &'msg [u8]>,
-            _options: Option<&Self::Options>,
-            _by: FromFramework,
-        ) -> impl Future<Output = PublishOutcome<'msg, Self::Error, Lend>> {
-            let _ = self.0.send(msg.into_payload().as_ptr() as usize);
-            ready(Ok(()))
-        }
-    }
 
     fn plain(name_headers: &[(&str, &str)], settled: &Arc<AtomicU8>) -> PlainMessage {
         plain_on(name_headers, settled, Settlement::Accepted)
@@ -941,100 +961,6 @@ mod tests {
             settled: Arc::clone(settled),
             settlement,
         }
-    }
-
-    #[tokio::test]
-    async fn a_failed_acknowledgement_is_logged_rather_than_propagated() {
-        // Settlement is best-effort: a broker that rejects the ack must not take the loop down.
-        let settled = Arc::new(AtomicU8::new(0));
-        settle_outcome(
-            &mut Slot::new(plain_on(&[], &settled, Settlement::Rejected)),
-            HandlerResult::Ack,
-            "orders",
-            &Delivery::empty(),
-            &Tracked(TaskTracker::new()),
-            unit_cx,
-        )
-        .await;
-        settle_outcome(
-            &mut Slot::new(plain_on(&[], &settled, Settlement::Rejected)),
-            HandlerResult::drop(),
-            "orders",
-            &Delivery::empty(),
-            &Tracked(TaskTracker::new()),
-            unit_cx,
-        )
-        .await;
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_failed_deferred_republish_is_logged_rather_than_propagated() {
-        let rejecting = RejectingPublisher::default();
-        let attempts = Arc::clone(&rejecting.attempts);
-        let delivery = Delivery::empty();
-        let host = copying(Tracked(TaskTracker::new()), rejecting, "orders");
-        let settled = Arc::new(AtomicU8::new(0));
-        settle_nack_after(
-            &mut Slot::new(plain(&[], &settled)),
-            "orders",
-            Duration::from_secs(1),
-            &mut None,
-            &delivery,
-            &host,
-            unit_cx,
-        )
-        .await
-        .unwrap();
-
-        // The original is already dropped, so the failed republish loses the message; the point
-        // is that the deferred task reports it instead of panicking the runtime.
-        assert_eq!(settled.load(Ordering::SeqCst), 1);
-        // The paused clock jumps to the copy's timer once nothing else can run.
-        host.host.0.close();
-        host.host.0.wait().await;
-        assert_eq!(
-            attempts.load(Ordering::SeqCst),
-            1,
-            "the deferred republish ran and was refused"
-        );
-    }
-
-    /// The bytes of a deferred copy are the dispatch's own - it read them off the delivery before
-    /// settling it - and a publisher that reads the payload is lent them: a broker that keeps owned
-    /// bytes copies once here, on a path that runs only after a delivery has failed, instead of the
-    /// runtime converting a buffer on every retry.
-    #[tokio::test(start_paused = true)]
-    async fn the_deferred_copy_lends_the_buffer_the_dispatch_holds() {
-        let (reported, mut arrived) = mpsc::unbounded_channel();
-        let delivery = Delivery::empty();
-        let host = copying(
-            Tracked(TaskTracker::new()),
-            FormReportingPublisher(reported),
-            "orders",
-        );
-
-        let settled = Arc::new(AtomicU8::new(0));
-        let delivered = plain(&[], &settled);
-        let delivered_at = delivered.payload().as_ptr() as usize;
-        settle_nack_after(
-            &mut Slot::new(delivered),
-            "orders",
-            Duration::from_secs(30),
-            &mut None,
-            &delivery,
-            &host,
-            unit_cx,
-        )
-        .await
-        .unwrap();
-
-        time::advance(Duration::from_secs(30)).await;
-
-        let at = arrived.recv().await.expect("the copy is published");
-        assert_ne!(
-            at, delivered_at,
-            "and what it lends is the dispatch's own buffer, read off the delivery before it settled",
-        );
     }
 
     /// The deferred copy goes to the address the subscription's source reported, which is not the

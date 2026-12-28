@@ -2,6 +2,8 @@
 //! [`HandlerParts`], then one `impl Handle` plus the value-definition wiring is generated
 //! around the original function body ([`unified`]).
 
+mod arena;
+mod generics;
 mod params;
 mod unified;
 
@@ -16,6 +18,7 @@ use crate::parse::{
     source_tokens, vec_element,
 };
 
+use generics::Generics;
 use params::{
     BodyDecl, OutParam, Shape, collect_extractors, ctx_extractor_key, from_headers_ty,
     is_context_param, message_param, split_outs, state_type, subst_elided_lifetime,
@@ -30,6 +33,8 @@ pub(crate) fn subscriber(args: &SubscriberArgs, func: &ItemFn) -> syn::Result<To
 struct HandlerParts<'a> {
     vis: &'a syn::Visibility,
     name: &'a Ident,
+    /// The handler's own type and const parameters.
+    generics: Generics<'a>,
     block: &'a syn::Block,
     pat: &'a Pat,
     input_ty: &'a Type,
@@ -109,9 +114,8 @@ fn inferred_context_type(func: &ItemFn) -> TokenStream2 {
     quote!(<#slot as ::ruststream::runtime::FoldedContext>::Context)
 }
 
-/// The predicates binding each extractor type to `FromContext` for the handler's context `C`
-/// and state `S`. Added to the generated call impl so a state-specific extractor compiles
-/// without forcing the handler to name a `&mut Context`.
+/// The predicates binding each extractor type to `FromContext` for the handler's context `C` and
+/// the state `S` it names.
 fn extractor_preds(
     extractors: &[(&Pat, &Type)],
     ctx_ty: &TokenStream2,
@@ -121,6 +125,26 @@ fn extractor_preds(
         .iter()
         .map(|(_, ty)| quote!(#ty: ::ruststream::runtime::FromContext<#ctx_ty, #state>))
         .collect()
+}
+
+/// The context's state of a handler that names none: whatever supplies every extractor, as one
+/// `impl ..` in argument position.
+fn supplying_state(extractors: &[(&Pat, &Type)], ctx_ty: &TokenStream2) -> TokenStream2 {
+    let mut seen = Vec::new();
+    let bounds: Vec<TokenStream2> = extractors
+        .iter()
+        .filter(|(_, ty)| {
+            let written = quote!(#ty).to_string();
+            let new = !seen.contains(&written);
+            seen.push(written);
+            new
+        })
+        .map(|(_, ty)| quote!(::ruststream::runtime::Supplies<#ty, #ctx_ty>))
+        .collect();
+    if bounds.is_empty() {
+        return quote!(impl ::core::marker::Sized);
+    }
+    quote!(impl #(#bounds)+*)
 }
 
 /// Renders a predicate list as a `where` clause, or nothing when the list is empty.
@@ -142,8 +166,6 @@ fn where_clause(preds: &[TokenStream2]) -> TokenStream2 {
 fn extractor_prelude(
     extractors: &[(&Pat, &Type)],
     ctx_param: &TokenStream2,
-    ctx_ty: &TokenStream2,
-    state: &TokenStream2,
     reject: &TokenStream2,
 ) -> TokenStream2 {
     let binds = extractors.iter().map(|(pat, ty)| {
@@ -163,9 +185,7 @@ fn extractor_prelude(
             // An extractor that never rejects (`Rejection = Infallible`) leaves the reject arm
             // unreachable; the arm is generated, so the lint is not the user's to act on.
             #[allow(unreachable_code)]
-            let #pat = match <#ty as ::ruststream::runtime::FromContext<#ctx_ty, #state>>::from_context(
-                &mut *#ctx_param,
-            )
+            let #pat = match ::ruststream::runtime::supply::<#ty, _, _>(&mut *#ctx_param)
             .await
             {
                 ::core::result::Result::Ok(__rs_value) => __rs_value,
@@ -415,6 +435,8 @@ fn handler_parts<'a>(args: &SubscriberArgs, func: &'a ItemFn) -> syn::Result<Han
     let state_ty = state_type(func);
 
     reject_batch_headers(shape, &extractors)?;
+    let generics = Generics::of(func);
+    generics.refuse_signature(input_ty, pair, &extractors, &outs)?;
 
     // The attribute's settings are the builder calls a user would write at the mount site, and
     // the settings state records which of them are no longer open there. `start_at` comes last:
@@ -436,6 +458,7 @@ fn handler_parts<'a>(args: &SubscriberArgs, func: &'a ItemFn) -> syn::Result<Han
     Ok(HandlerParts {
         vis: &func.vis,
         name: &func.sig.ident,
+        generics,
         block: &func.block,
         pat,
         input_ty,

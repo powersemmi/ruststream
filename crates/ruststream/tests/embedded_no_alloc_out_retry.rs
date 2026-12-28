@@ -10,19 +10,29 @@
 #![cfg(not(ruststream_alloc))]
 
 use std::error::Error;
+use std::io;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use assert_no_alloc::AllocDisabler;
 use futures::executor::block_on;
+use futures::{Stream, StreamExt};
 use ruststream::codec::PostcardCodec;
 use ruststream::memory::local::{
-    LocalMemoryBroker, LocalMemoryBus, LocalMemoryPublish, LocalMemorySource,
+    ConnectedLocalMemoryBroker, LocalMemoryBroker, LocalMemoryBus, LocalMemoryPublish,
+    LocalMemoryPublisher, LocalMemorySource,
 };
 use ruststream::runtime::{
     EmbeddedApp, HandlerOutcome, MountSteps, Mounts, Out, RETRY_COUNT_HEADER,
 };
+use ruststream::testing::Outcome;
 use ruststream::testing::embedded::TestApp;
-use ruststream::{OutSlot, Outgoing, Publisher, Serialized, subscriber};
+use ruststream::{
+    AckError, Bare, BrokerMoves, ConnectedBroker, FromFramework, HEADER_ENTRIES, Headers,
+    IncomingMessage, OutSlot, Outgoing, OutgoingFor, PairError, PublishMessageError,
+    PublishOutcome, PublishPolicy, Publisher, Serialized, Settle, Subscriber, SubscriptionSource,
+    nonzero, subscriber,
+};
 use serde::Deserialize;
 
 /// Fails an allocation made while the harness polls the app.
@@ -98,6 +108,323 @@ fn an_out_slot_publishes_from_the_copy_a_store_kept_without_allocation()
 
         tb.advance(LATER).await?;
         tb.out::<Audit>().assert_called_once().with_raw(&[7]);
+        tb.shutdown().await?;
+        Ok(())
+    })
+}
+
+/// The buses of the scenario below.
+static BARE_BUS: LocalMemoryBus<4> = LocalMemoryBus::new();
+static HEADED_BUS: LocalMemoryBus<4> = LocalMemoryBus::new();
+
+/// Deliveries of the queue whose copies leave without headers, and of the one whose copies keep
+/// them.
+static BARE_SEEN: AtomicU32 = AtomicU32::new(0);
+static HEADED_SEEN: AtomicU32 = AtomicU32::new(0);
+
+type Form = <LocalMemoryPublisher<4> as Publisher>::Payload;
+
+/// A publisher whose envelope is the payload alone, refusing a message with headers.
+#[derive(Clone)]
+struct BareQueue(LocalMemoryPublisher<4>);
+
+impl Publisher for BareQueue {
+    type Payload = Bare<Form>;
+    type Error = io::Error;
+    type Options = ();
+
+    async fn send<'msg>(
+        &self,
+        msg: OutgoingFor<'msg, Bare<Form>>,
+        options: Option<&()>,
+        by: FromFramework,
+    ) -> PublishOutcome<'msg, io::Error, Bare<Form>> {
+        if !msg.headers().is_empty() {
+            return Err(PublishMessageError::new(io::ErrorKind::Unsupported.into()));
+        }
+        self.0
+            .send(msg, options, by)
+            .await
+            .map_err(|_| PublishMessageError::new(io::ErrorKind::BrokenPipe.into()))
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct BarePublish;
+
+impl PublishPolicy<ConnectedLocalMemoryBroker<4>> for BarePublish {
+    type Live = BareQueue;
+
+    async fn pair(self, connected: &ConnectedLocalMemoryBroker<4>) -> Result<BareQueue, PairError> {
+        Ok(BareQueue(LocalMemoryPublish.pair(connected).await?))
+    }
+}
+
+/// A publisher that picks the envelope by name, and picks the one without headers.
+#[derive(Clone)]
+struct ByNameQueue(LocalMemoryPublisher<4>);
+
+impl Publisher for ByNameQueue {
+    type Payload = Form;
+    type Error = io::Error;
+    type Options = ();
+
+    fn carries_headers(&self, _destination: &str) -> bool {
+        false
+    }
+
+    async fn send<'msg>(
+        &self,
+        msg: OutgoingFor<'msg, Form>,
+        options: Option<&()>,
+        by: FromFramework,
+    ) -> PublishOutcome<'msg, io::Error, Form> {
+        self.0
+            .send(msg, options, by)
+            .await
+            .map_err(|_| PublishMessageError::new(io::ErrorKind::BrokenPipe.into()))
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct ByNamePublish;
+
+impl PublishPolicy<ConnectedLocalMemoryBroker<4>> for ByNamePublish {
+    type Live = ByNameQueue;
+
+    async fn pair(
+        self,
+        connected: &ConnectedLocalMemoryBroker<4>,
+    ) -> Result<ByNameQueue, PairError> {
+        Ok(ByNameQueue(LocalMemoryPublish.pair(connected).await?))
+    }
+}
+
+/// Asks for the first delivery back later.
+fn first_later(seen: &AtomicU32) -> HandlerOutcome {
+    if seen.fetch_add(1, Ordering::Relaxed) == 0 {
+        HandlerOutcome::retry_after(LATER)
+    } else {
+        HandlerOutcome::ack()
+    }
+}
+
+#[subscriber(LocalMemorySource::new("bare"))]
+async fn on_bare(ask: &Ask) -> HandlerOutcome {
+    let _ = ask.id;
+    first_later(&BARE_SEEN)
+}
+
+#[subscriber(LocalMemorySource::new("headed"))]
+async fn on_headed(ask: &Ask) -> HandlerOutcome {
+    let _ = ask.id;
+    first_later(&HEADED_SEEN)
+}
+
+#[ruststream::app(runtime = embassy)]
+fn bare_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
+    EmbeddedApp::new().with_broker(bus, |b| {
+        b.with_codec(PostcardCodec)
+            .include(on_bare)
+            .out_retry(BarePublish)
+            .retry_capacity::<1>()
+    })
+}
+
+#[ruststream::app(runtime = embassy)]
+fn headed_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
+    EmbeddedApp::new().with_broker(bus, |b| {
+        b.with_codec(PostcardCodec)
+            .include(on_headed)
+            .retry_capacity::<1>()
+    })
+}
+
+#[subscriber(LocalMemorySource::new("uncounted"))]
+async fn on_uncounted(ask: &Ask) -> HandlerOutcome {
+    let _ = ask.id;
+    HandlerOutcome::retry_after(LATER)
+}
+
+#[ruststream::app(runtime = embassy)]
+fn uncounted_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
+    EmbeddedApp::new().with_broker(bus, |b| {
+        b.with_codec(PostcardCodec)
+            .include(on_uncounted)
+            .max_attempts(nonzero!(3u32))
+            .out_retry(ByNamePublish)
+            .retry_capacity::<1>()
+    })
+}
+
+/// A header map with no entry left for the retry count.
+fn full_headers() -> Result<Headers, Box<dyn Error>> {
+    let mut headers = Headers::new();
+    for name in ["a", "b", "c", "d", "e", "f", "g", "h"]
+        .into_iter()
+        .take(HEADER_ENTRIES)
+    {
+        headers.insert(name, "1")?;
+    }
+    Ok(headers)
+}
+
+#[test]
+fn a_copy_without_room_for_its_count_leaves_where_the_envelope_has_no_headers()
+-> Result<(), Box<dyn Error>> {
+    block_on(async {
+        let tb = TestApp::start(bare_app(Bus::new(&BARE_BUS))).await?;
+        tb.broker::<Bus>()
+            .message(&Sent(&[1]))
+            .to("bare")
+            .with_headers(full_headers()?)
+            .publish()
+            .await?;
+        assert_eq!(BARE_SEEN.load(Ordering::Relaxed), 1, "no requeue at once");
+        tb.advance(LATER).await?;
+        assert_eq!(BARE_SEEN.load(Ordering::Relaxed), 2, "the copy came back");
+        tb.shutdown().await?;
+        Ok(())
+    })
+}
+
+#[test]
+fn a_copy_without_room_for_its_count_is_a_requeue_where_the_envelope_has_headers()
+-> Result<(), Box<dyn Error>> {
+    block_on(async {
+        let tb = TestApp::start(headed_app(Bus::new(&HEADED_BUS))).await?;
+        tb.broker::<Bus>()
+            .message(&Sent(&[1]))
+            .to("headed")
+            .with_headers(full_headers()?)
+            .publish()
+            .await?;
+        assert_eq!(HEADED_SEEN.load(Ordering::Relaxed), 2, "requeued at once");
+        tb.shutdown().await?;
+        Ok(())
+    })
+}
+
+/// The bus of the refused app.
+static UNCOUNTED_BUS: LocalMemoryBus<4> = LocalMemoryBus::new();
+
+#[test]
+fn a_cap_nothing_counts_is_refused_at_startup() {
+    block_on(async {
+        let started = TestApp::start(uncounted_app(Bus::new(&UNCOUNTED_BUS))).await;
+        let Err(refused) = started else {
+            panic!("the app started with a cap nothing counts");
+        };
+        // The text goes to the log, and the error carries the name of the step that refused.
+        let mut step: &dyn Error = &refused;
+        while let Some(source) = step.source() {
+            step = source;
+        }
+        assert!(step.to_string().contains("retry count"), "{refused:?}");
+    });
+}
+
+/// The bus of the scenario below.
+static HELD_BUS: LocalMemoryBus<4> = LocalMemoryBus::new();
+
+/// What [`Held`] opens underneath: the bus's own subscription.
+type BusSubscriber =
+    <LocalMemorySource as SubscriptionSource<ConnectedLocalMemoryBroker<4>>>::Subscriber;
+
+/// A subscription whose broker takes a delayed redelivery on its own timer.
+#[derive(Clone)]
+struct Held(LocalMemorySource);
+
+impl Held {
+    fn new(name: &'static str) -> Self {
+        Self(LocalMemorySource::new(name))
+    }
+}
+
+impl SubscriptionSource<ConnectedLocalMemoryBroker<4>> for Held {
+    type Subscriber = HeldSubscriber;
+    type Copies = BrokerMoves;
+
+    fn name(&self) -> &str {
+        SubscriptionSource::<ConnectedLocalMemoryBroker<4>>::name(&self.0)
+    }
+
+    async fn subscribe(
+        self,
+        connected: &ConnectedLocalMemoryBroker<4>,
+    ) -> Result<HeldSubscriber, <ConnectedLocalMemoryBroker<4> as ConnectedBroker>::Error> {
+        Ok(HeldSubscriber(self.0.subscribe(connected).await?))
+    }
+}
+
+struct HeldSubscriber(BusSubscriber);
+
+impl Subscriber for HeldSubscriber {
+    type Message = HeldDelivery<<BusSubscriber as Subscriber>::Message>;
+    type Error = <BusSubscriber as Subscriber>::Error;
+
+    fn stream(&mut self) -> impl Stream<Item = Result<Self::Message, Self::Error>> + '_ {
+        self.0.stream().map(|delivery| delivery.map(HeldDelivery))
+    }
+}
+
+struct HeldDelivery<Inner>(Inner);
+
+impl<Inner: IncomingMessage> IncomingMessage for HeldDelivery<Inner> {
+    fn payload(&self) -> &[u8] {
+        self.0.payload()
+    }
+
+    fn headers(&self) -> &Headers {
+        self.0.headers()
+    }
+}
+
+impl<Inner: Settle> Settle for HeldDelivery<Inner> {
+    fn ack(self) -> impl Future<Output = Result<(), AckError>> {
+        self.0.ack()
+    }
+
+    fn nack(self, requeue: bool) -> impl Future<Output = Result<(), AckError>> {
+        self.0.nack(requeue)
+    }
+
+    fn supports_nack_after(&self) -> bool {
+        true
+    }
+
+    // The delay outlasts the test, so the delivery only has to leave the bus.
+    fn nack_after(self, _delay: Duration) -> impl Future<Output = Result<(), AckError>> {
+        self.0.ack()
+    }
+}
+
+#[subscriber(Held::new("held"))]
+async fn on_held(ask: &Ask) -> HandlerOutcome {
+    let _ = ask.id;
+    HandlerOutcome::retry_after(LATER)
+}
+
+#[ruststream::app(runtime = embassy)]
+fn held_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
+    EmbeddedApp::new().with_broker(bus, |b| b.with_codec(PostcardCodec).include(on_held))
+}
+
+#[test]
+fn a_delay_the_broker_holds_is_recorded_without_allocation() -> Result<(), Box<dyn Error>> {
+    block_on(async {
+        let tb = TestApp::start(held_app(Bus::new(&HELD_BUS))).await?;
+        tb.broker::<Bus>()
+            .message(&Sent(&[1]))
+            .to("held")
+            .publish()
+            .await?;
+        let outcomes = tb
+            .broker::<Bus>()
+            .subscriber("held")
+            .assert_called_once()
+            .outcomes();
+        assert_eq!(outcomes, [Outcome::Nack]);
         tb.shutdown().await?;
         Ok(())
     })

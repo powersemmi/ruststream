@@ -14,7 +14,8 @@ use embassy_time::{Duration as EmbassyDuration, Timer};
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemorySource};
 use ruststream::nonzero;
 use ruststream::runtime::{
-    EmbeddedApp, Failures, HandlerOutcome, MountSteps, Mounts, RETRY_COUNT_HEADER,
+    EmbeddedApp, Failures, HandlerOutcome, MountSteps, Mounts, NoFreeRecordError,
+    RETRY_COUNT_HEADER,
 };
 use ruststream::testing::embedded::TestApp;
 use ruststream::{Deserialized, Outgoing, Serialized, subscriber};
@@ -39,13 +40,17 @@ struct Sent(&'static [u8]);
 /// What one `.error` continuation was told: the error, where the copy was going, its bytes.
 type Told = (String, String, Vec<u8>);
 
-/// What the `.error` continuations were told.
+/// What the `.error` continuations were told, and the capacity each full store reported.
 #[derive(Clone, Default)]
-struct Lost(Arc<Mutex<Vec<Told>>>);
+struct Lost(Arc<Mutex<Vec<Told>>>, Arc<Mutex<Vec<usize>>>);
 
 impl Lost {
     fn told(&self) -> Vec<Told> {
         self.0.lock().expect("the handlers never panic").clone()
+    }
+
+    fn capacities(&self) -> Vec<usize> {
+        self.1.lock().expect("the handlers never panic").clone()
     }
 }
 
@@ -61,6 +66,12 @@ async fn on_job(job: &Job<'_>, ctx: &mut Context<'_, (), Lost>) -> HandlerOutcom
     HandlerOutcome::retry_after(LATER).error(async move |failures: Failures| {
         for failed in failures {
             let (error, message) = failed.into_parts();
+            if let Some(full) = error.downcast_ref::<NoFreeRecordError>() {
+                lost.1
+                    .lock()
+                    .expect("the handlers never panic")
+                    .push(full.capacity());
+            }
             lost.0.lock().expect("the handlers never panic").push((
                 error.to_string(),
                 message.destination().to_owned(),
@@ -152,6 +163,8 @@ fn a_copy_that_finds_no_free_record_reaches_the_error_continuation() -> Result<(
                 b"two".to_vec()
             )]
         );
+        // A service reads the size of the full store off the error.
+        assert_eq!(lost.capacities(), [1]);
         tb.broker::<Bus>().subscriber("jobs").assert_called(2);
         tb.shutdown().await?;
         Ok(())

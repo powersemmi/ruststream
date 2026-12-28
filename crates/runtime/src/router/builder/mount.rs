@@ -343,8 +343,8 @@ impl<B: Broker + 'static, Routes, RouteCodec, RouteLayers, RoutePipe>
         // Defer building the handler: the app's publish pipeline is only known at mount time and
         // the live reply publisher only exists once the broker connects, so mounting captures the
         // pieces in a starter that pairs and builds at startup (see `BatchPublishingRoute`),
-        // letting a router-mounted batch publishing handler pick up the app-wide `publish_layer`
-        // chain.
+        // letting a router-mounted batch publishing handler run the app's `publish_layer` chain
+        // under its router's own.
         self.with_route(BatchPublishingRoute {
             source,
             def,

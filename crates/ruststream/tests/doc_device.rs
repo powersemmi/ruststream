@@ -8,7 +8,6 @@
 
 use std::error::Error;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
 use std::time::Duration;
 
 use assert_no_alloc::AllocDisabler;
@@ -23,6 +22,11 @@ use ruststream::runtime::{
 use ruststream::testing::embedded::TestApp;
 use ruststream::{Deserialized, OutSlot, Outgoing, Publisher, Serialized, subscriber};
 use serde::{Deserialize, Serialize};
+
+#[path = "support/embedded_batch.rs"]
+mod embedded_batch;
+
+use embedded_batch::on_big_stack;
 
 // --8<-- [start:bus]
 /// The board's bus: each subscription holds four messages.
@@ -434,22 +438,6 @@ fn a_burst_arrives_as_a_batch() -> Result<(), Box<dyn Error>> {
         tb.shutdown().await?;
         Ok(())
     })
-}
-
-/// The stack a batch scenario is held to: the build without optimisation lays every frame of the
-/// settling out in full.
-const STACK: usize = 8 * 1024 * 1024;
-
-/// Runs a scenario on a thread of the stack [`STACK`].
-fn on_big_stack(
-    scenario: impl AsyncFnOnce() -> Result<(), Box<dyn Error>> + Send + 'static,
-) -> Result<(), Box<dyn Error>> {
-    thread::Builder::new()
-        .stack_size(STACK)
-        .spawn(move || block_on(scenario()).map_err(|err| err.to_string()))?
-        .join()
-        .map_err(|_| "the batch scenario panicked")??;
-    Ok(())
 }
 
 /// The bus of the batch retry scenario.

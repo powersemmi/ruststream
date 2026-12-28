@@ -270,7 +270,9 @@ impl Visit for EventVisitor {
 
 #[cfg(test)]
 mod tests {
+    use std::env;
     use std::io;
+    use std::process::Command;
     use std::sync::{Arc, Mutex};
 
     use tracing::subscriber;
@@ -355,22 +357,38 @@ mod tests {
     }
 
     #[test]
-    fn defaults_are_info_auto_color_with_targets() {
-        let cfg = Logging::new();
-        assert_eq!(cfg.default_filter, "info");
-        assert!(cfg.ansi.is_none());
-        assert!(cfg.target);
-    }
+    fn the_filter_color_and_target_settings_reach_the_output() {
+        // The subscriber slot is process-wide, so the logger is installed in a process of its own.
+        const CHILD: &str = "RUSTSTREAM_TEST_LOGGING_CHILD";
+        if env::var_os(CHILD).is_some() {
+            Logging::new()
+                .with_default_filter("warn")
+                .with_ansi(true)
+                .with_target(false)
+                .try_init()
+                .expect("the child process installs the first subscriber");
+            tracing::warn!("logged at the filter level");
+            tracing::info!("logged below the filter level");
+            return;
+        }
 
-    #[test]
-    fn setters_override_defaults() {
-        let cfg = Logging::new()
-            .with_default_filter("ruststream=debug,warn")
-            .with_ansi(false)
-            .with_target(false);
-        assert_eq!(cfg.default_filter, "ruststream=debug,warn");
-        assert_eq!(cfg.ansi, Some(false));
-        assert!(!cfg.target);
+        let path = module_path!().split_once("::").map_or("", |(_, path)| path);
+        let name = format!("{path}::the_filter_color_and_target_settings_reach_the_output");
+        let output = Command::new(env::current_exe().expect("test binary path"))
+            .args([name.as_str(), "--exact"])
+            .env(CHILD, "1")
+            .env_remove("RUST_LOG")
+            .output()
+            .expect("child test process");
+        let logged = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{logged}");
+        assert!(logged.contains("logged at the filter level"), "{logged}");
+        assert!(
+            !logged.contains("logged below the filter level"),
+            "{logged}"
+        );
+        assert!(logged.contains("\x1b["), "{logged}");
+        assert!(!logged.contains(module_path!()), "{logged}");
     }
 
     /// The subscriber slot is process-wide and can be filled only once, so this asserts the
@@ -397,6 +415,9 @@ mod tests {
         let err = Logging::new()
             .with_default_filter("=:not a directive:=")
             .try_init();
-        assert!(err.is_err());
+        assert!(
+            matches!(err, Err(LoggingInitError::Filter(_))),
+            "got: {err:?}"
+        );
     }
 }

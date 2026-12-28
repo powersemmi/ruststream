@@ -7,16 +7,28 @@
 
 use std::convert::Infallible;
 use std::error::Error;
-use std::future;
+use std::future::{self, ready};
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use ruststream::memory::{MemoryBroker, MemoryPublish, MemoryPublisher};
-use ruststream::runtime::{AppInfo, HandlerOutcome, Identity, PublishExt, RustStream};
+use futures::{Stream, StreamExt};
+use ruststream::memory::{
+    ConnectedMemoryBroker, MemoryBroker, MemoryError, MemoryMessage, MemoryPublish,
+    MemoryPublisher, MemorySource, MemorySubscriber,
+};
+use ruststream::runtime::{
+    AppInfo, Context, FailurePolicies, FailurePolicy, Handle, HandlerOutcome, Identity, IntoSource,
+    PublishError, PublishExt, RustStream, SubscriberSettings, subscriber as subscription,
+};
 use ruststream::testing::{TestApp, TestError};
-use ruststream::{Broker, Outgoing, subscriber};
-use serde::{Deserialize, Serialize};
+use ruststream::{
+    AckError, AddressedCopies, Broker, Buffered, HeaderMap, IncomingMessage, Name, Outgoing,
+    RedeliveryAddress, RedeliveryAddressed, Settle, Subscriber, SubscriptionSource, nonzero,
+    subscriber,
+};
+use serde::{Deserialize, Deserializer, Serialize};
 use tokio::time;
 use tokio::time::Instant;
 
@@ -149,12 +161,11 @@ async fn a_live_settle_that_outlasts_the_deadline_says_so() {
     );
 }
 
-/// Takes its time over an order, so a settle that stopped waiting too soon finds it unhandled.
-#[subscriber("orders")]
-async fn take_order_slowly(order: &Order) -> HandlerOutcome {
-    let _ = order.id;
-    // The scenario is a handler that takes time, not a wait for synchronisation.
-    time::sleep(Duration::from_millis(50)).await;
+/// Takes orders in batches that stay open far longer than any test runs, so a delivery waits in the
+/// buffer with no handler running: a settle that waits for it runs out of its deadline.
+#[subscriber(Buffered::<Name>::new(Name::new("orders")).max_wait(Duration::from_secs(3600)))]
+async fn take_orders_lingering(orders: &[Order]) -> HandlerOutcome {
+    let _ = orders.len();
     HandlerOutcome::ack()
 }
 
@@ -163,8 +174,9 @@ async fn take_order_slowly(order: &Order) -> HandlerOutcome {
 #[error("the announcement failed: {0}")]
 struct AnnounceError(String);
 
-/// Two brokers of one app, each with a slow `orders` subscription; a startup hook of the east
-/// scope announces itself on west's `orders`, through a publisher it pairs from a token itself.
+/// Two brokers of one app, each with an `orders` subscription, west's holding its batch open; a
+/// startup hook of the east scope announces itself on west's `orders`, through a publisher it pairs
+/// from a token itself.
 fn announcing_app() -> RustStream {
     let west = MemoryBroker::new().bindable();
     let to_west = west.bind(MemoryPublish);
@@ -181,9 +193,11 @@ fn announcing_app() -> RustStream {
                     .await
                     .map_err(|err| AnnounceError(err.to_string()))
             })
-            .include(take_order_slowly)
+            .include(take_order)
         })
-        .with_broker_labeled("west", west, |b| b.include(take_order_slowly))
+        .with_broker_labeled("west", west, |b| {
+            b.include(take_orders_lingering.batch(nonzero!(8)))
+        })
 }
 
 /// What a startup hook publishes is the service's own publishing, like a publisher it holds: a
@@ -338,5 +352,404 @@ async fn one_shutdown_timeout_bounds_every_stuck_subscription() -> Result<(), Bo
     let started = Instant::now();
     tb.shutdown().await?;
     assert_eq!(started.elapsed(), SHUTDOWN_TIMEOUT);
+    Ok(())
+}
+
+/// Sends every delivery back at once.
+#[subscriber("jobs")]
+async fn refuse(job: &Job) -> HandlerOutcome {
+    let _ = job.id;
+    HandlerOutcome::retry()
+}
+
+#[subscriber("jobs.dead")]
+async fn bury(job: &Job) -> HandlerOutcome {
+    let _ = job.id;
+    HandlerOutcome::ack()
+}
+
+// A requeue is a delivery still on its way: one publish settles only once the cap has been spent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_capped_retry_is_settled_to_its_dead_letter() -> Result<(), Box<dyn Error>> {
+    let app =
+        RustStream::new(AppInfo::new("jobs", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+            b.include(refuse)
+                .max_attempts(nonzero!(5u32))
+                .dead_letter("jobs.dead")
+                .include(bury)
+        });
+    let tb = TestApp::start_live(app).await?;
+    tb.broker::<MemoryBroker>()
+        .message(&Job { id: 1 })
+        .to("jobs")
+        .publish()
+        .await?;
+
+    tb.broker::<MemoryBroker>()
+        .subscriber("jobs")
+        .assert_called(5);
+    tb.broker::<MemoryBroker>()
+        .subscriber("jobs.dead")
+        .assert_called_once();
+    tb.shutdown().await?;
+    Ok(())
+}
+
+/// A subscription of a broker that hands a requeued delivery back a little later, and drops it
+/// once it has been delivered `limit` times.
+#[derive(Clone, Copy)]
+struct Limited {
+    limit: u64,
+}
+
+/// How long the broker takes to hand a requeued delivery back.
+const HAND_BACK: Duration = Duration::from_millis(50);
+
+struct LimitedSubscriber {
+    inner: MemorySubscriber,
+    limit: u64,
+}
+
+struct LimitedMessage {
+    inner: MemoryMessage,
+    limit: u64,
+}
+
+impl IncomingMessage for LimitedMessage {
+    fn payload(&self) -> &[u8] {
+        self.inner.payload()
+    }
+
+    fn headers(&self) -> &HeaderMap {
+        self.inner.headers()
+    }
+
+    fn redelivery_count(&self) -> Option<u64> {
+        self.inner.redelivery_count()
+    }
+}
+
+impl Settle for LimitedMessage {
+    fn ack(self) -> impl Future<Output = Result<(), AckError>> {
+        self.inner.ack()
+    }
+
+    async fn nack(self, requeue: bool) -> Result<(), AckError> {
+        if !requeue {
+            return self.inner.nack(false).await;
+        }
+        if self.inner.redelivery_count() >= Some(self.limit) {
+            return self.inner.ack().await;
+        }
+        let inner = self.inner;
+        // The broker's own lag, on its own timer: nothing in the test waits on it.
+        drop(tokio::spawn(async move {
+            time::sleep(HAND_BACK).await;
+            inner.nack(true).await
+        }));
+        Ok(())
+    }
+}
+
+impl Subscriber for LimitedSubscriber {
+    type Message = LimitedMessage;
+    type Error = <MemorySubscriber as Subscriber>::Error;
+
+    fn stream(&mut self) -> impl Stream<Item = Result<LimitedMessage, Self::Error>> + Send + '_ {
+        let limit = self.limit;
+        self.inner
+            .stream()
+            .map(move |item| item.map(|inner| LimitedMessage { inner, limit }))
+    }
+}
+
+impl SubscriptionSource<ConnectedMemoryBroker> for Limited {
+    type Subscriber = LimitedSubscriber;
+    type Copies = AddressedCopies;
+
+    fn name(&self) -> &'static str {
+        "jobs"
+    }
+
+    async fn subscribe(
+        self,
+        connected: &ConnectedMemoryBroker,
+    ) -> Result<LimitedSubscriber, MemoryError> {
+        Ok(LimitedSubscriber {
+            inner: MemorySource::new("jobs").subscribe(connected).await?,
+            limit: self.limit,
+        })
+    }
+}
+
+impl RedeliveryAddressed<ConnectedMemoryBroker> for Limited {
+    fn redelivery_address(
+        &self,
+        connected: &ConnectedMemoryBroker,
+    ) -> impl Future<Output = Result<RedeliveryAddress, MemoryError>> {
+        let _ = connected;
+        ready(Ok(RedeliveryAddress::new("jobs")))
+    }
+}
+
+impl IntoSource for Limited {
+    type Source = Self;
+
+    fn into_source(self) -> Self {
+        self
+    }
+}
+
+struct Refuse;
+
+impl Handle<Job> for Refuse {
+    fn handle(
+        &self,
+        _: &Job,
+        (): &(),
+        _: &mut Context<'_>,
+    ) -> impl Future<Output = Result<(), HandlerOutcome>> + Send {
+        ready(Err(HandlerOutcome::retry()))
+    }
+}
+
+fn limited_app(limit: u64) -> RustStream {
+    RustStream::new(AppInfo::new("jobs", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+        b.include(
+            subscription(Limited { limit }, Refuse)
+                .undocumented()
+                .build(),
+        )
+    })
+}
+
+// A requeue the broker is slow to hand back is waited for, not given up on at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_requeue_handed_back_late_is_waited_for() -> Result<(), Box<dyn Error>> {
+    let tb = TestApp::start_live(limited_app(4)).await?;
+    tb.broker::<MemoryBroker>()
+        .message(&Job { id: 1 })
+        .to("jobs")
+        .publish()
+        .await?;
+    tb.broker::<MemoryBroker>()
+        .subscriber("jobs")
+        .assert_called(4);
+    tb.shutdown().await?;
+    Ok(())
+}
+
+// A broker with a delivery limit of its own does not hand the last requeue back. The settle gives
+// it up long before its deadline, without an error, and nothing later waits for it again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_requeue_the_broker_drops_is_given_up() -> Result<(), Box<dyn Error>> {
+    let tb = TestApp::start_live(limited_app(3)).await?;
+    let started = Instant::now();
+    tb.broker::<MemoryBroker>()
+        .message(&Job { id: 1 })
+        .to("jobs")
+        .publish()
+        .await?;
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "the settle waited its whole deadline: {:?}",
+        started.elapsed()
+    );
+    tb.broker::<MemoryBroker>()
+        .subscriber("jobs")
+        .assert_called(3);
+
+    let again = Instant::now();
+    tb.settle().await?;
+    assert!(
+        again.elapsed() < Duration::from_millis(500),
+        "a requeue already given up was waited for again: {:?}",
+        again.elapsed()
+    );
+    tb.shutdown().await?;
+    Ok(())
+}
+
+// A broker that keeps handing the delivery back never lets the app settle. The deadline falls
+// between two deliveries most of the time, which is no reason to take the last requeue as dropped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_retry_without_a_limit_is_not_settled() -> Result<(), Box<dyn Error>> {
+    let tb = TestApp::start_live_within(limited_app(u64::MAX), Duration::from_millis(1500)).await?;
+    let published = tb
+        .broker::<MemoryBroker>()
+        .message(&Job { id: 1 })
+        .to("jobs")
+        .publish()
+        .await;
+    assert!(
+        matches!(
+            published,
+            Err(PublishError::Publish {
+                source: TestError::NotSettled { .. },
+                ..
+            })
+        ),
+        "{published:?}"
+    );
+    tb.shutdown().await?;
+    Ok(())
+}
+
+/// A payload that is no [`Order`], published where orders go.
+#[derive(Debug, Outgoing, Serialize, Deserialize)]
+#[outgoing(name = "orders")]
+struct Garbled {
+    nonsense: String,
+}
+
+fn garbled() -> Garbled {
+    Garbled {
+        nonsense: "x".to_owned(),
+    }
+}
+
+/// An app whose one batch of `orders` closes only when `size` deliveries are in it, so what a test
+/// publishes together is one batch.
+fn batched_app(size: NonZeroUsize) -> RustStream {
+    RustStream::new(AppInfo::new("batched", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+        b.include(take_orders_lingering.batch(size))
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rejected_element_of_a_batch_is_settled_live() -> Result<(), Box<dyn Error>> {
+    let tb = TestApp::start_live_within(batched_app(nonzero!(3)), Duration::from_secs(2)).await?;
+    let broker = tb.broker::<MemoryBroker>();
+
+    let (good, bad, other) = (Order { id: 1 }, garbled(), Order { id: 2 });
+    let (first, second, third) = tokio::join!(
+        broker.message(&good).publish(),
+        broker.message(&bad).publish(),
+        broker.message(&other).publish(),
+    );
+    first?;
+    second?;
+    third?;
+
+    broker
+        .subscriber("orders")
+        .assert_called_once()
+        .assert_batch_sizes(&[2]);
+    assert_eq!(
+        broker.subscriber("orders").received::<Order>(),
+        [Order { id: 1 }, Order { id: 2 }]
+    );
+    tb.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_batch_rejected_whole_is_settled_live() -> Result<(), Box<dyn Error>> {
+    let tb = TestApp::start_live_within(batched_app(nonzero!(2)), Duration::from_secs(2)).await?;
+    let broker = tb.broker::<MemoryBroker>();
+
+    let (bad, other) = (garbled(), garbled());
+    let (first, second) = tokio::join!(
+        broker.message(&bad).publish(),
+        broker.message(&other).publish(),
+    );
+    first?;
+    second?;
+
+    broker.subscriber("orders").assert_not_called();
+    tb.shutdown().await?;
+    Ok(())
+}
+
+// Each publish is a batch of its own, and the worker reuses one buffer for all of them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_rejected_batch_in_a_row_is_settled_live() -> Result<(), Box<dyn Error>> {
+    let tb = TestApp::start_live_within(batched_app(nonzero!(1)), Duration::from_secs(2)).await?;
+    let broker = tb.broker::<MemoryBroker>();
+
+    for _ in 0..3 {
+        broker.message(&garbled()).publish().await?;
+    }
+
+    broker.subscriber("orders").assert_not_called();
+    tb.shutdown().await?;
+    Ok(())
+}
+
+#[subscriber("orders.dead")]
+async fn bury_garbled(garbled: &Garbled) -> HandlerOutcome {
+    let _ = &garbled.nonsense;
+    HandlerOutcome::ack()
+}
+
+// The rejected element is retried: the settle waits for each redelivery, up to the dead letter
+// that the cap ends in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_retried_rejected_element_is_waited_for_live() -> Result<(), Box<dyn Error>> {
+    let app =
+        RustStream::new(AppInfo::new("retried", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+            b.include(
+                take_orders_lingering
+                    .batch(nonzero!(1))
+                    .on_failure(FailurePolicies::default().with_decode(FailurePolicy::Retry)),
+            )
+            .max_attempts(nonzero!(3u32))
+            .dead_letter("orders.dead")
+            .include(bury_garbled)
+        });
+    let tb = TestApp::start_live_within(app, Duration::from_secs(2)).await?;
+    let broker = tb.broker::<MemoryBroker>();
+
+    broker.message(&garbled()).publish().await?;
+
+    broker.subscriber("orders").assert_not_called();
+    broker.subscriber("orders.dead").assert_called_once();
+    tb.shutdown().await?;
+    Ok(())
+}
+
+/// An order whose decoding panics, as a codec or a custom `Deserialize` may.
+#[derive(Debug, Deserialize)]
+struct Touchy {
+    #[serde(deserialize_with = "unlucky")]
+    id: u64,
+}
+
+fn unlucky<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+    let id = u64::deserialize(deserializer)?;
+    assert_ne!(id, 13, "unlucky order");
+    Ok(id)
+}
+
+#[subscriber(Buffered::<Name>::new(Name::new("orders")).max_wait(Duration::from_secs(3600)))]
+async fn take_touchy(orders: &[Touchy]) -> HandlerOutcome {
+    let _ = orders.iter().map(|order| order.id).sum::<u64>();
+    HandlerOutcome::ack()
+}
+
+// The panic comes after one element was refused and before any was settled.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rejected_element_of_a_panicked_batch_is_settled_live() -> Result<(), Box<dyn Error>> {
+    let app =
+        RustStream::new(AppInfo::new("touchy", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+            b.include(
+                take_touchy
+                    .batch(nonzero!(2))
+                    .on_failure(FailurePolicies::default().with_panic(FailurePolicy::Drop)),
+            )
+        });
+    let tb = TestApp::start_live_within(app, Duration::from_secs(2)).await?;
+    let broker = tb.broker::<MemoryBroker>();
+
+    let (bad, unlucky) = (garbled(), Order { id: 13 });
+    let (first, second) = tokio::join!(
+        broker.message(&bad).publish(),
+        broker.message(&unlucky).publish(),
+    );
+    first?;
+    second?;
+
+    broker.subscriber("orders").assert_called_once();
+    tb.shutdown().await?;
     Ok(())
 }

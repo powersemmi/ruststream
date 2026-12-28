@@ -1,0 +1,63 @@
+error[E0277]: `Stream` declares `Copies = Counted<..>` but does not say which of its modes count
+   --> tests/ui/retry_counted_without_answer.rs:136:55
+    |
+136 |         RustStream::new(AppInfo::new("app", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+    |                                                       ^^^^^^^^^^^ nothing says whether this value of the descriptor counts its deliveries
+    |
+help: the trait `CountsDeliveries<ConnectedMemoryBroker>` is not implemented for `Stream`
+   --> tests/ui/retry_counted_without_answer.rs:19:1
+    |
+ 19 | struct Stream;
+    | ^^^^^^^^^^^^^
+    = note: implement `CountsDeliveries` beside `SubscriptionSource`: `uncounted` returns `None` where this value counts, and `Some(why)` where it does not
+    = note: a descriptor that wraps another implements it and forwards the wrapped one's answer
+help: the trait `CountsDeliveries<ConnectedMemoryBroker>` is implemented for `Answering`
+   --> tests/ui/retry_counted_without_answer.rs:66:1
+    |
+ 66 | impl CountsDeliveries<ConnectedMemoryBroker> for Answering {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = note: required for `Counted<AddressedCopies>` to implement `ruststream_runtime::redelivery::counted::CountSource<MemoryBroker, ruststream_runtime::redelivery::counted::DefaultCopies, Stream>`
+    = note: required for `ruststream_runtime::router::routes::DeclaredRoute<ruststream_runtime::router::routes::SubscribeRoute<Stream, Typed<MemoryMessage, ruststream_runtime::input::Decoded<Order>, JsonCodec, ruststream_runtime::handle::eager::SoloBody<Solo<Order>, (), FnBody<plain, for<'a, 'b, 'c, 'd> fn(BodyTag<plain>, &'a Order, &'b (), &'c mut ruststream::prelude::Context<'d>) -> impl Future<Output = Result<(), HandlerOutcome>> {plain::<()>}>>>>>` to implement `ruststream_runtime::router::routes::AttemptsCounted<MemoryBroker, ruststream_runtime::redelivery::counted::DefaultCopies>`
+    = note: required for `(ruststream_runtime::router::routes::DeclaredRoute<ruststream_runtime::router::routes::SubscribeRoute<Stream, Typed<MemoryMessage, ruststream_runtime::input::Decoded<Order>, JsonCodec, ruststream_runtime::handle::eager::SoloBody<Solo<Order>, (), FnBody<plain, for<'a, 'b, 'c, 'd> fn(BodyTag<plain>, &'a Order, &'b (), &'c mut ruststream::prelude::Context<'d>) -> impl Future<Output = Result<(), HandlerOutcome>> {plain::<()>}>>>>>, ())` to implement `RouterDef<MemoryBroker>`
+    = note: required for `Router<MemoryBroker, (ruststream_runtime::router::routes::DeclaredRoute<ruststream_runtime::router::routes::SubscribeRoute<Stream, Typed<MemoryMessage, ruststream_runtime::input::Decoded<Order>, JsonCodec, ruststream_runtime::handle::eager::SoloBody<Solo<Order>, (), FnBody<plain, for<'a, 'b, 'c, 'd> fn(BodyTag<plain>, &'a Order, &'b (), &'c mut ruststream::prelude::Context<'d>) -> impl Future<Output = Result<(), HandlerOutcome>> {plain::<()>}>>>>>, ruststream::runtime::ChainHead<()>)>` to implement `ruststream::runtime::MountRoutes<MemoryBroker>`
+note: required by a bound in `ruststream::RustStream::<Layers, State, Pipeline, Phase>::with_broker`
+   --> $WORKSPACE/crates/runtime-tokio/src/app/service.rs
+    |
+    | impl<Layers, State, Pipeline, Phase> RustStream<Layers, State, Pipeline, Phase> {
+...
+    |     pub fn with_broker<R, F, Chain, Routes>(
+...
+    |         Routes: MountRoutes<R::Broker, Layers, State, Pipeline>,
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `RustStream::<Layers, State, Pipeline, Phase>::with_broker`
+
+error[E0277]: `Traced<Answering>` declares `Copies = Counted<..>` but does not say which of its modes count
+   --> tests/ui/retry_counted_without_answer.rs:140:55
+    |
+140 |         RustStream::new(AppInfo::new("app", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+    |                                                       ^^^^^^^^^^^ nothing says whether this value of the descriptor counts its deliveries
+    |
+help: the trait `CountsDeliveries<ConnectedMemoryBroker>` is not implemented for `Traced<Answering>`
+   --> tests/ui/retry_counted_without_answer.rs:83:1
+    |
+ 83 | struct Traced<S>(S);
+    | ^^^^^^^^^^^^^^^^
+    = note: implement `CountsDeliveries` beside `SubscriptionSource`: `uncounted` returns `None` where this value counts, and `Some(why)` where it does not
+    = note: a descriptor that wraps another implements it and forwards the wrapped one's answer
+help: the trait `CountsDeliveries<ConnectedMemoryBroker>` is implemented for `Answering`
+   --> tests/ui/retry_counted_without_answer.rs:66:1
+    |
+ 66 | impl CountsDeliveries<ConnectedMemoryBroker> for Answering {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = note: required for `Counted<AddressedCopies>` to implement `ruststream_runtime::redelivery::counted::CountSource<MemoryBroker, ruststream_runtime::redelivery::counted::DefaultCopies, Traced<Answering>>`
+    = note: required for `ruststream_runtime::router::routes::DeclaredRoute<ruststream_runtime::router::routes::SubscribeRoute<Traced<Answering>, Typed<MemoryMessage, ruststream_runtime::input::Decoded<Order>, JsonCodec, ruststream_runtime::handle::eager::SoloBody<Solo<Order>, (), FnBody<wrapped, for<'a, 'b, 'c, 'd> fn(BodyTag<wrapped>, &'a Order, &'b (), &'c mut ruststream::prelude::Context<'d>) -> impl Future<Output = Result<(), HandlerOutcome>> {wrapped::<()>}>>>>, ruststream::runtime::Present>` to implement `ruststream_runtime::router::routes::AttemptsCounted<MemoryBroker, ruststream_runtime::redelivery::counted::DefaultCopies>`
+    = note: required for `(ruststream_runtime::router::routes::DeclaredRoute<ruststream_runtime::router::routes::SubscribeRoute<Traced<Answering>, Typed<MemoryMessage, ruststream_runtime::input::Decoded<Order>, JsonCodec, ruststream_runtime::handle::eager::SoloBody<Solo<Order>, (), FnBody<wrapped, for<'a, 'b, 'c, 'd> fn(BodyTag<wrapped>, &'a Order, &'b (), &'c mut ruststream::prelude::Context<'d>) -> impl Future<Output = Result<(), HandlerOutcome>> {wrapped::<()>}>>>>, ruststream::runtime::Present>, ())` to implement `RouterDef<MemoryBroker>`
+    = note: required for `Router<MemoryBroker, (ruststream_runtime::router::routes::DeclaredRoute<ruststream_runtime::router::routes::SubscribeRoute<Traced<Answering>, Typed<MemoryMessage, ruststream_runtime::input::Decoded<Order>, JsonCodec, ruststream_runtime::handle::eager::SoloBody<Solo<Order>, (), FnBody<wrapped, for<'a, 'b, 'c, 'd> fn(BodyTag<wrapped>, &'a Order, &'b (), &'c mut ruststream::prelude::Context<'d>) -> impl Future<Output = Result<(), HandlerOutcome>> {wrapped::<()>}>>>>, ruststream::runtime::Present>, ruststream::runtime::ChainHead<()>)>` to implement `ruststream::runtime::MountRoutes<MemoryBroker>`
+note: required by a bound in `ruststream::RustStream::<Layers, State, Pipeline, Phase>::with_broker`
+   --> $WORKSPACE/crates/runtime-tokio/src/app/service.rs
+    |
+    | impl<Layers, State, Pipeline, Phase> RustStream<Layers, State, Pipeline, Phase> {
+...
+    |     pub fn with_broker<R, F, Chain, Routes>(
+...
+    |         Routes: MountRoutes<R::Broker, Layers, State, Pipeline>,
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `RustStream::<Layers, State, Pipeline, Phase>::with_broker`

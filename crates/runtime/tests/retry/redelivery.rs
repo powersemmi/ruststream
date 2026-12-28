@@ -15,14 +15,14 @@
 #![allow(clippy::future_not_send)]
 
 use crate::common;
+use crate::copied_queue::ShapedSubscriber;
+use crate::priority_broker::{PriorityOptions, PriorityPublish};
 
 use std::future::ready;
 use std::time::Duration;
 
 use common::{Order, Receipt};
-use futures::{Stream, StreamExt};
-use ruststream::Settle;
-use ruststream::codec::JsonCodec;
+use ruststream::codec::{CborCodec, JsonCodec};
 use ruststream::memory::{
     ConnectedMemoryBroker, MemoryBroker, MemoryError, MemoryPublish, MemoryPublisher,
     MemorySubscriber,
@@ -33,11 +33,11 @@ use ruststream::runtime::{
 };
 use ruststream::testing::{Outcome, TestApp, TestError};
 use ruststream::{
-    AckError, AddressedCopies, ConnectedBroker, HeaderMap, IncomingMessage, NamedCopies, OutSlot,
-    OutgoingFor, OutgoingMessage, PairError, PublishPolicy, Publisher, RedeliveryAddress,
-    RedeliveryAddressed, Subscribe, Subscriber, SubscriptionSource, nonzero, subscriber,
+    AddressedCopies, ConnectedBroker, HeaderMap, NamedCopies, OutSlot, OutgoingFor, PairError,
+    PublishPolicy, Publisher, RedeliveryAddress, RedeliveryAddressed, Subscribe, Subscriber,
+    SubscriptionSource, nonzero, subscriber,
 };
-use ruststream::{FromFramework, PublishMessageError, PublishOutcome};
+use ruststream::{FromFramework, PublishOutcome};
 
 const RETRY_DELAY: Duration = Duration::from_secs(5);
 
@@ -62,7 +62,7 @@ impl<C: Subscribe> SubscriptionSource<C> for BoundSubscription
 where
     C::Subscriber: Subscriber,
 {
-    type Subscriber = UnsettledSubscriber<C::Subscriber>;
+    type Subscriber = ShapedSubscriber<C::Subscriber>;
     type Copies = AddressedCopies;
 
     fn name(&self) -> &str {
@@ -70,7 +70,7 @@ where
     }
 
     async fn subscribe(self, connected: &C) -> Result<Self::Subscriber, C::Error> {
-        Ok(UnsettledSubscriber(connected.subscribe(self.topic).await?))
+        Ok(ShapedSubscriber(connected.subscribe(self.topic).await?))
     }
 }
 
@@ -104,7 +104,7 @@ impl<C: Subscribe> SubscriptionSource<C> for FilteredSubscription
 where
     C::Subscriber: Subscriber,
 {
-    type Subscriber = UnsettledSubscriber<C::Subscriber>;
+    type Subscriber = ShapedSubscriber<C::Subscriber>;
     type Copies = NamedCopies;
 
     fn name(&self) -> &str {
@@ -112,44 +112,7 @@ where
     }
 
     async fn subscribe(self, connected: &C) -> Result<Self::Subscriber, C::Error> {
-        Ok(UnsettledSubscriber(connected.subscribe(self.topic).await?))
-    }
-}
-
-/// The broker's subscriber with its native delayed redelivery taken away, so a `retry_after`
-/// takes the runtime's deferred re-publish instead of the broker's own timer.
-struct UnsettledSubscriber<S>(S);
-
-impl<S: Subscriber> Subscriber for UnsettledSubscriber<S> {
-    type Message = UnsettledMessage<S::Message>;
-    type Error = S::Error;
-
-    fn stream(&mut self) -> impl Stream<Item = Result<Self::Message, Self::Error>> + Send + '_ {
-        self.0.stream().map(|item| item.map(UnsettledMessage))
-    }
-}
-
-/// A delivery that acknowledges like the broker's own but keeps the trait default for
-/// [`Settle::supports_nack_after`], which is what nearly every real broker ships.
-struct UnsettledMessage<M>(M);
-
-impl<M: IncomingMessage> IncomingMessage for UnsettledMessage<M> {
-    fn payload(&self) -> &[u8] {
-        self.0.payload()
-    }
-
-    fn headers(&self) -> &HeaderMap {
-        self.0.headers()
-    }
-}
-
-impl<M: Settle> Settle for UnsettledMessage<M> {
-    async fn ack(self) -> Result<(), AckError> {
-        self.0.ack().await
-    }
-
-    async fn nack(self, requeue: bool) -> Result<(), AckError> {
-        self.0.nack(requeue).await
+        Ok(ShapedSubscriber(connected.subscribe(self.topic).await?))
     }
 }
 
@@ -204,21 +167,38 @@ async fn settle(order: &Order, ctx: &mut Context) -> Result<Receipt, HandlerOutc
     }
 }
 
-/// The retry position sits beside the rest of the chain: the reply keeps its own policy and
-/// codec whichever order the two are named in, and the deferred copy still comes back.
+/// The retry position sits beside the reply's: each keeps its own steps whichever of the two is
+/// named first, and the deferred copy still comes back.
 #[tokio::test(start_paused = true)]
 async fn the_retry_position_composes_with_the_reply_wiring() {
-    let app = RustStream::new(AppInfo::new("redelivery", "0.1.0")).with_broker(
+    let retry_first = RustStream::new(AppInfo::new("redelivery", "0.1.0")).with_broker(
         MemoryBroker::new(),
         |b| {
             b.include(settle)
                 .out_retry(MemoryPublish)
+                .transform(StampSource)
                 .out_reply(MemoryPublish)
-                .codec(JsonCodec)
+                .codec(CborCodec)
         },
     );
-    let tb = TestApp::start(app).await.expect("startup failed");
+    drive_invoice(TestApp::start(retry_first).await.expect("startup failed")).await;
 
+    let reply_first = RustStream::new(AppInfo::new("redelivery", "0.1.0")).with_broker(
+        MemoryBroker::new(),
+        |b| {
+            b.include(settle)
+                .out_reply(MemoryPublish)
+                .codec(CborCodec)
+                .out_retry(MemoryPublish)
+                .transform(StampSource)
+        },
+    );
+    drive_invoice(TestApp::start(reply_first).await.expect("startup failed")).await;
+}
+
+/// Defers one invoice and lets its copy come back: the copy carries the retry position's stamp,
+/// the reply leaves in the reply position's codec.
+async fn drive_invoice(tb: TestApp<()>) {
     tb.message(&Order { id: 7 })
         .to("invoices")
         .publish()
@@ -238,9 +218,12 @@ async fn the_retry_position_composes_with_the_reply_wiring() {
         "the deferred copy must reach the handler and be answered",
     );
     tb.broker::<MemoryBroker>()
+        .published::<Order>("invoices")
+        .with_header("x-retried-from", "invoices-workers");
+    tb.broker::<MemoryBroker>()
         .published::<Receipt>("receipts")
         .assert_called_once()
-        .with(&Receipt { id: 7 });
+        .with_codec(&CborCodec, &Receipt { id: 7 });
 }
 
 /// The deferred copy goes to the address the source reported, so the handler sees the message
@@ -386,66 +369,6 @@ fn delivered_bytes(tb: &TestApp<()>) -> Vec<u8> {
         .first()
         .expect("the subscription received the first delivery")
         .to_vec()
-}
-
-/// A broker's per-message settings, as small as a broker's can be, so the retry slot has
-/// something to carry. The publisher resolves the call's value against the policy's and puts the
-/// answer in a header the assertion reads back.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct PriorityOptions {
-    priority: Option<u8>,
-}
-
-#[derive(Debug, Clone, Copy, Default)]
-struct PriorityPublish {
-    priority: u8,
-}
-
-/// The live form of [`PriorityPublish`].
-#[derive(Clone, Debug)]
-struct PriorityPublisher<P> {
-    inner: P,
-    default_priority: u8,
-}
-
-impl<C: ConnectedBroker> PublishPolicy<C> for PriorityPublish
-where
-    MemoryPublish: PublishPolicy<C>,
-{
-    type Live = PriorityPublisher<<MemoryPublish as PublishPolicy<C>>::Live>;
-
-    async fn pair(self, connected: &C) -> Result<Self::Live, PairError> {
-        Ok(PriorityPublisher {
-            inner: MemoryPublish.pair(connected).await?,
-            default_priority: self.priority,
-        })
-    }
-}
-
-impl<P: Publisher> Publisher for PriorityPublisher<P> {
-    type Payload = P::Payload;
-    type Error = P::Error;
-    type Options = PriorityOptions;
-
-    async fn send<'msg>(
-        &self,
-        msg: OutgoingFor<'msg, Self::Payload>,
-        options: Option<&Self::Options>,
-        by: FromFramework,
-    ) -> PublishOutcome<'msg, Self::Error, Self::Payload> {
-        let priority = options
-            .and_then(|options| options.priority)
-            .unwrap_or(self.default_priority);
-        let mut headers = msg.headers().clone();
-        headers.insert("priority", priority.to_string());
-        let stamped = OutgoingMessage::new(msg.name(), msg.payload()).with_headers(headers);
-        let error = match self.inner.send(stamped, None, by).await {
-            Ok(()) => return Ok(()),
-            Err(failed) => failed.into_error(),
-        };
-        // The stamped copy was built here, so the refusal hands back the message it was given.
-        Err(PublishMessageError::with_message(error, msg))
-    }
 }
 
 /// Sends the deferred copy at a priority of its own: the copy has no call site, so a transform on
@@ -669,6 +592,9 @@ async fn settle_later(order: &Order, ctx: &mut Context) -> HandlerOutcome {
     }
 }
 
+/// The order the ledger refuses every time, so the cap is what ends it.
+const REFUSED_ORDER: u32 = 13;
+
 /// Replies and audits: one registration carrying a reply, a slot of its own and the retry
 /// declaration beside them.
 #[subscriber(
@@ -679,6 +605,9 @@ async fn ledger(
     order: &Order,
     Out(trail): Out<impl Publisher, Audit>,
 ) -> Result<Receipt, HandlerOutcome> {
+    if order.id == REFUSED_ORDER {
+        return Err(HandlerOutcome::retry());
+    }
     if trail
         .message(&Receipt { id: order.id })
         .to("ledger.audit")
@@ -699,7 +628,7 @@ async fn a_slot_carrying_registration_declares_and_replies_on_one_chain() {
         MemoryBroker::new(),
         |b| {
             b.include(ledger)
-                .max_attempts(nonzero!(3u32))
+                .max_attempts(nonzero!(1u32))
                 .dead_letter("ledger.dead")
                 .out_reply(MemoryPublish)
                 .out(Audit, MemoryPublish)
@@ -712,6 +641,15 @@ async fn a_slot_carrying_registration_declares_and_replies_on_one_chain() {
         .publish()
         .await
         .expect("publish");
+    tb.message(&Order { id: REFUSED_ORDER })
+        .to("ledger")
+        .publish()
+        .await
+        .expect("publish");
+    tb.broker::<MemoryBroker>()
+        .published::<Order>("ledger.dead")
+        .assert_called_once()
+        .with(&Order { id: REFUSED_ORDER });
 
     tb.broker::<MemoryBroker>()
         .published::<Receipt>("ledger.out")
@@ -860,10 +798,7 @@ trait PrioritySettings: Sized {
 
 impl<T: MapPublisher<Policy = PriorityPublish>> PrioritySettings for T {
     fn priority(self, priority: u8) -> Self {
-        self.map_publisher(|mut policy| {
-            policy.priority = priority;
-            policy
-        })
+        self.map_publisher(|policy| policy.priority(priority))
     }
 }
 
@@ -945,7 +880,7 @@ struct UnresolvedSubscription {
 }
 
 impl SubscriptionSource<ConnectedMemoryBroker> for UnresolvedSubscription {
-    type Subscriber = UnsettledSubscriber<MemorySubscriber>;
+    type Subscriber = ShapedSubscriber<MemorySubscriber>;
     type Copies = AddressedCopies;
 
     fn name(&self) -> &str {
@@ -956,7 +891,7 @@ impl SubscriptionSource<ConnectedMemoryBroker> for UnresolvedSubscription {
         self,
         connected: &ConnectedMemoryBroker,
     ) -> Result<Self::Subscriber, MemoryError> {
-        Ok(UnsettledSubscriber(connected.subscribe("ghosts").await?))
+        Ok(ShapedSubscriber(connected.subscribe("ghosts").await?))
     }
 }
 

@@ -21,12 +21,3 @@ fn orders() -> impl App {
 fn a_generic_bound_reads_the_metadata() {
     assert_eq!(summary(&orders()), ("orders".to_owned(), 0, 0));
 }
-
-#[test]
-fn an_opaque_app_reads_the_metadata_without_an_import() {
-    let app = orders();
-
-    assert_eq!(app.info().title, "orders");
-    assert!(app.servers().is_empty());
-    assert!(app.handlers().is_empty());
-}

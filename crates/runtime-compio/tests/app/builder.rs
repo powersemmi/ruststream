@@ -136,15 +136,6 @@ fn a_generic_bound_reads_the_metadata() {
     assert_eq!(summary(&hidden_app()), ("orders".to_owned(), 0, 0));
 }
 
-#[test]
-fn an_opaque_app_reads_the_metadata_without_an_import() {
-    let app = hidden_app();
-
-    assert_eq!(app.info().title, "orders");
-    assert!(app.servers().is_empty());
-    assert!(app.handlers().is_empty());
-}
-
 /// An app on the broker that needs no reactor, which the tests below run.
 fn local_app() -> impl App {
     RustStream::new(AppInfo::new("local", "0.1.0")).register_broker(LocalMemoryBroker::<8>::new())

@@ -85,8 +85,10 @@ mod cells;
 mod entry;
 
 pub use any_entry::{
-    AnyOutPos, MaybeSendSink, SelectEntry, SlotAdmit, SlotEntry, SlotPublish, SlotResponsesIn,
-    SlotTransactions,
+    AnyOutPos, MaybeSendSink, PublishingEntry, RequestingEntry, SelectEntry, SlotAdmit, SlotEntry,
+    SlotPublish, SlotResponsesIn, SlotTransactions,
 };
 pub use arena::{EntryMarkers, OutPos, Outs, SelectSlot, SlotDictionary};
-pub use entry::{OutEntry, Slot, SlotEncoding};
+pub use entry::{
+    DeclaredBodies, ListedBody, OutEntry, PublishingSlot, SetBody, Slot, SlotEncoding,
+};

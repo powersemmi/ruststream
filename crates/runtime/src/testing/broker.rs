@@ -240,13 +240,22 @@ pub trait TestableBroker: MaybeSendSync {
     /// # Examples
     ///
     /// ```
+    /// use ruststream::testing::TestableBroker;
+    /// # use ruststream::testing::Coordinator;
+    /// # use ruststream::{OutgoingMessage, RawMessage};
+    ///
     /// # struct BoundedBus { dropped: usize }
-    /// # impl BoundedBus {
-    /// /// A ring that keeps the newest messages of a name counts what it pushed out.
-    /// fn evicted(&self, _name: &str) -> usize {
-    ///     self.dropped
+    /// impl TestableBroker for BoundedBus {
+    /// #     fn install_coordinator(&self, _: Coordinator) {}
+    /// #     fn inject(&self, _: OutgoingMessage<'_>) {}
+    /// #     fn published(&self, _: &str) -> Vec<RawMessage> {
+    /// #         Vec::new()
+    /// #     }
+    ///     /// A ring that keeps the newest messages of a name counts what it pushed out.
+    ///     fn evicted(&self, _name: &str) -> usize {
+    ///         self.dropped
+    ///     }
     /// }
-    /// # }
     /// ```
     fn evicted(&self, name: &str) -> usize {
         let _ = name;
@@ -255,7 +264,9 @@ pub trait TestableBroker: MaybeSendSync {
 
     /// Which subscriptions of this broker a message published to `destination` is delivered to,
     /// as the broker's own routing picks them: the positions in `subscriptions` (the names the
-    /// app subscribed under on this broker) of the ones it delivers to.
+    /// app subscribed under on this broker) of the ones it delivers to. The names are in the
+    /// order the subscriptions opened, so a broker that picks between equal names by that order
+    /// answers as the server does.
     ///
     /// The answer is the broker's routing, not a guess about it, and a setting the broker was
     /// configured with is read here, off the connected form. The default delivers to every
@@ -271,18 +282,27 @@ pub trait TestableBroker: MaybeSendSync {
     /// # Examples
     ///
     /// ```
+    /// use ruststream::testing::TestableBroker;
+    /// # use ruststream::testing::Coordinator;
+    /// # use ruststream::{OutgoingMessage, RawMessage};
+    ///
     /// # struct SubjectBus;
-    /// # impl SubjectBus {
-    /// /// A subject broker fans a publish out to every subscription whose pattern matches it.
-    /// fn routes(&self, destination: &str, subscriptions: &[&str]) -> Vec<usize> {
-    ///     subscriptions
-    ///         .iter()
-    ///         .enumerate()
-    ///         .filter(|(_, pattern)| matches(pattern, destination))
-    ///         .map(|(position, _)| position)
-    ///         .collect()
+    /// impl TestableBroker for SubjectBus {
+    /// #     fn install_coordinator(&self, _: Coordinator) {}
+    /// #     fn inject(&self, _: OutgoingMessage<'_>) {}
+    /// #     fn published(&self, _: &str) -> Vec<RawMessage> {
+    /// #         Vec::new()
+    /// #     }
+    ///     /// A subject broker fans a publish out to every subscription whose pattern matches it.
+    ///     fn routes(&self, destination: &str, subscriptions: &[&str]) -> Vec<usize> {
+    ///         subscriptions
+    ///             .iter()
+    ///             .enumerate()
+    ///             .filter(|(_, pattern)| matches(pattern, destination))
+    ///             .map(|(position, _)| position)
+    ///             .collect()
+    ///     }
     /// }
-    /// # }
     /// # fn matches(pattern: &str, subject: &str) -> bool {
     /// #     pattern == subject
     /// #         || pattern.strip_suffix(".>").is_some_and(|prefix| subject.starts_with(prefix))
@@ -310,16 +330,27 @@ pub trait TestableBroker: MaybeSendSync {
     /// # Examples
     ///
     /// ```
-    /// use ruststream::testing::Backlog;
+    /// use ruststream::testing::{Backlog, TestableBroker};
+    /// # use ruststream::testing::Coordinator;
+    /// # use ruststream::{OutgoingMessage, RawMessage};
     ///
     /// # struct LogBus { from_earliest: bool }
-    /// # impl LogBus {
-    /// /// A consumer group that starts from the earliest offset reads what was published before it
-    /// /// joined; one that starts from the latest does not.
-    /// fn backlog(&self) -> Backlog {
-    ///     if self.from_earliest { Backlog::Delivered } else { Backlog::Missed }
+    /// impl TestableBroker for LogBus {
+    /// #     fn install_coordinator(&self, _: Coordinator) {}
+    /// #     fn inject(&self, _: OutgoingMessage<'_>) {}
+    /// #     fn published(&self, _: &str) -> Vec<RawMessage> {
+    /// #         Vec::new()
+    /// #     }
+    ///     /// A consumer group that starts from the earliest offset reads what was published before it
+    ///     /// joined; one that starts from the latest does not.
+    ///     fn backlog(&self) -> Backlog {
+    ///         if self.from_earliest {
+    ///             Backlog::Delivered
+    ///         } else {
+    ///             Backlog::Missed
+    ///         }
+    ///     }
     /// }
-    /// # }
     /// ```
     fn backlog(&self) -> Backlog {
         Backlog::Missed
@@ -335,15 +366,21 @@ pub trait TestableBroker: MaybeSendSync {
 /// as the server does, and says so:
 ///
 /// ```
-/// use ruststream::testing::Backlog;
+/// use ruststream::testing::{Backlog, TestableBroker};
+/// # use ruststream::testing::Coordinator;
+/// # use ruststream::{OutgoingMessage, RawMessage};
 ///
 /// # struct QueueBus;
-/// # impl QueueBus {
-/// fn backlog(&self) -> Backlog {
-///     Backlog::Delivered
+/// impl TestableBroker for QueueBus {
+/// #     fn install_coordinator(&self, _: Coordinator) {}
+/// #     fn inject(&self, _: OutgoingMessage<'_>) {}
+/// #     fn published(&self, _: &str) -> Vec<RawMessage> {
+/// #         Vec::new()
+/// #     }
+///     fn backlog(&self) -> Backlog {
+///         Backlog::Delivered
+///     }
 /// }
-/// # }
-/// # assert_eq!(QueueBus.backlog(), Backlog::Delivered);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -634,18 +671,22 @@ macro_rules! register_testable_broker {
 ///
 /// ```
 /// # #[cfg(feature = "json")]
-/// # async fn demo() -> Result<(), ruststream::memory::MemoryError> {
+/// # #[tokio::main(flavor = "current_thread")]
+/// # async fn main() -> Result<(), ruststream::memory::MemoryError> {
 /// use std::time::Duration;
-/// use ruststream::memory::MemoryBroker;
+/// use ruststream::memory::{MemoryBroker, Retention};
 /// use ruststream::testing::{InProcess, TestableBroker, expect_published};
-/// use ruststream::OutgoingMessage;
+/// use ruststream::{OutgoingMessage, nonzero};
 ///
-/// let connected = MemoryBroker::new().connect_in_process().await?;
+/// // Outside `TestApp` only a retaining broker keeps what was published to it.
+/// let connected = MemoryBroker::retaining(Retention::Messages(nonzero!(8))).connect_in_process().await?;
 /// connected.inject(OutgoingMessage::new("out", b"x".as_slice()));
 /// let seen = expect_published(&connected, "out", 1, Duration::from_secs(1)).await;
 /// assert_eq!(seen.len(), 1);
 /// # Ok(())
 /// # }
+/// # #[cfg(not(feature = "json"))]
+/// # fn main() {}
 /// ```
 pub async fn expect_published<B: TestableBroker>(
     broker: &B,

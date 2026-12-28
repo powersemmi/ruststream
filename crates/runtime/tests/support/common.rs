@@ -12,13 +12,10 @@
 use std::future::poll_fn;
 use std::pin::Pin;
 use std::task::{Context, Poll, ready};
-use std::time::Duration;
 
 use ruststream::memory::ConnectedMemoryBroker;
 use ruststream::memory::LogMode;
-use ruststream::memory::Retention;
-use ruststream::memory::{MemoryBroker, MemoryPublisher, Retaining};
-use ruststream::testing;
+use ruststream::memory::MemoryBroker;
 use serde::{Deserialize, Serialize};
 
 /// The message the suites drive when the payload is not what they are asserting on: one field,
@@ -56,12 +53,6 @@ pub(crate) struct Receipt {
 #[allow(dead_code)]
 pub(crate) struct Event {
     pub(crate) id: u64,
-}
-
-/// An [`Event`] encoded for the wire.
-#[allow(dead_code)]
-pub(crate) fn payload(id: u64) -> Vec<u8> {
-    serde_json::to_vec(&Event { id }).expect("an event serializes")
 }
 
 /// Bytes published as themselves: the named wire a suite injects an arbitrary payload through.
@@ -120,36 +111,6 @@ pub(crate) async fn connected<Log: LogMode>(
         .expect("memory connect is infallible")
 }
 
-/// A fresh memory broker with the two handles a suite drives it through: one to publish input,
-/// one to read the publish log. The broker itself is returned to be moved into the app.
-///
-/// Reading a publish log back means the broker has to keep one, so this is the retaining form;
-/// the window is wider than anything these suites publish.
-#[allow(dead_code)]
-pub(crate) async fn observed_memory() -> (
-    MemoryBroker<Retaining>,
-    MemoryPublisher,
-    ConnectedMemoryBroker<Retaining>,
-) {
-    let broker = MemoryBroker::retaining(Retention::Messages(ruststream::nonzero!(64)));
-    let ingress = broker.publisher();
-    let observer = connected(&broker).await;
-    (broker, ingress, observer)
-}
-
-/// Asserts that exactly one [`Event`] carrying `id` was published to `name`.
-#[allow(dead_code)]
-pub(crate) async fn expect_id<Log: LogMode>(
-    observer: &ConnectedMemoryBroker<Log>,
-    name: &str,
-    id: u64,
-) {
-    let seen = testing::expect_published(observer, name, 1, Duration::from_secs(2)).await;
-    assert_eq!(seen.len(), 1, "expected one publish on {name}");
-    let event: Event = serde_json::from_slice(seen[0].payload()).expect("decodes");
-    assert_eq!(event.id, id, "the event published on {name}");
-}
-
 /// The next batch a stream fills a fresh slot with, or `None` where the subscription ended: the
 /// slot a service never sees, lent for one fill the way the runtime lends it.
 #[allow(dead_code)]
@@ -167,16 +128,16 @@ where
 /// A batch stream whose messages are read into another type as they are filled: a broker that
 /// wraps the bus's deliveries in its own.
 #[allow(dead_code)]
-pub(crate) struct Reading<Inner, From, To> {
+pub(crate) struct Reading<Inner, From, Read> {
     inner: Pin<Box<Inner>>,
     lent: Vec<From>,
-    read: fn(From) -> To,
+    read: Read,
 }
 
 #[allow(dead_code)]
-impl<Inner, From, To> Reading<Inner, From, To> {
+impl<Inner, From, Read> Reading<Inner, From, Read> {
     /// Fills `slot`s with what `inner` fills, each message passed through `read`.
-    pub(crate) fn new(inner: Inner, read: fn(From) -> To) -> Self {
+    pub(crate) fn new(inner: Inner, read: Read) -> Self {
         Self {
             inner: Box::pin(inner),
             lent: Vec::new(),
@@ -186,11 +147,12 @@ impl<Inner, From, To> Reading<Inner, From, To> {
 }
 
 // Boxed and plain owned parts only; nothing is pinned in place.
-impl<Inner, From, To> Unpin for Reading<Inner, From, To> {}
+impl<Inner, From, Read> Unpin for Reading<Inner, From, Read> {}
 
-impl<Inner, From, To> ruststream::BatchStream<Vec<To>> for Reading<Inner, From, To>
+impl<Inner, From, To, Read> ruststream::BatchStream<Vec<To>> for Reading<Inner, From, Read>
 where
     Inner: ruststream::BatchStream<Vec<From>>,
+    Read: Fn(From) -> To + Send,
 {
     type Error = Inner::Error;
 
@@ -201,7 +163,7 @@ where
     ) -> Poll<Option<Result<(), Self::Error>>> {
         let this = &mut *self;
         let step = ready!(this.inner.as_mut().poll_fill(cx, &mut this.lent));
-        slot.extend(this.lent.drain(..).map(this.read));
+        slot.extend(this.lent.drain(..).map(&this.read));
         Poll::Ready(step)
     }
 }

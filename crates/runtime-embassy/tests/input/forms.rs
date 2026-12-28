@@ -9,27 +9,28 @@
 // A thread-mode embassy task is never sent anywhere, and the app holds a bus that is not `Send`.
 #![allow(clippy::future_not_send)]
 
+#[path = "../support/mod.rs"]
+mod support;
+
 use core::cell::Cell;
 use core::pin::pin;
 use core::sync::atomic::{AtomicU32, Ordering};
+use ruststream::runtime::PublishExt;
 
-use embassy_executor::{Executor, Spawner};
-use embassy_futures::yield_now;
+use embassy_executor::Spawner;
 use futures::{FutureExt, StreamExt};
 use ruststream::codec::{Codec, CodecError, FrameNames, JsonCodec};
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};
 use ruststream::runtime::{EmbeddedApp, HandlerOutcome, Message, Mounts};
 use ruststream::{
-    Broker, FromFramework, HeaderMap, InMessages, IncomingMessage, MessageInfo, Outgoing,
-    OutgoingMessage, Publisher, Subscriber, SubscriptionSource, subscriber,
+    Broker, HeaderMap, InMessages, IncomingMessage, MessageInfo, Outgoing, Subscriber,
+    SubscriptionSource, subscriber,
 };
 use ruststream_core::__alloc::bytes::BytesMut;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use static_cell::StaticCell;
-
-/// Executor rounds a step yields: a round polls every task woken before it began.
-const SETTLE_ROUNDS: usize = 8;
+use support::{Payload, passed, run, settle};
 
 /// The board's bus: each subscription holds four messages.
 type Bus = LocalMemoryBroker<4>;
@@ -213,18 +214,6 @@ struct Stand {
     done: Cell<bool>,
 }
 
-/// Lets every task the last step woke run until it parks again.
-async fn settle() {
-    for _ in 0..SETTLE_ROUNDS {
-        yield_now().await;
-    }
-}
-
-/// Reports one passed check the way the test harness does.
-fn passed(check: &str) {
-    println!("test {check} ... ok");
-}
-
 /// Publishes `json` to `subject`, with the `tenant` header an order's contract reads.
 async fn publish(bus: &Bus, subject: &'static str, json: &str) {
     let connected = bus.clone().connect().await.expect("the bus connects");
@@ -232,12 +221,10 @@ async fn publish(bus: &Bus, subject: &'static str, json: &str) {
     headers.insert("tenant", "acme");
     connected
         .publisher()
-        .send(
-            OutgoingMessage::produced(subject, BytesMut::from(json.as_bytes()))
-                .with_headers(headers),
-            None,
-            FromFramework::__VALUE,
-        )
+        .message(&Payload(json.into()))
+        .with_headers(headers)
+        .to(subject)
+        .publish()
         .await
         .expect("the bus takes the message");
 }
@@ -322,13 +309,12 @@ async fn drive(spawner: Spawner, stand: &'static Stand) {
 
 fn main() {
     static STAND: StaticCell<Stand> = StaticCell::new();
-    static EXECUTOR: StaticCell<Executor> = StaticCell::new();
 
     let stand: &'static Stand = STAND.init(Stand {
         bus: Bus::new(),
         done: Cell::new(false),
     });
-    EXECUTOR.init(Executor::new()).run_until(
+    run(
         |spawner: Spawner| {
             spawner.spawn(drive(spawner, stand).expect("the driver task is free"));
         },

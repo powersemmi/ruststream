@@ -1,0 +1,22 @@
+error[E0277]: a stand-in cannot respond with `Quote`: it fixes the name it is published to
+  --> tests/ui/stand_in_response_with_a_fixed_name.rs:19:14
+   |
+19 |             .respond("quotes.request", |request: &QuoteRequest| Quote {
+   |              ^^^^^^^ the trait `ruststream_testing::stand_in_bodies::NamedByRequest<Quote>` is not implemented for `FixedName`
+   |
+   = note: drop `name = ..` from its `#[outgoing(..)]`: a response goes to the address the request carries
+help: the trait `ruststream_testing::stand_in_bodies::NamedByRequest<R>` is implemented for `CallerName`
+  --> $WORKSPACE/crates/testing/src/stand_in_bodies.rs
+   |
+   | impl<R: ?Sized> NamedByRequest<R> for CallerName {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: required for `Quote` to implement `ruststream_testing::stand_in_bodies::StandInResponse`
+note: required by a bound in `ruststream::testing::BrokerStandIns::<'_, B, State, Host>::respond`
+  --> $WORKSPACE/crates/testing/src/stand_ins.rs
+   |
+   | impl<B, State, Host> BrokerStandIns<'_, B, State, Host>
+...
+   |     pub fn respond<In, R, F, Source>(self, source: Source, response: F) -> Self
+...
+   |         R: StandInResponse,
+   |            ^^^^^^^^^^^^^^^ required by this bound in `BrokerStandIns::<'_, B, State, Host>::respond`

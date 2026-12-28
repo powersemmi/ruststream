@@ -36,8 +36,8 @@ retry ends.
 <Diagram name="settlement" words={words} />
 
 A handler's [outcome](../components/subscribers/messages/handler-outcome.md) is a value. `Ok`
-acknowledges, and an error outcome says how to settle. A plain `Result<(), E>` that fails is
-dropped, not retried.
+acknowledges, and an outcome in `Err` settles the delivery the way it names. An `Err` of any other
+type drops the delivery without a retry.
 
 A payload that does not decode and a handler that panics go through the
 [failure policy](../components/subscribers/failure-policy.md). A policy other than `fail_fast`
@@ -50,14 +50,20 @@ cap](../components/subscribers/retry-cap.md) and no dead letter declared is the 
 requeue. Under a declaration, a broker that counts its redeliveries still requeues, and the count is
 the broker's. On a broker that counts nothing, the runtime publishes a copy to the subscription's
 [retry address](../components/subscribers/retry-destination.md) instead and drops the original. The
-copy carries its attempt count in a header.
+copy carries its attempt count in a header where the destination takes headers.
 
 A delayed [`retry_after`](../components/subscribers/messages/retry-after.md) waits on the broker's
-own delayed redelivery where it has one. Elsewhere the runtime publishes the copy after the delay,
-with or without a declaration.
+own delayed redelivery where it has one. Elsewhere, where the runtime publishes the subscription's
+copies, it publishes one after the delay, with or without a declaration. A broker that moves the
+deliveries itself and cannot delay them redelivers at once, and a warning in the log says so.
 
 A declared cap is checked before either retry. At the cap, a delivery with a declared dead letter is
 copied there, and one without is rejected. A broker that moves a spent delivery itself receives the
 declaration at startup and applies it on its own.
+
+Elsewhere a cap or a dead letter needs [a source of the
+count](../components/subscribers/retry-cap.md#a-source-of-the-count): the broker's own, or a header
+on the copy that the subscription reads back. A registration with neither does not compile, or the
+service refuses to start. A copy sent where no headers are written is the payload alone.
 
 A settlement that the broker refuses is logged, and the loop moves on.

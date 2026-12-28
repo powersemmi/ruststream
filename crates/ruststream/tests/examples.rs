@@ -9,12 +9,9 @@ ruststream_example_suite::examples! {
     guide_http,
     manual_guide,
     manual_guide_http,
+    routed_service,
     // They install the process-global meter provider, which is what they show: a test running
     // beside them would read its instruments from theirs.
     otel_export,
     manual_otel_export,
-    // They send `SIGTERM` to their own process, and every `run` in it stops: the termination
-    // test of the app module would stop theirs, and theirs would stop it.
-    app_running,
-    manual_app_running,
 }

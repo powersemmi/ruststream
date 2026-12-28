@@ -7,83 +7,14 @@
 
 use std::convert::Infallible;
 use std::future::ready;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::Duration;
 
-use futures::StreamExt;
-use futures::future::join;
-use ruststream_core::{
-    Broker, BytesMut, FromFramework, IncomingMessage, OutgoingMessage, PublishPolicy, Publisher,
-    Subscriber, SubscriptionSource,
-};
+use crate::local_run::run_one;
+use ruststream_core::Broker;
 use ruststream_memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemorySource};
 use ruststream_runtime::{
-    Context, ContextKind, Deserialized, Detach, Halt, Handle, HandlerOutcome, Input, OpenRoutes,
-    Outgoing, PublishTransform, Reads, Router, RunRoutes, ScopeDelivery, ShutdownWait,
-    SoloDeserialized, subscriber,
+    Context, ContextKind, Deserialized, Handle, HandlerOutcome, Input, OpenRoutes, Outgoing,
+    PublishTransform, Reads, Router, ScopeDelivery, SoloDeserialized, subscriber,
 };
-use tokio::sync::Notify;
-use tokio::sync::futures::Notified;
-use tokio::time::timeout;
-
-/// The app's shutdown: a flag and the waiters it wakes.
-#[derive(Default)]
-struct Stop {
-    flag: AtomicBool,
-    notify: Notify,
-}
-
-impl Stop {
-    fn stop(&self) {
-        self.flag.store(true, Ordering::Relaxed);
-        self.notify.notify_waiters();
-    }
-}
-
-impl ShutdownWait for &Stop {
-    type Wait<'a>
-        = Notified<'a>
-    where
-        Self: 'a;
-
-    fn is_cancelled(&self) -> bool {
-        self.flag.load(Ordering::Relaxed)
-    }
-
-    fn cancelled(&self) -> Notified<'_> {
-        self.notify.notified()
-    }
-}
-
-impl Halt for &Stop {
-    fn fail(&self, _subscription: &str, _reason: &str) {
-        self.stop();
-    }
-
-    fn stream_ended(&self, _subscription: &str) {}
-}
-
-/// The runner's host: counts the work a delivery left behind, which this scenario leaves none
-/// of.
-#[derive(Default)]
-struct CountDetached(AtomicUsize);
-
-impl Detach for CountDetached {
-    fn detach<Work>(&self, _work: Work)
-    where
-        Work: Future<Output = ()> + 'static,
-    {
-        self.0.fetch_add(1, Ordering::Relaxed);
-    }
-
-    fn detach_after<Work>(&self, _delay: Duration, _work: Work)
-    where
-        Work: Future<Output = ()> + 'static,
-    {
-        self.0.fetch_add(1, Ordering::Relaxed);
-    }
-}
 
 /// A request as its bytes, viewed in place.
 struct Request<'a>(&'a [u8]);
@@ -133,15 +64,11 @@ async fn an_encoded_reply_leaves_through_the_codec_to_a_local_broker() {
         .connect()
         .await
         .expect("the bus connects");
-    let mut answers = LocalMemorySource::new("answers")
-        .subscribe(&connected)
-        .await
-        .expect("the answers subscribe");
     let opened = Router::<LocalMemoryBroker<4>, _, _, _, _>::local()
         .include(
             subscriber(LocalMemorySource::new("requests"), Echo)
                 .reply()
-                .to("answers")
+                .to("responses")
                 .build(),
         )
         .out_reply(LocalMemoryPublish)
@@ -150,40 +77,14 @@ async fn an_encoded_reply_leaves_through_the_codec_to_a_local_broker() {
         .open(&connected, &ScopeDelivery::new())
         .await
         .expect("the route opens");
-    let publisher = LocalMemoryPublish
-        .pair(&connected)
-        .await
-        .expect("the publisher pairs");
-    let stop = Stop::default();
-    let host = CountDetached::default();
 
-    let ((), answer) = join(opened.run(&stop, &Arc::new(()), &host), async {
-        let request = OutgoingMessage::with_payload("requests", BytesMut::from(&b"ping"[..]));
-        publisher
-            .send(request, None, FromFramework::__VALUE)
-            .await
-            .expect("the bus takes it");
-        // A guard, not a wait: the answer is published within the same few polls, and the
-        // timeout only ends a run whose reply never left.
-        let answer = timeout(Duration::from_secs(5), answers.stream().next())
-            .await
-            .ok()
-            .flatten();
-        stop.stop();
-        answer
-    })
-    .await;
+    let response = run_one(&connected, opened, "requests", b"ping", "responses").await;
 
-    let answer = answer.expect("an answer").expect("a delivery");
-    assert_eq!(IncomingMessage::payload(&answer), b"\"ping\"");
+    assert_eq!(response.payload, b"\"ping\"");
     assert_eq!(
-        IncomingMessage::headers(&answer).get_str("stamped"),
+        response.headers.get_str("stamped"),
         Some("yes"),
         "the reply transform's header"
     );
-    assert_eq!(
-        host.0.load(Ordering::Relaxed),
-        0,
-        "work detached by the delivery"
-    );
+    assert_eq!(response.detached, 0, "work detached by the delivery");
 }

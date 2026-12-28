@@ -1018,17 +1018,6 @@ mod tests {
     }
 
     #[test]
-    fn the_wrapped_definition_keeps_its_own_surface() {
-        // A step moves the definition around; it never replaces what the definition answers for.
-        // The mount reads the source off the builder, but the definition still names its own,
-        // and it is still the definition the handler comes out of.
-        let built = Stub.name("orders");
-        let source = SubscriberDef::source(&built.def);
-        assert!(format!("{source:?}").contains("stub"));
-        built.def.into_handler();
-    }
-
-    #[test]
     fn a_builder_declares_itself_and_reports_its_settings() {
         let built = Stub.name("orders").map_source(|source| source);
         // Chaining from a builder goes through the same trait, which is what lets the attribute

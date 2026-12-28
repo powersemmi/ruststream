@@ -9,47 +9,15 @@
 
 use crate::common;
 
-use common::Wire;
-
-use std::convert::Infallible;
-use std::future::ready;
+use common::Order;
 
 use ruststream::memory::prelude::*;
 use ruststream::metrics::Metrics;
 use ruststream::testing::TestApp;
 
-/// The payload view the body takes: whatever bytes arrive, undecoded, so the test's subject
-/// stays the metric rather than a message model.
-// The body needs the delivery, not its bytes; the field is what makes the type a payload view.
-#[allow(dead_code)]
-struct Frame<'a>(&'a [u8]);
-
-impl Deserialized for Frame<'_> {
-    type Output<'a> = Frame<'a>;
-    type Error = Infallible;
-
-    fn from_payload(payload: &[u8]) -> Result<Frame<'_>, Self::Error> {
-        Ok(Frame(payload))
-    }
-}
-
-impl Input for Frame<'_> {
-    type Axis = SoloDeserialized<Frame<'static>>;
-}
-
-/// Acks whatever arrives: the subject is the metric the dispatch records around the body, not the
-/// body itself.
-struct Ping;
-
-impl<'p> Handle<Frame<'p>> for Ping {
-    fn handle(
-        &self,
-        _ping: &Frame<'p>,
-        _outs: &(),
-        _ctx: &mut Context<'_>,
-    ) -> impl Future<Output = Result<(), HandlerOutcome>> {
-        ready(Ok(()))
-    }
+#[subscriber("pings")]
+async fn ping(_order: &Order) -> HandlerOutcome {
+    HandlerOutcome::ack()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -58,12 +26,10 @@ async fn consume_metrics_are_recorded() {
 
     let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
         .layer(metrics.consume_layer())
-        .with_broker(MemoryBroker::new(), |b| {
-            b.include(subscriber("pings", Ping).build())
-        });
+        .with_broker(MemoryBroker::new(), |b| b.include(ping));
     let tb = TestApp::start(app).await.expect("startup failed");
 
-    tb.message(&Wire::of(b"{}"))
+    tb.message(&Order { id: 1 })
         .to("pings")
         .publish()
         .await
@@ -86,15 +52,11 @@ async fn consume_metrics_are_recorded_through_a_router() {
     // router-mounted handler, whose concrete type the router hides. That works only because
     // `MetricsLayer` implements `BlanketLayer`.
     let app = RustStream::new(AppInfo::new("svc", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-        b.include_router(
-            Router::new()
-                .layer(metrics.consume_layer())
-                .include(subscriber("pings", Ping).build()),
-        )
+        b.include_router(Router::new().layer(metrics.consume_layer()).include(ping))
     });
     let tb = TestApp::start(app).await.expect("startup failed");
 
-    tb.message(&Wire::of(b"{}"))
+    tb.message(&Order { id: 1 })
         .to("pings")
         .publish()
         .await
@@ -112,8 +74,10 @@ mod publish {
     use allocation_counter::measure;
 
     use super::common::{Req, Resp};
+    use crate::bare_queue::BarePublish;
     use ruststream::memory::prelude::*;
     use ruststream::metrics::Metrics;
+    use ruststream::runtime::BarePublishLayer;
     use ruststream::testing::TestApp;
     use tokio::runtime::Builder;
 
@@ -151,6 +115,102 @@ mod publish {
         assert!(
             text.contains(r#"ruststream_messages_published_total{name="responses",status="ok"}"#)
         );
+    }
+
+    #[subscriber("bare.requests", reply("bare.responses"))]
+    async fn reply_bare(req: &Req) -> Resp {
+        Resp { n: req.n }
+    }
+
+    /// The layer as one that writes no header.
+    const fn bare<Layer: BarePublishLayer>(layer: Layer) -> Layer {
+        layer
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn publish_metrics_count_replies_with_headers_and_without() {
+        let metrics = Metrics::with_registry(prometheus::Registry::new()).unwrap();
+        let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
+            .publish_layer(bare(metrics.publish_layer()))
+            .with_broker(MemoryBroker::new(), |b| {
+                b.include(reply).include(reply_bare).out(Reply, BarePublish)
+            });
+        let tb = TestApp::start(app).await.expect("startup failed");
+
+        for to in ["requests", "bare.requests"] {
+            tb.message(&Req { n: 7 })
+                .to(to)
+                .publish()
+                .await
+                .expect("publish failed");
+        }
+
+        let broker = tb.broker::<MemoryBroker>();
+        let text = metrics.export().unwrap();
+        for name in ["responses", "bare.responses"] {
+            broker
+                .published::<Resp>(name)
+                .assert_called_once()
+                .with(&Resp { n: 7 });
+            let line =
+                format!(r#"ruststream_messages_published_total{{name="{name}",status="ok"}} 1"#);
+            assert!(text.contains(&line), "{text}");
+        }
+    }
+
+    /// A service's own layer around the metrics layer, calling it as a method with every trait of
+    /// the runtime in scope.
+    mod wrapped {
+        use std::error::Error;
+
+        use ruststream::Publisher;
+        use ruststream::memory::MemoryBroker;
+        use ruststream::metrics::{Metrics, MetricsPublish};
+        use ruststream::runtime::*;
+        use ruststream::testing::TestApp;
+
+        use super::reply;
+        use crate::common::{Req, Resp};
+
+        #[derive(Clone)]
+        struct Wrapped(MetricsPublish);
+
+        impl PublishLayer for Wrapped {
+            async fn on_publish<'a, N: PublishPipeline, P: Publisher>(
+                &'a self,
+                out: &'a mut Outgoing<'_>,
+                next: PublishNext<'a, N, P>,
+            ) -> Result<(), Box<dyn Error + Send + Sync>> {
+                self.0.on_publish(out, next).await
+            }
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn a_wrapped_metrics_layer_counts_the_publish() {
+            let metrics = Metrics::with_registry(prometheus::Registry::new()).unwrap();
+            let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
+                .publish_layer(Wrapped(metrics.publish_layer()))
+                .with_broker(MemoryBroker::new(), |b| b.include(reply));
+            let tb = TestApp::start(app).await.expect("startup failed");
+
+            tb.message(&Req { n: 7 })
+                .to("requests")
+                .publish()
+                .await
+                .expect("publish failed");
+
+            tb.broker::<MemoryBroker>()
+                .published::<Resp>("responses")
+                .assert_called_once()
+                .with(&Resp { n: 7 });
+            let text = metrics.export().unwrap();
+            assert!(
+                text.contains(
+                    r#"ruststream_messages_published_total{name="responses",status="ok"} 1"#
+                ),
+                "{text}"
+            );
+        }
     }
 
     /// Drives `rounds` request/reply rounds through the harness: each one a delivery to `reply`

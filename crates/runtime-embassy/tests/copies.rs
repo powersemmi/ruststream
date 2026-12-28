@@ -3,40 +3,42 @@
 //! record back at once.
 //!
 //! The driver task fills the dead-letter subscription, so the broker refuses the next copy, moves
-//! embassy-time's mock clock past the point where the old design published it again and reads
-//! that nothing reaches the handler.
+//! embassy-time's mock clock and reads that nothing reaches the handler. A delayed copy, which
+//! arrives when its wait ends and not before, shows that the clock the scenario moves is the one
+//! the app waits on.
 
 // A thread-mode embassy task is never sent anywhere, and the app holds a bus that is not `Send`.
 #![allow(clippy::future_not_send)]
+
+mod support;
 
 use core::cell::Cell;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use core::time::Duration;
 use std::alloc::System;
 
-use embassy_executor::{Executor, Spawner};
-use embassy_futures::yield_now;
+use embassy_executor::Spawner;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
-use embassy_time::{Duration as Ticks, MockDriver};
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};
 use ruststream::runtime::{EmbeddedApp, HandlerOutcome, MountSteps, Mounts};
-use ruststream::{
-    Broker, Deserialized, FromFramework, OutgoingMessage, Publisher, nonzero, subscriber,
-};
-use ruststream_core::__alloc::bytes::BytesMut;
+use ruststream::{Deserialized, nonzero, subscriber};
 use static_cell::StaticCell;
 use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
+use support::{advance, passed, publish, run, settle};
 
 // Counts every allocation of the process, so the scenario reads how many the copies made.
 #[global_allocator]
 static ALLOCATOR: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
 
-/// Executor rounds a step yields: a round polls every task woken before it began.
-const SETTLE_ROUNDS: usize = 8;
-
 /// A step of the clock longer than the wait before a refused copy is published again.
 const RETRY_STEP: Duration = Duration::from_millis(60);
+
+/// The wait the job `later` asks for, longer than every other step of the clock.
+const LATER: Duration = Duration::from_secs(60);
+
+/// How long before the end of [`LATER`] the clock is read, to see the copy still waiting.
+const EARLY: Duration = Duration::from_secs(1);
 
 /// Copies the scenario puts through one record after it is warm.
 const COPIES: u32 = 100;
@@ -65,11 +67,14 @@ static HOLD: AtomicBool = AtomicBool::new(false);
 /// Lets the dead-letter handler go on.
 static RELEASE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
-/// Fails every delivery with a retry.
+/// Fails every delivery with a retry, which the job `later` asks for after [`LATER`].
 #[subscriber(LocalMemorySource::new("bus/jobs"))]
 async fn on_job(job: &Job<'_>) -> HandlerOutcome {
-    let _ = job.0;
-    HandlerOutcome::retry()
+    if job.0 == b"later" {
+        HandlerOutcome::retry_after(LATER)
+    } else {
+        HandlerOutcome::retry()
+    }
 }
 
 /// Takes the dead letters, one at a time while [`HOLD`] is set.
@@ -100,43 +105,29 @@ struct Stand {
     done: Cell<bool>,
 }
 
-/// Lets every task the last step woke run until it parks again.
-async fn settle() {
-    for _ in 0..SETTLE_ROUNDS {
-        yield_now().await;
-    }
-}
-
-/// Moves the mock clock and lets what fell due run.
-async fn advance(by: Duration) {
-    MockDriver::get().advance(Ticks::try_from(by).expect("the step fits the clock"));
-    settle().await;
-}
-
-/// Reports one passed check the way the test harness does.
-fn passed(check: &str) {
-    println!("test {check} ... ok");
-}
-
-async fn publish(bus: &Bus, subject: &'static str, job: u8) {
-    let connected = bus.clone().connect().await.expect("the bus connects");
-    connected
-        .publisher()
-        .send(
-            OutgoingMessage::produced(subject, BytesMut::from(&[job][..])),
-            None,
-            FromFramework::__VALUE,
-        )
-        .await
-        .expect("the bus takes the message");
-}
-
 /// Allocations one job makes on its way to the dead-letter handler, its publish excluded.
 async fn allocations_of_a_job(bus: &Bus, job: u8) -> usize {
-    publish(bus, "bus/jobs", job).await;
+    publish(bus, "bus/jobs", &[job]).await;
     let delivery = Region::new(ALLOCATOR);
     settle().await;
     delivery.change().allocations
+}
+
+/// A delayed copy reaches the dead letter when its wait ends.
+async fn check_delayed_copy(bus: &Bus) {
+    let before = DEAD.load(Ordering::Relaxed);
+    publish(bus, "bus/jobs", b"later").await;
+    settle().await;
+    advance(LATER.saturating_sub(EARLY)).await;
+    let waiting = DEAD.load(Ordering::Relaxed);
+    advance(EARLY).await;
+    let due = DEAD.load(Ordering::Relaxed);
+    assert_eq!(
+        waiting, before,
+        "dead letters just before the wait of `later` ends"
+    );
+    assert_eq!(due, before + 1, "dead letters once the wait ends");
+    passed("a delayed copy arrives when its wait ends and not before");
 }
 
 async fn check_copies(spawner: Spawner, stand: &'static Stand) {
@@ -157,15 +148,17 @@ async fn check_copies(spawner: Spawner, stand: &'static Stand) {
     }
     let delivered = DEAD.load(Ordering::Relaxed) - dead_before;
 
+    check_delayed_copy(&stand.bus).await;
+
     // The dead-letter subscription is full: the broker refuses the next copy, which is lost.
     HOLD.store(true, Ordering::Relaxed);
     for filler in 0..ROOM {
-        publish(&stand.bus, "bus/jobs.dead", filler).await;
+        publish(&stand.bus, "bus/jobs.dead", &[filler]).await;
         // The handler takes the first and holds it, which leaves the four slots for the rest.
         settle().await;
     }
     settle().await;
-    publish(&stand.bus, "bus/jobs", b'x').await;
+    publish(&stand.bus, "bus/jobs", b"x").await;
     settle().await;
     let before_refusals = DEAD.load(Ordering::Relaxed);
     for _ in 0..COPIES {
@@ -218,13 +211,12 @@ async fn drive(spawner: Spawner, stand: &'static Stand) {
 
 fn main() {
     static STAND: StaticCell<Stand> = StaticCell::new();
-    static EXECUTOR: StaticCell<Executor> = StaticCell::new();
 
     let stand: &'static Stand = STAND.init(Stand {
         bus: Bus::new(),
         done: Cell::new(false),
     });
-    EXECUTOR.init(Executor::new()).run_until(
+    run(
         |spawner: Spawner| {
             spawner.spawn(drive(spawner, stand).expect("the driver task is free"));
         },

@@ -26,7 +26,7 @@ alloc = []
 proc-macro2 = "1"
 quote = "1"
 # `visit-mut` rewrites elided lifetimes in input types (the `Deserialized` view spellings).
-syn = { version = "3", features = ["full", "visit-mut"] }
+syn = { version = "3", features = ["full", "visit", "visit-mut"] }
 
 [dev-dependencies]
 # The expansions are tested the way a service meets them: through the facade.

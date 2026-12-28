@@ -10,7 +10,8 @@ use carrying::{Fault, Row, Rows};
 use ruststream::conformance::capabilities;
 use ruststream::memory::{ConnectedMemoryBroker, MemoryBroker, MemoryError, MemoryPublisher};
 use ruststream::{
-    BrokerMoves, FromFramework, NamedCopies, OutgoingMessage, PublishMessageError, Publisher,
+    BrokerMoves, BytesMut, FromFramework, HeaderMap, NamedCopies, OutgoingMessage,
+    PublishMessageError, PublishOutcome, Publisher, Take,
 };
 use tokio::time::timeout;
 
@@ -50,6 +51,51 @@ async fn publish_row(
         .map_err(PublishMessageError::into_error)
 }
 
+/// Publishes one row with a header of the producer's own beside it.
+async fn publish_row_with_a_header(
+    connected: &ConnectedMemoryBroker,
+    subject: &str,
+    row: &Row,
+) -> Result<(), MemoryError> {
+    let mut headers = HeaderMap::new();
+    headers.insert("tenant", "acme");
+    connected
+        .publisher()
+        .send(
+            OutgoingMessage::new(subject, row.payload().as_bytes()).with_headers(headers),
+            None,
+            FromFramework::__VALUE,
+        )
+        .await
+        .map_err(PublishMessageError::into_error)
+}
+
+/// A publisher that says its destinations keep no headers, and refuses a message with any.
+#[derive(Clone)]
+struct PayloadAlone(MemoryPublisher);
+
+impl Publisher for PayloadAlone {
+    type Payload = Take;
+    type Error = MemoryError;
+    type Options = ();
+
+    async fn send<'msg>(
+        &self,
+        msg: OutgoingMessage<'msg, BytesMut>,
+        options: Option<&()>,
+        by: FromFramework,
+    ) -> PublishOutcome<'msg, MemoryError, Take> {
+        if !msg.headers().is_empty() {
+            return Err(MemoryError::ShutDown.into());
+        }
+        self.0.send(msg, options, by).await
+    }
+
+    fn carries_headers(&self, _destination: &str) -> bool {
+        false
+    }
+}
+
 /// Publishes one delivery whose row is gone by the time it is read.
 async fn publish_gone(connected: &ConnectedMemoryBroker, subject: &str) -> Result<(), MemoryError> {
     connected
@@ -78,6 +124,32 @@ async fn a_carrying_subscription_passes_carries() {
         |name| Rows::new(name),
         ConnectedMemoryBroker::publisher,
         publish_row,
+        publish_gone,
+        &rows(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_copy_through_a_publisher_without_headers_passes_carries() {
+    capabilities::carries(
+        MemoryBroker::new,
+        |name| Rows::new(name),
+        |connected| PayloadAlone(connected.publisher()),
+        publish_row_with_a_header,
+        publish_gone,
+        &rows(),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_copy_through_a_publisher_without_headers_passes_carries_batch() {
+    capabilities::carries_batch(
+        MemoryBroker::new,
+        |name| Rows::new(name),
+        |connected| PayloadAlone(connected.publisher()),
+        publish_row_with_a_header,
         publish_gone,
         &rows(),
     )

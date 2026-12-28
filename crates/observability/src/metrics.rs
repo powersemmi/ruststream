@@ -11,10 +11,11 @@ use prometheus::{
     TextEncoder,
 };
 
+use ruststream_core::Publisher;
 use ruststream_runtime::HandlerResult;
 use ruststream_runtime::{
-    BlanketLayer, Context, Handler, HandlerOutcome, Layer, Outgoing, PublishLayer, PublishNext,
-    PublishPipeline,
+    BareOutgoing, BarePublishLayer, BarePublishNext, BlanketLayer, Context, Handler,
+    HandlerOutcome, Layer, Outgoing, PublishLayer, PublishNext, PublishPipeline,
 };
 
 use crate::by_name::{ByName, CAPACITY};
@@ -99,10 +100,14 @@ impl PublishSeries {
 /// Cheap to clone (shares one registry and counter set). Hand [`consume_layer`](Self::consume_layer)
 /// to [`RustStream::layer`](ruststream_runtime_tokio::RustStream::layer) and
 /// [`publish_layer`](Self::publish_layer) to
-/// [`RustStream::publish_layer`](ruststream_runtime_tokio::RustStream::publish_layer).
+/// [`RustStream::publish_layer`](ruststream_runtime_tokio::RustStream::publish_layer). The
+/// [`Out`](ruststream_runtime::Out) slots of a router mounted with `include_router` are counted
+/// when the router carries the layer too
+/// ([`Router::publish_layer`](ruststream_runtime::Router::publish_layer)), and a layer on both
+/// counts that router's replies and retry copies twice.
 ///
 /// The consume layer records every handled message, and the publish layer every publish
-/// attempt, the failed ones included. The registry is the global default unless
+/// attempt it wraps, the failed ones included. The registry is the global default unless
 /// [`with_registry`](Self::with_registry) passes your own.
 ///
 /// | Metric | Type | Labels |
@@ -220,7 +225,7 @@ impl Metrics {
         }
     }
 
-    /// A publish-side [`PublishLayer`] that counts each published message.
+    /// A publish-side [`BarePublishLayer`] that counts each published message.
     #[must_use]
     pub fn publish_layer(&self) -> MetricsPublish {
         MetricsPublish {
@@ -371,7 +376,7 @@ where
     }
 }
 
-/// The [`PublishLayer`] handed out by [`Metrics::publish_layer`].
+/// The [`BarePublishLayer`] handed out by [`Metrics::publish_layer`].
 #[derive(Clone)]
 pub struct MetricsPublish {
     inner: Arc<Inner>,
@@ -383,11 +388,25 @@ impl fmt::Debug for MetricsPublish {
     }
 }
 
-impl PublishLayer for MetricsPublish {
-    fn on_publish<'a, N: PublishPipeline, P: ruststream_core::Publisher>(
+impl MetricsPublish {
+    // A layer of a service wraps this one and calls it as a method, with all three publish layer
+    // traits in scope: the inherent method is what keeps that call unambiguous.
+    #[doc(hidden)]
+    pub fn on_publish<'a, N: PublishPipeline, P: Publisher>(
         &'a self,
         out: &'a mut Outgoing<'_>,
         next: PublishNext<'a, N, P>,
+    ) -> impl Future<Output = Result<(), Box<dyn error::Error + Send + Sync>>> + Send + 'a {
+        PublishLayer::on_publish(self, out, next)
+    }
+}
+
+// It writes no header, so it serves a queue whose envelope holds none as well.
+impl BarePublishLayer for MetricsPublish {
+    fn on_publish<'a, N: PublishPipeline, P: Publisher>(
+        &'a self,
+        out: BareOutgoing<'a, '_>,
+        next: BarePublishNext<'a, N, P>,
     ) -> impl Future<Output = Result<(), Box<dyn error::Error + Send + Sync>>> + Send + 'a {
         // The message moves into the rest of the pipeline, so the destination's series are
         // looked up while its name is still readable and kept by reference past the send.

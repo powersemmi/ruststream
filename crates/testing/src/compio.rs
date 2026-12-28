@@ -14,6 +14,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use futures::future::{self, Either};
+use ruststream_core::Broker;
 use ruststream_runtime::ConnectedLifecycle;
 use ruststream_runtime::OutSlot;
 use ruststream_runtime::testing::{Coordinator, PublishedAssertions, TestError, Within};
@@ -27,11 +28,20 @@ use ruststream_runtime_compio::{
 mod brokers;
 mod handle;
 mod hooks;
+mod staged;
 
 pub use brokers::TestBrokers;
 use brokers::registration_of;
 pub use handle::{BrokerHandle, InjectSink};
 use hooks::HookTasks;
+pub use staged::Staged;
+
+/// The stand-ins of a test, being mounted on the app's brokers: the argument of the closure of
+/// [`TestApp::with`].
+pub type StandIns<State> = crate::StandIns<State, Staged<State>>;
+
+/// The stand-ins of one broker, from [`StandIns::broker`](crate::StandIns::broker).
+pub type BrokerStandIns<'a, B, State> = crate::BrokerStandIns<'a, B, State, Staged<State>>;
 
 /// The default cap on dispatched deliveries before a step gives up driving a reaction to
 /// quiescence: a guard against a handler that requeues forever.
@@ -54,6 +64,10 @@ const MAX_ADVANCES: usize = 10_000;
 /// of `connect`, runs the app as the only core of the test's own compio runtime, and then drives
 /// input through a broker addressed by its production type. A publish returns once the app has
 /// handled everything it set off, up to what waits on the clock.
+///
+/// [`with`](Self::with) starts it with [stand-ins](StandIns), subscriptions of the test's own that
+/// respond in place of other services, and [`with_state`](Self::with_state) with a state the test
+/// builds.
 ///
 /// The harness holds the runner's virtual clock from `start` until it is dropped: the app's
 /// retries, batch deadlines and `ruststream::time::sleep` wait until [`advance`](Self::advance)
@@ -147,6 +161,129 @@ impl TestApp {
     ///
     /// See [`TestApp`].
     pub async fn start<A: App>(app: A) -> Result<Self, TestError> {
+        Self::run(app, StateSource::App).await
+    }
+
+    /// [`start`](Self::start) with [stand-ins](StandIns): subscriptions the test mounts on the
+    /// app's brokers to respond in place of other services. The app is the production one,
+    /// unchanged: its layers do not wrap the stand-ins, and its `AsyncAPI` document does not name
+    /// them.
+    ///
+    /// A stand-in opens before the app's own subscriptions, so it is there for the first message
+    /// the app sends, an `after_startup` hook's included.
+    ///
+    /// # Errors
+    ///
+    /// [`TestError::StandInBroker`] if a stand-in names a broker type the app does not register
+    /// exactly once, and [`TestError::StandInLabel`] if it names a label the app does not give to a
+    /// broker of that type, both before anything of the app starts; otherwise as
+    /// [`start`](Self::start).
+    ///
+    /// # Panics
+    ///
+    /// As [`start`](Self::start).
+    ///
+    /// # Examples
+    ///
+    /// The service requests a quote, naming where the response goes, and the stand-in responds in
+    /// place of the pricing service.
+    ///
+    /// ```
+    /// # #[cfg(feature = "json")]
+    /// # mod demo {
+    /// use compio::runtime::Runtime;
+    /// use ruststream::memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemorySource};
+    /// use ruststream::runtime::compio::{AppInfo, RustStream};
+    /// use ruststream::runtime::{HandlerOutcome, Out};
+    /// use ruststream::testing::compio::TestApp;
+    /// use ruststream::{HeaderMap, OutSlot, Outgoing, Publisher, subscriber};
+    /// use serde::{Deserialize, Serialize};
+    ///
+    /// type Bus = LocalMemoryBroker<8>;
+    ///
+    /// #[derive(Serialize, Deserialize, Outgoing)]
+    /// #[outgoing(name = "orders")]
+    /// struct Order {
+    ///     id: u64,
+    /// }
+    ///
+    /// #[derive(Debug, PartialEq, Serialize, Deserialize, Outgoing)]
+    /// struct Quote {
+    ///     price: u64,
+    /// }
+    ///
+    /// #[derive(Debug, PartialEq, Serialize, Deserialize, Outgoing)]
+    /// #[outgoing(name = "quotes.request")]
+    /// struct QuoteRequest {
+    ///     id: u64,
+    /// }
+    ///
+    /// #[derive(OutSlot)]
+    /// #[publishes(QuoteRequest)]
+    /// struct Pricing;
+    ///
+    /// /// Requests a quote from the pricing service, to be sent to `quotes.inbox`.
+    /// #[subscriber(LocalMemorySource::new("orders"))]
+    /// async fn price(order: &Order, Out(pricing): Out<impl Publisher, Pricing>) -> HandlerOutcome {
+    ///     let mut headers = HeaderMap::new();
+    ///     headers.insert("reply-to", "quotes.inbox");
+    ///     let request = QuoteRequest { id: order.id };
+    ///     match pricing.message(&request).with_headers(headers).publish().await {
+    ///         Ok(()) => HandlerOutcome::ack(),
+    ///         Err(_) => HandlerOutcome::retry(),
+    ///     }
+    /// }
+    ///
+    /// #[subscriber(LocalMemorySource::new("quotes.inbox"))]
+    /// async fn quoted(_quote: &Quote) -> HandlerOutcome {
+    ///     HandlerOutcome::ack()
+    /// }
+    ///
+    /// /// The app `main` runs.
+    /// fn app() -> RustStream {
+    ///     RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(Bus::new(), |b| {
+    ///         b.include(price)
+    ///             .out(Pricing, LocalMemoryPublish)
+    ///             .include(quoted)
+    ///     })
+    /// }
+    ///
+    /// async fn an_order_is_quoted() -> Result<(), Box<dyn std::error::Error>> {
+    ///     let tb = TestApp::with(app(), |stand_ins| {
+    ///         stand_ins
+    ///             .broker::<Bus>()
+    ///             .respond("quotes.request", |request: &QuoteRequest| Quote {
+    ///                 price: request.id * 10,
+    ///             });
+    ///     })
+    ///     .await?;
+    ///     tb.broker::<Bus>().message(&Order { id: 4 }).publish().await?;
+    ///
+    ///     tb.broker::<Bus>()
+    ///         .subscriber("quotes.inbox")
+    ///         .assert_called_once()
+    ///         .with(&Quote { price: 40 });
+    ///     tb.shutdown().await?;
+    ///     Ok(())
+    /// }
+    ///
+    /// pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+    ///     Runtime::new()?.block_on(an_order_is_quoted())
+    /// }
+    /// # }
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// #     #[cfg(feature = "json")]
+    /// #     demo::run()?;
+    /// #     Ok(())
+    /// # }
+    /// ```
+    pub async fn with<A: App>(
+        mut app: A,
+        stand_ins: impl FnOnce(&mut StandIns<A::State>),
+    ) -> Result<Self, TestError> {
+        let mut collected = StandIns::new(Staged(app.stand_in_parts()));
+        stand_ins(&mut collected);
+        app.put_stand_ins(collected.finish()?.0);
         Self::run(app, StateSource::App).await
     }
 
@@ -290,9 +427,10 @@ impl TestApp {
     ///
     /// # Panics
     ///
-    /// Panics if the app has no broker of type `B`, or more than one.
+    /// Panics if the app has no broker of type `B`, or more than one (address by label with
+    /// [`broker_named`](Self::broker_named) instead).
     #[must_use]
-    pub fn broker<B: ruststream_core::Broker + 'static>(&self) -> BrokerHandle<'_> {
+    pub fn broker<B: Broker + 'static>(&self) -> BrokerHandle<'_> {
         let mut matches = self
             .running
             .connected()
@@ -303,10 +441,92 @@ impl TestApp {
             .unwrap_or_else(|| panic!("the app has no broker of type {}", type_name::<B>()));
         assert!(
             matches.next().is_none(),
-            "the app has more than one broker of type {}",
+            "the app has more than one broker of type {}; address one with broker_named(label)",
             type_name::<B>(),
         );
-        let broker = registration_of(TypeId::of::<B>())
+        self.handle(scope_id, connected)
+    }
+
+    /// Addresses the broker registered under `label` (see
+    /// [`with_broker_labeled`](ruststream_runtime_compio::RustStream::with_broker_labeled)).
+    ///
+    /// # Panics
+    ///
+    /// Panics if no broker carries `label`.
+    ///
+    /// # Examples
+    ///
+    /// Two buses of one type, one a region, and a frame published to one of them.
+    ///
+    /// ```
+    /// use compio::runtime::Runtime;
+    /// use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};
+    /// use ruststream::runtime::compio::{AppInfo, RustStream};
+    /// use ruststream::runtime::HandlerOutcome;
+    /// use ruststream::testing::compio::TestApp;
+    /// use ruststream::{Deserialized, Outgoing, Serialized, subscriber};
+    ///
+    /// type Bus = LocalMemoryBroker<4>;
+    ///
+    /// /// A temperature frame, as the sensor sends its bytes.
+    /// #[derive(Deserialized)]
+    /// struct Reading<'a>(&'a [u8]);
+    ///
+    /// #[subscriber(LocalMemorySource::new("sensors/temp"))]
+    /// async fn on_reading(reading: &Reading<'_>) -> HandlerOutcome {
+    ///     let _ = reading.0;
+    ///     HandlerOutcome::ack()
+    /// }
+    ///
+    /// /// The app `main` runs, with a bus for each region.
+    /// fn app() -> RustStream {
+    ///     RustStream::new(AppInfo::new("sensors", "0.1.0"))
+    ///         .with_broker_labeled("north", Bus::new(), |b| b.include(on_reading))
+    ///         .with_broker_labeled("south", Bus::new(), |b| b.include(on_reading))
+    /// }
+    ///
+    /// /// A frame as the test's sensor sends it.
+    /// #[derive(Outgoing, Serialized)]
+    /// #[outgoing(name = "sensors/temp")]
+    /// struct Sent(&'static [u8]);
+    ///
+    /// async fn the_north_bus_reads_its_own_frame() -> Result<(), Box<dyn std::error::Error>> {
+    ///     let tb = TestApp::start(app()).await?;
+    ///     tb.broker_named("north").message(&Sent(b"21")).publish().await?;
+    ///
+    ///     tb.broker_named("north")
+    ///         .subscriber("sensors/temp")
+    ///         .assert_called_once()
+    ///         .with_raw(b"21");
+    ///     tb.broker_named("south")
+    ///         .subscriber("sensors/temp")
+    ///         .assert_called(0);
+    ///     tb.shutdown().await?;
+    ///     Ok(())
+    /// }
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// #     Runtime::new()?.block_on(the_north_bus_reads_its_own_frame())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn broker_named(&self, label: &str) -> BrokerHandle<'_> {
+        let (scope_id, (_, connected)) = self
+            .running
+            .connected()
+            .enumerate()
+            .find(|(_, (given, _))| *given == Some(label))
+            .unwrap_or_else(|| panic!("no broker labeled {label:?}"));
+        self.handle(scope_id, connected)
+    }
+
+    /// The handle of the broker the app connected as `scope_id`, through the test view its
+    /// type registered.
+    fn handle<'a>(
+        &'a self,
+        scope_id: usize,
+        connected: &'a (dyn ConnectedLifecycle + 'static),
+    ) -> BrokerHandle<'a> {
+        let broker = registration_of(connected.broker_type())
             .and_then(|registration| registration.resolve(connected.as_any()))
             .expect("an in-process broker connected through its registration");
         BrokerHandle {

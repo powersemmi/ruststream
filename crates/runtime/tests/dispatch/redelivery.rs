@@ -15,7 +15,8 @@ use ruststream::{
     SubscriptionSource, nonzero, subscriber,
 };
 
-use super::error::{Job, ManagedQueue, Queue, RETRY_DELAY};
+use super::error::{Job, ManagedQueue, RETRY_DELAY};
+use crate::copied_queue::Queue;
 use crate::log_capture;
 
 /// Gives up after three tries, on a subscription whose copies this process publishes.
@@ -50,24 +51,22 @@ async fn startup_names_who_applies_each_retry_declaration() {
     let _tb = TestApp::start(app).await.expect("harness start");
 
     let lines = captured.lines_with("retry declaration;");
-    let announced = |subscription: &str, applied_by: &str| {
-        lines.iter().any(|line| {
-            line.contains(&format!("subscription={subscription}"))
-                && line.contains(&format!("applied_by=\"{applied_by}\""))
-        })
-    };
-    assert!(announced("published", "runtime"), "{lines:?}");
-    assert!(announced("moved", "broker"), "{lines:?}");
-    for needle in [
-        "max_attempts=Some(3)",
-        "published.dead",
-        "max_attempts=Some(5)",
-        "moved.dead",
+    for (subscription, applied_by, max_attempts, dead_letter) in [
+        ("published", "runtime", 3, "published.dead"),
+        ("moved", "broker", 5, "moved.dead"),
     ] {
-        assert!(
-            lines.iter().any(|line| line.contains(needle)),
-            "{needle}: {lines:?}"
-        );
+        let subscription = format!("subscription={subscription}");
+        let line = lines
+            .iter()
+            .find(|line| line.contains(&subscription))
+            .unwrap_or_else(|| panic!("{subscription}: {lines:?}"));
+        for needle in [
+            format!("applied_by=\"{applied_by}\""),
+            format!("max_attempts=Some({max_attempts})"),
+            dead_letter.to_owned(),
+        ] {
+            assert!(line.contains(&needle), "{needle}: {line}");
+        }
     }
 }
 

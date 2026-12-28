@@ -459,7 +459,8 @@ async fn bulk(chunks: &[Message<ChunkMeta, Chunk>]) -> HandlerOutcome {
     aligned(chunks)
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+// Paused time keeps the buffer's deadline from closing a batch between two publishes.
+#[tokio::test(start_paused = true)]
 async fn a_batch_handler_reads_one_header_contract_per_element() {
     let app = RustStream::new(AppInfo::new("typed-headers-batch", "1.0"))
         .with_broker(MemoryBroker::new(), |b| b.include(bulk.batch(nonzero!(2))));
@@ -488,6 +489,7 @@ async fn a_batch_handler_reads_one_header_contract_per_element() {
     // without one never reached the handler, and the rest arrived in order.
     let broker = tb.broker::<MemoryBroker>();
     let handled = broker.subscriber("chunks.bulk");
+    broker.subscriber("chunks.bulk").assert_batch_sizes(&[1, 2]);
     assert!(
         handled
             .outcomes()

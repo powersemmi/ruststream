@@ -229,7 +229,15 @@ impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
     /// rejected, which keeps the broker's own dead-letter policy in play where one is configured.
     /// The count is the broker's own where the transport keeps one
     /// ([`IncomingMessage::redelivery_count`](crate::IncomingMessage::redelivery_count)) and the
-    /// framework's `x-ruststream-retry-count` header otherwise, never both.
+    /// framework's `x-ruststream-retry-count` header otherwise, never both. A subscription mode
+    /// whose [`CountsDeliveries::uncounted`](crate::CountsDeliveries::uncounted) says it keeps no
+    /// count is read by the header alone.
+    ///
+    /// A cap needs a source of the count: the broker counts the deliveries of the subscription
+    /// and its descriptor declares [`Counted`](crate::Counted), or the retry copy carries a header
+    /// the subscription reads back. Where the types at the mount site rule out both, the
+    /// registration does not compile. Where only a value does, the destination's name or the
+    /// subscription's mode, the service refuses to start.
     ///
     /// Declared once per registration, before `out_retry(policy)` names the publisher the copies
     /// leave through. Where the broker applies a delivery limit itself, the subscription
@@ -246,15 +254,23 @@ impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
     /// counts none the runtime republishes the delivery at once so the count travels with it, so
     /// under a cap an immediate retry is no longer a broker requeue.
     ///
+    /// One limit: where the broker keeps no count, a transform that names the destination of a copy
+    /// has to name destinations that take headers, because a copy sent to any other name leaves
+    /// without its count and is only logged as a warning.
+    ///
     /// # Examples
     ///
-    /// ```no_run
+    /// ```
+    /// # #[cfg(not(feature = "json"))]
+    /// # fn main() {}
     /// # #[cfg(feature = "json")]
-    /// # fn build() {
+    /// # #[tokio::main(flavor = "current_thread")]
+    /// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// use ruststream::memory::MemoryBroker;
-    /// use ruststream::runtime::{HandlerOutcome, Router, RouterDef};
+    /// use ruststream::runtime::{AppInfo, HandlerOutcome, Router, RouterDef, RustStream};
     /// use ruststream::{nonzero, subscriber};
-    /// # #[derive(serde::Deserialize)]
+    /// use ruststream::testing::TestApp;
+    /// # #[derive(ruststream::Outgoing, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
     /// # struct Order { id: u64 }
     ///
     /// #[subscriber("orders")]
@@ -270,6 +286,23 @@ impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
     ///         .dead_letter("orders.dead")
     ///         .build()
     /// }
+    ///
+    /// let app = RustStream::new(AppInfo::new("billing", "0.1.0"))
+    ///     .with_broker(MemoryBroker::new(), |b| b.include_router(routes()));
+    /// let tb = TestApp::start(app).await?;
+    /// let order = Order { id: 7 };
+    /// let broker = tb.broker::<MemoryBroker>();
+    /// broker.message(&order).to("orders").publish().await?;
+    /// tb.settle().await?;
+    ///
+    /// // Five attempts in all, then the dead-letter destination.
+    /// tb.broker::<MemoryBroker>()
+    ///     .subscriber("orders")
+    ///     .assert_called(5);
+    /// tb.broker::<MemoryBroker>()
+    ///     .published::<Order>("orders.dead")
+    ///     .assert_called_once();
+    /// # Ok(())
     /// # }
     /// ```
     #[allow(clippy::type_complexity)] // the chain's own state; an alias would hide the position
@@ -288,12 +321,17 @@ impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
     /// A plain destination, the way a reply's is: a name template does not resolve here, because
     /// nothing binds its placeholders. The delivery is republished there as it arrived - payload
     /// and headers, with the retry-count header incremented - so a dead-letter consumer reads the
-    /// message the handler could not process. The generated `AsyncAPI` document reports it as a
-    /// channel this registration publishes to.
+    /// message the handler could not process. A destination that takes no headers gets the payload
+    /// alone. The generated `AsyncAPI` document reports it as a channel this registration
+    /// publishes to.
     ///
     /// Declared on its own, without [`max_attempts`](Self::max_attempts), it takes over every
     /// copy: a handler that asks for a retry has its delivery sent there instead of back to the
     /// subscription.
+    ///
+    /// A dead letter needs a source of the count as a cap does
+    /// ([`max_attempts`](Self::max_attempts)). Where the types at the mount site rule one out, the
+    /// registration does not compile. Where only a value does, the service refuses to start.
     ///
     /// Declared once per registration, before `out_retry(policy)`. Where the broker applies a
     /// dead-letter destination itself, the subscription descriptor takes the declaration into its
@@ -302,27 +340,47 @@ impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
     ///
     /// # Examples
     ///
-    /// ```no_run
+    /// ```
+    /// # #[cfg(not(feature = "json"))]
+    /// # fn main() {}
     /// # #[cfg(feature = "json")]
-    /// # fn build() {
+    /// # #[tokio::main(flavor = "current_thread")]
+    /// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// use ruststream::memory::MemoryBroker;
-    /// use ruststream::runtime::{HandlerOutcome, Router, RouterDef};
-    /// use ruststream::subscriber;
-    /// # #[derive(serde::Deserialize)]
+    /// use ruststream::runtime::{AppInfo, HandlerOutcome, Router, RouterDef, RustStream};
+    /// use ruststream::{nonzero, subscriber};
+    /// use ruststream::testing::TestApp;
+    /// # #[derive(ruststream::Outgoing, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
     /// # struct Order { id: u64 }
     ///
     /// #[subscriber("orders")]
     /// async fn reconcile(order: &Order) -> HandlerOutcome {
+    ///     // The ledger cannot be reached yet, so a later delivery may find it. The cap ends the
+    ///     // attempts, and the order goes to the dead-letter destination.
     ///     let _ = order.id;
-    ///     HandlerOutcome::ack()
+    ///     HandlerOutcome::retry()
     /// }
     ///
     /// fn routes() -> impl RouterDef<MemoryBroker> {
     ///     Router::<MemoryBroker>::new()
     ///         .include(reconcile)
+    ///         .max_attempts(nonzero!(3u32))
     ///         .dead_letter("orders.dead")
     ///         .build()
     /// }
+    ///
+    /// let app = RustStream::new(AppInfo::new("billing", "0.1.0"))
+    ///     .with_broker(MemoryBroker::new(), |b| b.include_router(routes()));
+    /// let tb = TestApp::start(app).await?;
+    /// let order = Order { id: 7 };
+    /// let broker = tb.broker::<MemoryBroker>();
+    /// broker.message(&order).to("orders").publish().await?;
+    /// tb.settle().await?;
+    ///
+    /// tb.broker::<MemoryBroker>()
+    ///     .published::<Order>("orders.dead")
+    ///     .assert_called_once();
+    /// # Ok(())
     /// # }
     /// ```
     #[allow(clippy::type_complexity)] // the chain's own state; an alias would hide the position

@@ -128,6 +128,7 @@ mod redelivery;
 // the delivery context takes it up once the body builds without `alloc`
 mod registrations;
 mod retry;
+mod returned;
 mod router;
 #[cfg(feature = "asyncapi")]
 mod schema_doc;
@@ -185,14 +186,15 @@ pub use dispatch::{Placement, RETRY_COUNT_HEADER, Workers};
 #[cfg(ruststream_alloc)]
 pub use dynstack::{DynMiddleware, DynStack, DynStackHandler, Next};
 #[doc(hidden)]
-pub use extract::{AnyContext, ContextOf, FoldedContext, JoinSlot};
+pub use extract::{AnyContext, ContextOf, FoldedContext, JoinSlot, Supplies, supply};
 pub use extract::{Ctx, CtxKey, FromContext, FromRef, Headers, State};
 #[doc(hidden)]
 pub use failure::DispatchFailure;
 pub use failure::{FailurePolicies, FailurePolicy};
 #[doc(hidden)]
 pub use handle::{
-    AnyOutPos, MaybeSendSink, SelectEntry, SlotAdmit, SlotEntry, SlotPublish, SlotResponsesIn,
+    AnyOutPos, DeclaredBodies, ListedBody, MaybeSendSink, PublishingEntry, PublishingSlot,
+    RequestingEntry, SelectEntry, SetBody, SlotAdmit, SlotEntry, SlotPublish, SlotResponsesIn,
     SlotTransactions,
 };
 #[doc(hidden)]
@@ -246,6 +248,8 @@ pub use publish_failure::{
 };
 #[cfg(any(not(ruststream_alloc), test))]
 pub use registrations::RegistrationsFull;
+#[doc(hidden)]
+pub use returned::{Returned, Unchanged, generic_batch_result, generic_outcome};
 #[doc(hidden)]
 pub use slot::BindSlotsBody;
 // The status half of `HandlerOutcome`, for the feature modules outside `runtime` that read it.
@@ -326,17 +330,21 @@ pub use publish::{
     TransactionalReply, TypedPublisher, WaitsForNothing, WireBytes, WirePayload, Within,
 };
 pub use publish::{
-    BatchPublishTransform, BatchPublishTransformStack, BatchTransformIdentity, BoundSegment,
-    CallCodec, ContextKind, DecodedResponse, EncodedWire, ForBatch, ForReply, ForSlot,
-    HeaderSource, HeadersUnset, MapHeaders, MessageBody, MessageResponse, MessageWire,
-    MissingSegment, Names, OutPipeline, Outgoing, OutgoingName, PipelinePublishError, PublishAt,
-    PublishBuilder, PublishCodec, PublishContext, PublishError, PublishExt, PublishHeaders,
-    PublishIdentity, PublishLayer, PublishNext, PublishPipeline, PublishSink, PublishStack,
-    PublishTransform, PublishTransformIdentity, PublishTransformStack, Reads, ReadsResponses,
-    Request, RequestAt, RequestError, RequestSink, ResolvedName, ResponseModel, SatisfiesContract,
-    SentRequest, SerializedWire, SlotContext, SuppliedName, TemplateAddress,
-    TransactionPublishError, TransactionScope, TypedHeaders, TypedTransaction, UnnamedCodec,
-    WithPlaces, for_batch,
+    BareOutgoing, BarePublishLayer, BarePublishNext, BatchPublishTransform,
+    BatchPublishTransformStack, BatchTransformIdentity, BoundSegment, CallCodec, ContextKind,
+    DecodedResponse, EncodedWire, ForBatch, ForReply, ForSlot, HeaderSource, HeadersUnset,
+    MapHeaders, MessageBody, MessageResponse, MessageWire, MissingSegment, Names, OutPipeline,
+    Outgoing, OutgoingName, OverPipeline, PipelinePublishError, PublishAt, PublishBuilder,
+    PublishCodec, PublishContext, PublishError, PublishExt, PublishHeaders, PublishIdentity,
+    PublishLayer, PublishNext, PublishPipeline, PublishSink, PublishStack, PublishTransform,
+    PublishTransformIdentity, PublishTransformStack, Reads, ReadsResponses, Request, RequestAt,
+    RequestError, RequestSink, ResolvedName, ResponseModel, SatisfiesContract, SentRequest,
+    SerializedWire, SlotContext, SuppliedName, TemplateAddress, TransactionPublishError,
+    TransactionScope, TypedHeaders, TypedTransaction, UnnamedCodec, WithPlaces, for_batch,
+};
+#[doc(hidden)]
+pub use publish::{
+    HeadersOptional, QueueOf, ReplyLeaf, ReplyOf, RetryCopiesAndDeadLettersOf, ServesBare, SlotOf,
 };
 #[doc(hidden)]
 pub use publish::{
@@ -357,11 +365,12 @@ pub use publish::message_of;
 pub use publishing::PublishingHandler;
 #[doc(hidden)]
 pub use redelivery::{
-    AddressedCopy, AppliesDeclaration, BoundRetry, CopiesAddressed, CopyName, CopyPathAddress,
-    CopyPathPairing, CopyPublisher, DeclaredOn, KeepCopies, KeptAddress, KeptTransforms,
-    LocalRetrySlot, NamedRetry, NoCopies, NoCopyPath, NoPairing, NoRetry, OpenedSubscription,
-    PairCopies, PairSlot, PrepareCopy, PublishesCopiesHere, RetryCopies, RetryLeaf, RetryParts,
-    RetryRoute, RetrySetup, RetrySlot, ScopeDelivery, SlotAddress, Undeclared, UnnamedRetry,
+    AddressedCopy, AppliesDeclaration, BoundRetry, CopiesAddressed, CopiesThrough, CopiesUnder,
+    CopyEnvelope, CopyName, CopyPathAddress, CopyPathPairing, CopyPublisher, CountSource,
+    DeclaredOn, DefaultCopies, KeepCopies, KeepsCount, KeptAddress, KeptTransforms, LocalRetrySlot,
+    NamedRetry, NoCopies, NoCopyPath, NoPairing, NoRetry, OpenedSubscription, PairCopies, PairSlot,
+    PrepareCopy, PublishesCopiesHere, ReadsCount, RetryCopies, RetryLeaf, RetryParts, RetryRoute,
+    RetrySetup, RetrySlot, ScopeDelivery, SlotAddress, Undeclared, UnnamedRetry,
     open_mounted_subscriber,
 };
 pub use retry::Retry;
@@ -378,12 +387,13 @@ pub use router::RefusalRoom;
 pub use router::RouterHandlers;
 #[doc(hidden)]
 pub use router::{
-    AttachDeclaration, AttachRetry, Balance, BatchPublishInjectMount, BatchPublishMount, BodyFits,
-    ChainHead, DefaultReply, LayerFits, OpenLayered, OpenRoutes, OpenedBatchRoute, OpenedRoute,
-    Plain, Poison, PoisonAt, PoisonMode, Poisoned, PoolFits, PublishInjectMount, PublishMount,
-    RawReplyInjectMount, RawReplyMount, ReplyAttachment, RetryDestinationsDeclared, RouteMetadata,
-    RouteSubscription, RouterBroker, RouterCommit, RouterMount, RouterPipe, RunRoutes, RunsBatches,
-    SplitHead, TakesWorkers,
+    AttachDeclaration, AttachRetry, AttemptsCounted, Balance, BatchPublishInjectMount,
+    BatchPublishMount, BodyFits, ChainHead, DefaultReply, LayerFits, OpenLayered, OpenRoutes,
+    OpenedBatchRoute, OpenedRoute, Plain, Poison, PoisonAt, PoisonMode, Poisoned, PoolFits,
+    PublishInjectMount, PublishMount, PublishesUnder, RawReplyInjectMount, RawReplyMount,
+    ReplyAttachment, RetryDestinationsDeclared, RouteMetadata, RouteSubscription, RouterBroker,
+    RouterCommit, RouterMount, RouterPipe, RunRoutes, RunsBatches, SplitHead, TakesPublishLayer,
+    TakesWorkers,
 };
 #[doc(hidden)]
 pub use router::{

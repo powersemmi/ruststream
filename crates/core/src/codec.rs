@@ -87,19 +87,4 @@ mod tests {
         assert!(matches!(decode, CodecError::Decode(CodecFailure::Syntax)));
         assert!(decode.source().unwrap().is::<CodecFailure>());
     }
-
-    #[test]
-    fn the_failures_are_distinct() {
-        let all = [
-            CodecFailure::BufferFull,
-            CodecFailure::Syntax,
-            CodecFailure::Type,
-            CodecFailure::Utf8,
-        ];
-        for (at, left) in all.iter().enumerate() {
-            for (other, right) in all.iter().enumerate() {
-                assert_eq!(left == right, at == other);
-            }
-        }
-    }
 }

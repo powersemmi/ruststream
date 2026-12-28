@@ -153,10 +153,21 @@ impl PipelinePublish {
                             started: scope.coordinator.tick(),
                             finished: 0,
                         },
+                        copy: false,
                     };
                     Bookkept::new((scope.coordinator.clone(), publishing(), publish))
                 })
                 .ok()
+        }))
+    }
+
+    /// Says whether the message captured is a retry copy or a dead letter, which a live settle
+    /// does not await by its body.
+    pub(crate) fn of_copy(self, copy: bool) -> Self {
+        Self(self.0.map(|captured| {
+            let (coordinator, origin, mut publish) = captured.into_inner();
+            publish.copy = copy;
+            Bookkept::new((coordinator, origin, publish))
         }))
     }
 
@@ -182,22 +193,41 @@ fn raw_of<Payload: AsRef<[u8]>>(msg: &OutgoingMessage<'_, Payload>) -> RawMessag
         .with_headers(msg.headers().clone())
 }
 
+/// Notes the elements of a batch the dispatch settles without handing them to the handler, by
+/// their bodies.
+pub(crate) fn note_refused<'a>(bodies: impl Iterator<Item = &'a [u8]>) {
+    harness_section(|| {
+        let _ = HARNESS.try_with(|scope| {
+            let bodies = bodies.map(Bytes::copy_from_slice);
+            scope.coordinator.note_refused(scope.subscription, bodies);
+        });
+    });
+}
+
 /// Records one batch against the harness driving the current dispatch task, if any: the batch
 /// settle path knows the deliveries and their settlements but not which harness (if any) is
 /// watching, and it sits behind four call sites whose signatures would otherwise all have to
 /// carry one.
-pub(crate) fn record_batch(name: &str, deliveries: impl IntoIterator<Item = Delivered>) {
-    harness_section(|| record_batch_in_harness(name, deliveries));
+pub(crate) fn record_batch(
+    name: &str,
+    deliveries: impl IntoIterator<Item = Delivered>,
+    panicked: bool,
+) {
+    harness_section(|| record_batch_in_harness(name, deliveries, panicked));
 }
 
-fn record_batch_in_harness(name: &str, deliveries: impl IntoIterator<Item = Delivered>) {
+fn record_batch_in_harness(
+    name: &str,
+    deliveries: impl IntoIterator<Item = Delivered>,
+    panicked: bool,
+) {
     let _ = HARNESS.try_with(|scope| {
         let due = scope.coordinator.record(Record {
             scope_id: scope.scope_id,
             subscription: scope.subscription,
             name: name.to_owned(),
             deliveries: deliveries.into_iter().collect(),
-            panicked: false,
+            panicked,
             decode_failed: false,
         });
         if let Some(due) = due {
@@ -365,7 +395,7 @@ pub enum Outcome {
 /// dispatcher settled it (`None` when a fail-fast panic left the message unsettled).
 #[doc(hidden)]
 #[derive(Debug)]
-pub struct Delivered {
+pub(crate) struct Delivered {
     pub(crate) raw: Bytes,
     /// A clone of the carried value, taken only on the carried lane: that value never was bytes,
     /// so the payload cannot stand for it.

@@ -33,7 +33,6 @@ serde-json-core = { version = "0.7.0", optional = true, default-features = false
 [dev-dependencies]
 # Counts this thread's allocations, so a test reads what a delivery costs.
 allocation-counter = "0.8.1"
-trybuild = "1"
 
 # The sources are the runtime's, and name features this build never has.
 [lints.rust]

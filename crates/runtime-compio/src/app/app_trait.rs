@@ -13,7 +13,7 @@ use super::{AppInfo, RunningApp, RustStream, RustStreamError};
 
 mod sealed {
     #[cfg(feature = "testing")]
-    use crate::{InProcessStart, RunningApp, StartFailure};
+    use crate::{InProcessStart, RunningApp, StandInParts, StartFailure};
 
     /// Closes [`App`](super::App) to [`RustStream`](super::RustStream), and carries what the test
     /// harness needs from an app a builder hands it as `impl App`.
@@ -21,6 +21,14 @@ mod sealed {
         /// The state the app's handlers read, which the test harness is typed by.
         #[cfg(feature = "testing")]
         type State: Send + Sync + 'static;
+
+        /// Takes the app's brokers for the harness to mount stand-ins on.
+        #[cfg(feature = "testing")]
+        fn stand_in_parts(&mut self) -> StandInParts<Self::State>;
+
+        /// Gives the brokers back, with the stand-ins in front of the app's own mounts.
+        #[cfg(feature = "testing")]
+        fn put_stand_ins(&mut self, parts: StandInParts<Self::State>);
 
         /// Starts the app in process on the calling runtime.
         #[cfg(feature = "testing")]
@@ -42,6 +50,14 @@ mod sealed {
         State: Send + Sync + 'static,
     {
         type State = State;
+
+        fn stand_in_parts(&mut self) -> StandInParts<State> {
+            super::RustStream::stand_in_parts(self)
+        }
+
+        fn put_stand_ins(&mut self, parts: StandInParts<State>) {
+            super::RustStream::put_stand_ins(self, parts);
+        }
 
         fn start_in_process(
             self,

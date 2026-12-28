@@ -17,10 +17,10 @@ use core::fmt;
 use core::num::NonZeroUsize;
 use ruststream_core::{BatchSlot, MaybeSend, MaybeSendSync};
 
-use crate::batch::{BatchVec, Gather};
+use crate::batch::BatchVec;
 use crate::{BuildBatchContext, Settle};
 
-use super::batch::{BatchHandler, BatchResult, decode_batch, settle_batch};
+use super::batch::{BatchHandler, BatchResult, Collected, decode_batch, settle_batch};
 use super::context::Context;
 use super::dispatch::Workers;
 use super::failure::{FailurePolicies, FailurePolicy};
@@ -57,7 +57,8 @@ pub trait BatchInjectDef: MaybeSendSync {
         Workers::sequential()
     }
 
-    /// The failure policy for a batch-handler panic and a per-element decode failure.
+    /// The failure policy for a batch-handler panic, which settles the whole batch, and for a
+    /// per-element decode failure.
     fn failure_policies(&self) -> FailurePolicies {
         FailurePolicies::default()
     }
@@ -170,19 +171,19 @@ where
     State: MaybeSendSync,
 {
     type Scratch = BatchVec<<Def::Input as InputKind>::Owned>;
-    type Taken = BatchVec<Msg>;
+    type Taken = Collected<Msg>;
 
-    fn taken(size: NonZeroUsize) -> BatchVec<Msg> {
-        BatchVec::with_room(size.get())
+    fn taken(size: NonZeroUsize) -> Collected<Msg> {
+        Collected::with_room(size.get())
     }
 
-    fn load(taken: &mut BatchVec<Msg>, slot: &mut Batch) {
-        slot.hand_over(taken);
+    fn load(taken: &mut Collected<Msg>, slot: &mut Batch) {
+        taken.load(slot);
     }
 
     async fn handle_batch<Host: SendHost<Def::Context>>(
         &self,
-        batch: &mut BatchVec<Msg>,
+        batch: &mut Collected<Msg>,
         values: &mut Self::Scratch,
         ctx: &mut Context<'_, Def::Context, State>,
         host: &Host,

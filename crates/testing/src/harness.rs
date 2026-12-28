@@ -28,11 +28,13 @@ use ruststream_runtime::testing::HookFailures;
 mod brokers;
 mod busy;
 mod drive;
+mod staged;
 
 pub use brokers::TestBrokers;
 use brokers::registration_of;
 pub(crate) use brokers::{BrokerEntry, Mode};
 use busy::until_idle;
+pub(crate) use staged::Staged;
 
 /// The default cap on dispatched deliveries before [`TestApp::publish`] gives up driving a reaction
 /// to quiescence. Guards against a non-terminating requeue loop.
@@ -52,8 +54,10 @@ const DEFAULT_SETTLE_DEADLINE: Duration = Duration::from_secs(10);
 /// per-broker assertions addressed by the production broker type, so one test body runs in both
 /// modes and only the start call differs.
 ///
-/// Build one with [`start`](Self::start) (runs the app's real `on_startup`) or
-/// [`with_state`](Self::with_state) (injects a mirror state for non-broker dependencies). Drive
+/// Build one with [`start`](Self::start) (runs the app's real `on_startup`),
+/// [`with_state`](Self::with_state) (injects a mirror state for non-broker dependencies) or
+/// [`with`](Self::with) (adds [stand-ins](crate::StandIns) for the other services); against running
+/// brokers, [`start_live`](Self::start_live) or [`with_live`](Self::with_live). Drive
 /// input with [`broker`](Self::broker) / [`broker_named`](Self::broker_named) and assert on what
 /// happened.
 ///
@@ -67,7 +71,8 @@ const DEFAULT_SETTLE_DEADLINE: Duration = Duration::from_secs(10);
 ///
 /// ```
 /// # #[cfg(feature = "json")]
-/// # async fn demo() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+/// # #[tokio::main(flavor = "current_thread")]
+/// # async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 /// use ruststream::memory::MemoryBroker;
 /// use ruststream::runtime::{AppInfo, HandlerOutcome, RustStream};
 /// use ruststream::testing::TestApp;
@@ -101,6 +106,8 @@ const DEFAULT_SETTLE_DEADLINE: Duration = Duration::from_secs(10);
 ///     .settled(HandlerOutcome::ack());
 /// # Ok(())
 /// # }
+/// # #[cfg(not(feature = "json"))]
+/// # fn main() {}
 /// ```
 pub struct TestApp<State> {
     entries: Vec<BrokerEntry>,
@@ -157,9 +164,10 @@ impl<State: Send + Sync + 'static> TestApp<State> {
     /// [`TestError::Startup`] if a lifecycle hook fails, [`TestError::Connect`] if a broker fails
     /// to connect in process, or [`TestError::Subscribe`] if a subscription fails to open.
     ///
-    /// The app's publish pipeline is whatever it was built with: an app-wide
-    /// [`publish_layer`](ruststream_runtime_tokio::RustStream::publish_layer) is already baked into the mounted routes, so
-    /// the harness drives the same stack production would.
+    /// The publish pipeline is whatever the app was built with: the publish layers of the app
+    /// ([`publish_layer`](ruststream_runtime_tokio::RustStream::publish_layer)) and of its
+    /// routers are already part of the mounted routes, so the harness drives the same stack
+    /// production would.
     ///
     /// # Examples
     ///
@@ -239,6 +247,14 @@ impl<State: Send + Sync + 'static> TestApp<State> {
         A: App<State = State>,
     {
         let (coordinator, parts) = Self::prepare(app);
+        Self::in_process(coordinator, parts).await
+    }
+
+    /// Starts an app taken apart in process: its state, then its brokers, then the dispatch.
+    async fn in_process(
+        coordinator: Coordinator,
+        parts: TestParts<State>,
+    ) -> Result<Self, TestError> {
         let TestParts {
             brokers,
             starters,
@@ -304,13 +320,28 @@ impl<State: Send + Sync + 'static> TestApp<State> {
     /// the broker answers through [`TestableBroker::routes`](ruststream_runtime::testing::TestableBroker::routes): an
     /// equal name for [`MemoryBroker`](https://docs.rs/ruststream/latest/ruststream/memory/struct.MemoryBroker.html), every matching subscription
     /// for a broker that fans out, the one it picks for a broker that picks one. A subscription of
-    /// another broker never owes it. Each subscription counts what it handled itself, so two
+    /// another broker never owes it. Each subscription answers for what it handled itself, so two
     /// subscriptions reporting one name (two subscriptions on one topic) each owe the publish. The
     /// wait is bounded: ten seconds by default, [`start_live_within`](Self::start_live_within) sets
     /// another, and past it the call fails with [`TestError::NotSettled`] naming the subscription
     /// it was waiting on. A live [`advance`](Self::advance) lets the time pass for real, because
     /// the delay is the broker's own timer, so a live test runs on the running clock, and
     /// `start_live` refuses a paused one.
+    ///
+    /// The count of deliveries decides, and messages are told apart by their bodies, which only
+    /// adds waiting: a publish whose body has not come is waited for up to the deadline, so a
+    /// repeated or a redelivered message does not stand for it. Equal bodies on one subscription
+    /// are interchangeable. A delivery with a body no publish had is either that publish, changed
+    /// on the way (another envelope, a schema registry), or a message of someone else; the two
+    /// read the same, so the count decides only after a second with nothing running and nothing
+    /// happening. A body changed into the body of another publish reads as a duplicate of that
+    /// one, and the settle fails.
+    ///
+    /// A delivery a handler requeued is a redelivery on its way, and is waited for. A broker may
+    /// drop it instead, at a delivery limit of its own: after a second with nothing running and
+    /// nothing happening, it is given up on without an error and not waited for again. A deadline
+    /// that ends that second early fails with [`TestError::NotSettled`], as it does for a service
+    /// that retries without a limit.
     ///
     /// A publisher the service uses itself is outside this record: one kept in its state, one an
     /// `after_startup` hook is handed or pairs, one from
@@ -405,6 +436,17 @@ impl<State: Send + Sync + 'static> TestApp<State> {
             return Err(TestError::PausedClock);
         }
         let (coordinator, parts) = Self::prepare(app);
+        Self::live(coordinator, parts, 0, deadline).await
+    }
+
+    /// Starts an app taken apart against its running brokers. `stand_ins` is how many of the
+    /// subscriptions mounted last open first.
+    async fn live(
+        coordinator: Coordinator,
+        parts: TestParts<State>,
+        stand_ins: usize,
+        deadline: Duration,
+    ) -> Result<Self, TestError> {
         let TestParts {
             brokers,
             starters,
@@ -421,7 +463,10 @@ impl<State: Send + Sync + 'static> TestApp<State> {
         // As in process: the state first, the brokers after it.
         let state = state_init().await.map_err(TestError::Startup)?;
         let entries = connect_live(brokers).await?;
-        let subscriptions = test_hooks.subscriptions();
+        let mut subscriptions = test_hooks.subscriptions();
+        // The stand-ins are mounted after the app's subscriptions and open before them; a broker
+        // that picks between equal names is asked in the opening order.
+        subscriptions.rotate_right(stand_ins);
         let mode = Mode::Live {
             deadline,
             subscriptions,

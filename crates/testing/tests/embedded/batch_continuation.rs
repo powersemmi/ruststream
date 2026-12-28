@@ -9,8 +9,9 @@
 // The apps and their handlers are not `Send`: the harness polls them inside the test's future.
 #![allow(clippy::future_not_send)]
 
+use super::embedded_batch::{hold_if, publish_gated};
+
 use std::error::Error;
-use std::iter::once;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -38,9 +39,7 @@ struct Sent(&'static [u8]);
 
 /// Holds the handler for a second of the mock clock on a `gate` job.
 async fn hold_on_gate(jobs: &[Job<'_>]) {
-    if jobs.iter().any(|job| job.0 == b"gate") {
-        Timer::after(EmbassyDuration::from_secs(1)).await;
-    }
+    hold_if(jobs.iter().any(|job| job.0 == b"gate")).await;
 }
 
 /// Acks the batch and leaves one continuation for all of it.
@@ -104,15 +103,15 @@ async fn publish_batch(
     to: &str,
     jobs: [&'static [u8]; 3],
 ) -> Result<(), Box<dyn Error>> {
-    for job in once(&b"gate"[..]).chain(jobs) {
+    publish_gated(tb, &b"gate"[..], jobs, async |body| {
         tb.broker::<Bus>()
-            .message(&Sent(job))
+            .message(&Sent(body))
             .to(to)
             .publish()
             .await?;
-    }
-    tb.advance(Duration::from_secs(1)).await?;
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 #[test]

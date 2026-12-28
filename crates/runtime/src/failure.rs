@@ -24,6 +24,8 @@ use crate::host::Halt;
 /// of the offending message, except [`FailFast`](Self::FailFast), which tears the service down so
 /// an orchestrator restarts it.
 ///
+/// A panic in a batch handler settles every message of the batch by the panic policy.
+///
 /// # Examples
 ///
 /// ```
@@ -65,8 +67,8 @@ pub enum FailurePolicy {
     /// yet available, a schema not yet propagated).
     Retry,
     /// Requeue the message, but ask the broker to redeliver no sooner than the given delay:
-    /// `nack_after(..)`. A broker without native delayed redelivery takes the copy the runtime
-    /// publishes instead - see
+    /// `nack_after(..)`. On a broker without native delayed redelivery the runtime publishes a
+    /// copy instead, or requeues at once where the broker moves the deliveries itself - see
     /// [`HandlerOutcome::retry_after`](super::HandlerOutcome::retry_after).
     RetryAfter(Duration),
     /// Acknowledge the failed message to move past it: `ack`. A deliberate poison-message escape
@@ -76,6 +78,18 @@ pub enum FailurePolicy {
 }
 
 impl FailurePolicy {
+    /// The name `on_failure` writes the policy by.
+    #[cfg(any(feature = "std", feature = "testing"))]
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::FailFast => "fail_fast",
+            Self::Drop => "drop",
+            Self::Retry => "retry",
+            Self::RetryAfter(_) => "retry_after",
+            Self::Skip => "skip",
+        }
+    }
+
     /// Maps every non-fail-fast policy onto the [`HandlerResult`] that settles the message.
     ///
     /// [`FailFast`](Self::FailFast) has no settlement of its own (it tears the service down), so it
@@ -131,7 +145,8 @@ impl FailurePolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct FailurePolicies {
-    /// What to do when the handler panics. Defaults to [`FailurePolicy::FailFast`].
+    /// What to do when the handler panics. A batch handler's panic settles the whole batch by it.
+    /// Defaults to [`FailurePolicy::FailFast`].
     pub panic: FailurePolicy,
     /// What to do when a delivery's typed view cannot be materialized: the codec fails to decode
     /// the payload, a [`Headers`](super::Headers) contract fails to parse, the delivery carries

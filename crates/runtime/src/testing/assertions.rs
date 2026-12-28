@@ -614,7 +614,8 @@ impl SubscriberAssertions<'_> {
     ///
     /// ```
     /// # #[cfg(feature = "json")]
-    /// # async fn demo() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    /// # #[tokio::main(flavor = "current_thread")]
+    /// # async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     /// use std::sync::Arc;
     /// use std::sync::atomic::{AtomicUsize, Ordering};
     ///
@@ -654,6 +655,8 @@ impl SubscriberAssertions<'_> {
     /// assert_eq!(calls.load(Ordering::SeqCst), 1);
     /// # Ok(())
     /// # }
+    /// # #[cfg(not(feature = "json"))]
+    /// # fn main() {}
     /// ```
     pub fn on_call<Hook>(self, hook: Hook)
     where

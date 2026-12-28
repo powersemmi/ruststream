@@ -6,10 +6,10 @@ use crate::common;
 
 use common::{Event, Wire};
 
+use super::shard_router::{ShardPolicy, ShardRoutes, sent};
 use ruststream::memory::prelude::*;
-use ruststream::memory::{ConnectedMemoryBroker, MemoryPublisher};
 use ruststream::testing::TestApp;
-use ruststream::{FromFramework, OutgoingMessage, PairError};
+use ruststream::{FromFramework, OutgoingMessage};
 
 /// The payload view the slot-publishing body takes: the delivery's bytes, borrowed.
 #[derive(Deserialized)]
@@ -331,63 +331,6 @@ async fn the_raw_owned_transaction_settles_outside_the_slot() {
 // A slot left unbound is a compile error, not a runtime one: `.build()` does not exist until
 // every slot is bound, and the error names the missing slot (`MissingSlot<Audit>`). Covered by
 // the trybuild case `tests/ui/subscriber_out_unbound_slot.rs`.
-
-// A paired value that is NOT a publisher: a route router in the shape of a broker's
-// per-partition producer cache. The capability is broker-defined; the core knows nothing
-// about it.
-#[derive(Clone)]
-struct ShardRouter {
-    publisher: MemoryPublisher,
-}
-
-/// The broker-defined capability: pick a destination route for a shard.
-trait ShardRoutes {
-    fn route(&self, shard: u64) -> (&MemoryPublisher, &'static str);
-}
-
-impl ShardRoutes for ShardRouter {
-    fn route(&self, shard: u64) -> (&MemoryPublisher, &'static str) {
-        let dest = if shard.is_multiple_of(2) {
-            "slots.route.even"
-        } else {
-            "slots.route.odd"
-        };
-        (&self.publisher, dest)
-    }
-}
-
-// Grafted onto the arena entry once, for every marker, delegating through the entry's
-// transparent `Deref`: this is how a broker crate extends the slot vocabulary with its own
-// traits. A handler body holds the entry, so without this impl the capability is reachable by
-// autoderef for a method call but never satisfies a trait bound.
-impl<M, W: ShardRoutes, E, Pipe, Body> ShardRoutes for Slot<M, W, E, Pipe, Body> {
-    fn route(&self, shard: u64) -> (&MemoryPublisher, &'static str) {
-        (**self).route(shard)
-    }
-}
-
-/// The bound the graft buys: a helper generic over the capability, not over the concrete live
-/// type, takes the entry a handler body holds.
-// `Send` exactly where the entry is: the multi-thread runner checks it where it mounts the body.
-#[allow(clippy::future_not_send)]
-async fn sent<L: ShardRoutes>(routes: &L, event: &Event) -> bool {
-    let (publisher, dest) = routes.route(event.id);
-    publisher.message(event).to(dest).publish().await.is_ok()
-}
-
-/// The policy half: pure declaration pairing into the router, like a broker's
-/// `per_partition()` policy pairs into its producer cache. No `Clone`: resolution consumes it.
-struct ShardPolicy;
-
-impl PublishPolicy<ConnectedMemoryBroker> for ShardPolicy {
-    type Live = ShardRouter;
-
-    async fn pair(self, connected: &ConnectedMemoryBroker) -> Result<Self::Live, PairError> {
-        Ok(ShardRouter {
-            publisher: Publish.pair(connected).await?,
-        })
-    }
-}
 
 /// The handler bounds its slot with the broker-defined capability, not a core one.
 #[subscriber("slots.sharded")]

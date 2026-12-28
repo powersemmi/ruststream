@@ -21,7 +21,7 @@ The `Options` parameter is the settings it writes: `()`, or the broker's own typ
 `type Destination` is what it may do to the destination: [`Reads`](api:ruststream::runtime::Reads) leaves it alone, and [`Names`](./naming-transform.md) sets it.
 A transform that reads and sets nothing is generic over both, `impl<K: ContextKind, Options>`, and mounts anywhere.
 
-Transforms run in the order the chain writes them, then the app's [publish layers](../../middleware/publish-layer.md), then the send.
+Transforms run in the order the chain writes them, then the [publish layers](../../middleware/publish-layer.md), the router's before the app's, then the send.
 The chain is one type, built when the code compiles, so a transform costs only its own code.
 A reply of a [batch handler](../../batches.md) takes [batch transforms](./batch-transform.md) instead.
 A transform has no macro form: the same impl serves both forms, and only the mounting differs.

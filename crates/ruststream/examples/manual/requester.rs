@@ -290,9 +290,10 @@ impl Handle<QuoteRequest, Quote> for QuotePrice {
 fn app() -> impl App {
     RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
         // The broker's request policy: its live publisher sends requests.
-        b.include(subscriber("orders", Price).build())
+        b.include_router(other_requests())
+            .include(subscriber("orders", Price).build())
             .out(Pricing, Request)
-            // The reply goes to the address the request names.
+            // Each reply goes to the address its request names.
             .include(
                 subscriber("quotes.request", QuotePrice)
                     .reply()
@@ -305,30 +306,22 @@ fn app() -> impl App {
 }
 // --8<-- [end:app]
 
-/// The app with every handler of this file.
-fn full_app() -> impl App {
-    RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-        b.include(subscriber("orders.slow", PriceLater).build())
-            .out(Pricing, Request)
-            .include(subscriber("orders.stock", Reserve).build())
-            .out(Pricing, Request)
-            .include(
-                subscriber("quotes.request", QuotePrice)
-                    .reply()
-                    .to("quotes.unrouted")
-                    .build(),
-            )
-            .out_reply(Publish)
-            .transform(ToRequester)
-            .include(
-                subscriber("stock.request", CheckStock)
-                    .reply()
-                    .to("stock.unrouted")
-                    .build(),
-            )
-            .out_reply(Publish)
-            .transform(ToRequester)
-    })
+/// The other requesters of this file, and the stock service that responds to one of them.
+fn other_requests() -> impl RouterDef<MemoryBroker> {
+    Router::new()
+        .include(subscriber("orders.slow", PriceLater).build())
+        .out(Pricing, Request)
+        .include(subscriber("orders.stock", Reserve).build())
+        .out(Pricing, Request)
+        .include(
+            subscriber("stock.request", CheckStock)
+                .reply()
+                .to("stock.unrouted")
+                .build(),
+        )
+        .out_reply(Publish)
+        .transform(ToRequester)
+        .build()
 }
 
 // The scenarios are the tests below; the command in the header runs them.
@@ -341,7 +334,7 @@ mod tests {
     use ruststream::memory::prelude::*;
     use ruststream::testing::TestApp;
 
-    use super::{Order, Priced, Waiting, app, full_app};
+    use super::{Order, Priced, Waiting, app};
 
     #[tokio::test]
     async fn an_order_is_priced_by_the_quote_service() -> Result<(), Box<dyn Error>> {
@@ -366,7 +359,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_handler_works_on_while_the_request_is_out() -> Result<(), Box<dyn Error>> {
-        let tb = TestApp::start(full_app()).await?;
+        let tb = TestApp::start(app()).await?;
         let broker = tb.broker::<MemoryBroker>();
         broker
             .message(&Order { id: 4 })
@@ -387,7 +380,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_order_nothing_is_left_for_is_dropped() -> Result<(), Box<dyn Error>> {
-        let tb = TestApp::start(full_app()).await?;
+        let tb = TestApp::start(app()).await?;
         let broker = tb.broker::<MemoryBroker>();
         broker
             .message(&Order { id: 4 })

@@ -20,7 +20,7 @@ By hand, a handler bounds its slot `Out<impl TransactionalPublisher, Marker>` an
 It returns a [`TransactionScope`](api:ruststream::runtime::TransactionScope) that owns the transaction, and publishes go through the scope's [builder](../publish-builder.md).
 `commit()` and `abort()` consume the scope, so a second commit or a publish after settling does not compile.
 A scope dropped unsettled logs a warning and leaves the broker transaction open, so a handler settles every scope it opens.
-The scope sends straight into the transaction: the slot's [transforms](../transforms/publish-transform.md) and the app's [publish layers](../../middleware/publish-layer.md) do not run on its messages.
+The scope sends straight into the transaction: the slot's [transforms](../transforms/publish-transform.md) and the [publish layers](../../middleware/publish-layer.md), the router's and the app's, do not run on its messages.
 This is the borrowed kind of transaction: the publisher carries one broker transaction, and one scope is open on it at a time.
 Kafka-like brokers, whose client holds one transaction per producer, offer this kind only.
 Brokers whose transactions are client buffers also offer [`OwnedTransactions`](./owned-transactions.md).

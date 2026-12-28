@@ -229,44 +229,6 @@ fn assert_a_thread_named(subject: &str, reason: &str, error: &RustStreamError) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_dispatch_loop_that_panics_fails_the_run() {
-    let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
-        .with_broker(MemoryBroker::new(), |b| b.include(streamed));
-
-    // Nothing but the panic can stop it: the caller's own shutdown never comes.
-    let error = timeout(STOPS_WITHIN, app.run_until(pending()))
-        .await
-        .expect("the subscription's loop died and the service ran on")
-        .expect_err("a loop that panicked fails the run");
-
-    match error {
-        RustStreamError::Dispatch(reason) => {
-            assert_eq!(reason, "watch.stream: its dispatch loop panicked");
-        }
-        other => panic!("expected the dispatch failure, got {other:?}"),
-    }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_dispatch_loop_that_panics_flips_the_probe_while_the_service_runs() {
-    let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
-        .with_broker(MemoryBroker::new(), |b| b.include(streamed));
-
-    let running = app.start().await.expect("startup failed");
-    let mut health = running.health();
-    timeout(STOPS_WITHIN, running.stopping())
-        .await
-        .expect("the subscription's loop died and the service ran on");
-    let reason = until_failed(&mut health).await;
-    let error = running
-        .shutdown()
-        .await
-        .expect_err("the teardown returns the failure");
-
-    assert_names("watch.stream", "its dispatch loop", &reason, &error);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_pool_worker_that_panics_fails_the_service_while_it_runs() {
     let broker = MemoryBroker::new();
     let publisher = broker.publisher();

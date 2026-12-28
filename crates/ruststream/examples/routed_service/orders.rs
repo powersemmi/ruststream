@@ -32,7 +32,7 @@ pub(crate) async fn confirm(
         item = %order.item,
         "confirming order"
     );
-    match repo.record_order(order.id).await {
+    match repo.record_order(order.id, order.quantity).await {
         Ok(()) => Ok(Confirmation {
             order_id: order.id,
             accepted: order.quantity > 0,

@@ -545,6 +545,9 @@ mod asyncapi_listing {
             .with_broker(MemoryBroker::new(), |b| b.include(documented));
 
         let spec = build_spec(&app);
+        let messages: Vec<_> = spec.components.messages.values().collect();
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        assert_eq!(messages[0].payload, None, "a raw input has no schema");
         let json = spec.to_json().expect("serialize spec");
         assert!(
             json.contains("\"frames-doc\""),

@@ -1,11 +1,13 @@
 //! Outgoing message and the publish middleware pipeline.
 //!
-//! Every publish a handler makes - the reply of a `#[subscriber(.., reply(..))]` form, and every
-//! message that leaves through an injected [`Out`](super::Out) slot - flows through a chain of
-//! [`PublishLayer`] before reaching the broker publisher. Middleware transform the
-//! payload (for example, wrap it in a Confluent / Avro envelope) and enrich the headers
-//! (content-type, schema id), or observe it (publish metrics). The chain is symmetric to the
-//! consume-side static [`Stack`](super::Stack).
+//! What a handler publishes - the reply of a `#[subscriber(.., reply(..))]` form, and every
+//! message that leaves through an injected [`Out`](super::Out) slot - flows through the chain of
+//! [`PublishLayer`] added to its app or router before reaching the broker publisher. The
+//! publishes of a transaction the handler opens go to the broker as they are.
+//!
+//! Middleware transform the payload (for example, wrap it in a Confluent / Avro envelope) and
+//! enrich the headers (content-type, schema id), or observe it (publish metrics). The chain is
+//! symmetric to the consume-side static [`Stack`](super::Stack).
 
 #[cfg(ruststream_alloc)]
 use alloc::boxed::Box;
@@ -37,6 +39,7 @@ mod sealed {
     impl<P, C, PL, BL> Sealed for super::Transactional<P, C, PL, BL> {}
 }
 
+mod bare;
 mod builder;
 #[cfg(ruststream_alloc)]
 mod dynamic;
@@ -55,6 +58,15 @@ mod transaction;
 mod transform;
 mod wiring;
 
+#[cfg(ruststream_alloc)]
+pub(crate) use bare::LayerNeedsHeadersError;
+pub(crate) use bare::keeps_headers;
+pub use bare::{BareOutgoing, BarePublishLayer, BarePublishNext};
+#[doc(hidden)]
+pub use bare::{
+    HeadersOptional, QueueOf, ReplyLeaf, ReplyOf, RetryCopiesAndDeadLettersOf, ServesBare, SlotOf,
+};
+pub(crate) use bare::{Publishes, refused};
 pub use builder::message_of;
 #[cfg(test)]
 #[cfg(ruststream_alloc)]
@@ -74,7 +86,9 @@ pub use out::{
     SendOnlyPolicy, SlotStackUse, SlotTransforms,
 };
 pub(crate) use pipeline::SendThrough;
-pub use pipeline::{PublishIdentity, PublishLayer, PublishNext, PublishPipeline, PublishStack};
+pub use pipeline::{
+    OverPipeline, PublishIdentity, PublishLayer, PublishNext, PublishPipeline, PublishStack,
+};
 pub use placed::{SharedPlaces, WithPlaces};
 pub use publisher::{Transactional, TypedPublisher};
 pub use reply::{BatchRefusal, ReplyPublisher};

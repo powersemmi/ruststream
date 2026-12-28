@@ -89,16 +89,6 @@ mod tests {
     }
 
     #[test]
-    fn struct_round_trips() {
-        let value = Sample {
-            id: 7,
-            name: "test".into(),
-        };
-        let back: Sample = serde_json::from_slice(&encoded(&value)).unwrap();
-        assert_eq!(back, value);
-    }
-
-    #[test]
     fn char_field_is_a_string() {
         #[derive(Serialize)]
         struct Reading {

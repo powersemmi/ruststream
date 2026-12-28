@@ -7,6 +7,7 @@
 // A test drives the app on its own task; the app's cold path carries no Send.
 #![allow(clippy::future_not_send)]
 
+use super::key_order;
 use crate::common;
 
 use std::{
@@ -21,7 +22,7 @@ use ruststream::memory::MemoryBroker;
 use ruststream::prelude::*;
 use ruststream::testing::{Outcome, TestApp};
 use tokio::sync::Barrier;
-use tokio::{task, time};
+use tokio::time;
 
 /// The deadline every "did the pool run these together?" wait rides. A pool that dispatched
 /// sequentially would park on the barrier forever, so the timeout is what turns that deadlock
@@ -110,66 +111,16 @@ async fn a_router_chain_gives_a_batch_registration_its_pool() {
 /// is what the assertion reads.
 #[subscriber("keyed", workers(4, by_key))]
 async fn keyed(order: &Order) -> HandlerOutcome {
-    let _ = order.id;
-    // Encourage interleaving between workers; each worker itself stays sequential.
-    task::yield_now().await;
+    key_order::work(order.id).await;
     HandlerOutcome::ack()
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[tokio::test(start_paused = true)]
 async fn by_key_workers_preserve_per_key_order() {
-    const PER_KEY: u32 = 10;
-    // The key rides the headers (that is what picks the worker) and the id band says which key a
-    // delivery belongs to, so per-key order is readable off the recorded deliveries alone.
-    const BETA_BAND: u32 = 100;
-
     let app = RustStream::new(AppInfo::new("keyed", "0.1.0"))
         .with_broker(MemoryBroker::new(), |b| b.include(keyed));
     let tb = TestApp::start(app).await.expect("startup failed");
-
-    let keyed_input = |key: &'static str, id: u32| {
-        let mut headers = HeaderMap::new();
-        headers.insert("partition-key", key);
-        (Order { id }, headers)
-    };
-    let inputs: Vec<_> = (1..=PER_KEY)
-        .flat_map(|id| {
-            [
-                keyed_input("alpha", id),
-                keyed_input("beta", id + BETA_BAND),
-            ]
-        })
-        .collect();
-
-    // Injected together, in publish order, so the workers have a stream to keep in order.
-    for result in join_all(inputs.iter().map(|(order, headers)| {
-        tb.message(order)
-            .with_headers(headers.clone())
-            .to("keyed")
-            .publish()
-    }))
-    .await
-    {
-        result.expect("publish");
-    }
-
-    let seen: Vec<Order> = tb.broker::<MemoryBroker>().subscriber("keyed").received();
-    for band in [0, BETA_BAND] {
-        let ids: Vec<u32> = seen
-            .iter()
-            .map(|order| order.id)
-            .filter(|id| (*id > band) && (*id <= band + PER_KEY))
-            .collect();
-        assert_eq!(
-            ids.len(),
-            PER_KEY as usize,
-            "the whole key band must arrive: {ids:?}",
-        );
-        assert!(
-            ids.windows(2).all(|w| w[0] < w[1]),
-            "per-key order lost in band {band}: {ids:?}",
-        );
-    }
+    key_order::keys_stay_in_order(&tb, "keyed").await;
 }
 
 /// How long the deferring handlers below ask to wait.

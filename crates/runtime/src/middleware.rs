@@ -348,11 +348,13 @@ pub mod layers {
     #[cfg(test)]
     #[cfg(ruststream_alloc)]
     mod tests {
+        use alloc::string::String;
         use core::time::Duration;
 
         use super::*;
         use crate::HeaderSet;
         use crate::dispatch::Delivery;
+        use crate::testkit::log_capture;
 
         struct Fixed(HandlerResult);
 
@@ -367,48 +369,65 @@ pub mod layers {
             }
         }
 
-        async fn traced(layer: &TracingLayer, outcome: HandlerResult) -> HandlerResult {
+        async fn settle_through<Traced>(handler: &Traced) -> HandlerResult
+        where
+            Traced: Handler<(), (), ()>,
+        {
             let state = ();
             let delivery = Delivery::empty();
             let headers = HeaderSet::new();
             let mut ctx = Context::new("orders", &headers, &state, (), &delivery);
-            Handler::handle(&layer.layer(Fixed(outcome)), &(), &mut ctx)
-                .await
-                .outcome()
+            handler.handle(&(), &mut ctx).await.outcome()
         }
 
         #[tokio::test]
         async fn the_tracing_layer_logs_every_outcome_and_passes_it_through() {
-            // Logging must never rewrite the settlement, whichever branch reports it.
+            let (events, _guard) = log_capture::start();
             let layer = TracingLayer::default();
-            assert_eq!(traced(&layer, HandlerResult::Ack).await, HandlerResult::Ack);
-            assert_eq!(
-                traced(&layer, HandlerResult::retry()).await,
-                HandlerResult::retry()
-            );
             let delayed = HandlerResult::retry_after(Duration::from_secs(3));
-            assert_eq!(traced(&layer, delayed).await, delayed);
+
+            for outcome in [HandlerResult::Ack, HandlerResult::retry(), delayed] {
+                // Logging must never rewrite the settlement, whichever branch reports it.
+                assert_eq!(settle_through(&layer.layer(Fixed(outcome))).await, outcome);
+            }
+
+            log_capture::find(&events, "handler ack");
+            let nack = log_capture::find(&events, "handler nack");
+            assert_eq!(nack.get("requeue").map(String::as_str), Some("true"));
+            let delayed = log_capture::find(&events, "handler delayed nack");
+            assert_eq!(delayed.get("delay").map(String::as_str), Some("3s"));
         }
 
         #[tokio::test]
-        async fn a_target_scoped_layer_wraps_the_same_way() {
+        async fn a_target_scoped_layer_names_its_target_on_the_span() {
+            let (events, _guard) = log_capture::start();
             let layer = TracingLayer::with_target("my_service::orders");
-            assert_eq!(traced(&layer, HandlerResult::Ack).await, HandlerResult::Ack);
+
+            settle_through(&layer.layer(Fixed(HandlerResult::Ack))).await;
+
+            let span = events
+                .lock()
+                .expect("capture mutex poisoned")
+                .iter()
+                .find(|fields| fields.get("span").is_some_and(|name| name == "handle"))
+                .cloned()
+                .expect("the layer opens a span");
+            assert_eq!(
+                span.get("target").map(String::as_str),
+                Some("my_service::orders")
+            );
         }
 
         #[tokio::test]
-        async fn the_blanket_form_passes_the_outcome_through() {
-            let state = ();
-            let delivery = Delivery::empty();
-            let headers = HeaderSet::new();
-            let mut ctx = Context::new("orders", &headers, &state, (), &delivery);
+        async fn the_blanket_form_logs_and_passes_the_outcome_through() {
+            let (events, _guard) = log_capture::start();
             let delayed = HandlerResult::retry_after(Duration::from_secs(3));
             let layer = TracingLayer::default();
             let handler = BlanketLayer::apply::<(), (), (), _>(&layer, Fixed(delayed));
 
-            let settled = Handler::handle(&handler, &(), &mut ctx).await;
+            assert_eq!(settle_through(&handler).await, delayed);
 
-            assert_eq!(settled.outcome(), delayed);
+            log_capture::find(&events, "handler delayed nack");
         }
     }
 }

@@ -107,6 +107,8 @@ embassy-futures.workspace = true
 # The runtime a compio test runs its `TestApp` on.
 compio.workspace = true
 futures-core.workspace = true
+# The big-stack runner of the shared batch gate.
+futures = { version = "0.3", features = ["executor"] }
 schemars = "1"
 thiserror = "2"
 
@@ -129,6 +131,12 @@ required-features = ["compio", "json"]
 [[test]]
 name = "compio_reply"
 path = "tests/compio_reply.rs"
+required-features = ["compio", "json"]
+
+# Subscriptions a test mounts on a compio app's brokers, through the compio `TestApp`.
+[[test]]
+name = "compio_stand_ins"
+path = "tests/compio_stand_ins.rs"
 required-features = ["compio", "json"]
 
 # The compio services of the three tests above, declared without the macros.

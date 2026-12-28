@@ -44,6 +44,12 @@ fn app() -> impl App {
 }
 ```
 
+A service with static ports keeps its adapters behind one type parameter: the handler is
+`async fn accept<P: Ports>(.., State(checkout): State<Checkout<P>>)`, mounted as
+`b.include(accept::<P>)`, and the generic state's `FromRef` is written by hand. A parameter stays
+out of the message input, typed headers, reply type, message set of an `Out` and slot marker
+([Static ports](https://powersemmi.github.io/ruststream/latest/components/application/state/static-ports/)).
+
 ## Choosing a codec
 
 `include` uses `DefaultCodec`. No mounting call takes a codec argument; change the default for a
@@ -64,15 +70,28 @@ RustStream::new(info).with_broker(broker, |b| {
 
 ## Routers
 
-Collect handlers in their own module, then mount the group. A `Router` is a consuming builder
-(each call returns a new type), so the calls chain and the function returns
+Collect handlers in their own module, then mount the group. A `Router` is a consuming builder (each
+call returns a new type), so the calls chain and the function returns
 `Router<B, impl RouterDef<B>>`. Groups compose with `merge`. The app's global `.layer(..)` reaches
-router handlers, so cross-cutting middleware (logging, metrics) goes on the app and applies
+router handlers, so cross-cutting handler middleware (logging, metrics) goes on the app and applies
 everywhere; that global layer must be a `BlanketLayer` (every bundled layer is). Publish-side
-middleware (tracing propagation, broker envelopes such as Kafka's Schema Registry framing) is
-added app-wide with `.publish_layer(..)` before `with_broker`; it wraps every publish a handler
-makes, replies and `Out` slots alike, except in a router (its routes are typed before the app
-that mounts them, so a router's slots carry their own `.transform(..)` steps only).
+middleware (tracing propagation, broker envelopes such as Kafka's Schema Registry framing) is added
+with `.publish_layer(..)`: on the app before `with_broker`, or on a router before its first
+`include`. It is a `BarePublishLayer` where it writes no header, and a `PublishLayer` where it does
+(publishers without headers take only the first, see [publishing.md](publishing.md)). The app's
+layers do not run on the `Out` slots of a router mounted with `include_router`; the router's own
+layers wrap what it publishes, slots included. A router with `layer` or `publish_layer` has another
+type, so its function returns `impl RouterDef<B>` instead.
+To run a publish layer once on every publish (see [publishing.md](publishing.md)):
+
+- where no router has an `Out` slot, add it to the app alone;
+- otherwise add it to every router, mount each with its own `include_router` and every handler
+  through a router, and leave it off the app.
+
+A `PublishLayer` follows this rule where every publisher under it writes headers. Otherwise add it
+to the routers whose publishers all do, and leave it off the app.
+
+A router merged into one that has the layer runs it twice on its replies and copies.
 
 ```rust
 use ruststream::memory::prelude::*; // Router and RouterDef ride the prelude

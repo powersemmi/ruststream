@@ -75,6 +75,7 @@ where
     Routes: SplitHead,
     Routes::Pre: ScopeRegistrations<B, Layers, State, Pipeline>,
     Routes::Rest: RouterDef<B, State, RP>,
+    RP: PublishPipeline + Clone + Send + 'static,
     RL: BlanketLayer + Clone + Send + Sync + 'static,
     Layers: BlanketLayer + Clone + Send + Sync + 'static,
     Pipeline: PublishPipeline + Clone + Send + 'static,
@@ -89,9 +90,8 @@ where
     ) {
         let (pre, routes) = self.split_head();
         pre.register(global, pipeline, sink, hooks);
-        // The chain's router carries the scope's own publish path, so the fallback here is never
-        // the one a registration takes.
-        RouterDef::mount(routes, global, pipeline, &PublishIdentity, sink);
+        // Mounted over no other pipeline, so the app's layers run once.
+        routes.mount_scope(global, sink);
     }
 }
 

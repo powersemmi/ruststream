@@ -89,7 +89,38 @@ impl LocalMemorySource {
     /// # Examples
     ///
     /// ```
+    /// use futures::StreamExt;
     /// use ruststream_memory::local::prelude::*;
+    /// use ruststream_runtime::PublishExt;
+    /// # use ruststream_core::wire::{Serialized, WireBytes};
+    /// # use ruststream_core::{EncodeBuf, FixedName, MessageHeaders, NoHeaders, OutgoingDestination};
+    /// # use ruststream_runtime::{MessageWire, SerializedWire};
+    /// # struct Reading([u8; 1]);
+    /// # impl Serialized for Reading {
+    /// #     type Error = core::convert::Infallible;
+    /// #     fn wire_bytes(&self, _: &mut EncodeBuf) -> Result<WireBytes<'_>, Self::Error> {
+    /// #         Ok(WireBytes::Own(&self.0))
+    /// #     }
+    /// # }
+    /// # impl MessageWire for Reading { type Wire = SerializedWire; }
+    /// # impl MessageHeaders for Reading { type Contract = NoHeaders; }
+    /// # impl OutgoingDestination for Reading {
+    /// #     type Form = FixedName;
+    /// #     const DESTINATION: &'static str = "sensors/temp";
+    /// # }
+    /// # struct Command([u8; 1]);
+    /// # impl Serialized for Command {
+    /// #     type Error = core::convert::Infallible;
+    /// #     fn wire_bytes(&self, _: &mut EncodeBuf) -> Result<WireBytes<'_>, Self::Error> {
+    /// #         Ok(WireBytes::Own(&self.0))
+    /// #     }
+    /// # }
+    /// # impl MessageWire for Command { type Wire = SerializedWire; }
+    /// # impl MessageHeaders for Command { type Contract = NoHeaders; }
+    /// # impl OutgoingDestination for Command {
+    /// #     type Form = FixedName;
+    /// #     const DESTINATION: &'static str = "actuator/cmd";
+    /// # }
     ///
     /// static BUS: LocalMemoryBus<4> = LocalMemoryBus::new();
     ///
@@ -102,11 +133,38 @@ impl LocalMemorySource {
     /// let opened = embassy_futures::block_on(async {
     ///     let connected = LocalMemoryBroker::new(&BUS).connect().await?;
     ///     let [readings, commands] = SUBSCRIPTIONS;
-    ///     readings.subscribe(&connected).await?;
-    ///     commands.subscribe(&connected).await?;
+    ///     let mut readings = readings.subscribe(&connected).await?;
+    ///     let mut commands = commands.subscribe(&connected).await?;
+    ///
+    ///     let publisher = connected.publisher();
+    ///     publisher
+    ///         .message(&Reading([21]))
+    ///         .publish()
+    ///         .await
+    ///         .expect("the bus is open and has room");
+    ///     publisher
+    ///         .message(&Command([1]))
+    ///         .publish()
+    ///         .await
+    ///         .expect("the bus is open and has room");
+    ///
+    ///     let mut temperatures = core::pin::pin!(readings.stream());
+    ///     let mut orders = core::pin::pin!(commands.stream());
+    ///     let Some(Ok(reading)) = temperatures.next().await else {
+    ///         unreachable!("the bus is open and its stream yields no error");
+    ///     };
+    ///     let Some(Ok(command)) = orders.next().await else {
+    ///         unreachable!("the bus is open and its stream yields no error");
+    ///     };
+    ///     assert_eq!(reading.payload(), [21]);
+    ///     assert_eq!(command.payload(), [1]);
+    ///     reading.ack().await.expect("the bus settles");
+    ///     command.ack().await.expect("the bus settles");
+    ///
+    ///     // Both subscriptions are still open, and the shutdown closes them.
     ///     connected.shutdown().await
     /// })?;
-    /// assert_eq!(opened.subscriptions_closed(), 0);
+    /// assert_eq!(opened.subscriptions_closed(), 2);
     /// # Ok::<(), LocalMemoryError>(())
     /// ```
     #[must_use]

@@ -24,6 +24,21 @@ Each policy is a [`FailurePolicy`](api:ruststream::runtime::FailurePolicy): `fai
 `retry` and `retry_after` bring the delivery back, so a payload that never decodes keeps coming back.
 The attribute takes `on_failure(panic = .., decode = ..)`, with either key alone; the manual form takes a [`FailurePolicies`](api:ruststream::runtime::FailurePolicies) value.
 
+## A panic in a batch handler
+
+The panic policy settles the whole batch, with one outcome for every message.
+`drop` and `skip` settle every message for good.
+`retry` and `retry_after(delay)` bring every message back.
+Beside `retry`, declare a [cap](./retry-cap.md) or use [`retry_after`](./messages/retry-after.md) instead: a batch that panics every time otherwise comes back at once.
+A broker that delays redeliveries itself holds the batch through the delay. Where the runtime publishes copies instead, they wait in the process, and one that exits before the delay is over [loses them](./messages/retry-after.md).
+The cap counts the panic for each message, and a message that reaches it goes to the dead letter.
+`fail_fast` stops the service and leaves the batch unsettled.
+A message that does not decode keeps to the decode policy.
+A panic while the batch is being settled leaves the remaining messages to the panic policy.
+The message its client was settling when it panicked stays unacknowledged with the broker, which redelivers it by its own rules.
+To answer for one message, return a `Vec<HandlerOutcome>` from a [batch handler](./batches.md).
+A vector of the wrong length is itself a panic.
+
 ## Example
 
 <Tabs groupId="api">

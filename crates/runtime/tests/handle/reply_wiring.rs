@@ -87,6 +87,21 @@ async fn a_named_codec_encodes_the_reply() {
 /// everything that leaves through it: a route, a partition key, a tenant.
 const ROUTE: &str = "x-route";
 
+/// Another base header of the same publisher, which no transform touches.
+const TENANT: &str = "x-tenant";
+
+/// Writes the route itself, over whatever the publisher contributed.
+#[derive(Clone)]
+struct Reroute;
+
+impl<K: ContextKind, Options> PublishTransform<K, Options> for Reroute {
+    type Destination = Reads;
+
+    fn apply(&self, out: &mut Outgoing<'_>, _options: &mut Option<Options>, _cx: &K::View<'_>) {
+        out.headers_mut().insert(ROUTE, "east");
+    }
+}
+
 /// A publish policy whose live publisher carries an argument for every message it sends: the
 /// shape a broker takes when its option rides the headers rather than the message body.
 #[derive(Debug, Clone, Copy)]
@@ -101,6 +116,7 @@ impl PublishPolicy<ConnectedMemoryBroker> for RoutePublish {
     ) -> impl Future<Output = Result<Routed, PairError>> {
         let mut base = HeaderMap::new();
         base.insert(ROUTE, "west");
+        base.insert(TENANT, "acme");
         ready(Ok(Routed {
             inner: connected.publisher(),
             base,
@@ -148,7 +164,7 @@ async fn a_publishers_base_headers_reach_the_reply() {
         |b| {
             b.include(routed_reply)
                 .out(Reply, RoutePublish)
-                .transform(Stamp)
+                .transform(Reroute)
         },
     );
     let tb = TestApp::start(app).await.expect("harness start");
@@ -163,8 +179,8 @@ async fn a_publishers_base_headers_reach_the_reply() {
         .published::<Receipt>("route.out")
         .assert_called_once()
         .with(&Receipt { id: 5 })
-        .with_header(ROUTE, "west")
-        .with_header("x-stamped", b"1");
+        .with_header(TENANT, "acme")
+        .with_header(ROUTE, "east");
 }
 
 #[subscriber("route.batch.in", reply("route.batch.out"))]
@@ -403,7 +419,7 @@ async fn a_reply_and_slot_chain_keeps_the_reply_only_steps() {
         MemoryBroker::new(),
         |b| {
             b.include(confirm_and_journal.batch(nonzero!(8)))
-                .out(Reply, TransactionalPublish)
+                .out(Reply, JournaledPublish::default())
                 .batch_transform(for_batch(Stamp))
                 .transactional()
                 .out(Journal, Publish)
@@ -422,7 +438,8 @@ async fn a_reply_and_slot_chain_keeps_the_reply_only_steps() {
         .published::<Receipt>("both.out")
         .assert_called_once()
         .with(&Receipt { id: 12 })
-        .with_header("x-stamped", b"1");
+        .with_header("x-stamped", b"1")
+        .with_header("x-transaction", "open");
     // The slot publish is the body's own, so the reply's batch transform never touches it.
     let journalled = handle.published::<Receipt>("both.journal");
     let journalled = journalled.assert_called_once().with(&Receipt { id: 12 });

@@ -113,6 +113,10 @@ fn the_slot_record_sees_a_publish_from_an_error() -> Result<(), Box<dyn Error>> 
         tb.advance(Duration::from_secs(1)).await?;
 
         tb.out::<Alerts>().assert_called(1);
+        tb.broker::<Bus>()
+            .published::<()>("alerts")
+            .assert_called_once()
+            .with_raw(b"two");
         tb.shutdown().await?;
         Ok(())
     })

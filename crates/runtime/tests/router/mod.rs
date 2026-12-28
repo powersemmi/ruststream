@@ -4,4 +4,5 @@ mod batch_coverage;
 mod composition_rules;
 mod include;
 mod parity;
+mod publish_layers;
 mod publishing;

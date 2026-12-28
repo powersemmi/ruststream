@@ -87,7 +87,8 @@ impl<State: Send + Sync + 'static> TestApp<State> {
     ///
     /// ```
     /// # #[cfg(feature = "json")]
-    /// # async fn demo() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    /// # #[tokio::main(flavor = "current_thread")]
+    /// # async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     /// use ruststream::memory::{MemoryBroker, MemoryPublish};
     /// use ruststream::runtime::{AppInfo, HandlerOutcome, Out, RustStream};
     /// use ruststream::testing::TestApp;
@@ -130,6 +131,8 @@ impl<State: Send + Sync + 'static> TestApp<State> {
     /// tb.out::<Encoded>().assert_called_once().with_raw(b"frame");
     /// # Ok(())
     /// # }
+    /// # #[cfg(not(feature = "json"))]
+    /// # fn main() {}
     /// ```
     #[must_use]
     pub fn out<M: OutSlot>(&self) -> PublishedAssertions<()> {
@@ -258,7 +261,17 @@ impl<State: Send + Sync + 'static> TestApp<State> {
     /// In process it waits for the transports to report nothing in flight. Live, where nothing in
     /// this process can read the broker's queues, it waits until every subscription has handled
     /// what the harness saw published to it and every redelivery that fell due, and no handler is
-    /// running, up to the deadline the harness was started with.
+    /// running, up to the deadline the harness was started with. A delivery a handler requeued is
+    /// waited for too. A broker that has not handed it back after a second of quiet is taken to
+    /// have dropped it, as at a delivery limit of its own, and the settle returns without an error;
+    /// a deadline that ends that second early is an error.
+    ///
+    /// Messages are told apart by their bodies, so equal bodies on one subscription are
+    /// interchangeable, and a publish whose body has not come is waited for up to the deadline.
+    /// Where a body changes on the way (another envelope, a schema registry) or a message of
+    /// someone else came, a delivery with a body no publish had may be the missing one: after the
+    /// same second of quiet the count of deliveries decides, so such a settle takes a second
+    /// longer.
     ///
     /// # Errors
     ///
