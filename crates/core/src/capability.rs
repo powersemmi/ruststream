@@ -119,6 +119,11 @@ pub trait BatchSubscriber: Subscriber {
 /// from the batch context, which carries no position. The in-memory broker's
 /// `MemoryContext`, with its `Position` and `SeekHandle` keys, is the model.
 ///
+/// A seek is made from a handler while nothing else of the subscription is read, so it must not
+/// wait for the reader. The suites of
+/// [`conformance::capabilities`](https://docs.rs/ruststream/latest/ruststream/conformance/capabilities/index.html)
+/// hold an implementation to that, `seeking_with_backlog` with a long backlog unread.
+///
 /// # Examples
 ///
 /// ```

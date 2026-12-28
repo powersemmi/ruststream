@@ -5,7 +5,9 @@
 //! [`TransactionalPublisher`](ruststream_core::TransactionalPublisher),
 //! [`OwnedTransactions`](ruststream_core::OwnedTransactions), [`Seekable`], [`Carries`](ruststream_core::Carries),
 //! [`CarriesBatch`](ruststream_core::CarriesBatch)) runs the matching suite to prove the implementation
-//! honours the trait contract; brokers without the capability simply do not call it. Like
+//! honours the trait contract; brokers without the capability simply do not call it. A
+//! [`Seekable`] broker runs [`seeking`], [`seeking_unknown_position`] and
+//! [`seeking_with_backlog`], which seeks with a long unread backlog behind it. Like
 //! [`harness::lifecycle`](super::harness::lifecycle), every suite is built from caller-supplied
 //! factories so it stays broker-agnostic. The in-memory broker is the executable reference: it
 //! passes the suite of every capability it implements, and the examples of [`carries`] and
@@ -66,6 +68,7 @@ mod carries;
 mod request_reply;
 mod requester;
 mod seeking;
+mod seeking_backlog;
 mod slots;
 mod transactions;
 
@@ -76,6 +79,7 @@ pub use carries::{carries, carries_batch};
 pub use request_reply::request_reply;
 pub use requester::requester;
 pub use seeking::{seeking, seeking_unknown_position};
+pub use seeking_backlog::seeking_with_backlog;
 pub use transactions::{owned_transactions, transactions};
 
 /// Collects the payloads of the next `count` deliveries in arrival order, acking each.

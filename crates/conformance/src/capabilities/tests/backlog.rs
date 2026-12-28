@@ -1,0 +1,315 @@
+//! Subscriptions whose seek goes wrong with a backlog behind it.
+
+use std::{
+    convert::Infallible,
+    future::pending,
+    num::NonZeroUsize,
+    sync::{Arc, Mutex},
+};
+
+use futures::{FutureExt, Stream, StreamExt, stream};
+
+use crate::capabilities::seeking_with_backlog;
+use ruststream::memory::{
+    ConnectedMemoryBroker, MemoryBroker, MemoryError, MemoryMessage, MemoryPosition,
+    MemoryPublisher, MemorySeeker, MemorySubscriber, Retaining, Retention,
+};
+use ruststream_core::{
+    AckError, AddressedCopies, Broker, ConnectedBroker, HeaderMap, IncomingMessage, Positioned,
+    Seekable, Seeker, Settle, Subscribe, Subscriber, SubscriptionSource, nonzero,
+};
+
+/// Far more than any buffer between a reader and its handler, so a seek has a backlog behind it.
+const BACKLOG: NonZeroUsize = nonzero!(200);
+
+/// What the double gets wrong.
+#[derive(Debug, Clone, Copy)]
+enum Fault {
+    /// A seek waits for the reader, which is stuck behind the backlog until somebody reads.
+    SeekWaitsForTheReader,
+    /// The delivery the client had already fetched before the seek still arrives after it.
+    KeepsPrefetch,
+    /// Settling a delivery taken before a seek moves the subscription to just past it.
+    LateSettlementMoves,
+    /// A seek leaves only a buffer's worth of the log to be read.
+    LosesTail,
+    /// The shutdown waits for a subscription that was sought and left unread.
+    ShutdownWaitsForTheReader,
+}
+
+/// What a subscription's parts share: how many seeks were made, and whether one has been.
+#[derive(Debug, Default)]
+struct Shared {
+    seeks: Mutex<usize>,
+}
+
+impl Shared {
+    fn seeks(&self) -> usize {
+        *self.seeks.lock().expect("no panic under the lock")
+    }
+}
+
+struct StuckBroker {
+    inner: MemoryBroker<Retaining>,
+    fault: Option<Fault>,
+}
+
+struct StuckConnected {
+    inner: ConnectedMemoryBroker<Retaining>,
+    fault: Option<Fault>,
+}
+
+impl Broker for StuckBroker {
+    type Error = MemoryError;
+    type Connected = StuckConnected;
+
+    async fn connect(self) -> Result<StuckConnected, MemoryError> {
+        Ok(StuckConnected {
+            inner: self.inner.connect().await?,
+            fault: self.fault,
+        })
+    }
+}
+
+impl ConnectedBroker for StuckConnected {
+    type Error = MemoryError;
+    type Closed = ();
+
+    async fn shutdown(self) -> Result<(), MemoryError> {
+        if matches!(self.fault, Some(Fault::ShutdownWaitsForTheReader)) {
+            pending::<()>().await;
+        }
+        self.inner.shutdown().await.map(drop)
+    }
+}
+
+struct StuckSource {
+    name: String,
+    fault: Option<Fault>,
+}
+
+impl SubscriptionSource<StuckConnected> for StuckSource {
+    type Subscriber = StuckSubscriber;
+    type Copies = AddressedCopies;
+
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    async fn subscribe(self, connected: &StuckConnected) -> Result<StuckSubscriber, MemoryError> {
+        Ok(StuckSubscriber {
+            inner: Subscribe::subscribe(&connected.inner, &self.name).await?,
+            fault: self.fault,
+            shared: Arc::default(),
+        })
+    }
+}
+
+struct StuckSubscriber {
+    inner: MemorySubscriber<Retaining>,
+    fault: Option<Fault>,
+    shared: Arc<Shared>,
+}
+
+impl Subscriber for StuckSubscriber {
+    type Message = StuckMessage;
+    type Error = Infallible;
+
+    fn stream(&mut self) -> impl Stream<Item = Result<StuckMessage, Self::Error>> + Send + '_ {
+        let fault = self.fault;
+        let shared = Arc::clone(&self.shared);
+        let seeker = self.inner.seeker();
+        let deliveries = Box::pin(self.inner.stream());
+        stream::unfold(
+            (deliveries, None, 0_usize),
+            move |(mut deliveries, mut ahead, mut read_since): (_, Option<_>, usize)| {
+                let shared = Arc::clone(&shared);
+                let seeker = seeker.clone();
+                async move {
+                    if matches!(fault, Some(Fault::LosesTail)) && shared.seeks() > 1 {
+                        // The startup seek is the first one; the buffer behind a later one is
+                        // all that arrives.
+                        if read_since == 16 {
+                            pending::<()>().await;
+                        }
+                        read_since += 1;
+                    }
+                    let inner: MemoryMessage<Retaining> = match ahead.take() {
+                        Some(fetched) => fetched,
+                        None => match deliveries.next().await? {
+                            Ok(next) => next,
+                            Err(never) => match never {},
+                        },
+                    };
+                    if matches!(fault, Some(Fault::KeepsPrefetch)) {
+                        ahead = deliveries
+                            .next()
+                            .now_or_never()
+                            .flatten()
+                            .map(|next| match next {
+                                Ok(next) => next,
+                                Err(never) => match never {},
+                            });
+                    }
+                    let msg = StuckMessage {
+                        inner,
+                        fault,
+                        seeks_at_delivery: shared.seeks(),
+                        shared,
+                        seeker,
+                    };
+                    Some((Ok(msg), (deliveries, ahead, read_since)))
+                }
+            },
+        )
+    }
+}
+
+impl Seekable for StuckSubscriber {
+    type Seeker = StuckSeeker;
+
+    fn seeker(&self) -> StuckSeeker {
+        StuckSeeker {
+            inner: self.inner.seeker(),
+            fault: self.fault,
+            shared: Arc::clone(&self.shared),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct StuckSeeker {
+    inner: MemorySeeker,
+    fault: Option<Fault>,
+    shared: Arc<Shared>,
+}
+
+impl Seeker for StuckSeeker {
+    type Position = MemoryPosition;
+    type Error = MemoryError;
+
+    async fn seek(&self, to: MemoryPosition) -> Result<(), MemoryError> {
+        let earlier = {
+            let mut seeks = self.shared.seeks.lock().expect("no panic under the lock");
+            *seeks += 1;
+            *seeks - 1
+        };
+        // The seek made before anything is read finds the reader idle.
+        if matches!(self.fault, Some(Fault::SeekWaitsForTheReader)) && earlier > 0 {
+            pending::<()>().await;
+        }
+        self.inner.seek(to).await
+    }
+}
+
+struct StuckMessage {
+    inner: MemoryMessage<Retaining>,
+    fault: Option<Fault>,
+    seeks_at_delivery: usize,
+    shared: Arc<Shared>,
+    seeker: MemorySeeker,
+}
+
+impl StuckMessage {
+    /// Where settling this delivery moves the subscription, under the fault that moves it.
+    fn moves_to(&self) -> Option<MemoryPosition> {
+        (matches!(self.fault, Some(Fault::LateSettlementMoves))
+            && self.shared.seeks() > self.seeks_at_delivery)
+            .then(|| {
+                let index = u64::from_be_bytes(self.inner.payload().try_into().expect("an index"));
+                let index = usize::try_from(index).expect("an index fits");
+                MemoryPosition::sequence(index + 1)
+            })
+    }
+}
+
+impl IncomingMessage for StuckMessage {
+    fn payload(&self) -> &[u8] {
+        self.inner.payload()
+    }
+
+    fn headers(&self) -> &HeaderMap {
+        self.inner.headers()
+    }
+}
+
+impl Settle for StuckMessage {
+    async fn ack(self) -> Result<(), AckError> {
+        let moves = self.moves_to();
+        let seeker = self.seeker.clone();
+        self.inner.ack().await?;
+        if let Some(to) = moves {
+            seeker.seek(to).await.expect("the position is retained");
+        }
+        Ok(())
+    }
+
+    async fn nack(self, requeue: bool) -> Result<(), AckError> {
+        let moves = self.moves_to();
+        let seeker = self.seeker.clone();
+        self.inner.nack(requeue).await?;
+        if let Some(to) = moves {
+            seeker.seek(to).await.expect("the position is retained");
+        }
+        Ok(())
+    }
+}
+
+impl Positioned for StuckMessage {
+    type Position = MemoryPosition;
+
+    fn position(&self) -> MemoryPosition {
+        self.inner.position()
+    }
+}
+
+async fn check(fault: Option<Fault>) {
+    seeking_with_backlog(
+        move || StuckBroker {
+            inner: MemoryBroker::retaining(Retention::Messages(BACKLOG)),
+            fault,
+        },
+        move |name| StuckSource {
+            name: name.to_owned(),
+            fault,
+        },
+        |connected: &StuckConnected| -> MemoryPublisher { connected.inner.publisher() },
+        BACKLOG,
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn memory_broker_passes_seeking_with_backlog() {
+    check(None).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[should_panic(expected = "it must not wait for the subscription to be read")]
+async fn seeking_with_backlog_catches_a_seek_that_waits_for_the_reader() {
+    check(Some(Fault::SeekWaitsForTheReader)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[should_panic(expected = "nothing from before the seek may follow it")]
+async fn seeking_with_backlog_catches_an_old_delivery_after_the_seek() {
+    check(Some(Fault::KeepsPrefetch)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[should_panic(expected = "settling the delivery held across the seek must not move")]
+async fn seeking_with_backlog_catches_a_late_settlement_that_moves_the_position() {
+    check(Some(Fault::LateSettlementMoves)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[should_panic(expected = "the log must be read to its end after a seek")]
+async fn seeking_with_backlog_catches_a_lost_tail() {
+    check(Some(Fault::LosesTail)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[should_panic(expected = "after a seek with the backlog unread: shutdown hung")]
+async fn seeking_with_backlog_catches_a_shutdown_that_hangs() {
+    check(Some(Fault::ShutdownWaitsForTheReader)).await;
+}
