@@ -78,6 +78,29 @@ async fn on_asks(asks: &[Ask]) -> Outcomes<Verdict, 3> {
     asks.iter().map(|ask| Verdict { id: ask.id }).collect()
 }
 
+/// The number a board adds to its verdicts, chosen where its handler is mounted.
+trait Board: 'static {
+    const BASE: u8;
+}
+
+/// The boiler board.
+struct Boiler;
+
+impl Board for Boiler {
+    const BASE: u8 = 100;
+}
+
+/// Answers every ask with its id over the board's base.
+#[subscriber(LocalMemorySource::new("asks"), reply)]
+async fn on_board<B: Board>(asks: &[Ask]) -> Outcomes<Verdict, 3> {
+    hold_on_gate(asks).await;
+    asks.iter()
+        .map(|ask| Verdict {
+            id: B::BASE + ask.id,
+        })
+        .collect()
+}
+
 /// Counts what a continuation was told.
 #[derive(Clone, Default)]
 struct Lost(Rc<Cell<u32>>);
@@ -157,6 +180,16 @@ fn reply_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
         b.include(on_answers)
             .with_codec(PostcardCodec)
             .include(on_asks.batch::<3>())
+            .out_reply(LocalMemoryPublish)
+            .codec(PostcardCodec)
+    })
+}
+
+fn board_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
+    EmbeddedApp::new().with_broker(bus, |b| {
+        b.include(on_answers)
+            .with_codec(PostcardCodec)
+            .include(on_board::<Boiler>.batch::<3>())
             .out_reply(LocalMemoryPublish)
             .codec(PostcardCodec)
     })
@@ -329,6 +362,27 @@ fn a_batch_mount_with_encode_capacity_encodes_replies_past_the_default_room()
         assert!(
             reports.iter().all(|report| report.len() > LONG.len()),
             "each report arrives whole"
+        );
+        tb.shutdown().await?;
+        Ok(())
+    })
+}
+
+/// This test's bus for the handler generic over its board.
+static BOARD_BUS: LocalMemoryBus<4> = LocalMemoryBus::new();
+
+#[test]
+fn a_generic_batch_handler_answers_with_its_own_parameter_without_allocation()
+-> Result<(), Box<dyn Error>> {
+    on_big_stack(async || {
+        let tb = TestApp::start(board_app(Bus::new(&BOARD_BUS))).await?;
+        publish_batch::<Bus>(&tb, "asks", [&[1], &[2], &[3]]).await?;
+
+        let answers = tb.broker::<Bus>().subscriber("answers").received_raw();
+        assert_eq!(
+            answers.iter().map(|one| one.to_vec()).collect::<Vec<_>>(),
+            [vec![100 + GATE], vec![101], vec![102], vec![103]],
+            "every ask is answered over the board's base",
         );
         tb.shutdown().await?;
         Ok(())

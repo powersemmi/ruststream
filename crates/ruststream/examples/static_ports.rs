@@ -103,7 +103,7 @@ mod checkout {
         let checkout = Checkout::<P> { stock, payments };
         RustStream::new(AppInfo::new("orders", "0.1.0"))
             .on_startup(async move |()| Ok::<_, Infallible>(AppState { checkout }))
-            .with_broker(MemoryBroker::new(), |b| b.include(accept::<P, _>))
+            .with_broker(MemoryBroker::new(), |b| b.include(accept::<P>))
     }
 
     /// The service names its set once; everything behind it is compiled for that set.

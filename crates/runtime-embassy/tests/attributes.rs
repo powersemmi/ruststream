@@ -70,6 +70,42 @@ async fn on_level(level: &Reading<'_>, Out(alerts): Out<impl Publisher, Alerts>)
     }
 }
 
+/// The mark a board puts before what it forwards, chosen where its handler is mounted.
+trait Mark: 'static {
+    const BYTE: u8;
+}
+
+/// The bench board's mark.
+struct Bench;
+
+impl Mark for Bench {
+    const BYTE: u8 = b'B';
+}
+
+/// A reading behind the board's mark.
+#[derive(Outgoing, Serialized)]
+#[outgoing(name = "bus/marks")]
+struct Marked(Vec<u8>);
+
+/// The slot marked readings leave through.
+#[derive(OutSlot)]
+#[publishes(Marked)]
+struct Marks;
+
+/// Raises the reading behind the board's mark through its slot.
+#[subscriber(LocalMemorySource::new("bus/marked"))]
+async fn on_marked<M: Mark>(
+    reading: &Reading<'_>,
+    Out(marks): Out<impl Publisher, Marks>,
+) -> HandlerOutcome {
+    let mut marked = vec![M::BYTE];
+    marked.extend_from_slice(reading.0);
+    match marks.message(&Marked(marked)).publish().await {
+        Ok(()) => HandlerOutcome::ack(),
+        Err(_) => HandlerOutcome::retry(),
+    }
+}
+
 /// The readings the plain handler saw.
 static PLAIN: AtomicU32 = AtomicU32::new(0);
 
@@ -160,6 +196,8 @@ fn app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
         b.include(on_level)
             .out(Alerts, LocalMemoryPublish)
+            .include(on_marked::<Bench>)
+            .out(Marks, LocalMemoryPublish)
             .include(on_plain)
             .include(on_named.name("bus/named"))
             .include(on_ping)
@@ -212,7 +250,7 @@ fn next_message<Sub: Subscriber>(subscriber: &mut Sub) -> Option<(Vec<u8>, Optio
 }
 
 /// What the handlers without a reply saw, and the alert the slot published.
-fn check_handlers(alert: Option<&[u8]>) {
+fn check_handlers(alert: Option<&[u8]>, marked: Option<&[u8]>) {
     assert_eq!(
         LEVELS.load(Ordering::Relaxed),
         1,
@@ -225,6 +263,12 @@ fn check_handlers(alert: Option<&[u8]>) {
         "the alert the level handler published"
     );
     passed("a handler publishes through its Out slot");
+    assert_eq!(
+        marked,
+        Some(b"Blow".as_slice()),
+        "what the generic handler published with the mark it was mounted with"
+    );
+    passed("a generic handler is mounted by its own parameter");
     assert_eq!(
         PLAIN.load(Ordering::Relaxed),
         1,
@@ -265,6 +309,7 @@ fn check_replies(
 async fn check_the_app(spawner: Spawner, stand: &'static Stand) {
     let connected = stand.bus.clone().connect().await.expect("the bus connects");
     let mut alerts = subscribe(&connected, "bus/alerts").await;
+    let mut marks = subscribe(&connected, "bus/marks").await;
     let mut pongs = subscribe(&connected, "bus/pong").await;
     let mut measured = subscribe(&connected, "bus/measured").await;
     let mut receipts = subscribe(&connected, "bus/receipts").await;
@@ -275,6 +320,7 @@ async fn check_the_app(spawner: Spawner, stand: &'static Stand) {
     let busy = matches!(app::task(stand.bus.clone()), Err(SpawnError::Busy));
 
     publish(&stand.bus, "bus/levels", b"high").await;
+    publish(&stand.bus, "bus/marked", b"low").await;
     publish(&stand.bus, "bus/plain", b"one").await;
     publish(&stand.bus, "bus/named", b"named").await;
     publish(&stand.bus, "bus/ping", b"ping").await;
@@ -284,6 +330,7 @@ async fn check_the_app(spawner: Spawner, stand: &'static Stand) {
     publish(&stand.bus, "bus/batches", b"b").await;
     settle().await;
     let alert = next_payload(&mut alerts);
+    let marked = next_payload(&mut marks);
     let pong = next_payload(&mut pongs);
     let measure = next_payload(&mut measured);
     let receipt = next_message(&mut receipts);
@@ -300,7 +347,7 @@ async fn check_the_app(spawner: Spawner, stand: &'static Stand) {
     );
     assert!(busy, "the app's task runs once spawned");
     passed("the app's task runs the app and reports Running");
-    check_handlers(alert.as_deref());
+    check_handlers(alert.as_deref(), marked.as_deref());
     check_replies(pong.as_deref(), measure.as_deref(), receipt.as_ref());
     assert_eq!(
         BATCHED.load(Ordering::Relaxed),

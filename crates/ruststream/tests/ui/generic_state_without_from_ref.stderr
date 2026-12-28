@@ -1,0 +1,20 @@
+error[E0277]: the trait bound `Split<Production>: FromRef<AppState>` is not satisfied
+  --> tests/ui/generic_state_without_from_ref.rs:34:57
+   |
+34 |         .with_broker(MemoryBroker::new(), |b| b.include(on_order::<Production>));
+   |                                                         ^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `FromRef<AppState>` is not implemented for `Split<Production>`
+  --> tests/ui/generic_state_without_from_ref.rs:21:1
+   |
+21 | struct Split<P: Ports>(PhantomData<fn() -> P>);
+   | ^^^^^^^^^^^^^^^^^^^^^^
+   = note: required for `ruststream::prelude::State<Split<Production>>` to implement `FromContext<(), AppState>`
+   = note: required for `AppState` to implement `ruststream::runtime::Supplies<ruststream::prelude::State<Split<Production>>, ()>`
+note: required by a bound in `on_order`
+  --> tests/ui/generic_state_without_from_ref.rs:25:1
+   |
+25 | #[subscriber("orders")]
+   | ^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `on_order`
+26 | async fn on_order<P: Ports>(order: &Order, State(_split): State<Split<P>>) -> HandlerOutcome {
+   = note: this error originates in the attribute macro `subscriber` (in Nightly builds, run with -Z macro-backtrace for more info)

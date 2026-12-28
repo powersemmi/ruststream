@@ -113,9 +113,8 @@ fn inferred_context_type(func: &ItemFn) -> TokenStream2 {
     quote!(<#slot as ::ruststream::runtime::FoldedContext>::Context)
 }
 
-/// The predicates binding each extractor type to `FromContext` for the handler's context `C`
-/// and state `S`. Added to the generated call impl so a state-specific extractor compiles
-/// without forcing the handler to name a `&mut Context`.
+/// The predicates binding each extractor type to `FromContext` for the handler's context `C` and
+/// the state `S` it names.
 fn extractor_preds(
     extractors: &[(&Pat, &Type)],
     ctx_ty: &TokenStream2,
@@ -125,6 +124,26 @@ fn extractor_preds(
         .iter()
         .map(|(_, ty)| quote!(#ty: ::ruststream::runtime::FromContext<#ctx_ty, #state>))
         .collect()
+}
+
+/// The context's state of a handler that names none: whatever supplies every extractor, as one
+/// `impl ..` in argument position.
+fn supplying_state(extractors: &[(&Pat, &Type)], ctx_ty: &TokenStream2) -> TokenStream2 {
+    let mut seen = Vec::new();
+    let bounds: Vec<TokenStream2> = extractors
+        .iter()
+        .filter(|(_, ty)| {
+            let written = quote!(#ty).to_string();
+            let new = !seen.contains(&written);
+            seen.push(written);
+            new
+        })
+        .map(|(_, ty)| quote!(::ruststream::runtime::Supplies<#ty, #ctx_ty>))
+        .collect();
+    if bounds.is_empty() {
+        return quote!(impl ::core::marker::Sized);
+    }
+    quote!(impl #(#bounds)+*)
 }
 
 /// Renders a predicate list as a `where` clause, or nothing when the list is empty.
@@ -146,8 +165,6 @@ fn where_clause(preds: &[TokenStream2]) -> TokenStream2 {
 fn extractor_prelude(
     extractors: &[(&Pat, &Type)],
     ctx_param: &TokenStream2,
-    ctx_ty: &TokenStream2,
-    state: &TokenStream2,
     reject: &TokenStream2,
 ) -> TokenStream2 {
     let binds = extractors.iter().map(|(pat, ty)| {
@@ -167,9 +184,7 @@ fn extractor_prelude(
             // An extractor that never rejects (`Rejection = Infallible`) leaves the reject arm
             // unreachable; the arm is generated, so the lint is not the user's to act on.
             #[allow(unreachable_code)]
-            let #pat = match <#ty as ::ruststream::runtime::FromContext<#ctx_ty, #state>>::from_context(
-                &mut *#ctx_param,
-            )
+            let #pat = match ::ruststream::runtime::supply::<#ty, _, _>(&mut *#ctx_param)
             .await
             {
                 ::core::result::Result::Ok(__rs_value) => __rs_value,

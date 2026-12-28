@@ -20,12 +20,8 @@ It reads its adapters as `State<Checkout<P>>`.
 `#[derive(FromRef)]` does not take a generic state, so the [`FromRef`](api:ruststream::runtime::FromRef) impl is written by hand.
 By hand, the handler is a type generic over the set that implements [`Handle`](api:ruststream::runtime::Handle).
 
-With the macro, the mount site names the handler's own parameters first.
-Then comes one `_` for each `Out` slot.
-The last `_` is the state.
-A handler without slots is mounted as `accept::<P, _>`.
-A handler with a single slot is mounted as `accept::<P, _, _>`.
-A handler whose `&mut Context` parameter names the state takes no `_` for it.
+With the macro, the mount site names the handler's own parameters: `accept::<P>`.
+The slots and the state are inferred.
 
 With the macro, a type or const parameter may stand in these places:
 

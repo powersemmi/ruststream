@@ -83,6 +83,11 @@ impl<'a> Generics<'a> {
         }
     }
 
+    /// Whether the handler declares no type or const parameter.
+    pub(super) const fn is_empty(&self) -> bool {
+        self.params.is_empty()
+    }
+
     /// Whether the body's return value is converted by a function generic over its type, which
     /// asks `'static` of the type parameters.
     pub(super) const fn return_is_generic(&self) -> bool {

@@ -1,0 +1,32 @@
+error[E0277]: `Typed<MemoryMessage, ruststream_runtime::input::Decoded<Order>, JsonCodec, ruststream_runtime::handle::eager::SoloBody<Solo<Order>, (), FnBody<on_order, for<'a, 'b, 'c, 'd> fn(BodyTag<on_order>, &'a Order, &'b (), &'c mut ruststream::prelude::Context<'d, (), Tenants>) -> impl Future<Output = Result<(), ruststream::prelude::HandlerOutcome>> {on_order::<Tenants>}>>>` cannot handle `MemoryMessage`
+  --> tests/ui/extractor_of_another_state.rs:36:10
+   |
+36 |         .with_broker(MemoryBroker::new(), |b| b.include(on_order));
+   |          ^^^^^^^^^^^ unsatisfied trait bound
+   |
+   = note: a handler is a named type with an `impl Handler<MemoryMessage>` whose `handle` method returns the settlement, or a closure `|msg: &MemoryMessage, ctx: &mut Context| async { .. }` whose future does not borrow its arguments
+help: the trait `Handler<MemoryMessage, (), Metrics>` is not implemented for `Typed<MemoryMessage, ruststream_runtime::input::Decoded<Order>, JsonCodec, ruststream_runtime::handle::eager::SoloBody<Solo<Order>, (), FnBody<on_order, for<'a, 'b, 'c, 'd> fn(BodyTag<on_order>, &'a Order, &'b (), &'c mut ruststream::prelude::Context<'d, (), Tenants>) -> impl Future<Output = Result<(), ruststream::prelude::HandlerOutcome>> {on_order::<Tenants>}>>>`
+      but trait `Handler<MemoryMessage, (), Tenants>` is implemented for it
+  --> $WORKSPACE/crates/runtime/src/typed.rs
+   |
+   | / impl<M, Input, DecodeCodec, Inner, Cx, St> Handler<M, Cx, St>
+   | |     for Typed<M, Input, DecodeCodec, Inner>
+   | | where
+   | |     M: Settle,
+...  |
+   | |     St: MaybeSendSync,
+   | |     Inner: Handler<Input::Target, Cx, St>,
+   | |__________________________________________^
+   = help: for that trait implementation, expected `Tenants`, found `Metrics`
+   = note: required for `ruststream_runtime::router::routes::SubscribeRoute<Name, Typed<MemoryMessage, ruststream_runtime::input::Decoded<Order>, JsonCodec, ruststream_runtime::handle::eager::SoloBody<Solo<Order>, (), FnBody<on_order, for<'a, 'b, 'c, 'd> fn(BodyTag<on_order>, &'a Order, &'b (), &'c mut ruststream::prelude::Context<'d, (), Tenants>) -> impl Future<Output = Result<(), ruststream::prelude::HandlerOutcome>> {on_order::<Tenants>}>>>>` to implement `ruststream_runtime::router::routes::MountRoute<ruststream::memory::MemoryBroker, Metrics>`
+   = note: required for `(ruststream_runtime::router::routes::SubscribeRoute<Name, Typed<MemoryMessage, ruststream_runtime::input::Decoded<Order>, JsonCodec, ruststream_runtime::handle::eager::SoloBody<Solo<Order>, (), FnBody<on_order, for<'a, 'b, 'c, 'd> fn(BodyTag<on_order>, &'a Order, &'b (), &'c mut ruststream::prelude::Context<'d, (), Tenants>) -> impl Future<Output = Result<(), ruststream::prelude::HandlerOutcome>> {on_order::<Tenants>}>>>>, ())` to implement `RouterDef<ruststream::memory::MemoryBroker, Metrics>`
+   = note: required for `Router<ruststream::memory::MemoryBroker, (ruststream_runtime::router::routes::SubscribeRoute<Name, Typed<MemoryMessage, ruststream_runtime::input::Decoded<Order>, JsonCodec, ruststream_runtime::handle::eager::SoloBody<Solo<Order>, (), FnBody<on_order, for<'a, 'b, 'c, 'd> fn(BodyTag<on_order>, &'a Order, &'b (), &'c mut ruststream::prelude::Context<'d, (), Tenants>) -> impl Future<Output = Result<(), ruststream::prelude::HandlerOutcome>> {on_order::<Tenants>}>>>>, ruststream::runtime::ChainHead<()>)>` to implement `ruststream::runtime::MountRoutes<ruststream::memory::MemoryBroker, Identity, Metrics>`
+note: required by a bound in `ruststream::RustStream::<Layers, State, Pipeline, Phase>::with_broker`
+  --> $WORKSPACE/crates/runtime-tokio/src/app/service.rs
+   |
+   | impl<Layers, State, Pipeline, Phase> RustStream<Layers, State, Pipeline, Phase> {
+...
+   |     pub fn with_broker<R, F, Chain, Routes>(
+...
+   |         Routes: MountRoutes<R::Broker, Layers, State, Pipeline>,
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `RustStream::<Layers, State, Pipeline, Phase>::with_broker`

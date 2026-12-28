@@ -46,9 +46,8 @@ fn app() -> impl App {
 
 A service with static ports keeps its adapters behind one type parameter: the handler is
 `async fn accept<P: Ports>(.., State(checkout): State<Checkout<P>>)`, mounted as
-`b.include(accept::<P, _>)` (one more `_` per `Out` slot), and the generic state's `FromRef` is
-written by hand. A parameter stays out of the message input, typed headers, reply type, message set
-of an `Out` and slot marker
+`b.include(accept::<P>)`, and the generic state's `FromRef` is written by hand. A parameter stays
+out of the message input, typed headers, reply type, message set of an `Out` and slot marker
 ([Static ports](https://powersemmi.github.io/ruststream/latest/components/application/state/static-ports/)).
 
 ## Choosing a codec

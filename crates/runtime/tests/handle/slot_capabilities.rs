@@ -2,7 +2,8 @@
 //! bounds the entry's wired value with the capability it needs (`TransactionalPublisher`,
 //! `Requester`) and drives that capability's typed form through the entry against the
 //! in-memory broker, which carries both natively. No broker type appears in any body. The owned
-//! transaction kind through a slot is pinned in `out_slots.rs`.
+//! transaction kind through a slot is pinned in `out_slots.rs`. Handlers generic over a service's
+//! own policy reach both transaction kinds the same way.
 
 use std::time::Duration;
 
@@ -155,6 +156,117 @@ async fn a_transactional_entry_settles_its_scope_atomically() {
     broker
         .published::<Audit>("ledger.audit")
         .assert_called_once();
+}
+
+// --- both transaction kinds in handlers generic over the service's policy ---
+
+/// The order a service's ledger refuses to book.
+trait Voids: Send + Sync + 'static {
+    const VOIDED: u64;
+}
+
+struct VoidsZero;
+
+impl Voids for VoidsZero {
+    const VOIDED: u64 = 0;
+}
+
+#[subscriber("ledger.borrowed")]
+async fn settle_borrowed<P: Voids>(
+    order: &Order,
+    Out(journal): Out<impl TransactionalPublisher, Journal>,
+) -> HandlerOutcome {
+    let Ok(scope) = journal.begin().await else {
+        return HandlerOutcome::retry();
+    };
+    if scope
+        .message(&Settled { id: order.id })
+        .publish()
+        .await
+        .is_err()
+    {
+        return HandlerOutcome::retry();
+    }
+    if order.id == P::VOIDED {
+        return match scope.abort().await {
+            Ok(()) => HandlerOutcome::drop(),
+            Err(_) => HandlerOutcome::retry(),
+        };
+    }
+    match scope.commit().await {
+        Ok(()) => HandlerOutcome::ack(),
+        Err(_) => HandlerOutcome::retry(),
+    }
+}
+
+#[subscriber("ledger.owned")]
+async fn settle_owned<P: Voids>(
+    order: &Order,
+    Out(ledger): Out<impl OwnedTransactions, Journal>,
+) -> HandlerOutcome {
+    let Ok(mut txn) = ledger.transaction().await else {
+        return HandlerOutcome::retry();
+    };
+    if txn
+        .message(&Settled { id: order.id })
+        .publish()
+        .await
+        .is_err()
+    {
+        return HandlerOutcome::retry();
+    }
+    if order.id == P::VOIDED {
+        return match txn.abort().await {
+            Ok(()) => HandlerOutcome::drop(),
+            Err(_) => HandlerOutcome::retry(),
+        };
+    }
+    match txn.commit().await {
+        Ok(()) => HandlerOutcome::ack(),
+        Err(_) => HandlerOutcome::retry(),
+    }
+}
+
+/// Runs a booked and a voided order through the app of `$handler`: the policy of the mount site
+/// decides which record leaves.
+macro_rules! books_all_but_the_voided {
+    ($handler:ident, $source:literal) => {{
+        let app = RustStream::new(AppInfo::new("generic-ledger", "0.1.0")).with_broker(
+            MemoryBroker::new(),
+            |b| {
+                b.include($handler::<VoidsZero>)
+                    .out(Journal, TransactionalPublish)
+            },
+        );
+        let tb = TestApp::start(app).await.expect("harness start");
+        let broker = tb.broker::<MemoryBroker>();
+
+        for id in [7, 0] {
+            tb.message(&Order { id })
+                .to($source)
+                .publish()
+                .await
+                .expect("publish");
+        }
+        broker
+            .subscriber($source)
+            .assert_called(2)
+            .settled(HandlerOutcome::drop());
+        broker
+            .published::<Settled>("ledger.settled")
+            .assert_called_once()
+            .with(&Settled { id: 7 });
+    }};
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_generic_handler_settles_a_borrowed_transaction() {
+    books_all_but_the_voided!(settle_borrowed, "ledger.borrowed");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_generic_handler_settles_an_owned_transaction() {
+    books_all_but_the_voided!(settle_owned, "ledger.owned");
 }
 
 // --- request / reply: a correlated round trip through the entry ---

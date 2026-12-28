@@ -102,6 +102,39 @@ where
     }
 }
 
+/// Everything a body asks of an entry it publishes through, as one bound.
+///
+/// A generated handler writes it once per slot, in argument position, so the slot is no parameter a
+/// mount site has to name. The entry is a `Publisher` and `Clone`, and it may go into a
+/// continuation: the bounds that takes are the per-feature ones, `Send` where `tokio` is on.
+#[doc(hidden)]
+pub trait PublishingEntry<M, Body = ()>:
+    SlotPublish<M, Body, Enc: MaybeSendSync> + Clone + 'static + MaybeSendSync + MaybeSendSink<M, Body>
+{
+}
+
+impl<Entry, M, Body> PublishingEntry<M, Body> for Entry where
+    Entry: SlotPublish<M, Body, Enc: MaybeSendSync>
+        + Clone
+        + 'static
+        + MaybeSendSync
+        + MaybeSendSink<M, Body>
+{
+}
+
+/// A [`PublishingEntry`] that sends requests: a sent request keeps a codec to read its response
+/// with, and may go on to a task of the body's own.
+#[doc(hidden)]
+pub trait RequestingEntry<M, Body = ()>:
+    PublishingEntry<M, Body> + ReadsResponses<ResponseCodec: 'static + MaybeSendSync>
+{
+}
+
+impl<Entry, M, Body> RequestingEntry<M, Body> for Entry where
+    Entry: PublishingEntry<M, Body> + ReadsResponses<ResponseCodec: 'static + MaybeSendSync>
+{
+}
+
 /// An entry whose live value sends requests, with the responses read by `ResponseCodec`: what a
 /// parameter `Out<impl Requester<ResponseCodec>, M>` comes to.
 #[doc(hidden)]

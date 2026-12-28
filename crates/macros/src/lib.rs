@@ -221,9 +221,8 @@ use parse::SubscriberArgs;
 /// It may not stand in the message input, the typed headers, the reply type or the message set of
 /// an `Out`: the `AsyncAPI` document reads these schemas where the handler is declared. It may not
 /// stand in the slot marker of an `Out` either: the marker is a unit type the handler and the
-/// mount site both name as a value. The mount site names the handler's parameters first and leaves
-/// the rest to inference: one `_` for each `Out` slot, then one for the state unless the
-/// `&mut Context` parameter names it.
+/// mount site both name as a value. The mount site names the handler's own parameters,
+/// `split::<P>`, and the slots and the state are inferred.
 ///
 /// ```ignore
 /// #[subscriber("requests")]
@@ -237,7 +236,7 @@ use parse::SubscriberArgs;
 /// fn app<P: Ports>(state: AppState<P>) -> impl App {
 ///     RustStream::new(AppInfo::new("media-router", "0.1.0"))
 ///         .on_startup(async move |()| Ok::<_, Infallible>(state))
-///         .with_broker(MemoryBroker::new(), |b| b.include(split::<P, _>.workers(nonzero!(2))))
+///         .with_broker(MemoryBroker::new(), |b| b.include(split::<P>.workers(nonzero!(2))))
 /// }
 /// ```
 ///

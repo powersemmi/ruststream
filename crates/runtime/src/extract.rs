@@ -84,6 +84,47 @@ pub trait FromContext<C = (), S = ()>: Sized {
     ) -> impl Future<Output = Result<Self, Self::Rejection>> + MaybeSend;
 }
 
+/// [`FromContext`] read from the state's side: a state that supplies `Extractor`.
+///
+/// A `#[subscriber]` handler that does not name its state bounds it by this trait in argument
+/// position, so the state is no parameter a mount site has to name.
+#[doc(hidden)]
+pub trait Supplies<Extractor, C>: Sized {
+    /// The extractor's own rejection.
+    type Rejection: Into<HandlerOutcome>;
+
+    /// Resolves the extractor over this state.
+    fn supply(
+        ctx: &mut Context<'_, C, Self>,
+    ) -> impl Future<Output = Result<Extractor, Self::Rejection>> + MaybeSend;
+}
+
+impl<S, C, Extractor> Supplies<Extractor, C> for S
+where
+    Extractor: FromContext<C, S>,
+{
+    type Rejection = Extractor::Rejection;
+
+    // The extractor's own future, not one around it: nothing is added per delivery.
+    fn supply(
+        ctx: &mut Context<'_, C, S>,
+    ) -> impl Future<Output = Result<Extractor, Self::Rejection>> + MaybeSend {
+        Extractor::from_context(ctx)
+    }
+}
+
+/// Resolves one extractor parameter, with the state inferred: a generated body whose state has no
+/// name calls it, and so does one that names it.
+#[doc(hidden)]
+pub fn supply<Extractor, C, S>(
+    ctx: &mut Context<'_, C, S>,
+) -> impl Future<Output = Result<Extractor, S::Rejection>> + MaybeSend
+where
+    S: Supplies<Extractor, C>,
+{
+    S::supply(ctx)
+}
+
 /// Produces a value from a reference to the shared application state `S`.
 ///
 /// It is the bridge [`State<T>`](State) uses to pull a sub-value out of the state: a handler taking

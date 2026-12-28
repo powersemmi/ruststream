@@ -2033,7 +2033,7 @@ fn a_generic_handler_documents_its_input_and_headers() {
     }
 
     let app = RustStream::new(AppInfo::new("svc", "1.0.0"))
-        .with_broker(MemoryBroker::new(), |b| b.include(weigh::<Strict, _>));
+        .with_broker(MemoryBroker::new(), |b| b.include(weigh::<Strict>));
 
     let spec = build_spec(&app);
     let message = &spec.components.messages["Parcel"];

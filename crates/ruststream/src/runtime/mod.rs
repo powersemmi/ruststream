@@ -47,11 +47,11 @@ pub use ruststream_runtime::{
     StartAtStep, SubscriberBuilder, SubscriberSettings, WorkersStep,
 };
 #[doc(hidden)]
-pub use ruststream_runtime::{AnyContext, ContextOf, FoldedContext, JoinSlot};
+pub use ruststream_runtime::{AnyContext, ContextOf, FoldedContext, JoinSlot, Supplies, supply};
 #[doc(hidden)]
 pub use ruststream_runtime::{
-    AnyOutPos, BindSlotsBody, MaybeSendSink, MaybeSendSync, MaybeSync, SelectEntry, SlotEntry,
-    SlotPublish, SlotResponsesIn, SlotTransactions,
+    AnyOutPos, BindSlotsBody, MaybeSendSink, MaybeSendSync, MaybeSync, PublishingEntry,
+    RequestingEntry, SelectEntry, SlotEntry, SlotPublish, SlotResponsesIn, SlotTransactions,
 };
 // The sharing a broker crate picks by the runtime of the build: a lock that is `Sync` beside a
 // multi-thread runtime, one that costs nothing without.

@@ -1,0 +1,14 @@
+error[E0107]: function takes 1 generic argument but 2 generic arguments were supplied
+  --> tests/ui/generic_mount_with_an_extra_argument.rs:25:57
+   |
+25 |         .with_broker(MemoryBroker::new(), |b| b.include(accept::<Production, _>));
+   |                                                         ^^^^^^             --- help: remove the unnecessary generic argument
+   |                                                         |
+   |                                                         expected 1 generic argument
+   |
+note: function defined here, with 1 generic parameter: `P`
+  --> tests/ui/generic_mount_with_an_extra_argument.rs:18:10
+   |
+18 | async fn accept<P: Ports>(order: &Order) -> HandlerOutcome {
+   |          ^^^^^^ -
+   = note: `impl Trait` cannot be explicitly specified as a generic argument

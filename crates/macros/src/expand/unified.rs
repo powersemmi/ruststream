@@ -21,7 +21,8 @@ use crate::runtime::Runtime;
 use super::generics::{Generics, Position};
 use super::{
     BodyDecl, HandlerParts, OutParam, Shape, batch_reply_body, extractor_preds, extractor_prelude,
-    headers_schema_expr, outgoing_entry, publishing_reply, subst_elided_lifetime, where_clause,
+    headers_schema_expr, outgoing_entry, publishing_reply, subst_elided_lifetime, supplying_state,
+    where_clause,
 };
 
 /// The `Body` position of one `Out` parameter's arena entry: the declared message set as a
@@ -134,10 +135,16 @@ pub(super) fn expand(
     let ctx_ty = parts.ctx_ty.clone();
     // The state is whatever the app holds: the runner that shares it across threads asks
     // `Send + Sync` of it where it mounts.
-    let (state_param, state_in_ctx) = state_ty.as_ref().map_or_else(
-        || (quote!(__RsState,), quote!(__RsState)),
-        |state_ty| (quote!(), quote!(#state_ty)),
-    );
+    //
+    // A handler with parameters of its own is named by them and nothing else at a mount site, so
+    // its slots and unnamed state are `impl ..` in argument position. A handler without them keeps
+    // named parameters: a router or a mount step used before any mount names its state, `h::<()>`.
+    let by_position = !generics.is_empty();
+    let (state_param, state_in_ctx) = match state_ty {
+        Some(state_ty) => (None, quote!(#state_ty)),
+        None if by_position => (None, supplying_state(extractors, &ctx_ty)),
+        None => (Some(quote!(__RsState)), quote!(__RsState)),
+    };
 
     let VerdictPieces {
         verdict_ty,
@@ -146,11 +153,11 @@ pub(super) fn expand(
         glue,
     } = verdict_pieces(func, block, &reply, batched, generics.return_is_generic());
 
-    let prelude = extractor_prelude(extractors, ctx_param, &ctx_ty, &state_in_ctx, &reject);
+    let prelude = extractor_prelude(extractors, ctx_param, &reject);
 
     // The runtime-neutral expansion: the body stays a function, and each runner states what it
     // needs of the function's future where it mounts it.
-    let arena = NeutralArena::of(outs, name);
+    let arena = NeutralArena::of(outs, name, by_position);
     let params = &arena.params;
     let bindings = &arena.bindings;
     let outs_param = if outs.is_empty() {
@@ -159,12 +166,13 @@ pub(super) fn expand(
         let o_ty = &arena.o_ty;
         quote!(__rs_outs: &#o_ty)
     };
-    // The author's parameters come first and the state stays last, so a mount site names the
-    // former and infers the latter.
     let declarations = generics.declarations();
     let self_ty = generics.self_ty(name);
     let mut preds = generics.predicates();
-    preds.extend(extractor_preds(extractors, &ctx_ty, &state_in_ctx));
+    // A state with a name, written or generated, keeps its extractor bounds here.
+    if state_ty.is_some() || !by_position {
+        preds.extend(extractor_preds(extractors, &ctx_ty, &state_in_ctx));
+    }
     preds.extend(arena.bounds.iter().cloned());
     let body_where = where_clause(&preds);
     let body_fn = quote! {
@@ -704,102 +712,164 @@ fn form_token(
 /// The arena of a runtime-neutral body: one generic entry per slot, bound by its marker, its
 /// declared set and the capability the body named on the entry's wire; and the bindings that
 /// pick each entry by marker.
+///
+/// An entry is a parameter of its own, or an `impl ..` in argument position. Its bounds are written
+/// short, since the compiler prints a whole `impl ..` wherever an error inside the body names it.
 struct NeutralArena {
     /// `Outs<(E0, E1, ..)>`.
     o_ty: TokenStream2,
-    /// The entry parameters, in declaration order.
+    /// The entry parameters, in declaration order; none for `impl ..` entries.
     params: Vec<Ident>,
     /// Their bounds.
     bounds: Vec<TokenStream2>,
-    /// `let out = __rs_outs.slot(Marker);` per parameter.
+    /// `let out = __rs_outs.slot(Marker);` per slot.
     bindings: Vec<TokenStream2>,
 }
 
 impl NeutralArena {
-    fn of(outs: &[OutParam<'_>], name: &Ident) -> Self {
+    fn of(outs: &[OutParam<'_>], name: &Ident, by_position: bool) -> Self {
+        let mut entries = Vec::new();
         let mut params = Vec::new();
         let mut bounds = Vec::new();
         let mut bindings = Vec::new();
         for (index, out) in outs.iter().enumerate() {
-            let entry = Ident::new(&format!("__RsSlot{index}"), name.span());
-            let marker = &out.marker;
-            // The bound is named through the facade, and the multi-thread runner checks `Send`
-            // at its mount.
-            // The codec a bound `Requester<Registry>` names is said of the entry; the publisher
-            // under it only sends the requests.
-            let (capabilities, response_codec) = without_response_codec(out.bounds);
-            let capability = Runtime::Embassy.capability(&capabilities);
-            let body = body_ty(out.bodies.as_ref());
-            bounds.push(quote! {
-                #entry: ::ruststream::runtime::SlotEntry<#marker, #body, Wire: #capability>
-            });
-            if publishes(out) {
-                bounds.push(quote! {
-                    #entry: ::ruststream::runtime::SlotPublish<#marker, #body>
-                });
-
-                // An entry that publishes is a `Publisher`, hence `Clone`.
-                bounds.push(quote!(#entry: ::core::clone::Clone));
-                // The entry may be cloned into a continuation, which the multi-thread runner
-                // needs `Send` and `'static`, publish future included. The bounds are the
-                // per-feature ones: `Send` where `tokio` is on, nothing on embassy alone.
-                bounds.push(quote!(#entry: 'static + ::ruststream::runtime::MaybeSendSync));
-                bounds.push(quote! {
-                    #entry: ::ruststream::runtime::MaybeSendSink<#marker, #body>
-                });
-                bounds.push(quote! {
-                    <#entry as ::ruststream::runtime::SlotPublish<#marker, #body>>::Enc:
-                        ::ruststream::runtime::MaybeSendSync
-                });
-                // A sent request keeps a codec to read its response with, and may go on to a task
-                // of the body's own.
-                if out
-                    .bounds
-                    .iter()
-                    .any(|bound| capability_named(bound, &["Requester"]))
-                {
-                    bounds.push(quote! {
-                        <#entry as ::ruststream::runtime::ReadsResponses>::ResponseCodec:
-                            'static + ::ruststream::runtime::MaybeSendSync
-                    });
-                }
-                if let Some(codec) = response_codec {
-                    bounds.push(quote! {
-                        #entry: ::ruststream::runtime::SlotResponsesIn<#marker, #body, #codec>
-                    });
-                }
+            if by_position {
+                entries.push(positional_entry(out));
+            } else {
+                let entry = Ident::new(&format!("__RsSlot{index}"), name.span());
+                bounds.extend(named_entry_bounds(&entry, out));
+                entries.push(quote!(#entry));
+                params.push(entry);
             }
-            // Every other capability also sits on the entry itself, which forwards it through
-            // the slot (a broker grafts its own capability traits onto the entry types), so the
-            // entry passes into positions that demand it. The plain publish is the entry's own
-            // supertrait, and owned transactions open through the typed opener below.
-            let on_entry: Vec<&syn::TypeParamBound> = capabilities
-                .iter()
-                .filter(|bound| {
-                    matches!(bound, syn::TypeParamBound::Trait(_))
-                        && !capability_named(bound, &["Publisher", "OwnedTransactions"])
-                })
-                .collect();
-            if !on_entry.is_empty() {
-                bounds.push(quote!(#entry: #(#on_entry)+*));
-            }
-            if out.bounds.iter().any(|bound| {
-                capability_named(bound, &["TransactionalPublisher", "OwnedTransactions"])
-            }) {
-                bounds.push(quote! {
-                    #entry: ::ruststream::runtime::SlotTransactions<#marker, #body>
-                });
-            }
-            bindings.push(arena_binding(out.pat, marker));
-            params.push(entry);
+            bindings.push(arena_binding(out.pat, &out.marker));
         }
         Self {
-            o_ty: quote!(::ruststream::runtime::Outs<(#(#params,)*)>),
+            o_ty: quote!(::ruststream::runtime::Outs<(#(#entries,)*)>),
             params,
             bounds,
             bindings,
         }
     }
+}
+
+/// What one slot asks of its entry, however the entry is written.
+struct EntryBounds<'a> {
+    /// `Body` of the entry.
+    body: TokenStream2,
+    /// The capability of the wire, named through the facade: the multi-thread runner checks `Send`
+    /// at its mount.
+    wire: Punctuated<syn::TypeParamBound, Token![+]>,
+    /// The codec a bound `Requester<Registry>` names, said of the entry; the publisher under it
+    /// only sends the requests.
+    response_codec: Option<Type>,
+    /// Every other capability also sits on the entry itself, which forwards it through the slot
+    /// (a broker grafts its own capability traits onto the entry types), so the entry passes into
+    /// positions that demand it. The plain publish is the entry's own supertrait, and owned
+    /// transactions open through the typed opener.
+    on_entry: Vec<syn::TypeParamBound>,
+    /// Whether a bound names a request, which keeps a codec to read its response with.
+    requests: bool,
+    /// Whether a bound names a transaction.
+    transacts: bool,
+    out: &'a OutParam<'a>,
+}
+
+impl<'a> EntryBounds<'a> {
+    fn of(out: &'a OutParam<'a>) -> Self {
+        let (capabilities, response_codec) = without_response_codec(out.bounds);
+        let named = |names: &[&str]| {
+            out.bounds
+                .iter()
+                .any(|bound| capability_named(bound, names))
+        };
+        Self {
+            body: body_ty(out.bodies.as_ref()),
+            wire: Runtime::Embassy.capability(&capabilities),
+            response_codec: response_codec.filter(|_| publishes(out)),
+            on_entry: capabilities
+                .into_iter()
+                .filter(|bound| {
+                    matches!(bound, syn::TypeParamBound::Trait(_))
+                        && !capability_named(bound, &["Publisher", "OwnedTransactions"])
+                })
+                .collect(),
+            requests: named(&["Requester"]),
+            transacts: named(&["TransactionalPublisher", "OwnedTransactions"]),
+            out,
+        }
+    }
+
+    /// The capabilities on the entry itself, its codec for responses and its transaction opener.
+    fn beside(&self) -> Vec<TokenStream2> {
+        let (marker, body) = (&self.out.marker, &self.body);
+        let mut bounds = Vec::new();
+        if let Some(codec) = &self.response_codec {
+            bounds.push(quote!(::ruststream::runtime::SlotResponsesIn<#marker, #body, #codec>));
+        }
+        bounds.extend(self.on_entry.iter().map(|bound| quote!(#bound)));
+        if self.transacts {
+            bounds.push(quote!(::ruststream::runtime::SlotTransactions<#marker, #body>));
+        }
+        bounds
+    }
+}
+
+/// The predicates of an entry that is a parameter of its own.
+fn named_entry_bounds(entry: &Ident, out: &OutParam<'_>) -> Vec<TokenStream2> {
+    let asked = EntryBounds::of(out);
+    let (marker, body, wire) = (&out.marker, &asked.body, &asked.wire);
+    let mut bounds = vec![quote! {
+        #entry: ::ruststream::runtime::SlotEntry<#marker, #body, Wire: #wire>
+    }];
+    if publishes(out) {
+        bounds.push(quote! {
+            #entry: ::ruststream::runtime::SlotPublish<#marker, #body>
+        });
+        // An entry that publishes is a `Publisher`, hence `Clone`.
+        bounds.push(quote!(#entry: ::core::clone::Clone));
+        // The entry may be cloned into a continuation, which the multi-thread runner needs
+        // `Send` and `'static`, publish future included. The bounds are the per-feature ones:
+        // `Send` where `tokio` is on, nothing on embassy alone.
+        bounds.push(quote!(#entry: 'static + ::ruststream::runtime::MaybeSendSync));
+        bounds.push(quote! {
+            #entry: ::ruststream::runtime::MaybeSendSink<#marker, #body>
+        });
+        bounds.push(quote! {
+            <#entry as ::ruststream::runtime::SlotPublish<#marker, #body>>::Enc:
+                ::ruststream::runtime::MaybeSendSync
+        });
+        // A sent request keeps a codec to read its response with, and may go on to a task of the
+        // body's own.
+        if asked.requests {
+            bounds.push(quote! {
+                <#entry as ::ruststream::runtime::ReadsResponses>::ResponseCodec:
+                    'static + ::ruststream::runtime::MaybeSendSync
+            });
+        }
+    }
+    let beside = asked.beside();
+    if !beside.is_empty() {
+        bounds.push(quote!(#entry: #(#beside)+*));
+    }
+    bounds
+}
+
+/// The `impl ..` of an entry taken in argument position.
+///
+/// The compiler prints it whole wherever an error inside the body names the entry, so what every
+/// publishing entry needs is one bound of the runtime.
+fn positional_entry(out: &OutParam<'_>) -> TokenStream2 {
+    let asked = EntryBounds::of(out);
+    let (marker, body, wire) = (&out.marker, &asked.body, &asked.wire);
+    let carrier = if !publishes(out) {
+        quote!(SlotEntry)
+    } else if asked.requests {
+        quote!(RequestingEntry)
+    } else {
+        quote!(PublishingEntry)
+    };
+    let beside = asked.beside();
+    quote!(impl ::ruststream::runtime::#carrier<#marker, #body, Wire: #wire> #(+ #beside)*)
 }
 
 /// Whether the slot's bound names a capability that publishes.

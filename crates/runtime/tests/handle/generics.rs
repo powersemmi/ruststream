@@ -159,7 +159,7 @@ fn split_app<P: Ports>(storage: P::Storage) -> impl App {
     RustStream::new(AppInfo::new("generic-split", "0.1.0"))
         .on_startup(async move |()| Ok::<_, Infallible>(state))
         .with_broker(MemoryBroker::new(), |b| {
-            b.include(split::<P, _>.workers(nonzero!(2)))
+            b.include(split::<P>.workers(nonzero!(2)))
         })
 }
 
@@ -213,7 +213,7 @@ where
     let state = state::<P>(storage);
     RustStream::new(AppInfo::new("generic-described", "0.1.0"))
         .on_startup(async move |()| Ok::<_, Infallible>(state))
-        .with_broker(MemoryBroker::new(), |b| b.include(described::<P, _>))
+        .with_broker(MemoryBroker::new(), |b| b.include(described::<P>))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -236,7 +236,7 @@ async fn limited<const N: usize>(key: &Key) -> HandlerOutcome {
 
 fn limited_app<const N: usize>() -> impl App {
     RustStream::new(AppInfo::new("generic-limited", "0.1.0"))
-        .with_broker(MemoryBroker::new(), |b| b.include(limited::<N, _>))
+        .with_broker(MemoryBroker::new(), |b| b.include(limited::<N>))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -279,7 +279,7 @@ async fn stamp<P: Ports>(
 
 fn stamp_app<P: Ports>() -> impl App {
     RustStream::new(AppInfo::new("generic-stamp", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-        b.include(stamp::<P, _, _>).out(Stamped, Publish)
+        b.include(stamp::<P>).out(Stamped, Publish)
     })
 }
 
@@ -319,7 +319,7 @@ fn answer_app<P: Ports>(storage: P::Storage) -> impl App {
     RustStream::new(AppInfo::new("generic-answer", "0.1.0"))
         .on_startup(async move |()| Ok::<_, Infallible>(state))
         .with_broker(MemoryBroker::new(), |b| {
-            b.include(answer::<P, _>).out_reply(Publish)
+            b.include(answer::<P>).out_reply(Publish)
         })
 }
 
@@ -365,7 +365,7 @@ fn batch_app<P: Ports>(storage: P::Storage) -> impl App {
     RustStream::new(AppInfo::new("generic-batch", "0.1.0"))
         .on_startup(async move |()| Ok::<_, Infallible>(state))
         .with_broker(MemoryBroker::new(), |b| {
-            b.include(batched::<P, _, _>.batch(nonzero!(2)))
+            b.include(batched::<P>.batch(nonzero!(2)))
                 .out(Stamped, Publish)
         })
 }
@@ -391,7 +391,7 @@ fn routed_app<P: Ports>(storage: P::Storage) -> impl App {
     RustStream::new(AppInfo::new("generic-routed", "0.1.0"))
         .on_startup(async move |()| Ok::<_, Infallible>(state))
         .with_broker(MemoryBroker::new(), |b| {
-            b.include_router(Router::new().include(split::<P, _>))
+            b.include_router(Router::new().include(split::<P>))
         })
 }
 
@@ -405,7 +405,7 @@ async fn a_generic_handler_mounts_on_a_router() {
     .await;
 }
 
-/// The context names the state, so the state is not a parameter of the mount site.
+/// The context names the state the body reads.
 #[subscriber("generic.context")]
 async fn read_state<P: Ports>(key: &Key, ctx: &mut Context<'_, (), AppState<P>>) -> HandlerOutcome {
     match ctx.state().split.storage.put(&key.key).await {
@@ -453,9 +453,9 @@ async fn pass_on<P: Ports>(
 
 fn noted_app<P: Ports>() -> impl App {
     RustStream::new(AppInfo::new("generic-note", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-        b.include(noted::<P, _>)
+        b.include(noted::<P>)
             .out_reply(Publish)
-            .include(pass_on::<P, _, _>)
+            .include(pass_on::<P>)
             .out(Stamped, Publish)
     })
 }
@@ -520,7 +520,7 @@ fn extracted_app<P: Ports>(storage: P::Storage) -> impl App {
     let state = state::<P>(storage);
     RustStream::new(AppInfo::new("generic-extracted", "0.1.0"))
         .on_startup(async move |()| Ok::<_, Infallible>(state))
-        .with_broker(MemoryBroker::new(), |b| b.include(extracted::<P, _>))
+        .with_broker(MemoryBroker::new(), |b| b.include(extracted::<P>))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -581,7 +581,7 @@ async fn sized<P: Ports>(_key: &Key, Ctx(fits): Ctx<Fits<P>>) -> HandlerOutcome 
 
 fn sized_app<P: Ports>() -> impl App {
     RustStream::new(AppInfo::new("generic-fits", "0.1.0"))
-        .with_broker(MemoryBroker::new(), |b| b.include(sized::<P, _>))
+        .with_broker(MemoryBroker::new(), |b| b.include(sized::<P>))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -627,17 +627,14 @@ async fn priority_sent(app: impl App, dest: &str) -> Option<String> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_slot_takes_the_settings_of_the_adapters() {
-    let production = RustStream::new(AppInfo::new("generic-options", "0.1.0")).with_broker(
-        MemoryBroker::new(),
-        |b| {
-            b.include(adjusted::<Production, _, _>)
-                .out(Stamped, Publish)
-        },
-    );
+    let production = RustStream::new(AppInfo::new("generic-options", "0.1.0"))
+        .with_broker(MemoryBroker::new(), |b| {
+            b.include(adjusted::<Production>).out(Stamped, Publish)
+        });
     let down = RustStream::new(AppInfo::new("generic-options", "0.1.0")).with_broker(
         MemoryBroker::new(),
         |b| {
-            b.include(adjusted::<Down, _, _>)
+            b.include(adjusted::<Down>)
                 .out(Stamped, PriorityPublish::default().priority(1))
         },
     );
@@ -690,7 +687,7 @@ async fn a_slot_reads_responses_with_the_codec_of_the_adapters() {
     let production = RustStream::new(AppInfo::new("generic-price", "0.1.0")).with_broker(
         MemoryBroker::new(),
         |b| {
-            b.include(price::<Production, _, _>)
+            b.include(price::<Production>)
                 .out(Pricing, Request)
                 .include(quote)
                 .out_reply(Publish)
@@ -700,7 +697,7 @@ async fn a_slot_reads_responses_with_the_codec_of_the_adapters() {
     let down = RustStream::new(AppInfo::new("generic-price", "0.1.0")).with_broker(
         MemoryBroker::new(),
         |b| {
-            b.include(price::<Down, _, _>)
+            b.include(price::<Down>)
                 .out(Pricing, Request)
                 .response_codec(CborCodec)
                 .include(quote)
@@ -711,4 +708,275 @@ async fn a_slot_reads_responses_with_the_codec_of_the_adapters() {
     );
     deliver(production, "generic.price", HandlerOutcome::ack()).await;
     deliver(down, "generic.price", HandlerOutcome::ack()).await;
+}
+
+/// The slot a second copy of a key leaves through.
+#[derive(OutSlot)]
+#[publishes(Key)]
+struct Mirrored;
+
+/// Where the second slot publishes.
+const MIRROR: &str = "generic.mirrored";
+
+#[subscriber("generic.paired")]
+async fn paired<P: Ports>(
+    key: &Key,
+    State(service): State<Split<P>>,
+    Out(first): Out<impl Publisher<Options = P::Options>, Stamped>,
+    Out(second): Out<impl Publisher, Mirrored>,
+) -> HandlerOutcome {
+    let mut message = first.message(key).to(P::DEST);
+    *message.options_mut() = P::options();
+    if message.publish().await.is_err() || second.message(key).to(MIRROR).publish().await.is_err() {
+        return HandlerOutcome::retry();
+    }
+    match service.storage.put(&key.key).await {
+        Ok(_) => HandlerOutcome::ack(),
+        Err(()) => HandlerOutcome::drop(),
+    }
+}
+
+/// Delivers one key to `paired` and returns the `priority` header its bounded slot sent.
+// The test awaits it on its own task, so it need not be `Send`.
+#[allow(clippy::future_not_send)]
+async fn pair_delivered(app: impl App, dest: &str, expected: HandlerOutcome) -> Option<String> {
+    let tb = TestApp::start(app).await.expect("harness start");
+    tb.broker::<MemoryBroker>()
+        .message(&Key { key: "clip".into() })
+        .to("generic.paired")
+        .publish()
+        .await
+        .expect("publish");
+    tb.broker::<MemoryBroker>()
+        .subscriber("generic.paired")
+        .assert_called_once()
+        .settled(expected);
+    tb.broker::<MemoryBroker>()
+        .published::<Key>(MIRROR)
+        .assert_called_once()
+        .with(&Key { key: "clip".into() });
+    let published = tb.broker::<MemoryBroker>().published::<Key>(dest);
+    let called = published.assert_called_once();
+    let sent = called.messages();
+    sent[0].headers().get_str("priority").map(str::to_owned)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_generic_handler_takes_two_slots_and_a_state() {
+    let storage = state::<Production>(Production);
+    let production = RustStream::new(AppInfo::new("generic-paired", "0.1.0"))
+        .on_startup(async move |()| Ok::<_, Infallible>(storage))
+        .with_broker(MemoryBroker::new(), |b| {
+            b.include(paired::<Production>)
+                .out(Stamped, Publish)
+                .out(Mirrored, Publish)
+        });
+    let storage = state::<Down>(Down);
+    let down = RustStream::new(AppInfo::new("generic-paired", "0.1.0"))
+        .on_startup(async move |()| Ok::<_, Infallible>(storage))
+        .with_broker(MemoryBroker::new(), |b| {
+            b.include(paired::<Down>)
+                .out(Stamped, PriorityPublish::default().priority(1))
+                .out(Mirrored, Publish)
+        });
+
+    let sent = pair_delivered(production, Production::DEST, HandlerOutcome::ack()).await;
+    assert_eq!(sent, None, "these adapters set no priority");
+    let sent = pair_delivered(down, Down::DEST, HandlerOutcome::drop()).await;
+    assert_eq!(sent.as_deref(), Some("7"), "the adapters' own priority");
+}
+
+#[subscriber("generic.bulk", reply)]
+async fn bulk<P: Ports>(
+    keys: &[Key],
+    State(service): State<Split<P>>,
+    Out(first): Out<impl Publisher, Stamped>,
+    Out(second): Out<impl Publisher, Mirrored>,
+) -> Result<Vec<Receipt>, HandlerOutcome> {
+    let mut receipts = Vec::new();
+    for key in keys {
+        if first.message(key).to(P::DEST).publish().await.is_err()
+            || second.message(key).to(MIRROR).publish().await.is_err()
+        {
+            return Err(HandlerOutcome::retry());
+        }
+        match service.storage.put(&key.key).await {
+            Ok(stored) => receipts.push(Receipt { stored }),
+            Err(()) => return Err(HandlerOutcome::drop()),
+        }
+    }
+    Ok(receipts)
+}
+
+// The test awaits it on its own task, so it need not be `Send`.
+#[allow(clippy::future_not_send)]
+async fn bulked<P: Ports>(storage: P::Storage, expected: HandlerOutcome, receipts: &[Receipt]) {
+    let state = state::<P>(storage);
+    let app = RustStream::new(AppInfo::new("generic-bulk", "0.1.0"))
+        .on_startup(async move |()| Ok::<_, Infallible>(state))
+        .with_broker(MemoryBroker::new(), |b| {
+            b.include(bulk::<P>.batch(nonzero!(2)))
+                .out_reply(Publish)
+                .out(Stamped, Publish)
+                .out(Mirrored, Publish)
+        });
+    let tb = TestApp::start(app).await.expect("harness start");
+    tb.broker::<MemoryBroker>()
+        .message(&Key { key: "clip".into() })
+        .to("generic.bulk")
+        .publish()
+        .await
+        .expect("publish");
+    tb.broker::<MemoryBroker>()
+        .subscriber("generic.bulk")
+        .assert_called_once()
+        .settled(expected);
+    for dest in [P::DEST, MIRROR] {
+        tb.broker::<MemoryBroker>()
+            .published::<Key>(dest)
+            .assert_called_once();
+    }
+    let published = tb.broker::<MemoryBroker>().published::<Receipt>("receipts");
+    assert_eq!(published.decoded(), receipts, "one receipt per key stored");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_generic_batch_handler_replies_and_publishes_through_two_slots() {
+    bulked::<Production>(Production, HandlerOutcome::ack(), &[Receipt { stored: 4 }]).await;
+    bulked::<Down>(Down, HandlerOutcome::drop(), &[]).await;
+}
+
+/// A key as its bytes, borrowed from the delivery.
+#[derive(Deserialized)]
+struct Frame<'a>(&'a [u8]);
+
+/// The bytes a frame is published as.
+#[derive(Outgoing, Serialized)]
+struct Raw(Vec<u8>);
+
+#[subscriber("generic.framed")]
+async fn framed<P: Ports>(
+    frame: &Frame<'_>,
+    State(service): State<Split<P>>,
+    Out(out): Out<impl Publisher, Stamped>,
+) -> HandlerOutcome {
+    let key = Key {
+        key: String::from_utf8_lossy(frame.0).into_owned(),
+    };
+    if out.message(&key).to(P::DEST).publish().await.is_err() {
+        return HandlerOutcome::retry();
+    }
+    match service.storage.put(&key.key).await {
+        Ok(_) => HandlerOutcome::ack(),
+        Err(()) => HandlerOutcome::drop(),
+    }
+}
+
+// The test awaits it on its own task, so it need not be `Send`.
+#[allow(clippy::future_not_send)]
+async fn framed_as<P: Ports>(storage: P::Storage, expected: HandlerOutcome) {
+    let state = state::<P>(storage);
+    let app = RustStream::new(AppInfo::new("generic-framed", "0.1.0"))
+        .on_startup(async move |()| Ok::<_, Infallible>(state))
+        .with_broker(MemoryBroker::new(), |b| {
+            b.include(framed::<P>).out(Stamped, Publish)
+        });
+    let tb = TestApp::start(app).await.expect("harness start");
+    tb.broker::<MemoryBroker>()
+        .message(&Raw(b"clip".to_vec()))
+        .to("generic.framed")
+        .publish()
+        .await
+        .expect("publish");
+    tb.broker::<MemoryBroker>()
+        .subscriber("generic.framed")
+        .assert_called_once()
+        .settled(expected);
+    tb.broker::<MemoryBroker>()
+        .published::<Key>(P::DEST)
+        .assert_called_once()
+        .with(&Key { key: "clip".into() });
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_generic_handler_borrows_its_input() {
+    framed_as::<Production>(Production, HandlerOutcome::ack()).await;
+    framed_as::<Down>(Down, HandlerOutcome::drop()).await;
+}
+
+#[subscriber("generic.bounded")]
+async fn bounded<P: Ports, const N: usize>(
+    key: &Key,
+    ctx: &mut Context<'_, (), AppState<P>>,
+    Out(out): Out<impl Publisher, Stamped>,
+) -> HandlerOutcome {
+    if key.key.len() > N {
+        return HandlerOutcome::drop();
+    }
+    if out.message(key).to(P::DEST).publish().await.is_err() {
+        return HandlerOutcome::retry();
+    }
+    match ctx.state().split.storage.put(&key.key).await {
+        Ok(_) => HandlerOutcome::ack(),
+        Err(()) => HandlerOutcome::drop(),
+    }
+}
+
+// The test awaits it on its own task, so it need not be `Send`.
+#[allow(clippy::future_not_send)]
+async fn bounded_as<const N: usize>(expected: HandlerOutcome, published: usize) {
+    let state = state::<Production>(Production);
+    let app = RustStream::new(AppInfo::new("generic-bounded", "0.1.0"))
+        .on_startup(async move |()| Ok::<_, Infallible>(state))
+        .with_broker(MemoryBroker::new(), |b| {
+            b.include(bounded::<Production, N>).out(Stamped, Publish)
+        });
+    let tb = TestApp::start(app).await.expect("harness start");
+    tb.broker::<MemoryBroker>()
+        .message(&Key { key: "clip".into() })
+        .to("generic.bounded")
+        .publish()
+        .await
+        .expect("publish");
+    tb.broker::<MemoryBroker>()
+        .subscriber("generic.bounded")
+        .assert_called_once()
+        .settled(expected);
+    tb.broker::<MemoryBroker>()
+        .published::<Key>(Production::DEST)
+        .assert_called(published);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_type_and_a_const_parameter_with_a_slot_and_a_named_state() {
+    bounded_as::<4>(HandlerOutcome::ack(), 1).await;
+    bounded_as::<3>(HandlerOutcome::drop(), 0).await;
+}
+
+/// The routes of a service module: the caller picks the adapters and includes what comes back.
+fn routes<P: Ports>() -> impl RouterDef<MemoryBroker, AppState<P>> {
+    Router::new().include(split::<P>)
+}
+
+fn returned_app<P: Ports>(storage: P::Storage) -> impl App {
+    let state = state::<P>(storage);
+    RustStream::new(AppInfo::new("generic-returned", "0.1.0"))
+        .on_startup(async move |()| Ok::<_, Infallible>(state))
+        .with_broker(MemoryBroker::new(), |b| b.include_router(routes::<P>()))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_returned_router_mounts_a_generic_handler_over_a_generic_state() {
+    deliver(
+        returned_app::<Production>(Production),
+        "generic.split",
+        HandlerOutcome::ack(),
+    )
+    .await;
+    deliver(
+        returned_app::<Down>(Down),
+        "generic.split",
+        HandlerOutcome::drop(),
+    )
+    .await;
 }

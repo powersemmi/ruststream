@@ -186,15 +186,16 @@ pub use dispatch::{Placement, RETRY_COUNT_HEADER, Workers};
 #[cfg(ruststream_alloc)]
 pub use dynstack::{DynMiddleware, DynStack, DynStackHandler, Next};
 #[doc(hidden)]
-pub use extract::{AnyContext, ContextOf, FoldedContext, JoinSlot};
+pub use extract::{AnyContext, ContextOf, FoldedContext, JoinSlot, Supplies, supply};
 pub use extract::{Ctx, CtxKey, FromContext, FromRef, Headers, State};
 #[doc(hidden)]
 pub use failure::DispatchFailure;
 pub use failure::{FailurePolicies, FailurePolicy};
 #[doc(hidden)]
 pub use handle::{
-    AnyOutPos, DeclaredBodies, ListedBody, MaybeSendSink, PublishingSlot, SelectEntry, SetBody,
-    SlotAdmit, SlotEntry, SlotPublish, SlotResponsesIn, SlotTransactions,
+    AnyOutPos, DeclaredBodies, ListedBody, MaybeSendSink, PublishingEntry, PublishingSlot,
+    RequestingEntry, SelectEntry, SetBody, SlotAdmit, SlotEntry, SlotPublish, SlotResponsesIn,
+    SlotTransactions,
 };
 #[doc(hidden)]
 pub use handle::{AsBodyFn, BodyCall, BodyTag, DeclareBody, FnBody, FnDecl};

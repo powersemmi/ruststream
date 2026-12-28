@@ -221,7 +221,7 @@ struct Wired(&'static [u8]);
 static WIRED_BUS: LocalMemoryBus<4> = LocalMemoryBus::new();
 
 fn wired_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
-    EmbeddedApp::new().with_broker(bus, |b| b.include(on_wired::<BoilerBoard, _>))
+    EmbeddedApp::new().with_broker(bus, |b| b.include(on_wired::<BoilerBoard>))
 }
 
 #[test]
@@ -1064,8 +1064,7 @@ fn err_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
 
 fn admitted_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
-        b.include(on_admitted::<BoilerBoard, _>)
-            .retry_capacity::<1>()
+        b.include(on_admitted::<BoilerBoard>).retry_capacity::<1>()
     })
 }
 
@@ -1079,7 +1078,7 @@ batch_app_of!(
 );
 batch_app_of!(
     sorted_app,
-    include(on_sorted::<BoilerBoard, _>.batch::<3>()).retry_capacity::<3>()
+    include(on_sorted::<BoilerBoard>.batch::<3>()).retry_capacity::<3>()
 );
 
 /// Publishes one job to `to`, whose handler asks a retry in `Err`, and expects the copy.

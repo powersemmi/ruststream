@@ -381,15 +381,15 @@ async fn bare<E: Refusal>(_ticket: &Ticket) -> Result<(), E> {
 #[tokio::test]
 async fn a_generic_handler_settles_by_the_error_it_is_mounted_with() {
     let settling = TestApp::start(service!((), |b| b
-        .include(ported::<Settling, _>)
-        .include(ported_outcome::<Settling, _>)
-        .include(bare::<HandlerOutcome, _>)))
+        .include(ported::<Settling>)
+        .include(ported_outcome::<Settling>)
+        .include(bare::<HandlerOutcome>)))
     .await
     .expect("start");
     let plain = TestApp::start(service!((), |b| b
-        .include(ported::<Plain, _>)
-        .include(ported_outcome::<Plain, _>)
-        .include(bare::<String, _>)))
+        .include(ported::<Plain>)
+        .include(ported_outcome::<Plain>)
+        .include(bare::<String>)))
     .await
     .expect("start");
 
@@ -435,7 +435,7 @@ async fn refused<P: Ports>(ticket: &Ticket) -> Result<(), Refused<'_, P>> {
 async fn an_error_of_any_other_type_drops_the_delivery() {
     let tb = TestApp::start(service!((), |b| b
         .include(unknown)
-        .include(refused::<Settling, _>)))
+        .include(refused::<Settling>)))
     .await
     .expect("start");
 
@@ -475,7 +475,7 @@ async fn lent<P: Lends>(_ticket: &Ticket) -> Result<(), P::Error<'static>> {
 
 #[tokio::test]
 async fn a_static_lifetime_in_the_error_type_keeps_the_outcome() {
-    let tb = TestApp::start(service!((), |b| b.include(lent::<Settling, _>)))
+    let tb = TestApp::start(service!((), |b| b.include(lent::<Settling>)))
         .await
         .expect("start");
 
@@ -647,9 +647,9 @@ async fn ported_batches<P: Batched>(sizes: &[usize], outcome: fn() -> HandlerOut
     let broker = retained(&["a", "b"], &["batch.ports", "batch.ports.outcome"]).await;
     let app = RustStream::new(AppInfo::new("err-outcomes", "0.1.0")).with_broker(broker, |b| {
         let from_start = MemoryPosition::start();
-        b.include(batch_ported::<P, _>.batch(nonzero!(8)).start_at(from_start))
+        b.include(batch_ported::<P>.batch(nonzero!(8)).start_at(from_start))
             .include(
-                batch_ported_outcome::<P, _>
+                batch_ported_outcome::<P>
                     .batch(nonzero!(8))
                     .start_at(from_start),
             )

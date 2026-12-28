@@ -1,0 +1,28 @@
+error[E0277]: the trait bound `Db: FromRef<_>` is not satisfied
+  --> tests/ui/state_without_from_ref.rs:27:57
+   |
+27 |         .with_broker(MemoryBroker::new(), |b| b.include(on_order));
+   |                                                         ^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `FromRef<_>` is not implemented for `Db`
+  --> tests/ui/state_without_from_ref.rs:14:1
+   |
+14 | struct Db;
+   | ^^^^^^^^^
+help: the trait `FromContext<C, S>` is conditionally implemented for `ruststream::prelude::State<T>`
+  --> $WORKSPACE/crates/runtime/src/extract.rs
+   |
+   | / impl<C, S, T> FromContext<C, S> for State<T>
+   | | where
+   | |     T: FromRef<S> + MaybeSend,
+   | |________----------____________^
+   |          |
+   |          unsatisfied requirement introduced here: `Db: FromRef<_>`
+   = note: required for `ruststream::prelude::State<Db>` to implement `FromContext<(), _>`
+note: required by a bound in `on_order`
+  --> tests/ui/state_without_from_ref.rs:18:1
+   |
+18 | #[subscriber("orders")]
+   | ^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `on_order`
+19 | async fn on_order(order: &Order, State(_db): State<Db>) -> HandlerOutcome {
+   = note: this error originates in the attribute macro `subscriber` (in Nightly builds, run with -Z macro-backtrace for more info)
