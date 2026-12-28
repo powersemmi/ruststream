@@ -2,6 +2,7 @@
 //! [`HandlerParts`], then one `impl Handle` plus the value-definition wiring is generated
 //! around the original function body ([`unified`]).
 
+mod arena;
 mod generics;
 mod params;
 mod unified;
