@@ -115,7 +115,7 @@ mod tests {
 
     #[test]
     fn the_document_is_written_as_json_and_yaml() -> Result<(), Box<dyn Error>> {
-        let dir = env::temp_dir().join(format!("asyncapi-generation-{}", process::id()));
+        let dir = env::temp_dir().join(format!("manual-asyncapi-generation-{}", process::id()));
         fs::create_dir_all(&dir)?;
         write_document(&dir)?;
 
