@@ -1,8 +1,9 @@
 //! The seeking suite with a long backlog behind the seek.
 
-use std::{fmt::Debug, num::NonZeroUsize, pin::pin};
+use std::{fmt::Debug, num::NonZeroUsize, pin::pin, time::Duration};
 
 use futures::Stream;
+use tokio::time::sleep;
 
 use super::{
     RESUBSCRIBE_TIMEOUT, STEP_TIMEOUT, SeekPosition, ack_or_unsupported, expect_within,
@@ -18,15 +19,21 @@ use ruststream_core::{
 /// The shortest backlog that leaves every step something behind it.
 const MIN_BACKLOG: usize = 8;
 
+/// How long a delivery is held, with nothing read, before a seek or the shutdown. A reader that
+/// waits for room gets stuck only once the buffers behind it are full, and nothing the suite can
+/// observe says when that is.
+const HOLD: Duration = Duration::from_secs(1);
+
 const LABEL: &str = "seeking_with_backlog";
 
 /// Verifies that a seek with a long backlog behind it returns and moves the subscription.
 ///
 /// A service seeks from a handler, and with one worker nothing else is read until the handler
-/// returns. The suite does the same with `backlog` messages published: it takes a delivery,
-/// holds it, reads nothing else and awaits the seek. The seek back is made from the middle of the
-/// log, with a little under half of the backlog unread. Pass well over twice what any buffer
-/// between the broker's reader and the handler holds (a channel of the crate, a client's
+/// returns. The suite does the same with `backlog` messages published: it takes a delivery, holds
+/// it for a second, reads nothing else and awaits the seek: a broker's reader has that long to fill
+/// its buffers, and one that gets stuck on a full buffer is caught. The seek back is made from the
+/// middle of the log, with a little under half of the backlog unread. Pass well over twice what any
+/// buffer between the broker's reader and the handler holds (a channel of the crate, a client's
 /// prefetch), and no more than the subscription retains, which only the broker's crate knows. Run
 /// it beside [`seeking`](super::seeking), and over the in-process form too.
 ///
@@ -192,6 +199,8 @@ async fn seek_beside_backlog<Sub>(
     let back = held.position();
     let back_again = held.position();
 
+    sleep(HOLD).await;
+
     // Forward, with the whole backlog unread. What comes first is read before the held delivery
     // is settled, so a failure here is the seek's and one below the settlement's.
     log.may_repeat(0);
@@ -247,6 +256,7 @@ async fn seek_back_from_middle<S, K, M, E>(
     let held = log
         .next(middle + 2, "seeking_with_backlog: after a seek forward")
         .await;
+    sleep(HOLD).await;
     log.may_repeat(middle + 2);
     seek(
         seeker,
@@ -301,6 +311,8 @@ async fn seek_back_from_middle<S, K, M, E>(
         )
         .await;
     ack_or_unsupported(msg, LABEL).await;
+    // The shutdown that follows finds the reader where a second of an unread backlog leaves it.
+    sleep(HOLD).await;
 }
 
 /// Awaits a seek that must be accepted.

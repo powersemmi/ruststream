@@ -8,9 +8,11 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 
 use futures::{FutureExt, Stream, StreamExt, stream};
+use tokio::time::Instant;
 
 use crate::capabilities::seeking_with_backlog;
 use ruststream::memory::{
@@ -25,11 +27,17 @@ use ruststream_core::{
 /// Far more than any buffer between a reader and its handler, so a seek has a backlog behind it.
 const BACKLOG: NonZeroUsize = nonzero!(200);
 
+/// How long the double's reader takes to fill its buffer, the way one that fetches over a network
+/// does.
+const FILL_TIME: Duration = Duration::from_millis(200);
+
 /// What the double gets wrong.
 #[derive(Debug, Clone, Copy)]
 enum Fault {
     /// A seek waits for the reader, which is stuck behind the backlog until somebody reads.
     SeekWaitsForTheReader,
+    /// A seek waits for the reader, which gets stuck only once its buffer has filled up.
+    SeekWaitsOnceTheBufferIsFull,
     /// The delivery the client had already fetched before the seek still arrives after it.
     KeepsPrefetch,
     /// Settling a delivery taken before a seek moves the subscription to just past it.
@@ -42,6 +50,32 @@ enum Fault {
     LosesTail,
     /// The shutdown waits for a subscription that was sought and left unread.
     ShutdownWaitsForTheReader,
+    /// The shutdown waits for the reader, which gets stuck only once its buffer has filled up.
+    ShutdownWaitsOnceTheBufferIsFull,
+}
+
+/// When the reader last started on an empty buffer: at the first delivery, and at every seek.
+#[derive(Debug, Clone, Default)]
+struct Filling(Arc<Mutex<Option<Instant>>>);
+
+impl Filling {
+    fn start(&self) {
+        *self.0.lock().expect("no panic under the lock") = Some(Instant::now());
+    }
+
+    fn start_if_idle(&self) {
+        self.0
+            .lock()
+            .expect("no panic under the lock")
+            .get_or_insert_with(Instant::now);
+    }
+
+    fn is_full(&self) -> bool {
+        self.0
+            .lock()
+            .expect("no panic under the lock")
+            .is_some_and(|since| since.elapsed() >= FILL_TIME)
+    }
 }
 
 /// What a subscription's parts share: how many seeks were made, and whether anything was
@@ -50,6 +84,7 @@ enum Fault {
 struct Shared {
     seeks: Mutex<usize>,
     read_since_seek: AtomicBool,
+    filling: Filling,
 }
 
 impl Shared {
@@ -66,6 +101,8 @@ struct StuckBroker {
 struct StuckConnected {
     inner: ConnectedMemoryBroker<Retaining>,
     fault: Option<Fault>,
+    /// The buffer of the newest subscription.
+    filling: Mutex<Filling>,
 }
 
 impl Broker for StuckBroker {
@@ -76,6 +113,7 @@ impl Broker for StuckBroker {
         Ok(StuckConnected {
             inner: self.inner.connect().await?,
             fault: self.fault,
+            filling: Mutex::default(),
         })
     }
 }
@@ -85,7 +123,16 @@ impl ConnectedBroker for StuckConnected {
     type Closed = ();
 
     async fn shutdown(self) -> Result<(), MemoryError> {
-        if matches!(self.fault, Some(Fault::ShutdownWaitsForTheReader)) {
+        let stuck = match self.fault {
+            Some(Fault::ShutdownWaitsForTheReader) => true,
+            Some(Fault::ShutdownWaitsOnceTheBufferIsFull) => self
+                .filling
+                .lock()
+                .expect("no panic under the lock")
+                .is_full(),
+            _ => false,
+        };
+        if stuck {
             pending::<()>().await;
         }
         self.inner.shutdown().await.map(drop)
@@ -106,10 +153,12 @@ impl SubscriptionSource<StuckConnected> for StuckSource {
     }
 
     async fn subscribe(self, connected: &StuckConnected) -> Result<StuckSubscriber, MemoryError> {
+        let shared = Arc::<Shared>::default();
+        *connected.filling.lock().expect("no panic under the lock") = shared.filling.clone();
         Ok(StuckSubscriber {
             inner: Subscribe::subscribe(&connected.inner, &self.name).await?,
             fault: self.fault,
-            shared: Arc::default(),
+            shared,
         })
     }
 }
@@ -161,6 +210,7 @@ impl Subscriber for StuckSubscriber {
                             });
                     }
                     shared.read_since_seek.store(true, Ordering::SeqCst);
+                    shared.filling.start_if_idle();
                     let msg = StuckMessage {
                         inner,
                         fault,
@@ -206,9 +256,15 @@ impl Seeker for StuckSeeker {
             *seeks - 1
         };
         // The seek made before anything is read finds the reader idle.
-        if matches!(self.fault, Some(Fault::SeekWaitsForTheReader)) && earlier > 0 {
+        let stuck = match self.fault {
+            Some(Fault::SeekWaitsForTheReader) => earlier > 0,
+            Some(Fault::SeekWaitsOnceTheBufferIsFull) => self.shared.filling.is_full(),
+            _ => false,
+        };
+        if stuck {
             pending::<()>().await;
         }
+        self.shared.filling.start();
         self.inner.seek(to).await
     }
 }
@@ -296,49 +352,61 @@ async fn check(fault: Option<Fault>) {
     .await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test(start_paused = true)]
 async fn memory_broker_passes_seeking_with_backlog() {
     check(None).await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test(start_paused = true)]
 #[should_panic(expected = "it must not wait for the subscription to be read")]
 async fn seeking_with_backlog_catches_a_seek_that_waits_for_the_reader() {
     check(Some(Fault::SeekWaitsForTheReader)).await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test(start_paused = true)]
+#[should_panic(expected = "it must not wait for the subscription to be read")]
+async fn seeking_with_backlog_catches_a_seek_that_waits_once_the_buffer_is_full() {
+    check(Some(Fault::SeekWaitsOnceTheBufferIsFull)).await;
+}
+
+#[tokio::test(start_paused = true)]
 #[should_panic(expected = "nothing from before the seek may follow it")]
 async fn seeking_with_backlog_catches_an_old_delivery_after_the_seek() {
     check(Some(Fault::KeepsPrefetch)).await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test(start_paused = true)]
 #[should_panic(expected = "settling the delivery held across the seek must not move")]
 async fn seeking_with_backlog_catches_a_late_settlement_that_moves_the_position() {
     check(Some(Fault::LateSettlementMoves)).await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test(start_paused = true)]
 #[should_panic(expected = "after a seek back with the held delivery handed back")]
 async fn seeking_with_backlog_catches_a_late_hand_back_that_moves_the_position() {
     check(Some(Fault::LateHandBackMoves)).await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test(start_paused = true)]
 #[should_panic(expected = "acknowledging the delivery held across the seek before reading on")]
 async fn seeking_with_backlog_catches_a_late_ack_before_reading_that_moves_the_position() {
     check(Some(Fault::LateAckBeforeReadingMoves)).await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test(start_paused = true)]
 #[should_panic(expected = "the log must be read to its end after a seek")]
 async fn seeking_with_backlog_catches_a_lost_tail() {
     check(Some(Fault::LosesTail)).await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test(start_paused = true)]
 #[should_panic(expected = "after a seek with the backlog unread: shutdown hung")]
 async fn seeking_with_backlog_catches_a_shutdown_that_hangs() {
     check(Some(Fault::ShutdownWaitsForTheReader)).await;
+}
+
+#[tokio::test(start_paused = true)]
+#[should_panic(expected = "after a seek with the backlog unread: shutdown hung")]
+async fn seeking_with_backlog_catches_a_shutdown_that_hangs_once_the_buffer_is_full() {
+    check(Some(Fault::ShutdownWaitsOnceTheBufferIsFull)).await;
 }
