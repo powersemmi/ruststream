@@ -683,8 +683,8 @@ async fn seeking_with_backlog_catches_a_record_missing_after_an_early_run() {
 }
 
 /// Record 101 is acknowledged before the seek back, so the log after that seek still owes it. The
-/// record after it was held across that seek, so its absence from the log would be accepted: the
-/// failure names the one past it.
+/// record after it was held across that seek, so its arrival counts as the spare copy: the failure
+/// names the one past it.
 #[tokio::test(start_paused = true)]
 #[should_panic(expected = "record 103 arrived where record 101 was due")]
 async fn seeking_with_backlog_catches_a_record_left_out_that_was_acknowledged_before_the_seek() {
