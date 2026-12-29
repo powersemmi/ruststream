@@ -46,7 +46,8 @@ A layer has no macro form: it is the same plain type in both tabs.
 [`layer`](api:ruststream::runtime::RustStream::layer) adds a layer to the app; the first one added is the outermost.
 Each module's router mounts with [`include_router`](api:ruststream::runtime::BrokerScope::include_router), and the app's layers wrap its subscribers.
 `on_startup` opens the shared state of chapter 7, and `info()` is the description of chapter 9.
-The function takes the broker as a parameter, so the command-line entry point and the HTTP host of chapter 10 build the same shop.
+The function takes the broker and the payment provider as parameters.
+The command-line entry point and the HTTP host of chapter 10 build the same shop, and a test hands it a provider of its own.
 
 <Tabs groupId="api">
 <TabItem value="macros" label="Macros">

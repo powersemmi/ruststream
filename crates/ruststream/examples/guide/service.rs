@@ -9,17 +9,19 @@ use ruststream::runtime::layers::TracingLayer;
 use ruststream::{Contact, License, Tag};
 
 use crate::observability::SlowHandlers;
+use crate::payments::PaymentProvider;
 use crate::state::Shop;
 use crate::{notifications, orders, payments, shipping};
 
 // --8<-- [start:shop]
 /// The whole shop on `broker`. The command-line entry point and the HTTP host both build it here.
-pub(crate) fn shop(
+pub(crate) fn shop<G: PaymentProvider>(
     broker: impl BrokerRegistration<Broker = MemoryBroker>,
-) -> impl App<State = Shop> {
+    gateway: G,
+) -> impl App<State = Shop<G>> {
     RustStream::new(info())
         .logger(TracingLogger)
-        .on_startup(async move |()| Shop::open().await)
+        .on_startup(async move |()| Shop::open(gateway).await)
         .layer(TracingLayer::default())
         .layer(SlowHandlers::over(Duration::from_millis(250)))
         .with_broker(broker, |b| {

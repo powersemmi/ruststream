@@ -38,11 +38,12 @@ ruststream-nats = { version = "0.8", features = ["asyncapi"] }
 ```rust title="main.rs"
 use ruststream_nats::prelude::*;
 
+use crate::payments::Gateway;
 use crate::state::Shop;
 
 #[ruststream::app]
-fn app() -> impl App<State = Shop> {
-    service::shop(NatsBroker::new("nats://localhost:4222"))
+fn app() -> impl App<State = Shop<Gateway>> {
+    service::shop(NatsBroker::new("nats://localhost:4222"), Gateway::production())
 }
 ```
 
@@ -56,10 +57,11 @@ use std::process::ExitCode;
 use ruststream::runtime::cli::run_main;
 use ruststream_nats::prelude::*;
 
+use crate::payments::Gateway;
 use crate::state::Shop;
 
-fn app() -> impl App<State = Shop> {
-    service::shop(NatsBroker::new("nats://localhost:4222"))
+fn app() -> impl App<State = Shop<Gateway>> {
+    service::shop(NatsBroker::new("nats://localhost:4222"), Gateway::production())
 }
 
 fn main() -> ExitCode {
@@ -72,9 +74,10 @@ fn main() -> ExitCode {
 
 其他文件有两处改动。
 每个文件导入 `ruststream_nats::prelude::*`，代替 `ruststream::memory::prelude::*`。
-每个路由器返回 `RouterDef<NatsBroker, Shop>`，`shop` 接收类型为 `NatsBroker` 的 Broker。
+每个路由器返回 `RouterDef<NatsBroker, Shop<G>>`，`shop` 接收类型为 `NatsBroker` 的 Broker。
 编解码器、槽位、尝试上限和死信主题保持不变。
 `http.rs` 以同样的方式在 `NatsBroker::new(..).bindable()` 上绑定它的发布者令牌。
+它的 `serve` 函数接收 `ruststream_nats::NatsPublisher`，代替 `MemoryPublisher`。
 
 ## 测试
 
@@ -92,6 +95,7 @@ pub(crate) fn test_broker() -> NatsBroker {
 在进程内模式下，这个地址只会被解析，不会真正连接。
 测试按类型请求 Broker：`tb.broker::<NatsBroker>()`。
 除此之外测试没有任何改动，包括第 8 章的延迟和 AsyncAPI 文档。
+例外是 `http.rs` 中向进程发送终止信号的那个测试：它真正启动商店，并用 `MemoryBroker` 自己的 `subscribe` 读取 `orders.placed`，所以它留在内存版的商店里。
 
 ## NATS 带来的变化
 

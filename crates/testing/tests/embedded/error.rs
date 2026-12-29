@@ -97,9 +97,9 @@ async fn on_stuck(job: &Job<'_>) -> HandlerOutcome {
 }
 
 #[ruststream::app(runtime = embassy)]
-fn one_record_app(bus: Bus) -> EmbeddedApp<impl Mounts<State = Lost>> {
+fn one_record_app(bus: Bus, lost: Lost) -> EmbeddedApp<impl Mounts<State = Lost>> {
     EmbeddedApp::new()
-        .with_state(Lost::default())
+        .with_state(lost)
         .with_broker(bus, |b| b.include(on_job).retry_capacity::<1>())
 }
 
@@ -109,23 +109,21 @@ fn unwatched_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
 }
 
 #[ruststream::app(runtime = embassy)]
-fn tight_app(bus: TightBus) -> EmbeddedApp<impl Mounts<State = Lost>> {
+fn tight_app(bus: TightBus, lost: Lost) -> EmbeddedApp<impl Mounts<State = Lost>> {
     EmbeddedApp::new()
-        .with_state(Lost::default())
+        .with_state(lost)
         .with_broker(bus, |b| b.include(on_job).retry_capacity::<1>())
 }
 
 #[ruststream::app(runtime = embassy)]
-fn dead_letter_app(bus: TightBus) -> EmbeddedApp<impl Mounts<State = Lost>> {
-    EmbeddedApp::new()
-        .with_state(Lost::default())
-        .with_broker(bus, |b| {
-            b.include(on_stuck)
-                .include(on_job)
-                .max_attempts(nonzero!(2u32))
-                .dead_letter("jobs.dead")
-                .retry_capacity::<1>()
-        })
+fn dead_letter_app(bus: TightBus, lost: Lost) -> EmbeddedApp<impl Mounts<State = Lost>> {
+    EmbeddedApp::new().with_state(lost).with_broker(bus, |b| {
+        b.include(on_stuck)
+            .include(on_job)
+            .max_attempts(nonzero!(2u32))
+            .dead_letter("jobs.dead")
+            .retry_capacity::<1>()
+    })
 }
 
 /// Publishes the named jobs to `jobs`, in order.
@@ -148,7 +146,7 @@ fn a_copy_that_finds_no_free_record_reaches_the_error_continuation() -> Result<(
     block_on(async {
         let lost = Lost::default();
         let shared = lost.clone();
-        let tb = TestApp::with_state(one_record_app(Bus::new()), move |_| shared).await?;
+        let tb = TestApp::start(one_record_app(Bus::new(), shared)).await?;
         publish_jobs!(tb, b"one", b"two");
 
         tb.advance(Duration::from_secs(1)).await?;
@@ -194,7 +192,7 @@ fn a_dead_letter_the_bus_refuses_reaches_the_error_continuation() -> Result<(), 
     block_on(async {
         let lost = Lost::default();
         let shared = lost.clone();
-        let tb = TestApp::with_state(dead_letter_app(TightBus::new()), move |_| shared).await?;
+        let tb = TestApp::start(dead_letter_app(TightBus::new(), shared)).await?;
         // The dead-letter subscription holds this message for the hour, so it has no room.
         tb.broker::<TightBus>()
             .message(&Sent(b"x"))
@@ -228,7 +226,7 @@ fn a_copy_the_bus_refuses_when_it_falls_due_reaches_the_error_continuation()
     block_on(async {
         let lost = Lost::default();
         let shared = lost.clone();
-        let tb = TestApp::with_state(tight_app(TightBus::new()), move |_| shared).await?;
+        let tb = TestApp::start(tight_app(TightBus::new(), shared)).await?;
         for job in [b"a", b"b"] {
             tb.broker::<TightBus>()
                 .message(&Sent(job))
@@ -340,19 +338,17 @@ async fn context_error_then(job: &Job<'_>, ctx: &mut Context<'_, (), Log>) -> Ha
 }
 
 #[ruststream::app(runtime = embassy)]
-fn pairs_app(bus: Bus) -> EmbeddedApp<impl Mounts<State = Log>> {
-    EmbeddedApp::new()
-        .with_state(Log::default())
-        .with_broker(bus, |b| {
-            b.include(outcome_then_error)
-                .retry_capacity::<1>()
-                .include(outcome_error_then)
-                .retry_capacity::<1>()
-                .include(context_then_error)
-                .retry_capacity::<1>()
-                .include(context_error_then)
-                .retry_capacity::<1>()
-        })
+fn pairs_app(bus: Bus, log: Log) -> EmbeddedApp<impl Mounts<State = Log>> {
+    EmbeddedApp::new().with_state(log).with_broker(bus, |b| {
+        b.include(outcome_then_error)
+            .retry_capacity::<1>()
+            .include(outcome_error_then)
+            .retry_capacity::<1>()
+            .include(context_then_error)
+            .retry_capacity::<1>()
+            .include(context_error_then)
+            .retry_capacity::<1>()
+    })
 }
 
 const PAIRS: [&str; 4] = [
@@ -377,7 +373,7 @@ fn a_published_copy_runs_only_then_in_every_form_of_the_pair() -> Result<(), Box
         block_on(async {
             let log = Log::default();
             let shared = log.clone();
-            let tb = TestApp::with_state(pairs_app(Bus::new()), move |_| shared).await?;
+            let tb = TestApp::start(pairs_app(Bus::new(), shared)).await?;
             tb.broker::<Bus>()
                 .message(&job_to(subject))
                 .to(subject)
@@ -401,7 +397,7 @@ fn a_copy_without_a_record_runs_only_error_in_every_form_of_the_pair() -> Result
         block_on(async {
             let log = Log::default();
             let shared = log.clone();
-            let tb = TestApp::with_state(pairs_app(Bus::new()), move |_| shared).await?;
+            let tb = TestApp::start(pairs_app(Bus::new(), shared)).await?;
             for _ in 0..2 {
                 tb.broker::<Bus>()
                     .message(&job_to(subject))
@@ -464,14 +460,12 @@ async fn on_answers_stuck(job: &Job<'_>) -> HandlerOutcome {
 }
 
 #[ruststream::app(runtime = embassy)]
-fn reply_app(bus: TightBus) -> EmbeddedApp<impl Mounts<State = Lost>> {
-    EmbeddedApp::new()
-        .with_state(Lost::default())
-        .with_broker(bus, |b| {
-            b.include(on_answers_stuck)
-                .include(on_ask)
-                .out_reply(LocalMemoryPublish)
-        })
+fn reply_app(bus: TightBus, lost: Lost) -> EmbeddedApp<impl Mounts<State = Lost>> {
+    EmbeddedApp::new().with_state(lost).with_broker(bus, |b| {
+        b.include(on_answers_stuck)
+            .include(on_ask)
+            .out_reply(LocalMemoryPublish)
+    })
 }
 
 #[test]
@@ -480,7 +474,7 @@ fn a_reply_the_bus_refuses_is_not_requeued_and_reaches_the_error_continuation()
     block_on(async {
         let lost = Lost::default();
         let shared = lost.clone();
-        let tb = TestApp::with_state(reply_app(TightBus::new()), move |_| shared).await?;
+        let tb = TestApp::start(reply_app(TightBus::new(), shared)).await?;
         // The first message fills the one slot of the answers subscription for the hour.
         tb.broker::<TightBus>()
             .message(&Sent(b"x"))

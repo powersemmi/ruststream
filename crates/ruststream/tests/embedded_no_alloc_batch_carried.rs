@@ -157,15 +157,13 @@ fn reply_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
 }
 
 #[ruststream::app(runtime = embassy)]
-fn lossy_app(bus: Bus) -> EmbeddedApp<impl Mounts<State = Lost>> {
-    EmbeddedApp::new()
-        .with_state(Lost::default())
-        .with_broker(bus, |b| {
-            b.include(on_answers_stuck)
-                .include(on_lossy.batch::<3>())
-                .out_reply(LocalMemoryPublish)
-                .codec(PostcardCodec)
-        })
+fn lossy_app(bus: Bus, lost: Lost) -> EmbeddedApp<impl Mounts<State = Lost>> {
+    EmbeddedApp::new().with_state(lost).with_broker(bus, |b| {
+        b.include(on_answers_stuck)
+            .include(on_lossy.batch::<3>())
+            .out_reply(LocalMemoryPublish)
+            .codec(PostcardCodec)
+    })
 }
 
 /// Publishes the gate to `to`, then `rows` behind it, and lets the gate open: the rows
@@ -252,7 +250,7 @@ fn replies_to_rows_the_bus_refuses_reach_the_error_continuation_without_allocati
     on_big_stack(async || {
         let lost = Lost::default();
         let shared = lost.clone();
-        let tb = TestApp::with_state(lossy_app(Bus::new(&LOSSY_BUS)), move |_| shared).await?;
+        let tb = TestApp::start(lossy_app(Bus::new(&LOSSY_BUS), shared)).await?;
         // The stuck consumer holds the first of these, so the answers subscription has room for
         // two of the next four replies: the gate's and the batch's first.
         for body in [&[7][..], &[8]] {

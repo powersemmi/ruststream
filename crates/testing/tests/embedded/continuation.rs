@@ -71,22 +71,20 @@ async fn on_late(job: &Job<'_>, ctx: &mut Context<'_, (), Total>) -> HandlerOutc
 }
 
 #[ruststream::app(runtime = embassy)]
-fn app(bus: Bus) -> EmbeddedApp<impl Mounts<State = Total>> {
-    EmbeddedApp::new()
-        .with_state(Total::default())
-        .with_broker(bus, |b| {
-            b.include(on_outcome)
-                .include(on_hook)
-                .include(on_gated)
-                .include(on_late)
-        })
+fn app(bus: Bus, total: Total) -> EmbeddedApp<impl Mounts<State = Total>> {
+    EmbeddedApp::new().with_state(total).with_broker(bus, |b| {
+        b.include(on_outcome)
+            .include(on_hook)
+            .include(on_gated)
+            .include(on_late)
+    })
 }
 
 /// Starts the app with a total the test keeps a handle to.
 async fn start() -> Result<(TestApp, Total), Box<dyn Error>> {
     let total = Total::default();
     let held = Arc::clone(&total);
-    let tb = TestApp::with_state(app(Bus::new()), move |_| held).await?;
+    let tb = TestApp::start(app(Bus::new(), held)).await?;
     Ok((tb, total))
 }
 

@@ -19,9 +19,26 @@ import TabItem from '@theme/TabItem';
 
 ## 状态
 
-`Shop` 持有支付客户端和邮件发送器，两者各自放在 `Arc` 后面，所以克隆的开销很小。
-[`FromRef`](api:ruststream::runtime::FromRef) 从状态中投影出每个字段：`State<Arc<Gateway>>` 就是通过它解析的。
-`open` 是第 5 章中应用传给 `on_startup` 的钩子。
+`Shop` 持有支付服务商和邮件发送器，两者各自放在 `Arc` 后面，所以克隆的开销很小。
+服务商藏在一个 trait 后面，`Shop` 对它是泛型的：生产环境交给商店真实的客户端，测试交给它自己的实现。
+
+<Tabs groupId="api">
+<TabItem value="macros" label="宏">
+
+```rust title="payments.rs" reference="crates/ruststream/examples/guide/payments.rs#provider"
+```
+
+</TabItem>
+<TabItem value="manual" label="手写">
+
+```rust title="payments.rs" reference="crates/ruststream/examples/manual/guide/payments.rs#provider"
+```
+
+</TabItem>
+</Tabs>
+
+[`FromRef`](api:ruststream::runtime::FromRef) 从状态中投影出每个字段：`State<Arc<G>>` 就是通过它解析的。
+`open` 接收服务商并连接邮件发送器，应用在第 5 章的 `on_startup` 中调用它。
 
 <Tabs groupId="api">
 <TabItem value="macros" label="宏">
@@ -38,7 +55,8 @@ import TabItem from '@theme/TabItem';
 </TabItem>
 </Tabs>
 
-手写形式写出 derive 生成的两个 impl，每个字段一个。
+没有类型参数的状态，这些 impl 由 [`#[derive(FromRef)]`](api:ruststream::FromRef) 生成。
+`Shop` 带一个类型参数，所以两种形式都手写它们，每个字段一个。
 
 ## 同一个订阅者中的状态与上下文
 

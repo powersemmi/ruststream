@@ -60,7 +60,7 @@ Broker 在进程内连接，每个订阅都运行在测试的运行时上。
 ## 不必等待的延迟
 
 每秒只接受一笔收款的服务商会以 `Busy` 拒绝第二个请求。
-[`with_state`](api:ruststream::testing::TestApp::with_state) 用这个服务商启动应用，代替 `on_startup` 打开的那个。
+测试把带有这一限制的服务商交给 `shop`，代替生产环境的服务商，`TestApp::start` 用它启动商店。
 `service.rs` 中的 `test_broker` 返回测试构建商店所用的 Broker，所以测试只在一处写明 Broker。
 时钟从暂停状态开始，`advance(BACKOFF)` 让被拒绝的请求回来。
 
@@ -81,7 +81,7 @@ Broker 在进程内连接，每个订阅都运行在测试的运行时上。
 
 ## 死信主题
 
-从不应答的服务商让每次投递都失败。
+`Offline` 是测试中编写的从不应答的服务商，所以每次投递都失败。
 第五次投递按到达时的原样进入 `payments.dead`。
 
 <Tabs groupId="api">

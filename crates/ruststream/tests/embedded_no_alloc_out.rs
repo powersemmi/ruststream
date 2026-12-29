@@ -131,15 +131,13 @@ type Tight = LocalMemoryBroker<1>;
 /// One bus for the refused-entry scenario.
 static TIGHT_BUS: LocalMemoryBus<1> = LocalMemoryBus::new();
 
-fn pressed_app(bus: Tight) -> EmbeddedApp<impl Mounts<State = Kept>> {
-    EmbeddedApp::new()
-        .with_state(Kept::default())
-        .with_broker(bus, |b| {
-            b.with_codec(PostcardCodec)
-                .include(on_audit_stuck)
-                .include(on_pressed)
-                .out(Audit, LocalMemoryPublish)
-        })
+fn pressed_app(bus: Tight, kept: Kept) -> EmbeddedApp<impl Mounts<State = Kept>> {
+    EmbeddedApp::new().with_state(kept).with_broker(bus, |b| {
+        b.with_codec(PostcardCodec)
+            .include(on_audit_stuck)
+            .include(on_pressed)
+            .out(Audit, LocalMemoryPublish)
+    })
 }
 
 #[test]
@@ -147,7 +145,7 @@ fn a_refused_slot_publish_hands_back_the_bytes_its_place_kept() -> Result<(), Bo
     block_on(async {
         let kept = Kept::default();
         let shared = kept.clone();
-        let tb = TestApp::with_state(pressed_app(Tight::new(&TIGHT_BUS)), move |_| shared).await?;
+        let tb = TestApp::start(pressed_app(Tight::new(&TIGHT_BUS), shared)).await?;
         // The first entry fills the one slot of the audit log for good.
         tb.broker::<Tight>()
             .message(&Sent(&[1]))

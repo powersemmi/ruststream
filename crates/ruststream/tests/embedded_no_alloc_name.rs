@@ -101,9 +101,9 @@ struct ToLong(&'static [u8]);
 #[outgoing(name = "redirect")]
 struct Redirect(&'static [u8]);
 
-fn redirect_app(bus: Tight) -> EmbeddedApp<impl Mounts<State = Counter>> {
+fn redirect_app(bus: Tight, counter: Counter) -> EmbeddedApp<impl Mounts<State = Counter>> {
     EmbeddedApp::new()
-        .with_state(Counter::default())
+        .with_state(counter)
         .with_broker(bus, |b| {
             b.include(on_long_stuck)
                 .include(on_redirect)
@@ -122,8 +122,7 @@ fn a_refused_reply_sent_to_a_name_past_the_room_reaches_error_with_no_destinatio
     block_on(async {
         let nameless = Counter::default();
         let shared = nameless.clone();
-        let tb =
-            TestApp::with_state(redirect_app(Tight::new(&REDIRECT_BUS)), move |_| shared).await?;
+        let tb = TestApp::start(redirect_app(Tight::new(&REDIRECT_BUS), shared)).await?;
         tb.broker::<Tight>()
             .message(&ToLong(b"x"))
             .publish()
@@ -181,15 +180,13 @@ async fn on_answers_stuck(held: &Job<'_>) -> HandlerOutcome {
 #[outgoing(name = "asks")]
 struct Ask(&'static [u8]);
 
-fn kept_app(bus: Tight) -> EmbeddedApp<impl Mounts<State = Kept>> {
-    EmbeddedApp::new()
-        .with_state(Kept::default())
-        .with_broker(bus, |b| {
-            b.include(on_answers_stuck)
-                .include(on_ask)
-                .out_reply(LocalMemoryPublish)
-                .refusal_capacity::<1>()
-        })
+fn kept_app(bus: Tight, kept: Kept) -> EmbeddedApp<impl Mounts<State = Kept>> {
+    EmbeddedApp::new().with_state(kept).with_broker(bus, |b| {
+        b.include(on_answers_stuck)
+            .include(on_ask)
+            .out_reply(LocalMemoryPublish)
+            .refusal_capacity::<1>()
+    })
 }
 
 /// One bus for the kept-answer scenario.
@@ -200,7 +197,7 @@ fn a_refused_reply_reaches_error_with_the_bytes_its_place_kept() -> Result<(), B
     block_on(async {
         let kept = Kept::default();
         let shared = kept.clone();
-        let tb = TestApp::with_state(kept_app(Tight::new(&KEPT_BUS)), move |_| shared).await?;
+        let tb = TestApp::start(kept_app(Tight::new(&KEPT_BUS), shared)).await?;
         // The first answer fills the one slot of the answers subscription for good.
         tb.broker::<Tight>()
             .message(&Answer(b"x"))

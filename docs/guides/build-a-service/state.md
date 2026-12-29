@@ -19,9 +19,26 @@ A subscriber takes it as a `&mut Context` parameter, right after the message.
 
 ## The state
 
-`Shop` holds the payment client and the mailer, each behind an `Arc` so a clone is cheap.
-[`FromRef`](api:ruststream::runtime::FromRef) projects each field out of the state: `State<Arc<Gateway>>` resolves through it.
-`open` is the hook the app passes to `on_startup` in chapter 5.
+`Shop` holds the payment provider and the mailer, each behind an `Arc` so a clone is cheap.
+The provider sits behind a trait and `Shop` is generic over it: production hands the shop the real client, a test one of its own.
+
+<Tabs groupId="api">
+<TabItem value="macros" label="Macros">
+
+```rust title="payments.rs" reference="crates/ruststream/examples/guide/payments.rs#provider"
+```
+
+</TabItem>
+<TabItem value="manual" label="Manual">
+
+```rust title="payments.rs" reference="crates/ruststream/examples/manual/guide/payments.rs#provider"
+```
+
+</TabItem>
+</Tabs>
+
+[`FromRef`](api:ruststream::runtime::FromRef) projects each field out of the state: `State<Arc<G>>` resolves through it.
+`open` takes the provider and connects the mailer; the app runs it in `on_startup` in chapter 5.
 
 <Tabs groupId="api">
 <TabItem value="macros" label="Macros">
@@ -38,7 +55,8 @@ A subscriber takes it as a `&mut Context` parameter, right after the message.
 </TabItem>
 </Tabs>
 
-The manual form writes the two impls the derive generates, one per field.
+[`#[derive(FromRef)]`](api:ruststream::FromRef) writes these impls for a state without type parameters.
+`Shop` has one, so both forms write them by hand, one per field.
 
 ## The state and the context in one subscriber
 

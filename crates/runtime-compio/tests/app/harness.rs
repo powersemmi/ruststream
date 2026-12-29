@@ -4,14 +4,15 @@
 use std::error::Error;
 use std::future::ready;
 use std::io;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use compio::runtime::Runtime;
-use ruststream::Broker;
 use ruststream::memory::local::LocalMemoryBroker;
+use ruststream::runtime::PublishExt;
 use ruststream::runtime::compio::{AppInfo, RustStream};
 use ruststream::testing::compio::TestApp;
+use ruststream::{Broker, Outgoing, Serialized};
 
 /// A broker no crate gave an in-process mode.
 struct Remote;
@@ -25,6 +26,15 @@ impl Broker for Remote {
     }
 }
 
+/// A reading the test sends through the publisher it took from the app's broker.
+#[derive(Outgoing, Serialized)]
+#[outgoing(name = "readings")]
+struct Reading(&'static [u8]);
+
+#[allow(
+    deprecated,
+    reason = "the subject is the deprecated `TestApp::with_state`"
+)]
 #[test]
 fn the_state_a_test_builds_replaces_the_one_the_app_produces() -> Result<(), Box<dyn Error>> {
     let seen = Arc::new(AtomicU32::new(0));
@@ -39,8 +49,23 @@ fn the_state_a_test_builds_replaces_the_one_the_app_produces() -> Result<(), Box
         })
         .register_broker(LocalMemoryBroker::<8>::new());
 
+    let sensor = Arc::new(OnceLock::new());
+    let taken = Arc::clone(&sensor);
+
     Runtime::new()?.block_on(async {
-        let tb = TestApp::with_state(app, |_brokers| 42).await?;
+        let tb = TestApp::with_state(app, move |brokers| {
+            let _ = taken.set(brokers.broker::<LocalMemoryBroker<8>>().publisher());
+            42
+        })
+        .await?;
+        let sensor = sensor
+            .get()
+            .ok_or("the closure was not asked for the bus")?;
+        sensor.message(&Reading(b"21")).publish().await?;
+        tb.broker::<LocalMemoryBroker<8>>()
+            .published::<()>("readings")
+            .assert_called_once()
+            .with_raw(b"21");
         tb.shutdown().await?;
         Ok::<_, Box<dyn Error>>(())
     })?;

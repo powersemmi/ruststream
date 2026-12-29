@@ -70,16 +70,16 @@ mod retry_after {
     }
     // --8<-- [end:retry_after]
 
-    fn app() -> impl App<State = Arc<Ledger>> {
+    fn app(ledger: Arc<Ledger>) -> impl App<State = Arc<Ledger>> {
         RustStream::new(AppInfo::new("payments", "0.1.0"))
-            .on_startup(async move |()| Ok::<_, Infallible>(Arc::new(Ledger::default())))
+            .on_startup(async move |()| Ok::<_, Infallible>(ledger))
             .with_broker(MemoryBroker::new(), |b| b.include(reconcile))
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_pending_payment_comes_back_after_the_delay() -> Result<(), Box<dyn Error>> {
         let ledger = Arc::new(Ledger::default());
-        let tb = TestApp::with_state(app(), |_| Arc::clone(&ledger)).await?;
+        let tb = TestApp::start(app(Arc::clone(&ledger))).await?;
         tb.message(&Payment { id: 7 }).publish().await?;
         tb.broker::<MemoryBroker>()
             .subscriber("payments")
@@ -129,9 +129,9 @@ mod batch_retry_after {
     }
     // --8<-- [end:batch_retry_after]
 
-    fn app(broker: MemoryBroker<Retaining>) -> impl App<State = Arc<Ledger>> {
+    fn app(broker: MemoryBroker<Retaining>, ledger: Arc<Ledger>) -> impl App<State = Arc<Ledger>> {
         RustStream::new(AppInfo::new("payments", "0.1.0"))
-            .on_startup(async move |()| Ok::<_, Infallible>(Arc::new(Ledger::default())))
+            .on_startup(async move |()| Ok::<_, Infallible>(ledger))
             .with_broker(broker, |b| {
                 b.include(
                     reconcile
@@ -151,7 +151,7 @@ mod batch_retry_after {
         }
         let ledger = Arc::new(Ledger::default());
         ledger.clear(1);
-        let tb = TestApp::with_state(app(broker), |_| Arc::clone(&ledger)).await?;
+        let tb = TestApp::start(app(broker, Arc::clone(&ledger))).await?;
         tb.settle().await?;
 
         tb.advance(RECHECK).await?;

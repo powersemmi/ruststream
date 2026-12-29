@@ -95,19 +95,17 @@ async fn on_fan(jobs: &[Job<'_>], ctx: &mut Context<'_, (), Tally>) -> HandlerOu
 }
 
 #[ruststream::app(runtime = embassy)]
-fn fan_app(bus: Bus) -> EmbeddedApp<impl Mounts<State = Tally>> {
-    EmbeddedApp::new()
-        .with_state(Tally::default())
-        .with_broker(bus, |b| {
-            b.include(on_fan.batch(nonzero!(3))).retry_capacity::<3>()
-        })
+fn fan_app(bus: Bus, tally: Tally) -> EmbeddedApp<impl Mounts<State = Tally>> {
+    EmbeddedApp::new().with_state(tally).with_broker(bus, |b| {
+        b.include(on_fan.batch(nonzero!(3))).retry_capacity::<3>()
+    })
 }
 
 /// Starts the app with a tally the test keeps a handle to.
 async fn start_fan_app() -> Result<(TestApp, Tally), Box<dyn Error>> {
     let tally = Tally::default();
     let shared = tally.clone();
-    let tb = TestApp::with_state(fan_app(Bus::new()), move |_| shared).await?;
+    let tb = TestApp::start(fan_app(Bus::new(), shared)).await?;
     Ok((tb, tally))
 }
 

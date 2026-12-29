@@ -2,7 +2,6 @@
 //! an order through it.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use ruststream::codec::CborCodec;
@@ -51,17 +50,31 @@ pub(crate) enum Refusal {
     /// The provider's rate limit is used up for the current second.
     Busy,
     /// The provider did not answer.
+    // The stand-in below always answers; a real client returns this for a call that failed.
+    #[allow(dead_code)]
     Unavailable,
 }
 
-/// Stands in for the payment provider's client: it declines amounts over the card limit, answers
-/// `Busy` past its rate limit, and fails while it is offline.
+// --8<-- [start:provider]
+/// The payment provider, as far as the shop needs it.
+pub(crate) trait PaymentProvider: Send + Sync + 'static {
+    /// Charges `request`, or says why not.
+    fn charge(&self, request: &PaymentRequest) -> impl Future<Output = Result<(), Refusal>> + Send;
+}
+// --8<-- [end:provider]
+
+/// The card limit the payment provider enforces, in cents.
+const CARD_LIMIT_CENTS: u64 = 100_000;
+/// How many charges a second the payment provider accepts.
+const CHARGES_PER_SECOND: u32 = 50;
+
+/// Stands in for the payment provider's client: it declines amounts over the card limit and
+/// answers `Busy` past its rate limit.
 #[derive(Debug)]
 pub(crate) struct Gateway {
     limit_cents: u64,
     per_second: u32,
     window: Mutex<(Instant, u32)>,
-    offline: AtomicBool,
 }
 
 impl Gateway {
@@ -70,15 +83,17 @@ impl Gateway {
             limit_cents,
             per_second,
             window: Mutex::new((Instant::now(), 0)),
-            offline: AtomicBool::new(false),
         }
     }
 
-    /// Charges `request`, or says why not.
-    pub(crate) async fn charge(&self, request: &PaymentRequest) -> Result<(), Refusal> {
-        if self.offline.load(Ordering::Relaxed) {
-            return Err(Refusal::Unavailable);
-        }
+    /// The client the shop runs with.
+    pub(crate) fn production() -> Self {
+        Self::new(CARD_LIMIT_CENTS, CHARGES_PER_SECOND)
+    }
+}
+
+impl PaymentProvider for Gateway {
+    async fn charge(&self, request: &PaymentRequest) -> Result<(), Refusal> {
         if request.amount_cents > self.limit_cents {
             return Err(Refusal::Declined);
         }
@@ -93,12 +108,6 @@ impl Gateway {
         };
         if admitted { Ok(()) } else { Err(Refusal::Busy) }
     }
-
-    /// Takes the provider offline: every charge fails until it comes back.
-    #[cfg(test)]
-    pub(crate) fn go_offline(&self) {
-        self.offline.store(true, Ordering::Relaxed);
-    }
 }
 
 // --8<-- [start:charge]
@@ -107,9 +116,9 @@ pub(crate) const BACKOFF: Duration = Duration::from_secs(1);
 
 /// Charges an order through the payment provider.
 #[subscriber("payments.requested", reply)]
-async fn charge(
+async fn charge<G: PaymentProvider>(
     request: &PaymentRequest,
-    State(gateway): State<Arc<Gateway>>,
+    State(gateway): State<Arc<G>>,
 ) -> Result<Paid, HandlerOutcome> {
     match gateway.charge(request).await {
         Ok(()) => Ok(Paid {
@@ -132,10 +141,10 @@ async fn charge(
 
 // --8<-- [start:routes]
 /// The payments side's subscriber: five deliveries at most, then the dead-letter topic.
-pub(crate) fn routes() -> impl RouterDef<MemoryBroker, Shop> {
+pub(crate) fn routes<G: PaymentProvider>() -> impl RouterDef<MemoryBroker, Shop<G>> {
     Router::new()
         .with_codec(INTERNAL)
-        .include(charge)
+        .include(charge::<G>)
         .max_attempts(nonzero!(5u32))
         .dead_letter("payments.dead")
         .out_reply(Publish)
@@ -147,16 +156,15 @@ pub(crate) fn routes() -> impl RouterDef<MemoryBroker, Shop> {
 #[cfg(test)]
 mod tests {
     use std::error::Error;
-    use std::sync::Arc;
+    use std::future::ready;
 
     use ruststream::codec::CborCodec;
     use ruststream::memory::prelude::*;
     use ruststream::testing::TestApp;
 
-    use super::{BACKOFF, Gateway, Paid, PaymentRequest};
+    use super::{BACKOFF, Gateway, Paid, PaymentProvider, PaymentRequest, Refusal};
     use crate::orders::Line;
     use crate::service::{shop, test_broker};
-    use crate::state::Shop;
 
     fn request(order: u64, amount_cents: u64) -> PaymentRequest {
         PaymentRequest {
@@ -176,11 +184,8 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_busy_provider_is_asked_again_after_the_backoff() -> Result<(), Box<dyn Error>> {
         // A provider that takes one charge a second.
-        let state = Shop {
-            gateway: Arc::new(Gateway::new(100_000, 1)),
-            ..Shop::open().await?
-        };
-        let tb = TestApp::with_state(shop(test_broker()), |_| state).await?;
+        let gateway = Gateway::new(100_000, 1);
+        let tb = TestApp::start(shop(test_broker(), gateway)).await?;
         let broker = tb.broker::<MemoryBroker>();
         for order in [1, 2] {
             broker
@@ -207,12 +212,22 @@ mod tests {
     // --8<-- [end:busy]
 
     // --8<-- [start:dead_letter]
+    /// A provider that does not answer.
+    struct Offline;
+
+    impl PaymentProvider for Offline {
+        fn charge(
+            &self,
+            _request: &PaymentRequest,
+        ) -> impl Future<Output = Result<(), Refusal>> + Send {
+            ready(Err(Refusal::Unavailable))
+        }
+    }
+
     #[tokio::test]
     async fn a_silent_provider_sends_the_request_to_the_dead_letter_topic()
     -> Result<(), Box<dyn Error>> {
-        let state = Shop::open().await?;
-        state.gateway.go_offline();
-        let tb = TestApp::with_state(shop(test_broker()), |_| state).await?;
+        let tb = TestApp::start(shop(test_broker(), Offline)).await?;
         let broker = tb.broker::<MemoryBroker>();
         broker
             .message(&request(3, 500))
@@ -231,7 +246,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_declined_card_is_dropped() -> Result<(), Box<dyn Error>> {
-        let tb = TestApp::start(shop(test_broker())).await?;
+        let tb = TestApp::start(shop(test_broker(), Gateway::production())).await?;
         let broker = tb.broker::<MemoryBroker>();
         broker
             .message(&request(4, 1_000_000))

@@ -744,8 +744,6 @@ fn a_shutdown_lets_a_hook_waiting_on_the_clock_finish_and_shuts_the_bus_down()
 /// What the board's handlers read: the level from which a reading is an alarm.
 struct Limits {
     alarm: u8,
-    /// Where the board echoes each alarm, when something listens.
-    echo: Option<LocalMemoryPublisher<4>>,
 }
 
 /// Raises an alarm for every level at or above the board's limit.
@@ -767,41 +765,27 @@ async fn on_tank(
     {
         return HandlerOutcome::retry();
     }
-    if let Some(echo) = &limits.echo {
-        let echoed = Echo(level.0.to_vec());
-        if echo
-            .message(&echoed)
-            .to("tank/echo")
-            .publish()
-            .await
-            .is_err()
-        {
-            return HandlerOutcome::retry();
-        }
-    }
     HandlerOutcome::ack()
+}
+
+/// What the board reads from its flash.
+fn board() -> Limits {
+    Limits { alarm: 200 }
 }
 
 /// The tank's app, with the limits the board reads from its flash.
 #[ruststream::app(runtime = embassy)]
-fn tank(bus: Bus) -> EmbeddedApp<impl Mounts<State = Limits>> {
+fn tank(bus: Bus, limits: Limits) -> EmbeddedApp<impl Mounts<State = Limits>> {
     EmbeddedApp::new()
-        .with_state(Limits {
-            alarm: 200,
-            echo: None,
-        })
+        .with_state(limits)
         .with_broker(bus, |b| b.include(on_tank).out(Alerts, LocalMemoryPublish))
 }
 
-// --8<-- [start:with-state]
+// --8<-- [start:other-dependencies]
 #[test]
 fn the_test_hands_the_app_its_state() -> Result<(), Box<dyn Error>> {
     block_on(async {
-        let tb = TestApp::with_state(tank(Bus::new()), |brokers| Limits {
-            alarm: 50,
-            echo: Some(brokers.broker::<Bus>().publisher()),
-        })
-        .await?;
+        let tb = TestApp::start(tank(Bus::new(), Limits { alarm: 50 })).await?;
         tb.broker::<Bus>()
             .message(&Sent(b"\x64"))
             .to("tank/level")
@@ -809,20 +793,16 @@ fn the_test_hands_the_app_its_state() -> Result<(), Box<dyn Error>> {
             .await?;
 
         tb.out::<Alerts>().assert_called_once().with_raw(b"\x64");
-        tb.broker::<Bus>()
-            .published::<()>("tank/echo")
-            .assert_called_once()
-            .with_raw(b"\x64");
         tb.shutdown().await?;
         Ok(())
     })
 }
-// --8<-- [end:with-state]
+// --8<-- [end:other-dependencies]
 
 #[test]
 fn without_a_state_of_its_own_the_test_runs_the_apps() -> Result<(), Box<dyn Error>> {
     block_on(async {
-        let tb = TestApp::start(tank(Bus::new())).await?;
+        let tb = TestApp::start(tank(Bus::new(), board())).await?;
         tb.broker::<Bus>()
             .message(&Sent(b"\x64"))
             .to("tank/level")

@@ -38,11 +38,12 @@ ruststream-nats = { version = "0.8", features = ["asyncapi"] }
 ```rust title="main.rs"
 use ruststream_nats::prelude::*;
 
+use crate::payments::Gateway;
 use crate::state::Shop;
 
 #[ruststream::app]
-fn app() -> impl App<State = Shop> {
-    service::shop(NatsBroker::new("nats://localhost:4222"))
+fn app() -> impl App<State = Shop<Gateway>> {
+    service::shop(NatsBroker::new("nats://localhost:4222"), Gateway::production())
 }
 ```
 
@@ -56,10 +57,11 @@ use std::process::ExitCode;
 use ruststream::runtime::cli::run_main;
 use ruststream_nats::prelude::*;
 
+use crate::payments::Gateway;
 use crate::state::Shop;
 
-fn app() -> impl App<State = Shop> {
-    service::shop(NatsBroker::new("nats://localhost:4222"))
+fn app() -> impl App<State = Shop<Gateway>> {
+    service::shop(NatsBroker::new("nats://localhost:4222"), Gateway::production())
 }
 
 fn main() -> ExitCode {
@@ -72,9 +74,10 @@ fn main() -> ExitCode {
 
 Остальные файлы меняются в двух местах.
 Каждый импортирует `ruststream_nats::prelude::*` вместо `ruststream::memory::prelude::*`.
-Каждый роутер возвращает `RouterDef<NatsBroker, Shop>`, а `shop` принимает брокер типа `NatsBroker`.
+Каждый роутер возвращает `RouterDef<NatsBroker, Shop<G>>`, а `shop` принимает брокер типа `NatsBroker`.
 Кодеки, слоты, ограничение попыток и тема недоставленных сообщений остаются прежними.
 `http.rs` так же получает токен издателя через `NatsBroker::new(..).bindable()`.
+Его функция `serve` принимает `ruststream_nats::NatsPublisher` вместо `MemoryPublisher`.
 
 ## Тесты
 
@@ -92,6 +95,7 @@ pub(crate) fn test_broker() -> NatsBroker {
 Внутри процесса адрес только разбирается, соединение по нему не устанавливается.
 Брокер тесты запрашивают по типу: `tb.broker::<NatsBroker>()`.
 Больше в них ничего не меняется, включая задержку из главы 8 и AsyncAPI-документ.
+Исключение - тест в `http.rs`, который посылает процессу сигнал завершения: он по-настоящему запускает магазин и читает `orders.placed` собственным методом `subscribe` у `MemoryBroker`, поэтому остаётся при магазине в памяти.
 
 ## Что меняет NATS
 

@@ -69,16 +69,16 @@ mod single {
     }
     // --8<-- [end:single]
 
-    fn app() -> impl App<State = Arc<Notifier>> {
+    fn app(notifier: Arc<Notifier>) -> impl App<State = Arc<Notifier>> {
         RustStream::new(AppInfo::new("orders", "0.1.0"))
-            .on_startup(async move |()| Ok::<_, Infallible>(Arc::new(Notifier::default())))
+            .on_startup(async move |()| Ok::<_, Infallible>(notifier))
             .with_broker(MemoryBroker::new(), |b| b.include(accept))
     }
 
     #[tokio::test]
     async fn the_notice_follows_the_ack() -> Result<(), Box<dyn Error>> {
         let notifier = Arc::new(Notifier::default());
-        let tb = TestApp::with_state(app(), |_| Arc::clone(&notifier)).await?;
+        let tb = TestApp::start(app(Arc::clone(&notifier))).await?;
         tb.message(&Order { id: 7 }).publish().await?;
         tb.drain().await;
 
@@ -119,9 +119,12 @@ mod batch {
     }
     // --8<-- [end:batch]
 
-    fn app(broker: MemoryBroker<Retaining>) -> impl App<State = Arc<Notifier>> {
+    fn app(
+        broker: MemoryBroker<Retaining>,
+        notifier: Arc<Notifier>,
+    ) -> impl App<State = Arc<Notifier>> {
         RustStream::new(AppInfo::new("orders", "0.1.0"))
-            .on_startup(async move |()| Ok::<_, Infallible>(Arc::new(Notifier::default())))
+            .on_startup(async move |()| Ok::<_, Infallible>(notifier))
             .with_broker(broker, |b| {
                 b.include(accept.batch(nonzero!(3)).start_at(MemoryPosition::start()))
             })
@@ -136,7 +139,7 @@ mod batch {
             publisher.message(&Order { id }).publish().await?;
         }
         let notifier = Arc::new(Notifier::default());
-        let tb = TestApp::with_state(app(broker), |_| Arc::clone(&notifier)).await?;
+        let tb = TestApp::start(app(broker, Arc::clone(&notifier))).await?;
         tb.settle().await?;
         tb.drain().await;
 
@@ -174,16 +177,16 @@ mod hooks {
     }
     // --8<-- [end:hooks]
 
-    fn app() -> impl App<State = Arc<Notifier>> {
+    fn app(notifier: Arc<Notifier>) -> impl App<State = Arc<Notifier>> {
         RustStream::new(AppInfo::new("orders", "0.1.0"))
-            .on_startup(async move |()| Ok::<_, Infallible>(Arc::new(Notifier::default())))
+            .on_startup(async move |()| Ok::<_, Infallible>(notifier))
             .with_broker(MemoryBroker::new(), |b| b.include(accept))
     }
 
     #[tokio::test]
     async fn each_hook_runs_on_its_own_settlement() -> Result<(), Box<dyn Error>> {
         let notifier = Arc::new(Notifier::default());
-        let tb = TestApp::with_state(app(), |_| Arc::clone(&notifier)).await?;
+        let tb = TestApp::start(app(Arc::clone(&notifier))).await?;
         tb.message(&Order { id: 7 }).publish().await?;
         tb.message(&Order { id: 0 }).publish().await?;
         tb.drain().await;

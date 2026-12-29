@@ -8,8 +8,8 @@ use std::convert::Infallible;
 use std::error::Error;
 use std::fmt;
 use std::future::poll_fn;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::task::Poll;
 use std::time::Duration;
 
@@ -20,7 +20,7 @@ use ruststream::runtime::compio::{AppInfo, RustStream};
 use ruststream::runtime::{HandlerOutcome, PublishExt, State};
 use ruststream::testing::TestError;
 use ruststream::testing::compio::TestApp;
-use ruststream::{Deserialized, FromRef, Outgoing, Serialized, subscriber};
+use ruststream::{Broker, Deserialized, FromRef, Outgoing, Serialized, subscriber};
 
 type Bus = LocalMemoryBroker<4>;
 
@@ -157,7 +157,7 @@ fn an_after_shutdown_hook_that_sleeps_finishes_after_a_failed_shutdown()
 #[derive(FromRef)]
 struct Fed {
     ticks: Ticks,
-    bus: Option<LocalMemoryPublisher<4>>,
+    bus: LocalMemoryPublisher<4>,
 }
 
 /// Why the startup fails after it has set work running.
@@ -178,36 +178,27 @@ fn a_failed_startup_stops_the_handler_it_set_running_and_closes_the_broker()
     Runtime::new()?.block_on(async {
         let ticks = Ticks(Arc::new(AtomicU64::new(0)));
         let state_ticks = ticks.clone();
-        let unused = ticks.clone();
+        // The way into the bus, taken before it is handed to the app and outliving it.
+        let bus = Bus::new();
+        let publisher = bus.clone().connect().await?.publisher();
+        let kept = publisher.clone();
         let app = RustStream::new(AppInfo::new("busy-start", "0.1.0"))
             .on_startup(async move |(): ()| {
                 Ok::<_, Infallible>(Fed {
-                    ticks: unused,
-                    bus: None,
+                    ticks: state_ticks,
+                    bus: publisher,
                 })
             })
             .after_startup(async move |fed: Arc<Fed>| {
-                if let Some(bus) = &fed.bus {
-                    let _ = bus.message(&Spin(b"1".to_vec())).publish().await;
-                }
+                let _ = fed.bus.message(&Spin(b"1".to_vec())).publish().await;
                 // The handler is given its turns, so it is running when the startup fails.
                 for _ in 0..10 {
                     yield_once().await;
                 }
                 Err::<(), _>(NoConfig)
             })
-            .with_broker(Bus::new(), |b| b.include(on_spin));
-        let kept = Arc::new(Mutex::new(None));
-        let keep = Arc::clone(&kept);
-        let started = TestApp::with_state(app, move |brokers| {
-            let bus = brokers.broker::<Bus>().publisher();
-            *keep.lock().expect("the test is the only user") = Some(bus.clone());
-            Fed {
-                ticks: state_ticks,
-                bus: Some(bus),
-            }
-        })
-        .await;
+            .with_broker(bus, |b| b.include(on_spin));
+        let started = TestApp::start(app).await;
         assert!(
             matches!(started, Err(TestError::Startup(_))),
             "the start returned {started:?}",
@@ -225,13 +216,8 @@ fn a_failed_startup_stops_the_handler_it_set_running_and_closes_the_broker()
             at_return,
             "the handler kept running after the start failed",
         );
-        let bus = kept
-            .lock()
-            .expect("the test is the only user")
-            .take()
-            .expect("the state was built");
         assert!(
-            bus.message(&Spin(b"2".to_vec())).publish().await.is_err(),
+            kept.message(&Spin(b"2".to_vec())).publish().await.is_err(),
             "the broker was left open after the start failed",
         );
         Ok(())

@@ -153,13 +153,15 @@ mod start_live {
     // --8<-- [end:start-live]
 }
 
-mod with_state {
+mod other_dependencies {
     use std::collections::HashMap;
     use std::error::Error;
+    use std::future::ready;
+    use std::marker::PhantomData;
 
     use ruststream::memory::MemoryPublisher;
     use ruststream::memory::prelude::*;
-    use ruststream::testing::TestApp;
+    use ruststream::testing::{TestApp, TestError};
     use serde::{Deserialize, Serialize};
     use tokio::task;
 
@@ -186,37 +188,48 @@ mod with_state {
     #[error("the catalog is unreachable")]
     struct CatalogError;
 
-    /// The prices, read from the catalog service at startup.
-    struct Catalog {
+    /// Where the prices come from. It is loaded before the service subscribes.
+    trait Catalog: Sized + Send + Sync + 'static {
+        fn load(self) -> impl Future<Output = Result<Self, CatalogError>> + Send;
+        fn cents(&self, order_id: u64) -> Option<u32>;
+    }
+
+    /// The catalog service the production app reads from.
+    struct HttpCatalog {
+        url: &'static str,
         prices: HashMap<u64, u32>,
     }
 
-    impl Catalog {
-        async fn load(url: &str) -> Result<Self, CatalogError> {
+    impl Catalog for HttpCatalog {
+        async fn load(self) -> Result<Self, CatalogError> {
             // Stands in for the network call to `url`. No catalog runs beside this example, so the
-            // call fails, and so would a test that ran this `on_startup`.
-            let _ = url;
+            // call fails.
+            let _ = (self.url, self.prices);
             task::yield_now().await;
             Err(CatalogError)
         }
+
+        fn cents(&self, order_id: u64) -> Option<u32> {
+            self.prices.get(&order_id).copied()
+        }
     }
 
-    struct Pricing {
-        catalog: Catalog,
+    struct Pricing<C> {
+        catalog: C,
         quotes: MemoryPublisher,
     }
 
-    struct Price;
+    struct Price<C>(PhantomData<C>);
 
-    impl Handle<Order, (), (), (), Pricing> for Price {
+    impl<C: Catalog> Handle<Order, (), (), (), Pricing<C>> for Price<C> {
         async fn handle(
             &self,
             order: &Order,
             _outs: &(),
-            ctx: &mut Context<'_, (), Pricing>,
+            ctx: &mut Context<'_, (), Pricing<C>>,
         ) -> Result<(), HandlerOutcome> {
             let pricing = ctx.state();
-            let Some(&cents) = pricing.catalog.prices.get(&order.id) else {
+            let Some(cents) = pricing.catalog.cents(order.id) else {
                 return Err(HandlerOutcome::drop());
             };
             let quote = Quote {
@@ -230,27 +243,37 @@ mod with_state {
         }
     }
 
-    fn app() -> impl App<State = Pricing> {
+    fn app<C: Catalog>(catalog: C) -> impl App<State = Pricing<C>> {
         let broker = MemoryBroker::new();
         let quotes = broker.publisher();
         RustStream::new(AppInfo::new("pricing", "0.1.0"))
             .on_startup(async move |()| {
-                let catalog = Catalog::load("http://catalog.internal").await?;
+                let catalog = catalog.load().await?;
                 Ok::<_, CatalogError>(Pricing { catalog, quotes })
             })
-            .with_broker(broker, |b| b.include(subscriber("orders", Price).build()))
+            .with_broker(broker, |b| {
+                b.include(subscriber("orders", Price::<C>(PhantomData)).build())
+            })
     }
 
-    // --8<-- [start:with-state]
+    // --8<-- [start:other-dependencies]
+    /// The test's catalog: the prices are already there.
+    struct FixedCatalog(HashMap<u64, u32>);
+
+    impl Catalog for FixedCatalog {
+        fn load(self) -> impl Future<Output = Result<Self, CatalogError>> + Send {
+            ready(Ok(self))
+        }
+
+        fn cents(&self, order_id: u64) -> Option<u32> {
+            self.0.get(&order_id).copied()
+        }
+    }
+
     #[tokio::test]
     async fn an_order_is_quoted_from_the_catalog() -> Result<(), Box<dyn Error>> {
-        let tb = TestApp::with_state(app(), |brokers| Pricing {
-            catalog: Catalog {
-                prices: HashMap::from([(7, 1250)]),
-            },
-            quotes: brokers.broker::<MemoryBroker>().publisher(),
-        })
-        .await?;
+        let catalog = FixedCatalog(HashMap::from([(7, 1250)]));
+        let tb = TestApp::start(app(catalog)).await?;
         tb.broker::<MemoryBroker>()
             .message(&Order { id: 7 })
             .publish()
@@ -265,7 +288,17 @@ mod with_state {
             });
         Ok(())
     }
-    // --8<-- [end:with-state]
+    // --8<-- [end:other-dependencies]
+
+    #[tokio::test]
+    async fn the_service_does_not_start_without_its_catalog() {
+        let started = TestApp::start(app(HttpCatalog {
+            url: "http://catalog.internal",
+            prices: HashMap::new(),
+        }))
+        .await;
+        assert!(matches!(started, Err(TestError::Startup(_))));
+    }
 }
 
 mod shutdown {

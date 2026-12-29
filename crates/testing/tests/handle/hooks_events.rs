@@ -71,9 +71,9 @@ async fn watch(order: &Order) -> HandlerOutcome {
 }
 
 /// The app `main` would run.
-fn app(broker: MemoryBroker) -> RustStream<Identity, Arc<Gates>> {
+fn app(broker: MemoryBroker, gates: Arc<Gates>) -> RustStream<Identity, Arc<Gates>> {
     RustStream::new(AppInfo::new("orders", "0.1.0"))
-        .on_startup(async move |()| Ok::<_, Infallible>(Arc::new(Gates::default())))
+        .on_startup(async move |()| Ok::<_, Infallible>(gates))
         .with_broker(broker, |b| {
             b.include(settle)
                 .dead_letter("settling.dead")
@@ -87,7 +87,7 @@ fn app(broker: MemoryBroker) -> RustStream<Identity, Arc<Gates>> {
 /// Starts the app in process with `gates` as its state.
 async fn start(gates: &Arc<Gates>) -> Result<TestApp<Arc<Gates>>, Box<dyn Error>> {
     let gates = Arc::clone(gates);
-    Ok(TestApp::with_state(app(MemoryBroker::new()), move |_| gates).await?)
+    Ok(TestApp::start(app(MemoryBroker::new(), gates)).await?)
 }
 
 /// Publishes orders 1 and 2 to `name` at once.
@@ -224,7 +224,7 @@ async fn a_publish_hook_reads_the_record_as_it_stood_at_its_publish() -> Result<
 async fn first_hook_failed_outside_the_harness() -> Result<TestApp<Arc<Gates>>, Box<dyn Error>> {
     let broker = MemoryBroker::new();
     let producer = broker.publisher();
-    let tb = TestApp::start_live(app(broker)).await?;
+    let tb = TestApp::start_live(app(broker, Arc::default())).await?;
     let (report, mut reported) = mpsc::channel(1);
     let hooked = Arc::new(AtomicUsize::new(0));
     tb.broker::<MemoryBroker>()

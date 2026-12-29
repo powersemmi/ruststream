@@ -22,11 +22,12 @@ use std::process::ExitCode;
 use ruststream::memory::prelude::*;
 use ruststream::runtime::cli::{AppRuntime, run_main_on};
 
+use crate::payments::Gateway;
 use crate::state::Shop;
 
 // --8<-- [start:main]
-fn app() -> impl App<State = Shop> {
-    service::shop(MemoryBroker::new())
+fn app() -> impl App<State = Shop<Gateway>> {
+    service::shop(MemoryBroker::new(), Gateway::production())
 }
 
 /// What `#[ruststream::app]` writes: `run` starts the shop; `asyncapi gen` prints its AsyncAPI

@@ -19,9 +19,26 @@ import TabItem from '@theme/TabItem';
 
 ## Состояние
 
-`Shop` содержит платёжный клиент и почтовый клиент, каждый за `Arc`, поэтому копирование состояния обходится дёшево.
-[`FromRef`](api:ruststream::runtime::FromRef) извлекает из состояния каждое поле: через него разрешается `State<Arc<Gateway>>`.
-`open` - это хук, который приложение передаёт в `on_startup` в главе 5.
+`Shop` содержит платёжный провайдер и почтовый клиент, каждый за `Arc`, поэтому копирование состояния обходится дёшево.
+Провайдер скрыт за трейтом, и `Shop` обобщён по нему: в рабочем запуске магазин получает настоящий клиент, а тест передаёт свой.
+
+<Tabs groupId="api">
+<TabItem value="macros" label="Макросы">
+
+```rust title="payments.rs" reference="crates/ruststream/examples/guide/payments.rs#provider"
+```
+
+</TabItem>
+<TabItem value="manual" label="Вручную">
+
+```rust title="payments.rs" reference="crates/ruststream/examples/manual/guide/payments.rs#provider"
+```
+
+</TabItem>
+</Tabs>
+
+[`FromRef`](api:ruststream::runtime::FromRef) извлекает из состояния каждое поле: через него разрешается `State<Arc<G>>`.
+`open` принимает провайдер и подключает почтовый клиент. Приложение вызывает его в `on_startup` в главе 5.
 
 <Tabs groupId="api">
 <TabItem value="macros" label="Макросы">
@@ -38,7 +55,8 @@ import TabItem from '@theme/TabItem';
 </TabItem>
 </Tabs>
 
-Ручная форма содержит две реализации, которые генерирует derive-макрос, по одной на поле.
+Для состояния без параметров типа эти реализации пишет [`#[derive(FromRef)]`](api:ruststream::FromRef).
+У `Shop` такой параметр есть, поэтому обе формы пишут реализации вручную, по одной на поле.
 
 ## Состояние и контекст в одном подписчике
 

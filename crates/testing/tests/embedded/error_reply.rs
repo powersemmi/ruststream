@@ -68,14 +68,12 @@ async fn on_answers_stuck(ask: &Ask<'_>) -> HandlerOutcome {
 }
 
 #[ruststream::app(runtime = embassy)]
-fn reply_app(bus: TightBus) -> EmbeddedApp<impl Mounts<State = Lost>> {
-    EmbeddedApp::new()
-        .with_state(Lost::default())
-        .with_broker(bus, |b| {
-            b.include(on_answers_stuck)
-                .include(on_ask)
-                .out_reply(LocalMemoryPublish)
-        })
+fn reply_app(bus: TightBus, lost: Lost) -> EmbeddedApp<impl Mounts<State = Lost>> {
+    EmbeddedApp::new().with_state(lost).with_broker(bus, |b| {
+        b.include(on_answers_stuck)
+            .include(on_ask)
+            .out_reply(LocalMemoryPublish)
+    })
 }
 
 #[test]
@@ -84,7 +82,7 @@ fn an_encoded_reply_the_bus_refuses_reaches_the_error_continuation_as_encoded()
     block_on(async {
         let lost = Lost::default();
         let shared = lost.clone();
-        let tb = TestApp::with_state(reply_app(TightBus::new()), move |_| shared).await?;
+        let tb = TestApp::start(reply_app(TightBus::new(), shared)).await?;
         // The first message fills the one slot of the answers subscription for the hour.
         for (destination, body) in [("answers", b"x"), ("ask", b"?")] {
             tb.broker::<TightBus>()
