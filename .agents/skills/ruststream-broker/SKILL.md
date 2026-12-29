@@ -69,6 +69,9 @@ Depth:
    deliveries is one). `batches(size)` returns a `BatchStream` whose `poll_fill` fills the slot the
    runtime lends, and the runtime takes each batch out with `BatchSlot::hand_over`. A transport
    that delivers one message at a time assembles batches with the core's `BufferedSubscriber`.
+   Every subscriber that implements `BatchSubscriber` sets `const DELIVERS_BATCHES: bool = true;`
+   in its `Subscriber` impl, so `Buffered` over it does not build;
+   `conformance::capabilities::batches` checks it.
 7. **Capabilities**, only where the transport has them: `TransactionalPublisher`,
    `OwnedTransactions`, `Requester`, `Partitioned`, `Seekable` / `Seeker`, `Positioned`,
    `Carries` / `CarriesBatch`. Each passes its `conformance::capabilities` suite.

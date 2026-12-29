@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use crate::one_at_a_time::OneAtATime;
 use futures::{Stream, StreamExt};
 use ruststream::memory::{
     ConnectedMemoryBroker, MemoryBroker, MemoryError, MemoryMessage, MemoryPublish,
@@ -163,7 +164,8 @@ async fn a_live_settle_that_outlasts_the_deadline_says_so() {
 
 /// Takes orders in batches that stay open far longer than any test runs, so a delivery waits in the
 /// buffer with no handler running: a settle that waits for it runs out of its deadline.
-#[subscriber(Buffered::<Name>::new(Name::new("orders")).max_wait(Duration::from_secs(3600)))]
+#[subscriber(Buffered::<OneAtATime<Name>>::new(OneAtATime(Name::new("orders")))
+    .max_wait(Duration::from_secs(3600)))]
 async fn take_orders_lingering(orders: &[Order]) -> HandlerOutcome {
     let _ = orders.len();
     HandlerOutcome::ack()
@@ -721,7 +723,8 @@ fn unlucky<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> 
     Ok(id)
 }
 
-#[subscriber(Buffered::<Name>::new(Name::new("orders")).max_wait(Duration::from_secs(3600)))]
+#[subscriber(Buffered::<OneAtATime<Name>>::new(OneAtATime(Name::new("orders")))
+    .max_wait(Duration::from_secs(3600)))]
 async fn take_touchy(orders: &[Touchy]) -> HandlerOutcome {
     let _ = orders.iter().map(|order| order.id).sum::<u64>();
     HandlerOutcome::ack()

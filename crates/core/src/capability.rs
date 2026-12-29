@@ -21,7 +21,7 @@ use crate::{
 /// Every broker offers this: those that batch on the wire (`Kafka` polls, `JetStream` pull
 /// consumers, `Redis` `XREADGROUP COUNT`) translate the batch size into their client's own
 /// parameter, and those whose transport delivers one message at a time assemble batches on
-/// the client through the [`Buffered`] adapter. The batch a handler sees is exactly the
+/// the client through [`BufferedSubscriber`]. The batch a handler sees is exactly the
 /// batch the broker delivered: the runtime never splits or merges one.
 ///
 /// # Implementing it
@@ -41,8 +41,12 @@ use crate::{
 /// there too; a crate that wires it onto its descriptor's subscriber alone leaves the
 /// string-literal form failing to compile.
 ///
+/// The implementing subscriber sets [`Subscriber::DELIVERS_BATCHES`] to `true`. The
+/// [`Buffered`] adapter over such a subscriber does not build, so a service cannot buffer batches
+/// a second time.
+///
 /// A transport that delivers one message at a time implements it anyway, through
-/// [`Buffered`]. The size is not the broker's to choose; the deadline that closes a partial
+/// [`BufferedSubscriber`]. The size is not the broker's to choose; the deadline that closes a partial
 /// batch is. Expose it on the subscription descriptor (`.max_wait(..)`) and hand it to the
 /// wrapper as the subscription opens: the wrapper's 10 ms default suits an in-process bus,
 /// and the broker crates that sit behind a network round trip settle between 10 and 50 ms.
@@ -54,10 +58,12 @@ use crate::{
 /// compile on that transport.
 ///
 /// [`conformance::capabilities::batches`](https://docs.rs/ruststream/latest/ruststream/conformance/capabilities/fn.batches.html)
-/// checks that a batch never comes back larger than the size it was opened with. It is not
+/// checks that the subscriber declares its batches and that a batch never comes back larger than
+/// the size it was opened with. It is not
 /// part of `harness::run_suite`: a crate calls it for this capability itself.
 ///
 /// [`Buffered`]: https://docs.rs/ruststream/latest/ruststream/struct.Buffered.html
+/// [`BufferedSubscriber`]: https://docs.rs/ruststream/latest/ruststream/struct.BufferedSubscriber.html
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not deliver messages in batches",
     label = "this subscription has no batching of its own",
@@ -87,10 +93,10 @@ pub trait BatchSubscriber: Subscriber {
     /// A batch must never carry more than `size` messages; it may carry fewer (that is what a
     /// partial batch or a deadline is for). Implementations translate `size` into whatever
     /// their client already speaks (`XREADGROUP COUNT`, a pull batch size, a poll limit); one
-    /// with no native batching wraps its subscriber in [`Buffered`], which honours the size on
-    /// the client.
+    /// with no native batching wraps its subscriber in [`BufferedSubscriber`], which honours the
+    /// size on the client.
     ///
-    /// [`Buffered`]: https://docs.rs/ruststream/latest/ruststream/struct.Buffered.html
+    /// [`BufferedSubscriber`]: https://docs.rs/ruststream/latest/ruststream/struct.BufferedSubscriber.html
     ///
     /// # Cancel safety
     ///

@@ -212,6 +212,8 @@ impl<Log: LogMode> Subscriber for FaultySubscriber<Log> {
     type Message = FaultyMessage<Log>;
     type Error = StreamError;
 
+    const DELIVERS_BATCHES: bool = true;
+
     fn stream(&mut self) -> impl Stream<Item = Result<Self::Message, Self::Error>> + Send + '_ {
         self.streamed.store(true, Ordering::SeqCst);
         let settle = self.settle;
@@ -757,6 +759,61 @@ async fn seeking_unknown_position_catches_a_subscription_that_stalls_after_the_r
         |name| FaultySource::seeking(name, SeekFault::EvictedStalls),
         |broker| broker.publisher(),
         |_| MemoryPosition::sequence(0),
+    )
+    .await;
+}
+
+/// The memory subscription behind a subscriber that forwards its stream and its batches and
+/// leaves `DELIVERS_BATCHES` alone.
+struct UndeclaredSource(String);
+
+struct UndeclaredSubscriber(MemorySubscriber);
+
+impl SubscriptionSource<ConnectedMemoryBroker> for UndeclaredSource {
+    type Subscriber = UndeclaredSubscriber;
+    type Copies = AddressedCopies;
+
+    fn name(&self) -> &str {
+        &self.0
+    }
+
+    async fn subscribe(
+        self,
+        connected: &ConnectedMemoryBroker,
+    ) -> Result<Self::Subscriber, MemoryError> {
+        Ok(UndeclaredSubscriber(
+            Subscribe::subscribe(connected, &self.0).await?,
+        ))
+    }
+}
+
+impl Subscriber for UndeclaredSubscriber {
+    type Message = MemoryMessage;
+    type Error = Infallible;
+
+    fn stream(&mut self) -> impl Stream<Item = Result<Self::Message, Self::Error>> + Send + '_ {
+        self.0.stream()
+    }
+}
+
+impl BatchSubscriber for UndeclaredSubscriber {
+    type Batch = Vec<MemoryMessage>;
+
+    fn batches(
+        &mut self,
+        size: NonZeroUsize,
+    ) -> impl BatchStream<Self::Batch, Error = Self::Error> + Send + '_ {
+        self.0.batches(size)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[should_panic(expected = "UndeclaredSubscriber` delivers batches and does not declare it")]
+async fn batches_catch_a_subscriber_that_does_not_declare_its_batches() {
+    batches(
+        MemoryBroker::new,
+        |name| UndeclaredSource(name.to_owned()),
+        |broker| broker.publisher(),
     )
     .await;
 }

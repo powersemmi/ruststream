@@ -862,28 +862,24 @@ pub trait SubscriberSettings<Mk = AsDeclared>: IntoDeclared<Mk> {
     /// ```
     /// # #[cfg(feature = "json")]
     /// # mod demo {
-    /// use std::time::Duration;
-    ///
-    /// use ruststream::Buffered;
+    /// use ruststream::StartAt;
     /// use ruststream::memory::prelude::*;
     /// use ruststream::runtime::{Declared, SubscriberBuilder};
     /// use serde::Deserialize;
     ///
-    /// /// A broker crate's mount-site step for a transport that delivers one message at a time:
-    /// /// the batches are assembled on the client, and a partial one closes `wait` after it
-    /// /// opened.
-    /// pub trait Linger {
+    /// /// A broker crate's mount-site step: the subscription starts from the oldest message kept.
+    /// pub trait Replayed {
     ///     type Out;
-    ///     fn linger(self, wait: Duration) -> Self::Out;
+    ///     fn replayed(self) -> Self::Out;
     /// }
     ///
-    /// impl<Def: Declared, State, DefCodec> Linger
+    /// impl<Def: Declared, State, DefCodec> Replayed
     ///     for SubscriberBuilder<Def, MemorySource, State, DefCodec>
     /// {
-    ///     type Out = SubscriberBuilder<Def, Buffered<MemorySource>, State, DefCodec>;
+    ///     type Out = SubscriberBuilder<Def, StartAt<MemorySource, MemoryPosition>, State, DefCodec>;
     ///
-    ///     fn linger(self, wait: Duration) -> Self::Out {
-    ///         self.map_source(|source| Buffered::new(source).max_wait(wait))
+    ///     fn replayed(self) -> Self::Out {
+    ///         self.map_source(|source| StartAt::new(source, MemoryPosition::start()))
     ///     }
     /// }
     ///
@@ -893,20 +889,15 @@ pub trait SubscriberSettings<Mk = AsDeclared>: IntoDeclared<Mk> {
     /// }
     ///
     /// #[subscriber(MemorySource)]
-    /// async fn settle(orders: &[Order]) -> HandlerOutcome {
-    ///     tracing::info!(count = orders.len(), "settled a batch");
+    /// async fn settle(order: &Order) -> HandlerOutcome {
+    ///     tracing::info!(order.id, "settled");
     ///     HandlerOutcome::ack()
     /// }
     ///
     /// fn app() -> RustStream {
-    ///     RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-    ///         b.include(
-    ///             settle
-    ///                 .name("orders")
-    ///                 .batch(nonzero!(64))
-    ///                 .linger(Duration::from_millis(20)),
-    ///         )
-    ///     })
+    ///     let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(1024)));
+    ///     RustStream::new(AppInfo::new("orders", "0.1.0"))
+    ///         .with_broker(broker, |b| b.include(settle.name("orders").replayed()))
     /// }
     /// # }
     /// # fn main() {}

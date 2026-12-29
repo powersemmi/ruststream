@@ -339,6 +339,7 @@ pub struct SoloPair<H, P>(PhantomData<(H, P)>);
 /// #     impl Subscriber for Claims {
 /// #         type Message = Claimed;
 /// #         type Error = MemoryError;
+/// #         const DELIVERS_BATCHES: bool = true;
 /// #         fn stream(&mut self) -> impl Stream<Item = Result<Claimed, MemoryError>> + Send + '_ {
 /// #             futures::stream::empty()
 /// #         }

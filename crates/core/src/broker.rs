@@ -133,7 +133,10 @@ use crate::bindable::Bindable;
 /// it with at most the batch size. The runtime then takes the batch out with
 /// [`hand_over`](crate::BatchSlot::hand_over). A `Vec` of the broker's deliveries is a slot, and it
 /// hands a batch over by trading storage, so no delivery moves. A transport that delivers one
-/// message at a time wraps its subscriber in [`Buffered`][buffered].
+/// message at a time wraps its subscriber in [`BufferedSubscriber`][buffered-subscriber]. A
+/// subscriber that delivers batches sets
+/// [`DELIVERS_BATCHES`](crate::Subscriber::DELIVERS_BATCHES), so [`Buffered`][buffered] over it
+/// does not build.
 ///
 /// Example: `NatsSubscriber` in [`subscriber.rs`][nats-subscriber] and its fills in
 /// [`subscriber/fills.rs`][nats-fills]; `MemorySubscriber` in [`capability.rs`][memory-capability].
@@ -193,38 +196,36 @@ use crate::bindable::Bindable;
 /// ```
 /// # #[cfg(feature = "json")]
 /// # mod demo {
-/// use std::time::Duration;
-///
-/// use ruststream::Buffered;
+/// use ruststream::StartAt;
 /// use ruststream::memory::prelude::*;
 /// use ruststream::runtime::{AsDeclared, Declared, IntoDeclared, SubscriberBuilder};
 /// use serde::Deserialize;
 ///
-/// /// The crate's mount-site steps: batches its client assembles close `wait` after they open.
-/// pub trait LingerSettings<Mk = AsDeclared>: IntoDeclared<Mk> {
-///     fn linger(self, wait: Duration) -> <<Self::Decl as Declared>::Settings as LingerStep>::Out
+/// /// The crate's mount-site steps: a subscription starts from the oldest message the broker kept.
+/// pub trait ReplaySettings<Mk = AsDeclared>: IntoDeclared<Mk> {
+///     fn replayed(self) -> <<Self::Decl as Declared>::Settings as ReplayStep>::Out
 ///     where
-///         <Self::Decl as Declared>::Settings: LingerStep,
+///         <Self::Decl as Declared>::Settings: ReplayStep,
 ///     {
-///         self.into_declared().declare().apply_linger(wait)
+///         self.into_declared().declare().apply_replayed()
 ///     }
 /// }
 ///
-/// impl<Def: IntoDeclared<Mk>, Mk> LingerSettings<Mk> for Def {}
+/// impl<Def: IntoDeclared<Mk>, Mk> ReplaySettings<Mk> for Def {}
 ///
 /// /// The step on a registration that subscribes through the crate's descriptor.
-/// pub trait LingerStep {
+/// pub trait ReplayStep {
 ///     type Out;
-///     fn apply_linger(self, wait: Duration) -> Self::Out;
+///     fn apply_replayed(self) -> Self::Out;
 /// }
 ///
-/// impl<Def: Declared, State, DefCodec> LingerStep
+/// impl<Def: Declared, State, DefCodec> ReplayStep
 ///     for SubscriberBuilder<Def, MemorySource, State, DefCodec>
 /// {
-///     type Out = SubscriberBuilder<Def, Buffered<MemorySource>, State, DefCodec>;
+///     type Out = SubscriberBuilder<Def, StartAt<MemorySource, MemoryPosition>, State, DefCodec>;
 ///
-///     fn apply_linger(self, wait: Duration) -> Self::Out {
-///         self.map_source(|source| Buffered::new(source).max_wait(wait))
+///     fn apply_replayed(self) -> Self::Out {
+///         self.map_source(|source| StartAt::new(source, MemoryPosition::start()))
 ///     }
 /// }
 ///
@@ -234,20 +235,15 @@ use crate::bindable::Bindable;
 /// }
 ///
 /// #[subscriber(MemorySource)]
-/// async fn settle(orders: &[Order]) -> HandlerOutcome {
-///     tracing::info!(count = orders.len(), "settled a batch");
+/// async fn settle(order: &Order) -> HandlerOutcome {
+///     tracing::info!(order.id, "settled");
 ///     HandlerOutcome::ack()
 /// }
 ///
 /// fn app() -> RustStream {
-///     RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-///         b.include(
-///             settle
-///                 .name("orders")
-///                 .batch(nonzero!(64))
-///                 .linger(Duration::from_millis(20)),
-///         )
-///     })
+///     let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(1024)));
+///     RustStream::new(AppInfo::new("orders", "0.1.0"))
+///         .with_broker(broker, |b| b.include(settle.name("orders").replayed()))
 /// }
 /// # }
 /// # fn main() {}
@@ -407,6 +403,7 @@ use crate::bindable::Bindable;
 /// [memory-capabilities]: https://github.com/powersemmi/ruststream/tree/main/crates/memory/src/capability
 /// [publish-builder]: https://docs.rs/ruststream/latest/ruststream/runtime/struct.PublishBuilder.html
 /// [buffered]: https://docs.rs/ruststream/latest/ruststream/struct.Buffered.html
+/// [buffered-subscriber]: https://docs.rs/ruststream/latest/ruststream/struct.BufferedSubscriber.html
 /// [out-slot]: https://docs.rs/ruststream/latest/ruststream/runtime/trait.OutSlot.html
 /// [prelude]: https://docs.rs/ruststream/latest/ruststream/prelude/index.html#a-broker-crates-prelude
 /// [into-declared]: https://docs.rs/ruststream/latest/ruststream/runtime/trait.IntoDeclared.html

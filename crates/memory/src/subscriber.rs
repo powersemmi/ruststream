@@ -219,6 +219,8 @@ impl<Log: LogMode> Subscriber for MemorySubscriber<Log> {
     type Message = MemoryMessage<Log>;
     type Error = Infallible;
 
+    const DELIVERS_BATCHES: bool = true;
+
     fn stream(
         &mut self,
     ) -> impl Stream<Item = Result<Self::Message, Self::Error>> + MaybeSend + '_ {
