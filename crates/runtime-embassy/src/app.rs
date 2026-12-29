@@ -126,6 +126,46 @@ pub type Scope<B> = Router<B, (), (), Identity, LocalPipeline>;
 /// # CONTROL.stop();
 /// # embassy_futures::block_on(run_app(Bus::new()));
 /// ```
+///
+/// The same app written with the attributes. Its handler holds a value that is not `Send` across
+/// the publish, which the embedded runner allows while the facade's `tokio` and `compio` features
+/// are both off:
+///
+/// ```
+/// use std::rc::Rc;
+///
+/// use ruststream::memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemorySource};
+/// use ruststream::prelude::*;
+/// use ruststream::runtime::{EmbeddedApp, Mounts};
+///
+/// #[derive(Deserialized)]
+/// struct Level<'a>(&'a [u8]);
+///
+/// #[derive(Outgoing, Serialized)]
+/// #[outgoing(name = "alerts")]
+/// struct Alert(Vec<u8>);
+///
+/// #[derive(OutSlot)]
+/// #[publishes(Alert)]
+/// struct Alerts;
+///
+/// #[subscriber(LocalMemorySource::new("levels"))]
+/// async fn on_level(level: &Level<'_>, Out(alerts): Out<impl Publisher, Alerts>) -> HandlerOutcome {
+///     // Held across the publish: the future is not `Send`, and on this runtime it need not be.
+///     let seen = Rc::new(level.0.to_vec());
+///     match alerts.message(&Alert(seen.to_vec())).publish().await {
+///         Ok(()) => HandlerOutcome::ack(),
+///         Err(_) => HandlerOutcome::retry(),
+///     }
+/// }
+///
+/// #[ruststream::app(runtime = embassy)]
+/// fn app(bus: LocalMemoryBroker<8>) -> EmbeddedApp<impl Mounts> {
+///     EmbeddedApp::new().with_broker(bus, |b| b.include(on_level).out(Alerts, LocalMemoryPublish))
+/// }
+/// # // The app's task stands beside the builder, so both are items of the crate.
+/// # fn main() {}
+/// ```
 #[derive(Debug)]
 #[must_use = "an app does nothing until it runs"]
 pub struct EmbeddedApp<M> {

@@ -2077,7 +2077,9 @@ dependencies = [
 name = "ruststream-macros"
 version = "0.8.2"
 dependencies = [
+ "embassy-executor",
  "proc-macro2",
+ "prost",
  "quote",
  "ruststream",
  "serde",
