@@ -122,9 +122,10 @@ async fn within<Work: Future>(work: Work, what: &str) -> Work::Output {
 }
 
 /// Acks `msg`, accepting a transport that has no acknowledgement.
-async fn ack_or_unsupported<M: Settle>(msg: M, label: &str) {
+async fn ack_or_unsupported<M: Settle>(msg: M, label: &str) -> bool {
     match within(msg.ack(), &format!("{label}: an ack")).await {
-        Ok(()) | Err(AckError::Unsupported) => {}
+        Ok(()) => true,
+        Err(AckError::Unsupported) => false,
         Err(other) => panic!("{label}: ack must succeed or be unsupported, got: {other:?}"),
     }
 }

@@ -163,10 +163,11 @@ pub trait Seeker: Clone + MaybeSendSync + 'static {
     /// Moves the subscription to `to`; subsequent deliveries resume from there.
     ///
     /// Once the returned future resolves, the next delivery yielded by the subscription
-    /// reflects the new position. For a position captured from a delivered message the resume
-    /// point is fixed by the [`Positioned`] contract: that message is delivered again. For a
-    /// position built by a broker constructor (earliest, a timestamp) the resume point is
-    /// defined by the broker's own position documentation.
+    /// reflects the new position, though a server may let one run of records from that position
+    /// or past it come before the log follows from there in order. For a position captured from
+    /// a delivered message the resume point is fixed by the [`Positioned`] contract: that
+    /// message is delivered again. For a position built by a broker constructor (earliest, a
+    /// timestamp) the resume point is defined by the broker's own position documentation.
     ///
     /// # Errors
     ///

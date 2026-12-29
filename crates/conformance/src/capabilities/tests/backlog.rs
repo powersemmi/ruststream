@@ -1,12 +1,13 @@
 //! Subscriptions whose seek goes wrong with a backlog behind it.
 
 use std::{
+    collections::{BTreeSet, VecDeque},
     convert::Infallible,
     future::pending,
     iter,
     num::NonZeroUsize,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, MutexGuard,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -41,7 +42,9 @@ enum Fault {
     SeekWaitsOnceTheBufferIsFull,
     /// The same, but only a seek back waits.
     SeekBackWaitsOnceTheBufferIsFull,
-    /// The delivery the client had already fetched before the seek still arrives after it.
+    /// The delivery the client had already fetched before the seek still arrives after it. Only
+    /// the seek forward catches it: after a seek back that record is past the position, where it
+    /// cannot be told from an early run.
     KeepsPrefetch,
     /// Settling a delivery taken before a seek moves the subscription to just past it.
     LateSettlementMoves,
@@ -56,8 +59,12 @@ enum Fault {
     /// The shutdown waits for the reader, which gets stuck only once its buffer has filled up.
     ShutdownWaitsOnceTheBufferIsFull,
     /// A delivery held across a seek arrives this many times more. Once is what a server that
-    /// delivers at least once does.
+    /// delivers at least once does. Only the seek forward catches a second copy: after a seek back
+    /// it is past the position, where it counts as an early run.
     RepeatsHeld(usize),
+    /// After a seek, records come before the log from the position does. A server may do this
+    /// within limits, so some of these replays are lawful.
+    Replays(Replay),
 }
 
 /// When the reader last started on an empty buffer: at the first delivery, and at every seek.
@@ -84,6 +91,39 @@ impl Filling {
     }
 }
 
+/// What a subscription delivers after a seek to a record `P`, every offset counted from `P`.
+#[derive(Debug, Clone, Copy)]
+struct Replay {
+    /// Runs delivered first, each a start offset and a length. Then the log comes from `P`.
+    early: &'static [(isize, usize)],
+    /// What else is unusual about the subscription.
+    quirk: Option<Quirk>,
+    /// Offsets the log from `P` does not deliver, from and to.
+    loses: (usize, usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Quirk {
+    /// The log from `P` leaves out what was acknowledged from the early runs.
+    LeavesOutAcked,
+    /// The transport has no acknowledgement to offer.
+    NoAcks,
+    /// The early runs follow only a seek past the first record.
+    OnlyAhead,
+    /// An extra copy of a delivery held across a seek comes before anything else, the early runs
+    /// included.
+    CopiesHeld,
+}
+
+/// One early run that the log from the position repeats whole.
+const fn early(runs: &'static [(isize, usize)]) -> Replay {
+    Replay {
+        early: runs,
+        quirk: None,
+        loses: (0, 0),
+    }
+}
+
 /// What a subscription's parts share: how many seeks were made, and whether anything was
 /// delivered since the last one.
 #[derive(Debug, Default)]
@@ -93,12 +133,70 @@ struct Shared {
     filling: Filling,
     /// The payloads of the copies still to arrive, under [`Fault::RepeatsHeld`].
     copies: Mutex<Vec<Vec<u8>>>,
+    replaying: Mutex<Replaying>,
+}
+
+/// Where a [`Replay`] stands.
+#[derive(Debug, Default)]
+struct Replaying {
+    /// The record sought.
+    from: usize,
+    /// The early runs still to come: the first record and how many are left.
+    runs: VecDeque<(usize, usize)>,
+    /// What the log from the position does not deliver.
+    omits: BTreeSet<usize>,
 }
 
 impl Shared {
     fn seeks(&self) -> usize {
         *self.seeks.lock().expect("no panic under the lock")
     }
+
+    fn replaying(&self) -> MutexGuard<'_, Replaying> {
+        self.replaying.lock().expect("no panic under the lock")
+    }
+
+    /// Plans the deliveries after a seek to `from`, and returns where the reader goes first.
+    fn plan(&self, replay: Replay, from: usize) -> usize {
+        let mut state = self.replaying();
+        state.from = from;
+        state.runs = replay
+            .early
+            .iter()
+            .filter(|_| from > 0 || replay.quirk != Some(Quirk::OnlyAhead))
+            // A run that would begin before the log does, or past its end, is not made.
+            .filter_map(|&(offset, len)| Some((from.checked_add_signed(offset)?, len)))
+            .filter(|&(first, _)| first < BACKLOG.get())
+            .collect();
+        state.omits = (from + replay.loses.0..from + replay.loses.1).collect();
+        state.runs.front().map_or(from, |run| run.0)
+    }
+
+    /// Counts a delivery of the reader: whether it belongs to an early run, or `None` where the
+    /// log from the position leaves it out.
+    fn admit(&self, payload: &[u8]) -> Option<bool> {
+        let mut state = self.replaying();
+        if let Some(run) = state.runs.front_mut() {
+            run.1 -= 1;
+            return Some(true);
+        }
+        (!state.omits.contains(&index_of(payload))).then_some(false)
+    }
+
+    /// Where the reader goes when a run is over: the next one, or the position.
+    fn next_run(&self) -> Option<usize> {
+        let mut state = self.replaying();
+        if state.runs.front()?.1 > 0 {
+            return None;
+        }
+        state.runs.pop_front();
+        Some(state.runs.front().map_or(state.from, |run| run.0))
+    }
+}
+
+fn index_of(payload: &[u8]) -> usize {
+    let index = u64::from_be_bytes(payload.try_into().expect("an index"));
+    usize::try_from(index).expect("an index fits")
 }
 
 struct StuckBroker {
@@ -200,6 +298,7 @@ impl Subscriber for StuckSubscriber {
                             inner: None,
                             fault,
                             seeks_at_delivery: shared.seeks(),
+                            early: false,
                             shared,
                             seeker,
                         };
@@ -213,12 +312,25 @@ impl Subscriber for StuckSubscriber {
                         }
                         read_since += 1;
                     }
-                    let inner: MemoryMessage<Retaining> = match ahead.take() {
-                        Some(fetched) => fetched,
-                        None => match deliveries.next().await? {
-                            Ok(next) => next,
-                            Err(never) => match never {},
-                        },
+                    let (inner, early) = loop {
+                        if let Some(to) = shared.next_run() {
+                            let to = MemoryPosition::sequence(to);
+                            seeker.seek(to).await.expect("the position is retained");
+                        }
+                        let inner: MemoryMessage<Retaining> = match ahead.take() {
+                            Some(fetched) => fetched,
+                            None => match deliveries.next().await? {
+                                Ok(next) => next,
+                                Err(never) => match never {},
+                            },
+                        };
+                        if !matches!(fault, Some(Fault::Replays(_))) {
+                            break (inner, false);
+                        }
+                        if let Some(early) = shared.admit(inner.payload()) {
+                            break (inner, early);
+                        }
+                        inner.ack().await.expect("the double's own ack");
                     };
                     if matches!(fault, Some(Fault::KeepsPrefetch)) {
                         ahead = deliveries
@@ -238,6 +350,7 @@ impl Subscriber for StuckSubscriber {
                         inner: Some(inner),
                         fault,
                         seeks_at_delivery: shared.seeks(),
+                        early,
                         shared,
                         seeker,
                     };
@@ -278,6 +391,12 @@ impl Seeker for StuckSeeker {
             self.shared.read_since_seek.store(false, Ordering::SeqCst);
             *seeks - 1
         };
+        let to = match (self.fault, to) {
+            (Some(Fault::Replays(replay)), MemoryPosition::Sequence(from)) => {
+                MemoryPosition::sequence(self.shared.plan(replay, from))
+            }
+            (_, to) => to,
+        };
         // The seek made before anything is read finds the reader idle.
         let stuck = match self.fault {
             Some(Fault::SeekWaitsForTheReader) => earlier > 0,
@@ -303,6 +422,8 @@ struct StuckMessage {
     inner: Option<MemoryMessage<Retaining>>,
     fault: Option<Fault>,
     seeks_at_delivery: usize,
+    /// Delivered in an early run.
+    early: bool,
     shared: Arc<Shared>,
     seeker: MemorySeeker,
 }
@@ -318,19 +439,19 @@ impl StuckMessage {
             }
             _ => false,
         };
-        (faulty && self.shared.seeks() > self.seeks_at_delivery).then(|| {
-            let index = u64::from_be_bytes(self.payload.as_slice().try_into().expect("an index"));
-            let index = usize::try_from(index).expect("an index fits");
-            MemoryPosition::sequence(index + 1)
-        })
+        (faulty && self.shared.seeks() > self.seeks_at_delivery)
+            .then(|| MemoryPosition::sequence(index_of(&self.payload) + 1))
     }
 
-    /// Queues the copies of a delivery settled after a seek, under the fault that repeats it.
+    /// Queues the copies of a delivery settled after a seek, under the fault that repeats it. They
+    /// arrive before anything else.
     fn repeat_if_held(&self) {
-        if let (Some(Fault::RepeatsHeld(times)), true) = (
-            self.fault,
-            self.inner.is_some() && self.shared.seeks() > self.seeks_at_delivery,
-        ) {
+        let times = match self.fault {
+            Some(Fault::RepeatsHeld(times)) => times,
+            Some(Fault::Replays(replay)) if replay.quirk == Some(Quirk::CopiesHeld) => 1,
+            _ => 0,
+        };
+        if times > 0 && self.inner.is_some() && self.shared.seeks() > self.seeks_at_delivery {
             self.shared
                 .copies
                 .lock()
@@ -353,8 +474,19 @@ impl IncomingMessage for StuckMessage {
 impl Settle for StuckMessage {
     async fn ack(self) -> Result<(), AckError> {
         let moves = self.moves_to(false);
+        if let Some(Fault::Replays(replay)) = self.fault
+            && replay.quirk == Some(Quirk::LeavesOutAcked)
+            && self.early
+        {
+            let index = index_of(&self.payload);
+            self.shared.replaying().omits.insert(index);
+        }
         self.repeat_if_held();
         let seeker = self.seeker.clone();
+        if matches!(self.fault, Some(Fault::Replays(replay)) if replay.quirk == Some(Quirk::NoAcks))
+        {
+            return Err(AckError::Unsupported);
+        }
         if let Some(inner) = self.inner {
             inner.ack().await?;
         }
@@ -434,7 +566,9 @@ async fn seeking_with_backlog_accepts_one_more_copy_of_a_held_delivery() {
 }
 
 #[tokio::test(start_paused = true)]
-#[should_panic(expected = "record 0 arrived where record 101 was due")]
+#[should_panic(
+    expected = "record 0 arrived where record 101, or the log again from record 100, was due"
+)]
 async fn seeking_with_backlog_catches_a_second_copy_of_a_held_delivery() {
     check(Some(Fault::RepeatsHeld(2))).await;
 }
@@ -479,4 +613,143 @@ async fn seeking_with_backlog_catches_a_shutdown_that_hangs() {
 #[should_panic(expected = "after a seek with the backlog unread: shutdown hung")]
 async fn seeking_with_backlog_catches_a_shutdown_that_hangs_once_the_buffer_is_full() {
     check(Some(Fault::ShutdownWaitsOnceTheBufferIsFull)).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn seeking_with_backlog_accepts_an_early_run_from_the_middle() {
+    check(Some(Fault::Replays(early(&[(5, 10)])))).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn seeking_with_backlog_accepts_an_early_run_from_the_position() {
+    check(Some(Fault::Replays(early(&[(0, 10)])))).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn seeking_with_backlog_accepts_a_replay_without_the_acknowledged_first_record() {
+    let replay = Replay {
+        loses: (0, 1),
+        ..early(&[(0, 10)])
+    };
+    check(Some(Fault::Replays(replay))).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn seeking_with_backlog_accepts_a_replay_without_a_run_it_had_acknowledged_in_the_middle() {
+    let replay = Replay {
+        quirk: Some(Quirk::LeavesOutAcked),
+        ..early(&[(5, 10)])
+    };
+    check(Some(Fault::Replays(replay))).await;
+}
+
+/// The run holds the last records, so the log from the position ends before the backlog does.
+#[tokio::test(start_paused = true)]
+async fn seeking_with_backlog_accepts_a_replay_without_the_end_an_early_run_had_acknowledged() {
+    let replay = Replay {
+        quirk: Some(Quirk::LeavesOutAcked),
+        ..early(&[(190, 10)])
+    };
+    check(Some(Fault::Replays(replay))).await;
+}
+
+#[tokio::test(start_paused = true)]
+#[should_panic(expected = "record 30 arrived where record 15, or the log again from record 0,")]
+async fn seeking_with_backlog_catches_two_early_runs() {
+    check(Some(Fault::Replays(early(&[(5, 10), (30, 10)])))).await;
+}
+
+#[tokio::test(start_paused = true)]
+#[should_panic(expected = "record 11 arrived where record 10, or the log again from record 0,")]
+async fn seeking_with_backlog_catches_an_early_run_with_a_gap() {
+    check(Some(Fault::Replays(early(&[(5, 5), (11, 4)])))).await;
+}
+
+#[tokio::test(start_paused = true)]
+#[should_panic(expected = "record 95 arrived where record 100, or an early run after it,")]
+async fn seeking_with_backlog_catches_an_early_run_from_before_the_position() {
+    check(Some(Fault::Replays(early(&[(-5, 10)])))).await;
+}
+
+#[tokio::test(start_paused = true)]
+#[should_panic(expected = "record 41 arrived where record 40 was due")]
+async fn seeking_with_backlog_catches_a_record_missing_after_an_early_run() {
+    let replay = Replay {
+        quirk: Some(Quirk::LeavesOutAcked),
+        loses: (40, 41),
+        ..early(&[(5, 10)])
+    };
+    check(Some(Fault::Replays(replay))).await;
+}
+
+/// Record 101 is acknowledged before the seek back, so the log after that seek still owes it. The
+/// record after it was held across that seek, so its absence from the log would be accepted: the
+/// failure names the one past it.
+#[tokio::test(start_paused = true)]
+#[should_panic(expected = "record 103 arrived where record 101 was due")]
+async fn seeking_with_backlog_catches_a_record_left_out_that_was_acknowledged_before_the_seek() {
+    let replay = Replay {
+        quirk: Some(Quirk::LeavesOutAcked),
+        loses: (101, 102),
+        ..early(&[(5, 10)])
+    };
+    check(Some(Fault::Replays(replay))).await;
+}
+
+#[tokio::test(start_paused = true)]
+#[should_panic(expected = "record 150 of 200 must arrive")]
+async fn seeking_with_backlog_catches_a_tail_lost_after_an_early_run() {
+    let replay = Replay {
+        quirk: Some(Quirk::LeavesOutAcked),
+        loses: (150, 200),
+        ..early(&[(5, 10)])
+    };
+    check(Some(Fault::Replays(replay))).await;
+}
+
+/// A seek that lands past its position: the run goes on to the end and the log never starts over.
+#[tokio::test(start_paused = true)]
+#[should_panic(expected = "record 0 of 200 must arrive")]
+async fn seeking_with_backlog_catches_a_seek_that_lands_past_its_position() {
+    check(Some(Fault::Replays(early(&[(5, usize::MAX)])))).await;
+}
+
+/// Without acknowledgements nothing was acknowledged, so the log that starts over leaves nothing
+/// out.
+#[tokio::test(start_paused = true)]
+#[should_panic(expected = "record 1 arrived where record 10, or the log again from record 0,")]
+async fn seeking_with_backlog_catches_a_record_left_out_that_was_never_acknowledged() {
+    let replay = Replay {
+        quirk: Some(Quirk::NoAcks),
+        loses: (0, 1),
+        ..early(&[(0, 10)])
+    };
+    check(Some(Fault::Replays(replay))).await;
+}
+
+/// A delivery held across a seek may come once more, ahead of an early run too.
+#[tokio::test(start_paused = true)]
+async fn seeking_with_backlog_accepts_a_copy_of_a_held_delivery_before_an_early_run() {
+    let replay = Replay {
+        quirk: Some(Quirk::CopiesHeld),
+        ..early(&[(5, 10)])
+    };
+    check(Some(Fault::Replays(replay))).await;
+}
+
+#[tokio::test(start_paused = true)]
+#[should_panic(expected = "record 95 arrived where record 102, or the log again from record 100,")]
+async fn seeking_with_backlog_catches_an_early_run_that_jumps_back_before_the_position() {
+    check(Some(Fault::Replays(early(&[(0, 2), (-5, 1)])))).await;
+}
+
+/// The run goes on to the end, so the records at the position sought never come.
+#[tokio::test(start_paused = true)]
+#[should_panic(expected = "record 100 of 200 must arrive")]
+async fn seeking_with_backlog_catches_a_seek_forward_that_lands_past_its_position() {
+    let replay = Replay {
+        quirk: Some(Quirk::OnlyAhead),
+        ..early(&[(5, usize::MAX)])
+    };
+    check(Some(Fault::Replays(replay))).await;
 }

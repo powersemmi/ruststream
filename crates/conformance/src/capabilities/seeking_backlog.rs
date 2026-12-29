@@ -1,6 +1,6 @@
 //! The seeking suite with a long backlog behind the seek.
 
-use std::{fmt::Debug, num::NonZeroUsize, pin::pin, time::Duration};
+use std::{collections::BTreeSet, fmt::Debug, num::NonZeroUsize, pin::pin, time::Duration};
 
 use futures::Stream;
 use tokio::time::sleep;
@@ -41,7 +41,8 @@ const LABEL: &str = "seeking_with_backlog";
 ///
 /// - a seek with a delivery held and the backlog unread returns, forward to a position captured
 ///   on an earlier subscription, and back to the position of the first delivery;
-/// - the deliveries after it come from the new position, in order, and nothing from before it;
+/// - the deliveries after it come from the new position, in order, and nothing from before it
+///   (one early run aside, see below);
 /// - the held delivery, acknowledged or handed back after the seek, does not move the new
 ///   position (a transport that answers [`AckError::Unsupported`] passes);
 /// - the log reads to its end after a seek;
@@ -49,8 +50,10 @@ const LABEL: &str = "seeking_with_backlog";
 ///
 /// A server that delivers at least once may repeat what was in flight. The suite therefore
 /// accepts one more copy of each delivery that was held unacknowledged or handed back, at any
-/// place after the seek that follows. Every other delivery has to be the next one of the log: a
-/// record the client had fetched but not handed out before the seek is not in flight.
+/// place after the seek that follows. A seek may also be followed by one early run, records in a
+/// row from the new position or past it, before the log comes from that position in order, where
+/// a record acknowledged from that run may be left out. Every other delivery has to be the next
+/// one of the log: nothing from before the position, no record lost and no second early run.
 ///
 /// The suite publishes `backlog` messages and reads a little over twice as many: the whole log
 /// on an earlier subscription, and again after the seek back. A live broker that answers one
@@ -116,7 +119,7 @@ pub async fn seeking_with_backlog<B, MkBroker, Src, MkSrc, Pub, MkPub>(
     )
     .await
     .expect("subscription must open after connect");
-    let (start, far) = capture_positions(earlier, &publisher, &subject, backlog).await;
+    let (starts, far) = capture_positions(earlier, &publisher, &subject, backlog).await;
 
     let mut subscriber = within(
         make_source(&subject).subscribe(&connected),
@@ -124,7 +127,7 @@ pub async fn seeking_with_backlog<B, MkBroker, Src, MkSrc, Pub, MkPub>(
     )
     .await
     .expect("a second subscription to the same subject must open");
-    seek_beside_backlog(&mut subscriber, start, far, backlog).await;
+    seek_beside_backlog(&mut subscriber, starts, far, backlog).await;
 
     shutdown_within(
         connected,
@@ -133,15 +136,16 @@ pub async fn seeking_with_backlog<B, MkBroker, Src, MkSrc, Pub, MkPub>(
     .await;
 }
 
-/// Publishes the backlog and reads all of it, returning the positions of the first and of the
-/// middle record. The subscription is consumed, so it is gone when this returns: with nothing
-/// left unread behind it, the next one owes nothing to how this one is dropped.
+/// Publishes the backlog and reads all of it, returning the position of the first record, once for
+/// each seek back to it, and the position of the middle one. The subscription is consumed, so it
+/// is gone when this returns: with nothing left unread behind it, the next one owes nothing to how
+/// this one is dropped.
 async fn capture_positions<Sub, Pub>(
     mut subscriber: Sub,
     publisher: &Pub,
     subject: &str,
     backlog: usize,
-) -> (SeekPosition<Sub>, SeekPosition<Sub>)
+) -> ([SeekPosition<Sub>; 3], SeekPosition<Sub>)
 where
     Sub: Seekable,
     Sub::Message: Positioned<Position = SeekPosition<Sub>>,
@@ -153,19 +157,18 @@ where
 
     let mut stream = pin!(subscriber.stream());
     let mut log = Log::new(&mut stream, backlog);
-    let (mut start, mut far) = (None, None);
-    for record in 0..backlog {
-        let msg = log
-            .next(record, "seeking_with_backlog: the published backlog")
-            .await;
+    let (mut starts, mut far) = (None, None);
+    for _ in 0..backlog {
+        let what = "seeking_with_backlog: the published backlog";
+        let (msg, record) = log.step(what).await;
         if record == 0 {
-            start = Some(msg.position());
+            starts = Some([msg.position(), msg.position(), msg.position()]);
         } else if record == backlog / 2 {
             far = Some(msg.position());
         }
-        ack_or_unsupported(msg, LABEL).await;
+        log.ack(msg, LABEL).await;
     }
-    start
+    starts
         .zip(far)
         .expect("a backlog of MIN_BACKLOG has a first and a middle record")
 }
@@ -174,7 +177,7 @@ where
 /// acknowledgement, back with a hand back, and back from the end of the log.
 async fn seek_beside_backlog<Sub>(
     subscriber: &mut Sub,
-    start: SeekPosition<Sub>,
+    [start, back, back_again]: [SeekPosition<Sub>; 3],
     far: SeekPosition<Sub>,
     backlog: usize,
 ) where
@@ -193,17 +196,17 @@ async fn seek_beside_backlog<Sub>(
 
     let mut stream = pin!(subscriber.stream());
     let mut log = Log::new(&mut stream, backlog);
-    let held = log
-        .next(0, "seeking_with_backlog: the first delivery")
+    log.sought(0);
+    let (held, held_record) = log
+        .reach_position("seeking_with_backlog: the first delivery")
         .await;
-    let back = held.position();
-    let back_again = held.position();
 
     sleep(HOLD).await;
 
     // Forward, with the whole backlog unread. What comes first is read before the held delivery
     // is settled, so a failure here is the seek's and one below the settlement's.
-    log.may_repeat(0);
+    log.may_repeat(held_record);
+    log.sought(middle);
     seek(
         &seeker,
         far,
@@ -211,9 +214,8 @@ async fn seek_beside_backlog<Sub>(
          unread (it must not wait for the subscription to be read)",
     )
     .await;
-    let moved = log
-        .next(
-            middle,
+    let (moved, _) = log
+        .reach_position(
             "seeking_with_backlog: after a seek forward, where nothing from before the seek may \
              follow it",
         )
@@ -223,17 +225,16 @@ async fn seek_beside_backlog<Sub>(
         "seeking_with_backlog: the delivery held across a seek",
     )
     .await;
-    ack_or_unsupported(moved, LABEL).await;
-    let msg = log
-        .next(
-            middle + 1,
+    log.ack(moved, LABEL).await;
+    let (msg, _) = log
+        .step(
             "seeking_with_backlog: acknowledging the delivery held across the seek (settling the \
              delivery held across the seek must not move the new position)",
         )
         .await;
-    ack_or_unsupported(msg, LABEL).await;
+    log.ack(msg, LABEL).await;
 
-    seek_back_from_middle(&seeker, &mut log, back, back_again, middle).await;
+    seek_back_from_middle(&seeker, &mut log, back, back_again).await;
 }
 
 /// Seeks back with the held delivery handed back and reads the log to its end, then seeks back
@@ -243,21 +244,18 @@ async fn seek_back_from_middle<S, K, M, E>(
     log: &mut Log<'_, S>,
     back: K::Position,
     back_again: K::Position,
-    middle: usize,
 ) where
     K: Seeker,
     S: Stream<Item = Result<M, E>> + Unpin,
     M: IncomingMessage + Settle,
     E: Debug,
 {
-    let backlog = log.backlog;
     // The held delivery is handed back before anything is read, the way a handler seeks, returns
     // and asks for a retry.
-    let held = log
-        .next(middle + 2, "seeking_with_backlog: after a seek forward")
-        .await;
+    let (held, held_record) = log.step("seeking_with_backlog: after a seek forward").await;
     sleep(HOLD).await;
-    log.may_repeat(middle + 2);
+    log.may_repeat(held_record);
+    log.sought(0);
     seek(
         seeker,
         back,
@@ -270,27 +268,23 @@ async fn seek_back_from_middle<S, K, M, E>(
         "seeking_with_backlog: the delivery held across a seek",
     )
     .await;
-    for record in 0..backlog - 1 {
-        let msg = log
-            .next(
-                record,
+    let (held, held_record) = loop {
+        let (msg, record) = log
+            .step(
                 "seeking_with_backlog: after a seek back with the held delivery handed back \
-                 (settling the delivery held across the seek must not move the new position, \
-                 and the log must be read to its end after a seek)",
+                 (settling the delivery held across the seek must not move the new position, and \
+                 the log must be read to its end after a seek)",
             )
             .await;
-        ack_or_unsupported(msg, LABEL).await;
-    }
-    let held = log
-        .next(
-            backlog - 1,
-            "seeking_with_backlog: the last record, where the log must be read to its end after \
-             a seek",
-        )
-        .await;
+        if log.read_through() {
+            break (msg, record);
+        }
+        log.ack(msg, LABEL).await;
+    };
 
     // The same for an acknowledgement made before anything is read.
-    log.may_repeat(backlog - 1);
+    log.may_repeat(held_record);
+    log.sought(0);
     seek(
         seeker,
         back_again,
@@ -302,15 +296,14 @@ async fn seek_back_from_middle<S, K, M, E>(
         "seeking_with_backlog: the delivery held across a seek",
     )
     .await;
-    let msg = log
-        .next(
-            0,
+    let (msg, _) = log
+        .reach_position(
             "seeking_with_backlog: acknowledging the delivery held across the seek before \
              reading on (settling the delivery held across the seek must not move the new \
              position)",
         )
         .await;
-    ack_or_unsupported(msg, LABEL).await;
+    log.ack(msg, LABEL).await;
     // The shutdown that follows finds the reader where a second of an unread backlog leaves it.
     sleep(HOLD).await;
 }
@@ -322,20 +315,44 @@ async fn seek<S: Seeker>(seeker: &S, to: S::Position, what: &str) {
         .unwrap_or_else(|err| panic!("{what}: refused: {err}"));
 }
 
+/// Where the deliveries stand after the last seek. The rule: after a seek, the log may start over
+/// from the position once, after records in a row from the position or past it (the early run).
+#[derive(Debug, Clone, Copy)]
+enum Run {
+    /// A seek was made and nothing has arrived since.
+    Sought,
+    /// The first run since the seek, which the log may still start over.
+    First { at_position: bool },
+    /// The log from the position in order. Nothing may start over.
+    Log,
+}
+
 /// Reads a subscription of the backlog, where each record carries its index.
 struct Log<'a, S> {
     stream: &'a mut S,
     backlog: usize,
     /// Records that may arrive once more: each was in flight across a seek.
     repeats: Vec<usize>,
+    /// The record of the position last sought.
+    from: usize,
+    /// The record after the last one delivered in order.
+    due: usize,
+    run: Run,
+    /// Acknowledged records, which a log that starts over may leave out.
+    left_out: BTreeSet<usize>,
 }
 
 impl<'a, S> Log<'a, S> {
+    /// The log of a subscription that was not sought: from the first record, in order.
     const fn new(stream: &'a mut S, backlog: usize) -> Self {
         Self {
             stream,
             backlog,
             repeats: Vec::new(),
+            from: 0,
+            due: 0,
+            run: Run::Log,
+            left_out: BTreeSet::new(),
         }
     }
 
@@ -343,39 +360,130 @@ impl<'a, S> Log<'a, S> {
         self.repeats.push(record);
     }
 
-    /// The delivery of record `due`, the next of the log, left unsettled.
-    async fn next<M, E>(&mut self, due: usize, what: &str) -> M
+    /// A seek to the record `position` is about to be made.
+    fn sought(&mut self, position: usize) {
+        self.from = position;
+        self.due = position;
+        self.run = Run::Sought;
+        self.left_out.clear();
+    }
+
+    /// Whether the deliveries are known to be at the position or in the log that runs from it.
+    const fn at_position(&self) -> bool {
+        matches!(self.run, Run::Log | Run::First { at_position: true })
+    }
+
+    /// The record that has to arrive sooner or later.
+    fn owed(&self) -> usize {
+        if !self.at_position() {
+            return self.from;
+        }
+        (self.due..self.backlog)
+            .find(|record| !self.left_out.contains(record))
+            .unwrap_or(self.backlog)
+    }
+
+    /// Whether the log from the position has been read to its end.
+    fn read_through(&self) -> bool {
+        self.at_position() && self.owed() == self.backlog
+    }
+
+    /// Moves the log past `record` if it may arrive next.
+    fn takes(&mut self, record: usize) -> bool {
+        let skips = |first: usize| {
+            first <= record && (first..record).all(|record| self.left_out.contains(&record))
+        };
+        let next = match self.run {
+            Run::Sought if record == self.from => Run::First { at_position: true },
+            Run::First { at_position } if record == self.due => Run::First { at_position },
+            Run::Log if skips(self.due) => Run::Log,
+            // An extra copy of what was in flight, not the start of a run.
+            _ if self.repeats.contains(&record) => return false,
+            Run::Sought if record > self.from => Run::First { at_position: false },
+            Run::First { .. } if skips(self.from) => Run::Log,
+            _ => return false,
+        };
+        self.run = next;
+        self.due = record + 1;
+        true
+    }
+
+    /// The next delivery the log allows and its record, left unsettled.
+    async fn step<M, E>(&mut self, what: &str) -> (M, usize)
     where
         S: Stream<Item = Result<M, E>> + Unpin,
         M: IncomingMessage + Settle,
         E: Debug,
     {
         let backlog = self.backlog;
-        let limit = if due == 0 {
-            RESUBSCRIBE_TIMEOUT
-        } else {
-            STEP_TIMEOUT
-        };
         loop {
+            let owed = self.owed();
+            let limit = if owed == self.from {
+                RESUBSCRIBE_TIMEOUT
+            } else {
+                STEP_TIMEOUT
+            };
             let msg: M = expect_within(
                 &mut *self.stream,
                 limit,
                 what,
-                &format!("record {due} of {backlog} must arrive"),
+                &format!("record {owed} of {backlog} must arrive"),
             )
             .await;
-            let record = <[u8; 8]>::try_from(msg.payload()).map_or_else(
-                |_| panic!("{what}: a delivery with a payload never published"),
-                u64::from_be_bytes,
-            );
-            if record == due as u64 {
-                return msg;
+            let record = record_of(&msg, what);
+            if self.takes(record) {
+                return (msg, record);
             }
-            let Some(repeat) = self.repeats.iter().position(|&r| r as u64 == record) else {
-                panic!("{what}: record {record} arrived where record {due} was due");
+            let Some(repeat) = self.repeats.iter().position(|&r| r == record) else {
+                let due = match self.run {
+                    Run::Sought => format!("record {owed}, or an early run after it,"),
+                    Run::First { .. } => format!(
+                        "record {}, or the log again from record {},",
+                        self.due, self.from
+                    ),
+                    Run::Log => format!("record {owed}"),
+                };
+                panic!("{what}: record {record} arrived where {due} was due");
             };
             self.repeats.swap_remove(repeat);
-            ack_or_unsupported(msg, what).await;
+            self.ack(msg, what).await;
         }
     }
+
+    /// The first delivery known to be from the position sought: an early run that does not begin
+    /// there is read and acknowledged on the way to the start of the log.
+    async fn reach_position<M, E>(&mut self, what: &str) -> (M, usize)
+    where
+        S: Stream<Item = Result<M, E>> + Unpin,
+        M: IncomingMessage + Settle,
+        E: Debug,
+    {
+        loop {
+            let (msg, record) = self.step(what).await;
+            if self.at_position() {
+                return (msg, record);
+            }
+            self.ack(msg, what).await;
+        }
+    }
+
+    /// Acknowledges a delivery of this log, noting what the log may leave out once it starts over.
+    async fn ack<M>(&mut self, msg: M, what: &str)
+    where
+        M: IncomingMessage + Settle,
+    {
+        let record = record_of(&msg, what);
+        // A record that was not acknowledged has to come again.
+        if ack_or_unsupported(msg, what).await {
+            self.left_out.insert(record);
+        }
+    }
+}
+
+/// The index of the record a delivery carries.
+fn record_of<M: IncomingMessage>(msg: &M, what: &str) -> usize {
+    <[u8; 8]>::try_from(msg.payload())
+        .ok()
+        .and_then(|bytes| usize::try_from(u64::from_be_bytes(bytes)).ok())
+        .unwrap_or_else(|| panic!("{what}: a delivery with a payload never published"))
 }
