@@ -15,12 +15,18 @@ use super::TestApp;
 /// # Examples
 ///
 /// See [`broker`](Self::broker).
+#[deprecated(
+    since = "0.8.2",
+    note = "it is handed out only by the deprecated `TestApp::with_state`"
+)]
 pub struct TestBrokers<'a> {
     brokers: &'a [RunBroker],
     /// Each broker's connected form, held for as long as the state is being built.
     connected: Vec<Option<Rc<dyn Any>>>,
 }
 
+// The deprecated `TestBrokers` keeps its methods until 0.9.
+#[allow(deprecated)]
 impl fmt::Debug for TestBrokers<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TestBrokers")
@@ -29,6 +35,8 @@ impl fmt::Debug for TestBrokers<'_> {
     }
 }
 
+// The deprecated `TestBrokers` keeps its methods until 0.9.
+#[allow(deprecated)]
 impl<'a> TestBrokers<'a> {
     /// The brokers of a run, while its app holds them.
     pub(super) fn of(brokers: &'a [RunBroker]) -> Self {

@@ -10,6 +10,8 @@ pub use ruststream_runtime::testing::{
 /// The harness of the embedded runner's app, driven on the host.
 #[cfg(all(feature = "testing", feature = "embassy"))]
 pub mod embedded {
+    // Re-exported while `TestBrokers` stays public, until 0.9.
+    #[allow(deprecated)]
     pub use ruststream_testing::embedded::{
         BrokerHandle, BrokerStandIns, InjectSink, StandIns, TestApp, TestBrokers,
     };
@@ -17,11 +19,15 @@ pub mod embedded {
 /// The harness of the compio runner's app, driven on the test's own compio runtime.
 #[cfg(all(feature = "testing", feature = "compio"))]
 pub mod compio {
+    // Re-exported while `TestBrokers` stays public, until 0.9.
+    #[allow(deprecated)]
     pub use ruststream_testing::compio::{
         BrokerHandle, BrokerStandIns, InjectSink, StandIns, TestApp, TestBrokers,
     };
 }
 #[cfg(all(feature = "testing", feature = "tokio"))]
+// Re-exported while `TestBrokers` stays public, until 0.9.
+#[allow(deprecated)]
 pub use ruststream_testing::{
     BrokerHandle, BrokerStandIns, InjectSink, StandIns, TestApp, TestBrokers,
 };
