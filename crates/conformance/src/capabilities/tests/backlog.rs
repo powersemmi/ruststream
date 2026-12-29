@@ -3,6 +3,7 @@
 use std::{
     convert::Infallible,
     future::pending,
+    iter,
     num::NonZeroUsize,
     sync::{
         Arc, Mutex,
@@ -31,13 +32,15 @@ const BACKLOG: NonZeroUsize = nonzero!(200);
 /// does.
 const FILL_TIME: Duration = Duration::from_millis(200);
 
-/// What the double gets wrong.
+/// What the double gets wrong, or does that the suite has to accept.
 #[derive(Debug, Clone, Copy)]
 enum Fault {
     /// A seek waits for the reader, which is stuck behind the backlog until somebody reads.
     SeekWaitsForTheReader,
     /// A seek waits for the reader, which gets stuck only once its buffer has filled up.
     SeekWaitsOnceTheBufferIsFull,
+    /// The same, but only a seek back waits.
+    SeekBackWaitsOnceTheBufferIsFull,
     /// The delivery the client had already fetched before the seek still arrives after it.
     KeepsPrefetch,
     /// Settling a delivery taken before a seek moves the subscription to just past it.
@@ -52,6 +55,9 @@ enum Fault {
     ShutdownWaitsForTheReader,
     /// The shutdown waits for the reader, which gets stuck only once its buffer has filled up.
     ShutdownWaitsOnceTheBufferIsFull,
+    /// A delivery held across a seek arrives this many times more. Once is what a server that
+    /// delivers at least once does.
+    RepeatsHeld(usize),
 }
 
 /// When the reader last started on an empty buffer: at the first delivery, and at every seek.
@@ -85,6 +91,8 @@ struct Shared {
     seeks: Mutex<usize>,
     read_since_seek: AtomicBool,
     filling: Filling,
+    /// The payloads of the copies still to arrive, under [`Fault::RepeatsHeld`].
+    copies: Mutex<Vec<Vec<u8>>>,
 }
 
 impl Shared {
@@ -184,6 +192,19 @@ impl Subscriber for StuckSubscriber {
                 let shared = Arc::clone(&shared);
                 let seeker = seeker.clone();
                 async move {
+                    let copy = shared.copies.lock().expect("no panic under the lock").pop();
+                    if let Some(payload) = copy {
+                        let msg = StuckMessage {
+                            payload,
+                            headers: HeaderMap::new(),
+                            inner: None,
+                            fault,
+                            seeks_at_delivery: shared.seeks(),
+                            shared,
+                            seeker,
+                        };
+                        return Some((Ok(msg), (deliveries, ahead, read_since)));
+                    }
                     if matches!(fault, Some(Fault::LosesTail)) && shared.seeks() > 1 {
                         // The startup seek is the first one; the buffer behind a later one is
                         // all that arrives.
@@ -212,7 +233,9 @@ impl Subscriber for StuckSubscriber {
                     shared.read_since_seek.store(true, Ordering::SeqCst);
                     shared.filling.start_if_idle();
                     let msg = StuckMessage {
-                        inner,
+                        payload: inner.payload().to_vec(),
+                        headers: inner.headers().clone(),
+                        inner: Some(inner),
                         fault,
                         seeks_at_delivery: shared.seeks(),
                         shared,
@@ -259,6 +282,10 @@ impl Seeker for StuckSeeker {
         let stuck = match self.fault {
             Some(Fault::SeekWaitsForTheReader) => earlier > 0,
             Some(Fault::SeekWaitsOnceTheBufferIsFull) => self.shared.filling.is_full(),
+            // The startup seek and the seek forward are the first two.
+            Some(Fault::SeekBackWaitsOnceTheBufferIsFull) => {
+                earlier > 1 && self.shared.filling.is_full()
+            }
             _ => false,
         };
         if stuck {
@@ -270,7 +297,10 @@ impl Seeker for StuckSeeker {
 }
 
 struct StuckMessage {
-    inner: MemoryMessage<Retaining>,
+    payload: Vec<u8>,
+    headers: HeaderMap,
+    /// `None` for a copy the double made up.
+    inner: Option<MemoryMessage<Retaining>>,
     fault: Option<Fault>,
     seeks_at_delivery: usize,
     shared: Arc<Shared>,
@@ -289,28 +319,45 @@ impl StuckMessage {
             _ => false,
         };
         (faulty && self.shared.seeks() > self.seeks_at_delivery).then(|| {
-            let index = u64::from_be_bytes(self.inner.payload().try_into().expect("an index"));
+            let index = u64::from_be_bytes(self.payload.as_slice().try_into().expect("an index"));
             let index = usize::try_from(index).expect("an index fits");
             MemoryPosition::sequence(index + 1)
         })
+    }
+
+    /// Queues the copies of a delivery settled after a seek, under the fault that repeats it.
+    fn repeat_if_held(&self) {
+        if let (Some(Fault::RepeatsHeld(times)), true) = (
+            self.fault,
+            self.inner.is_some() && self.shared.seeks() > self.seeks_at_delivery,
+        ) {
+            self.shared
+                .copies
+                .lock()
+                .expect("no panic under the lock")
+                .extend(iter::repeat_n(self.payload.clone(), times));
+        }
     }
 }
 
 impl IncomingMessage for StuckMessage {
     fn payload(&self) -> &[u8] {
-        self.inner.payload()
+        &self.payload
     }
 
     fn headers(&self) -> &HeaderMap {
-        self.inner.headers()
+        &self.headers
     }
 }
 
 impl Settle for StuckMessage {
     async fn ack(self) -> Result<(), AckError> {
         let moves = self.moves_to(false);
+        self.repeat_if_held();
         let seeker = self.seeker.clone();
-        self.inner.ack().await?;
+        if let Some(inner) = self.inner {
+            inner.ack().await?;
+        }
         if let Some(to) = moves {
             seeker.seek(to).await.expect("the position is retained");
         }
@@ -319,8 +366,11 @@ impl Settle for StuckMessage {
 
     async fn nack(self, requeue: bool) -> Result<(), AckError> {
         let moves = self.moves_to(true);
+        self.repeat_if_held();
         let seeker = self.seeker.clone();
-        self.inner.nack(requeue).await?;
+        if let Some(inner) = self.inner {
+            inner.nack(requeue).await?;
+        }
         if let Some(to) = moves {
             seeker.seek(to).await.expect("the position is retained");
         }
@@ -332,7 +382,10 @@ impl Positioned for StuckMessage {
     type Position = MemoryPosition;
 
     fn position(&self) -> MemoryPosition {
-        self.inner.position()
+        self.inner
+            .as_ref()
+            .expect("the suite asks only the log for positions")
+            .position()
     }
 }
 
@@ -364,9 +417,26 @@ async fn seeking_with_backlog_catches_a_seek_that_waits_for_the_reader() {
 }
 
 #[tokio::test(start_paused = true)]
-#[should_panic(expected = "it must not wait for the subscription to be read")]
+#[should_panic(expected = "a seek with the first delivery held and the rest of the backlog unread")]
 async fn seeking_with_backlog_catches_a_seek_that_waits_once_the_buffer_is_full() {
     check(Some(Fault::SeekWaitsOnceTheBufferIsFull)).await;
+}
+
+#[tokio::test(start_paused = true)]
+#[should_panic(expected = "a seek back with a delivery held (it must not wait")]
+async fn seeking_with_backlog_catches_a_seek_back_that_waits_once_the_buffer_is_full() {
+    check(Some(Fault::SeekBackWaitsOnceTheBufferIsFull)).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn seeking_with_backlog_accepts_one_more_copy_of_a_held_delivery() {
+    check(Some(Fault::RepeatsHeld(1))).await;
+}
+
+#[tokio::test(start_paused = true)]
+#[should_panic(expected = "record 0 arrived where record 101 was due")]
+async fn seeking_with_backlog_catches_a_second_copy_of_a_held_delivery() {
+    check(Some(Fault::RepeatsHeld(2))).await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -376,7 +446,7 @@ async fn seeking_with_backlog_catches_an_old_delivery_after_the_seek() {
 }
 
 #[tokio::test(start_paused = true)]
-#[should_panic(expected = "settling the delivery held across the seek must not move")]
+#[should_panic(expected = "acknowledging the delivery held across the seek (settling")]
 async fn seeking_with_backlog_catches_a_late_settlement_that_moves_the_position() {
     check(Some(Fault::LateSettlementMoves)).await;
 }
