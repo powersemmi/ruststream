@@ -68,6 +68,9 @@ check: && check-firmware
         cargo clippy -p "$crate" --all-features --lib --tests -- -D warnings || exit 1; \
     done
     cargo clippy -p ruststream-runtime-embassy --features alloc --lib --tests -- -D warnings
+    # `--lib` alone: with `testing` on, the runner's own tests mount a broker that has no
+    # in-process mode.
+    cargo clippy -p ruststream-runtime-embassy --all-features --lib -- -D warnings
     cargo clippy --benches --no-default-features --features {{ bench_features }} -- -D warnings
     cargo clippy --bench consume_compio --no-default-features \
         --features {{ compio_bench_features }} -- -D warnings
@@ -449,8 +452,10 @@ test-doc-each:
     for crate in {{ each_crate }}; do \
         cargo test -p "$crate" --all-features --doc || exit 1; \
     done
-    # Not every feature: https://github.com/powersemmi/ruststream/issues/936
     cargo test -p ruststream-runtime-embassy --features alloc --doc
+    # The harness examples mount the in-memory broker, whose in-process mode is a feature of its own.
+    cargo test -p ruststream-runtime-embassy --all-features \
+        --features ruststream-memory/testing --doc
 
 # What a change costs per message: instructions and allocations through valgrind, then wall-clock
 # times printed for reference, then the document the benchmarks page publishes.

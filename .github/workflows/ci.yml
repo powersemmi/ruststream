@@ -227,6 +227,9 @@ jobs:
           done
           cargo clippy --locked -p ruststream-runtime-embassy --features alloc --lib --tests \
             -- -D warnings
+          # `--lib` alone: with `testing` on, the runner's own tests mount a broker that has no
+          # in-process mode.
+          cargo clippy --locked -p ruststream-runtime-embassy --all-features --lib -- -D warnings
           cargo clippy --locked --benches --no-default-features \
             --features memory,macros,json,tokio -- -D warnings
           cargo clippy --locked --bench consume_compio --no-default-features \
@@ -973,8 +976,11 @@ jobs:
           for crate in $EACH_CRATE; do
             cargo test --locked -p "$crate" --all-features --no-fail-fast --doc
           done
-          # Not every feature: https://github.com/powersemmi/ruststream/issues/936
           cargo test --locked -p ruststream-runtime-embassy --features alloc --no-fail-fast --doc
+          # The harness examples mount the in-memory broker, whose in-process mode is a feature of
+          # its own.
+          cargo test --locked -p ruststream-runtime-embassy --all-features \
+            --features ruststream-memory/testing --no-fail-fast --doc
 
       # The crate-root missing_docs deny covers item docs; this gate catches what rustc
       # cannot: broken intra-doc links and redundant targets only rustdoc resolves.
