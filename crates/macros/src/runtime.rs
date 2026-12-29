@@ -10,10 +10,10 @@ pub(crate) enum Runtime {
     /// The multi-thread runner: the bodies and the publishers they hold are `Send`.
     Tokio,
     /// The embedded runner on embassy: every delivery is polled on the app's one task, so
-    /// nothing is asked to be `Send`.
+    /// nothing is asked to be `Send` while the tokio and compio runners are off.
     Embassy,
-    /// The compio runner: one single-threaded runtime per core, so nothing is asked to be
-    /// `Send` and the publisher capabilities are named as the service wrote them.
+    /// The compio runner: one single-threaded runtime per core. A delivery may go to another
+    /// core, so the bodies are `Send`, as on tokio.
     Compio,
 }
 

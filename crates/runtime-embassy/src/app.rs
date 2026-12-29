@@ -128,7 +128,8 @@ pub type Scope<B> = Router<B, (), (), Identity, LocalPipeline>;
 /// ```
 ///
 /// The same app written with the attributes. Its handler holds a value that is not `Send` across
-/// the publish, which the embedded runner allows while the Tokio runner is off:
+/// the publish, which the embedded runner allows while the facade's `tokio` and `compio` features
+/// are both off:
 ///
 /// ```
 /// use std::rc::Rc;

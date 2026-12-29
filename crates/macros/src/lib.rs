@@ -563,11 +563,11 @@ use parse::SubscriberArgs;
 ///
 /// # On the embassy runtime
 ///
-/// With the facade's `embassy` feature and the Tokio runner off, an app built with
-/// `#[ruststream::app(runtime = embassy)]` mounts the same handlers, and `Out<impl Publisher>` asks
-/// for the `Publisher` of the board's broker. Nothing is asked to be `Send` there: the body's
-/// future is polled on the app's one task, so it may hold values that are not `Send` across an
-/// `.await`. A handler with an `Out` parameter, one message or a batch, does not reply. The
+/// With the facade's `embassy` feature, an app built with `#[ruststream::app(runtime = embassy)]`
+/// mounts the same handlers, and `Out<impl Publisher>` asks for the `Publisher` of the board's
+/// broker. While the `tokio` and `compio` features are both off, nothing is asked to be `Send`: the
+/// body's future is polled on the app's one task, so it may hold values that are not `Send` across
+/// an `.await`. A handler with an `Out` parameter, one message or a batch, does not reply. The
 /// examples of [`EmbeddedApp`](../ruststream/runtime/struct.EmbeddedApp.html#examples) show such a
 /// service.
 #[proc_macro_attribute]
