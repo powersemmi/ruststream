@@ -11,13 +11,20 @@ use std::time::{Duration, Instant};
 use allocation_counter::measure;
 use compio::driver::DriverType;
 use compio::runtime::{Runtime, spawn};
-use compio::time::sleep as compio_sleep;
+use compio::time::{sleep as compio_sleep, timeout};
 use futures::task::noop_waker_ref;
 use ruststream_runtime::Clock;
 use ruststream_runtime_compio::time::{self, Sleep};
 use ruststream_runtime_compio::{CompioClock, test_runtime};
 
 const DELAY: Duration = Duration::from_millis(30);
+
+/// A delay a sleep handed from one core or runtime to another is still pending after: what the
+/// test checks is what happens to a timer that has not fired.
+const LONG: Duration = Duration::from_secs(1);
+
+/// How long a test waits for a sleep that has to end, before it fails.
+const DEADLINE: Duration = Duration::from_secs(10);
 
 /// What a sleep awaited in the future a runtime blocks on may cost beyond compio's own timer on
 /// compio's polling driver (macOS, or a Linux host without `io_uring`). The wheel's task wakes that
@@ -45,6 +52,19 @@ fn poll_once(sleep: &mut Sleep) -> Poll<()> {
     Pin::new(sleep).poll(&mut Context::from_waker(noop_waker_ref()))
 }
 
+/// Takes `sleep`, still pending, to a new runtime on this thread and waits for its end there.
+fn finish_on_a_new_runtime(mut sleep: Sleep) {
+    test_runtime().expect("a compio runtime").block_on(async {
+        assert!(
+            poll_once(&mut sleep).is_pending(),
+            "the sleep ended before the new runtime took it"
+        );
+        timeout(DEADLINE, sleep)
+            .await
+            .expect("the sleep never woke on the new runtime");
+    });
+}
+
 #[test]
 fn a_sleep_is_send() {
     assert_send::<Sleep>();
@@ -53,8 +73,8 @@ fn a_sleep_is_send() {
 
 #[test]
 fn a_sleep_made_on_one_thread_completes_on_the_core_that_polls_it() {
-    let sleep = time::sleep(DELAY);
     let started = Instant::now();
+    let sleep = time::sleep(DELAY);
     thread::spawn(move || {
         test_runtime().expect("a compio runtime").block_on(sleep);
     })
@@ -74,7 +94,7 @@ fn a_sleep_armed_on_one_core_completes_on_another() {
         test_runtime()
             .expect("a compio runtime")
             .block_on(async move {
-                let mut sleep = time::sleep(DELAY);
+                let mut sleep = time::sleep(LONG);
                 assert!(poll_once(&mut sleep).is_pending());
                 to_other.send(sleep).expect("the other core is up");
                 armed.send(()).expect("the test waits");
@@ -86,35 +106,51 @@ fn a_sleep_armed_on_one_core_completes_on_another() {
     });
     wait_armed.recv().expect("the first core armed its sleep");
     let sleep = from_first.recv().expect("the sleep was handed over");
-    test_runtime().expect("a compio runtime").block_on(sleep);
-    assert!(started.elapsed() >= DELAY, "the sleep ended early");
+    finish_on_a_new_runtime(sleep);
+    assert!(started.elapsed() >= LONG, "the sleep ended early");
     done.send(()).expect("the first core waits");
     first.join().expect("the first core ended");
 }
 
 #[test]
 fn a_sleep_outlives_the_runtime_that_armed_it() {
-    let mut sleep = time::sleep(DELAY);
     let started = Instant::now();
+    let mut sleep = time::sleep(LONG);
     {
         let runtime = test_runtime().expect("a compio runtime");
         runtime.block_on(async {
             assert!(poll_once(&mut sleep).is_pending());
         });
     }
-    test_runtime().expect("a compio runtime").block_on(sleep);
-    assert!(started.elapsed() >= DELAY, "the sleep ended early");
+    finish_on_a_new_runtime(sleep);
+    assert!(started.elapsed() >= LONG, "the sleep ended early");
 }
 
 #[test]
 fn a_dropped_sleep_does_not_hold_back_the_next() {
     test_runtime().expect("a compio runtime").block_on(async {
-        let mut dropped = time::sleep(Duration::from_millis(5));
-        assert!(poll_once(&mut dropped).is_pending());
+        // Its deadline has to be the earlier one, so it is short: a sleep that was over before
+        // its first poll was never armed, and another takes its place.
+        let waiting = Instant::now();
+        let dropped = loop {
+            let mut sleep = time::sleep(Duration::from_millis(5));
+            if poll_once(&mut sleep).is_pending() {
+                break sleep;
+            }
+            assert!(
+                waiting.elapsed() < DEADLINE,
+                "no sleep of 5 ms was ever armed"
+            );
+        };
         drop(dropped);
         let started = Instant::now();
-        time::sleep(Duration::from_millis(10)).await;
-        assert!(started.elapsed() >= Duration::from_millis(10));
+        timeout(DEADLINE, time::sleep(Duration::from_millis(10)))
+            .await
+            .expect("the dropped sleep holds back the next");
+        assert!(
+            started.elapsed() >= Duration::from_millis(10),
+            "the dropped sleep woke the next one early"
+        );
     });
 }
 
@@ -253,13 +289,15 @@ fn a_sleep_of_an_ended_runtime_does_not_cancel_the_timer_of_the_next() {
         .expect("a compio runtime")
         .block_on(async { assert!(poll_once(&mut old).is_pending()) });
     test_runtime().expect("a compio runtime").block_on(async {
-        let mut fresh = time::sleep(DELAY);
+        let started = Instant::now();
+        let mut fresh = time::sleep(LONG);
         assert!(poll_once(&mut fresh).is_pending());
         // The old sleep gave up its place on the ended runtime; the new timer is not its place.
         drop(old);
-        let started = Instant::now();
-        fresh.await;
-        assert!(started.elapsed() >= DELAY, "the sleep ended early");
+        timeout(DEADLINE, fresh)
+            .await
+            .expect("the old sleep cancelled the next one's timer");
+        assert!(started.elapsed() >= LONG, "the sleep ended early");
     });
 }
 
@@ -271,7 +309,7 @@ fn a_sleep_polled_after_its_core_is_gone_goes_on_where_it_is_polled() {
         test_runtime()
             .expect("a compio runtime")
             .block_on(async move {
-                let mut sleep = time::sleep(DELAY);
+                let mut sleep = time::sleep(LONG);
                 assert!(poll_once(&mut sleep).is_pending());
                 armed.send(sleep).expect("the test waits");
             });
@@ -279,8 +317,8 @@ fn a_sleep_polled_after_its_core_is_gone_goes_on_where_it_is_polled() {
     .join()
     .expect("the core ended");
     let sleep = from_core.recv().expect("the sleep was handed over");
-    test_runtime().expect("a compio runtime").block_on(sleep);
-    assert!(started.elapsed() >= DELAY, "the sleep ended early");
+    finish_on_a_new_runtime(sleep);
+    assert!(started.elapsed() >= LONG, "the sleep ended early");
 }
 
 #[test]

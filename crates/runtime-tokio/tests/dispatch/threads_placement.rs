@@ -15,19 +15,19 @@ use crate::copies_elsewhere::CopiedSubscription;
 use std::collections::{BTreeMap, HashSet};
 use std::convert::Infallible;
 use std::pin::pin;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use std::{future, thread};
 
 use common::Order;
-use futures::{Stream, StreamExt};
+use futures::{FutureExt, Stream, StreamExt};
 use ruststream::memory::prelude::*;
 use ruststream::memory::{MemoryMessage, MemoryPublisher};
 use ruststream::{Outgoing, Settle, Subscriber};
 use serde::{Deserialize, Serialize};
 use tokio::runtime::{Builder, Runtime};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 use tokio::time::timeout;
 use tokio::{task, time};
 
@@ -394,6 +394,8 @@ fn a_held_thread_holds_up_none_of_the_others() {
 struct Report {
     publisher: MemoryPublisher,
     handled: Notify,
+    /// Opened once the continuations may report.
+    stopping: watch::Sender<bool>,
 }
 
 impl Report {
@@ -401,22 +403,30 @@ impl Report {
         Arc::new(Self {
             publisher: broker.publisher(),
             handled: Notify::new(),
+            stopping: watch::Sender::new(false),
         })
     }
 }
 
-/// How long a continuation waits before it reports: long enough to still be pending when the
-/// test shuts the app down right after the handler returned.
+/// How long a continuation works once [`Report::stopping`] opens. A shutdown opens it as it
+/// begins, so one that does not wait for the continuations is over before they report.
 const LATER: Duration = Duration::from_millis(200);
 
-/// Registers an `and_after` continuation and an `after` hook, each reporting its thread once
-/// [`LATER`] has passed.
+/// Returns once [`Report::stopping`] is open and [`LATER`] has passed.
+async fn later(mut stopping: watch::Receiver<bool>) {
+    let _ = stopping.wait_for(|open| *open).await;
+    time::sleep(LATER).await;
+}
+
+/// Registers an `and_after` continuation and an `after` hook, each reporting its thread
+/// [`later`].
 #[subscriber("continued", threads(1))]
 async fn continued(job: &Order, ctx: &mut Context<'_, (), Arc<Report>>) -> HandlerOutcome {
     let id = job.id;
     let publisher = ctx.state().publisher.clone();
+    let stopping = ctx.state().stopping.subscribe();
     ctx.after(HandlerOutcome::ack()).then(async move {
-        time::sleep(LATER).await;
+        later(stopping).await;
         let reply = Placed { id, thread: here() };
         let _ = publisher
             .message(&reply)
@@ -425,9 +435,10 @@ async fn continued(job: &Order, ctx: &mut Context<'_, (), Arc<Report>>) -> Handl
             .await;
     });
     let publisher = ctx.state().publisher.clone();
+    let stopping = ctx.state().stopping.subscribe();
     ctx.state().handled.notify_one();
     HandlerOutcome::ack().and_after(async move {
-        time::sleep(LATER).await;
+        later(stopping).await;
         let reply = Placed {
             id: id + 1000,
             thread: here(),
@@ -451,8 +462,15 @@ fn continuations(early: bool) -> Vec<Placed> {
         let state = Arc::clone(&report);
         let app = RustStream::new(AppInfo::new("threads", "0.1.0"))
             .on_startup(async move |()| Ok::<_, Infallible>(state))
+            .on_shutdown(async move |report: Arc<Arc<Report>>| {
+                report.stopping.send_replace(true);
+                Ok::<_, Infallible>(())
+            })
             .with_broker(broker.clone(), |b| b.include(continued));
         let running = app.start().await.expect("startup");
+        if !early {
+            report.stopping.send_replace(true);
+        }
         broker
             .publisher()
             .message(&Order { id: 1 })
@@ -564,29 +582,46 @@ fn the_shutdown_timeout_cancels_a_delivery_on_its_thread() {
 }
 
 /// How long the computing delivery holds its thread.
-const COMPUTATION: Duration = Duration::from_secs(1);
+const COMPUTATION: Duration = Duration::from_millis(1500);
 
-/// What the retry tests share with their handler: the signal that order 1 was deferred.
+/// The delay of the deferred copy.
+const RETRY_DELAY: Duration = Duration::from_millis(500);
+
+/// What the retry tests share with their handler.
 #[derive(Default)]
 struct Deferred {
+    /// Every order is published: order 1 may be deferred.
+    published: Notify,
+    /// Order 1 is deferred.
     handled: Notify,
+    /// The computation of order 2 is over.
+    computed: AtomicBool,
 }
 
-/// Defers order 1 by `50 ms`; computes on order 2 for [`COMPUTATION`], holding the thread the way
-/// a computation does: its runtime turns no timer meanwhile.
+/// Defers order 1 by [`RETRY_DELAY`] once every order is published, so what follows it waits in
+/// the thread's ring; computes on order 2 for [`COMPUTATION`], holding the thread the way a
+/// computation does: its runtime turns no timer meanwhile.
 #[subscriber(CopiedSubscription::new(), threads(1))]
 async fn retried(order: &Order, ctx: &mut Context<'_, (), Arc<Deferred>>) -> HandlerOutcome {
     if order.id == 1 {
+        ctx.state().published.notified().await;
         ctx.state().handled.notify_one();
-        return HandlerOutcome::retry_after(Duration::from_millis(50));
+        return HandlerOutcome::retry_after(RETRY_DELAY);
     }
     thread::sleep(COMPUTATION);
+    ctx.state().computed.store(true, Ordering::SeqCst);
     HandlerOutcome::ack()
 }
 
-/// Publishes `orders` to [`retried`] and returns when the copy of order 1 arrived, measured from
-/// the moment the handler deferred it; `shut` shuts the app down right after the deferral.
-fn copy_arrival(orders: &[u32], shut: bool) -> Option<Duration> {
+/// When the copy of order 1 arrived.
+struct Arrival {
+    /// The computation of order 2 was over by then.
+    after_computation: bool,
+}
+
+/// Publishes `orders` to [`retried`] and waits for the copy of order 1; `shut` shuts the app down
+/// right after the deferral, while the copy is still waiting.
+fn copy_arrival(orders: &[u32], shut: bool) -> Option<Arrival> {
     let broker = MemoryBroker::new();
     app_runtime().block_on(async {
         let mut copy_subscriber = broker.subscribe("copies");
@@ -606,11 +641,15 @@ fn copy_arrival(orders: &[u32], shut: bool) -> Option<Duration> {
                 .await
                 .expect("publish");
         }
+        deferred.published.notify_one();
         timeout(DEADLINE, deferred.handled.notified())
             .await
             .expect("the handler defers order 1");
-        let since = Instant::now();
         let running = if shut {
+            assert!(
+                arrivals.next().now_or_never().is_none(),
+                "the copy left before the shutdown began"
+            );
             running.shutdown().await.expect("shutdown");
             None
         } else {
@@ -619,7 +658,9 @@ fn copy_arrival(orders: &[u32], shut: bool) -> Option<Duration> {
         let arrived = timeout(DEADLINE, arrivals.next())
             .await
             .ok()
-            .map(|_| since.elapsed());
+            .map(|_| Arrival {
+                after_computation: deferred.computed.load(Ordering::SeqCst),
+            });
         if let Some(running) = running {
             running.shutdown().await.expect("shutdown");
         }
@@ -633,8 +674,8 @@ fn copy_arrival(orders: &[u32], shut: bool) -> Option<Duration> {
 fn a_delayed_retry_copy_waits_for_the_thread() {
     let arrived = copy_arrival(&[1, 2], false).expect("the copy arrives");
     assert!(
-        arrived >= COMPUTATION / 2,
-        "the copy left before the thread's computation ended: {arrived:?}"
+        arrived.after_computation,
+        "the copy left before the thread's computation ended"
     );
 }
 
