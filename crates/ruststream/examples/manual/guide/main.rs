@@ -23,10 +23,9 @@ use ruststream::memory::prelude::*;
 use ruststream::runtime::cli::{AppRuntime, run_main_on};
 
 use crate::payments::Gateway;
-use crate::state::Shop;
 
 // --8<-- [start:main]
-fn app() -> impl App<State = Shop<Gateway>> {
+fn app() -> impl App {
     service::shop(MemoryBroker::new(), Gateway::production())
 }
 

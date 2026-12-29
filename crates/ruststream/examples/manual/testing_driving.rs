@@ -66,7 +66,7 @@ mod broker {
     }
 
     /// Commands go through a plain broker; the archive keeps its history on a retaining one.
-    fn app() -> impl App<State = ()> {
+    fn app() -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0"))
             .with_broker(MemoryBroker::new(), |b| {
                 b.include(subscriber("orders", Accept).build())
@@ -121,7 +121,7 @@ mod broker_named {
     }
 
     /// One broker per region, both of the same type.
-    fn app() -> impl App<State = ()> {
+    fn app() -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0"))
             .with_broker_labeled("eu", MemoryBroker::new(), |b| {
                 b.include(subscriber("orders", Accept).build())
@@ -204,7 +204,7 @@ mod message {
         }
     }
 
-    fn app() -> impl App<State = ()> {
+    fn app() -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(subscriber("orders", Accept).build())
                 .include(subscriber("refunds", IssueRefund).build())
@@ -289,7 +289,7 @@ mod publish {
         }
     }
 
-    fn app() -> impl App<State = ()> {
+    fn app() -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(subscriber("orders", IssueReceipt).reply().build())
                 .out_reply(Publish)
@@ -360,7 +360,7 @@ mod publish_shortcuts {
         }
     }
 
-    fn app() -> impl App<State = ()> {
+    fn app() -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(subscriber("orders", Accept).build())
                 .include(subscriber("tenant-orders", AcceptForTenant).build())
@@ -419,7 +419,7 @@ mod settle {
         }
     }
 
-    fn app(broker: MemoryBroker) -> impl App<State = ()> {
+    fn app(broker: MemoryBroker) -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(broker, |b| {
             b.include(subscriber("orders", AcceptAll).batch(nonzero!(8)).build())
         })
@@ -489,7 +489,7 @@ mod advance {
         }
     }
 
-    fn app() -> impl App<State = ()> {
+    fn app() -> impl App {
         RustStream::new(AppInfo::new("payments", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(subscriber("payments", Reconcile).build())
         })
@@ -564,7 +564,7 @@ mod drain {
         }
     }
 
-    fn app(mailer: Arc<Mailer>) -> impl App<State = Arc<Mailer>> {
+    fn app(mailer: Arc<Mailer>) -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0"))
             .on_startup(async move |()| Ok::<_, Infallible>(mailer))
             .with_broker(MemoryBroker::new(), |b| {

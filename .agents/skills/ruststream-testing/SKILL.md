@@ -205,7 +205,7 @@ async fn a_failing_charge_lands_on_the_dead_letter() -> Result<(), Box<dyn Error
 
 ### Pass a replaced dependency to the app function, never build a second app
 
-What a test replaces is a parameter of the app function, such as `fn app(gateway: Gateway) -> impl App<State = Shop>`.
+What a test replaces is a parameter of the app function, such as `fn app(gateway: Gateway) -> impl App`.
 `main` passes the production one, the test passes its own, and `TestApp::start(app(gateway))` runs
 the same app. A fake with a type of its own sits behind a trait that the app function and the handler
 are generic over, so the production type holds no test code.

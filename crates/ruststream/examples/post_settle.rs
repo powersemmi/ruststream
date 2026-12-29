@@ -69,7 +69,7 @@ mod single {
     }
     // --8<-- [end:single]
 
-    fn app(notifier: Arc<Notifier>) -> impl App<State = Arc<Notifier>> {
+    fn app(notifier: Arc<Notifier>) -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0"))
             .on_startup(async move |()| Ok::<_, Infallible>(notifier))
             .with_broker(MemoryBroker::new(), |b| b.include(accept))
@@ -119,10 +119,7 @@ mod batch {
     }
     // --8<-- [end:batch]
 
-    fn app(
-        broker: MemoryBroker<Retaining>,
-        notifier: Arc<Notifier>,
-    ) -> impl App<State = Arc<Notifier>> {
+    fn app(broker: MemoryBroker<Retaining>, notifier: Arc<Notifier>) -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0"))
             .on_startup(async move |()| Ok::<_, Infallible>(notifier))
             .with_broker(broker, |b| {
@@ -177,7 +174,7 @@ mod hooks {
     }
     // --8<-- [end:hooks]
 
-    fn app(notifier: Arc<Notifier>) -> impl App<State = Arc<Notifier>> {
+    fn app(notifier: Arc<Notifier>) -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0"))
             .on_startup(async move |()| Ok::<_, Infallible>(notifier))
             .with_broker(MemoryBroker::new(), |b| b.include(accept))

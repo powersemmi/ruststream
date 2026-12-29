@@ -39,10 +39,9 @@ ruststream-nats = { version = "0.8", features = ["asyncapi"] }
 use ruststream_nats::prelude::*;
 
 use crate::payments::Gateway;
-use crate::state::Shop;
 
 #[ruststream::app]
-fn app() -> impl App<State = Shop<Gateway>> {
+fn app() -> impl App {
     service::shop(NatsBroker::new("nats://localhost:4222"), Gateway::production())
 }
 ```
@@ -58,9 +57,8 @@ use ruststream::runtime::cli::run_main;
 use ruststream_nats::prelude::*;
 
 use crate::payments::Gateway;
-use crate::state::Shop;
 
-fn app() -> impl App<State = Shop<Gateway>> {
+fn app() -> impl App {
     service::shop(NatsBroker::new("nats://localhost:4222"), Gateway::production())
 }
 

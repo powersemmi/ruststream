@@ -42,7 +42,7 @@ mod start {
         HandlerOutcome::ack()
     }
 
-    fn app() -> impl App<State = Blocklist> {
+    fn app() -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0"))
             .on_startup(async move |()| Ok::<_, Infallible>(Blocklist { refused: vec![13] }))
             .with_broker(MemoryBroker::new(), |b| b.include(screen))
@@ -83,13 +83,15 @@ mod start_live {
         HandlerOutcome::ack()
     }
 
-    fn app() -> impl App<State = ()> {
+    fn app() -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0"))
             .with_broker(MemoryBroker::new(), |b| b.include(accept))
     }
 
     /// One body for every mode: only the start call differs.
-    async fn accepts_an_order(tb: TestApp<()>) -> Result<(), Box<dyn Error>> {
+    async fn accepts_an_order<State: Send + Sync + 'static>(
+        tb: TestApp<State>,
+    ) -> Result<(), Box<dyn Error>> {
         tb.broker::<MemoryBroker>()
             .message(&Order { id: 7 })
             .publish()
@@ -196,7 +198,7 @@ mod other_dependencies {
         HandlerOutcome::ack()
     }
 
-    fn app<C: Catalog>(catalog: C) -> impl App<State = Pricing<C>> {
+    fn app<C: Catalog>(catalog: C) -> impl App {
         let broker = MemoryBroker::new();
         let quotes = broker.publisher();
         RustStream::new(AppInfo::new("pricing", "0.1.0"))
@@ -267,7 +269,7 @@ mod shutdown {
         HandlerOutcome::ack()
     }
 
-    fn app() -> impl App<State = ()> {
+    fn app() -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0"))
             .with_broker(MemoryBroker::new(), |b| b.include(fulfil))
     }

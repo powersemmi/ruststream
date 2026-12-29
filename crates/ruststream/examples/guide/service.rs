@@ -18,7 +18,7 @@ use crate::{notifications, orders, payments, shipping};
 pub(crate) fn shop<G: PaymentProvider>(
     broker: impl BrokerRegistration<Broker = MemoryBroker>,
     gateway: G,
-) -> impl App<State = Shop<G>> {
+) -> impl App {
     RustStream::new(info())
         .logger(TracingLogger)
         .on_startup(async move |()| Shop::open(gateway).await)

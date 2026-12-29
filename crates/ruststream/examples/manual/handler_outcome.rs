@@ -85,7 +85,7 @@ mod outcome {
     }
     // --8<-- [end:outcome]
 
-    fn app() -> impl App<State = Arc<Warehouse>> {
+    fn app() -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0"))
             .on_startup(async move |()| {
                 Ok::<_, Infallible>(Arc::new(Warehouse {
@@ -357,7 +357,7 @@ mod outcome_in_err {
     }
     // --8<-- [end:outcome_in_err]
 
-    fn app() -> impl App<State = Arc<Orders>> {
+    fn app() -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0"))
             .on_startup(async move |()| {
                 Ok::<_, Infallible>(Arc::new(Orders {
