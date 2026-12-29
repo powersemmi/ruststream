@@ -5,8 +5,12 @@
 //! One layer marks what it wraps with a header and a bare one appends a byte to the payload, and
 //! each destination counts the messages that passed both.
 //!
+//! A reply that carries its own bytes passes the layers too: one is marked, one is refused, and
+//! one goes through a publisher with base headers.
+//!
 //! A layer that needs headers over a reply the publisher sends without them fails the startup,
-//! and the log says why.
+//! and the log says why. Over a reply that carries its own bytes, the app starts, leaves the
+//! layer out and warns.
 
 // The app and its handlers are not `Send`: the harness polls them inside the test's future.
 #![allow(clippy::future_not_send)]
@@ -34,8 +38,8 @@ use ruststream::runtime::{
 };
 use ruststream::testing::embedded::TestApp;
 use ruststream::{
-    Deserialized, FromFramework, OutSlot, Outgoing, OutgoingFor, PairError, PublishMessageError,
-    PublishOutcome, PublishPolicy, Publisher, Serialized, nonzero, subscriber,
+    Deserialized, FromFramework, Headers, OutSlot, Outgoing, OutgoingFor, PairError,
+    PublishMessageError, PublishOutcome, PublishPolicy, Publisher, Serialized, nonzero, subscriber,
 };
 use serde::{Deserialize, Serialize};
 
@@ -43,7 +47,7 @@ use serde::{Deserialize, Serialize};
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
 
-/// The board's bus: room for the nine subscriptions of the app.
+/// The board's bus: room for the subscriptions of the app.
 type Bus = LocalMemoryBroker<4, 64, 16>;
 
 /// This test's bus.
@@ -126,6 +130,84 @@ struct Entry([u8; 1]);
 #[publishes(Entry)]
 struct Audit;
 
+/// A reply that carries its own bytes.
+#[derive(Outgoing, Serialized)]
+#[outgoing(name = "exports")]
+struct Export([u8; 1]);
+
+/// A reply that carries its own bytes, through the publisher with base headers.
+#[derive(Outgoing, Serialized)]
+#[outgoing(name = "based-exports")]
+struct BasedExport([u8; 1]);
+
+/// A reply that carries its own bytes, which a layer refuses.
+#[derive(Outgoing, Serialized)]
+#[outgoing(name = "refused-exports")]
+struct RefusedExport([u8; 1]);
+
+/// The header of [`Based`]'s base.
+const BASE: &str = "x-tenant";
+
+/// The bus publisher with a header of its own on every message.
+#[derive(Clone)]
+struct Based(LocalMemoryPublisher<4, 64, 16>, Headers);
+
+impl Publisher for Based {
+    type Payload = Form;
+    type Error = LocalMemoryError;
+    type Options = ();
+
+    fn base_headers(&self) -> Option<&Headers> {
+        Some(&self.1)
+    }
+
+    async fn send<'msg>(
+        &self,
+        msg: OutgoingFor<'msg, Form>,
+        options: Option<&()>,
+        by: FromFramework,
+    ) -> PublishOutcome<'msg, LocalMemoryError, Form> {
+        self.0
+            .send(msg, options, by)
+            .await
+            .map_err(|failed| PublishMessageError::new(failed.into_error()))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct BasedPublish;
+
+impl PublishPolicy<ConnectedLocalMemoryBroker<4, 64, 16>> for BasedPublish {
+    type Live = Based;
+
+    async fn pair(
+        self,
+        connected: &ConnectedLocalMemoryBroker<4, 64, 16>,
+    ) -> Result<Based, PairError> {
+        let mut base = Headers::new();
+        base.insert(BASE, "acme").expect("the base fits");
+        Ok(Based(LocalMemoryPublish.pair(connected).await?, base))
+    }
+}
+
+/// Refuses the publishes to `refused-exports`.
+#[derive(Clone)]
+struct Refuse;
+
+impl PublishLayer for Refuse {
+    async fn on_publish<'a, N: PublishPipeline, P: Publisher>(
+        &'a self,
+        out: &'a mut Outgoing<'_>,
+        next: PublishNext<'a, N, P>,
+    ) -> Result<(), BoxError> {
+        if out.name() == "refused-exports" {
+            REFUSALS.fetch_add(1, Ordering::Relaxed);
+            return Err(LocalMemoryError::ShutDown.into());
+        }
+        next.run(out).await
+    }
+}
+
 /// A message the test publishes: postcard bytes, so `[id]` is an ask.
 #[derive(Outgoing, Serialized)]
 struct Sent(&'static [u8]);
@@ -136,6 +218,10 @@ static BATCH_REPLIED: AtomicU32 = AtomicU32::new(0);
 static SLOTTED: AtomicU32 = AtomicU32::new(0);
 static COPIED: AtomicU32 = AtomicU32::new(0);
 static BURIED: AtomicU32 = AtomicU32::new(0);
+static EXPORTED: AtomicU32 = AtomicU32::new(0);
+static BASED: AtomicU32 = AtomicU32::new(0);
+static REFUSALS: AtomicU32 = AtomicU32::new(0);
+static DELIVERED_REFUSED: AtomicU32 = AtomicU32::new(0);
 
 fn count(marked: bool, at: &AtomicU32) -> HandlerOutcome {
     if marked {
@@ -174,6 +260,37 @@ async fn again(wire: &Wire<'_>, ctx: &mut Context<'_>) -> HandlerOutcome {
 #[subscriber(LocalMemorySource::new("spent"))]
 async fn spend(_ask: &Ask) -> HandlerOutcome {
     HandlerOutcome::retry()
+}
+
+#[subscriber(LocalMemorySource::new("export-asks"), reply)]
+async fn export(ask: &Ask) -> Export {
+    Export([ask.id])
+}
+
+#[subscriber(LocalMemorySource::new("based-asks"), reply)]
+async fn export_based(ask: &Ask) -> BasedExport {
+    BasedExport([ask.id])
+}
+
+#[subscriber(LocalMemorySource::new("refused-asks"), reply)]
+async fn export_refused(ask: &Ask) -> RefusedExport {
+    RefusedExport([ask.id])
+}
+
+#[subscriber(LocalMemorySource::new("exports"))]
+async fn on_export(wire: &Wire<'_>, ctx: &mut Context<'_>) -> HandlerOutcome {
+    count(passed(wire, ctx.headers().get_str(MARK)), &EXPORTED)
+}
+
+#[subscriber(LocalMemorySource::new("based-exports"))]
+async fn on_based(wire: &Wire<'_>, ctx: &mut Context<'_>) -> HandlerOutcome {
+    let based = ctx.headers().get_str(BASE) == Some("acme");
+    count(based && passed(wire, ctx.headers().get_str(MARK)), &BASED)
+}
+
+#[subscriber(LocalMemorySource::new("refused-exports"))]
+async fn on_refused(_wire: &Wire<'_>) -> HandlerOutcome {
+    count(true, &DELIVERED_REFUSED)
 }
 
 #[subscriber(LocalMemorySource::new("receipts"))]
@@ -246,6 +363,53 @@ fn a_local_routers_layer_runs_on_every_publish_position() -> Result<(), Box<dyn 
     })
 }
 
+/// The app of the replies that carry their own bytes: an app of its own keeps the future the
+/// harness polls within a test thread's stack.
+#[ruststream::app(runtime = embassy)]
+fn export_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
+    EmbeddedApp::new().with_broker(bus, |b| {
+        b.with_codec(PostcardCodec)
+            .include(on_export)
+            .include(on_based)
+            .include(on_refused)
+            .merge(
+                Router::local()
+                    .publish_layer(Mark)
+                    .publish_layer(Frame)
+                    .publish_layer(Refuse)
+                    .include(export)
+                    .include(export_based)
+                    .out_reply(BasedPublish)
+                    .include(export_refused)
+                    .build(),
+            )
+    })
+}
+
+/// The bus of the app above.
+static EXPORT_BUS: LocalMemoryBus<4, 64, 16> = LocalMemoryBus::new();
+
+#[test]
+fn a_local_routers_layer_runs_on_a_reply_with_ready_bytes() -> Result<(), Box<dyn Error>> {
+    block_on(async {
+        let tb = TestApp::start(export_app(Bus::new(&EXPORT_BUS))).await?;
+        for name in ["export-asks", "based-asks", "refused-asks"] {
+            tb.broker::<Bus>()
+                .message(&Sent(&[1]))
+                .to(name)
+                .publish()
+                .await?;
+            tb.advance(LATER).await?;
+        }
+        assert_eq!(EXPORTED.load(Ordering::Relaxed), 1, "marked and framed");
+        assert_eq!(BASED.load(Ordering::Relaxed), 1, "with the base headers");
+        assert_eq!(REFUSALS.load(Ordering::Relaxed), 1);
+        assert_eq!(DELIVERED_REFUSED.load(Ordering::Relaxed), 0);
+        tb.shutdown().await?;
+        Ok(())
+    })
+}
+
 /// A publisher that writes headers to no name.
 #[derive(Clone)]
 struct NoHeaders(LocalMemoryPublisher<4, 64, 16>);
@@ -288,8 +452,8 @@ impl PublishPolicy<ConnectedLocalMemoryBroker<4, 64, 16>> for NoHeadersPublish {
     }
 }
 
-/// The startup record, written into a fixed buffer: the harness polls the app under the failing
-/// allocator.
+/// What the app logs about its startup, written into a fixed buffer: the harness polls the app
+/// under the failing allocator.
 struct Startup(Mutex<Line>);
 
 struct Line {
@@ -309,11 +473,11 @@ impl fmt::Write for Line {
 
 impl Log for Startup {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        metadata.level() <= Level::Error
+        metadata.level() <= Level::Warn
     }
 
     fn log(&self, record: &Record<'_>) {
-        if record.target() == "ruststream::startup" {
+        if ["ruststream::startup", "ruststream::lifecycle"].contains(&record.target()) {
             let mut line = self.0.lock().unwrap_or_else(PoisonError::into_inner);
             // The buffer takes what fits and never fails.
             let _ = write!(line, "{}", record.args());
@@ -332,13 +496,16 @@ static STARTUP: Startup = Startup(Mutex::new(Line {
 /// The bus of the refused app.
 static REFUSED_BUS: LocalMemoryBus<4, 64, 16> = LocalMemoryBus::new();
 
+/// The bus of the app that starts and warns.
+static WARNED_BUS: LocalMemoryBus<4, 64, 16> = LocalMemoryBus::new();
+
 #[test]
 fn a_header_layer_over_a_reply_without_headers_fails_the_startup() -> Result<(), Box<dyn Error>> {
     // On some platforms (macOS) a `std` mutex allocates on its first lock: take it here, or the
     // first lock is the logger's, under the failing allocator.
     drop(STARTUP.0.lock().unwrap_or_else(PoisonError::into_inner));
     log::set_logger(&STARTUP)?;
-    log::set_max_level(LevelFilter::Error);
+    log::set_max_level(LevelFilter::Warn);
     let app = EmbeddedApp::new()
         .logger(LogLogger)
         .with_broker(Bus::new(&REFUSED_BUS), |b| {
@@ -362,6 +529,32 @@ fn a_header_layer_over_a_reply_without_headers_fails_the_startup() -> Result<(),
         ),
         "{text}"
     );
+    drop(line);
+
+    // The same layer over a reply that carries its own bytes: the app starts and says so.
+    let app = EmbeddedApp::new()
+        .logger(LogLogger)
+        .with_broker(Bus::new(&WARNED_BUS), |b| {
+            b.with_codec(PostcardCodec).merge(
+                Router::local()
+                    .publish_layer(Mark)
+                    .include(export)
+                    .out_reply(NoHeadersPublish)
+                    .build(),
+            )
+        });
+    block_on(async { TestApp::start(app).await?.shutdown().await })?;
+
+    let line = STARTUP.0.lock().unwrap_or_else(PoisonError::into_inner);
+    let text = str::from_utf8(&line.bytes[..line.len])?;
+    for part in [
+        "the ready-bytes replies leave without the layer",
+        "export-asks",
+        "exports",
+        "Mark",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
     drop(line);
     Ok(())
 }

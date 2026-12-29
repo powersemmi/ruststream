@@ -21,13 +21,19 @@ use std::sync::Mutex;
 
 use bare::BarePublish;
 use embassy_executor::Spawner;
-use ruststream::memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemorySource};
+use ruststream::memory::local::{
+    ConnectedLocalMemoryBroker, LocalMemoryBroker, LocalMemoryError, LocalMemoryPublish,
+    LocalMemoryPublisher, LocalMemorySource,
+};
 use ruststream::runtime::{
     BareOutgoing, BarePublishLayer, BarePublishNext, ContextKind, EmbeddedApp, Failures,
     HandlerOutcome, MountSteps, Mounts, Out, Outgoing, PipelinePublishError, PublishLayer,
     PublishNext, PublishPipeline, PublishTransform, Reads, Router, SubscriberSettings,
 };
-use ruststream::{Deserialized, OutSlot, Outgoing, Publisher, Serialized, nonzero, subscriber};
+use ruststream::{
+    Deserialized, FromFramework, HeaderMap, OutSlot, Outgoing, OutgoingFor, PairError,
+    PublishMessageError, PublishOutcome, PublishPolicy, Publisher, Serialized, nonzero, subscriber,
+};
 use serde::Serialize;
 use static_cell::StaticCell;
 use support::{advance, passed, publish, run, settle};
@@ -132,6 +138,47 @@ struct BatchReceipt {
     bytes: usize,
 }
 
+/// The bus publisher with a header of its own on every message.
+#[derive(Clone)]
+struct Based(LocalMemoryPublisher<4>, HeaderMap);
+
+type Form = <LocalMemoryPublisher<4> as Publisher>::Payload;
+
+impl Publisher for Based {
+    type Payload = Form;
+    type Error = LocalMemoryError;
+    type Options = ();
+
+    fn base_headers(&self) -> Option<&HeaderMap> {
+        Some(&self.1)
+    }
+
+    async fn send<'msg>(
+        &self,
+        msg: OutgoingFor<'msg, Form>,
+        options: Option<&()>,
+        by: FromFramework,
+    ) -> PublishOutcome<'msg, LocalMemoryError, Form> {
+        self.0
+            .send(msg, options, by)
+            .await
+            .map_err(|failed| PublishMessageError::new(failed.into_error()))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct BasedPublish;
+
+impl PublishPolicy<ConnectedLocalMemoryBroker<4>> for BasedPublish {
+    type Live = Based;
+
+    async fn pair(self, connected: &ConnectedLocalMemoryBroker<4>) -> Result<Based, PairError> {
+        let mut base = HeaderMap::new();
+        base.insert("tenant", "acme");
+        Ok(Based(LocalMemoryPublish.pair(connected).await?, base))
+    }
+}
+
 /// What the slots send.
 #[derive(Outgoing, Serialized)]
 #[outgoing(name = "bus/slot")]
@@ -156,6 +203,28 @@ struct Inner;
 
 #[subscriber(LocalMemorySource::new("bus/raw"), reply("bus/raw-receipts"))]
 async fn answer_raw(job: &Job<'_>) -> Raw {
+    Raw(job.0.to_vec())
+}
+
+#[subscriber(
+    LocalMemorySource::new("bus/raw-refused"),
+    reply("bus/raw-receipts.refused")
+)]
+async fn answer_raw_refused(job: &Job<'_>) -> Raw {
+    saw("the refused raw reply was made".to_owned());
+    Raw(job.0.to_vec())
+}
+
+#[subscriber(LocalMemorySource::new("bus/based"), reply("bus/based-receipts"))]
+async fn answer_based(job: &Job<'_>) -> Raw {
+    Raw(job.0.to_vec())
+}
+
+#[subscriber(
+    LocalMemorySource::new("bus/inner-raw"),
+    reply("bus/inner-raw-receipts")
+)]
+async fn answer_inner_raw(job: &Job<'_>) -> Raw {
     Raw(job.0.to_vec())
 }
 
@@ -274,10 +343,11 @@ macro_rules! observer {
         #[subscriber(LocalMemorySource::new($name))]
         async fn $handler(job: &Job<'_>, ctx: &mut Context<'_>) -> HandlerOutcome {
             saw(format!(
-                "{} {}{}",
+                "{} {}{}{}",
                 $name,
                 ctx.headers().get_str("seen").unwrap_or_default(),
-                frame(job)
+                frame(job),
+                ctx.headers().get_str("tenant").unwrap_or_default()
             ));
             HandlerOutcome::ack()
         }
@@ -298,6 +368,10 @@ observer!(
     on_frames_reply => "bus/frames-receipts",
     on_frames_copy => "bus/frames-copies",
     on_signed => "bus/signed-receipts",
+    on_refused_raw => "bus/raw-receipts.refused",
+    on_based => "bus/based-receipts",
+    on_inner_raw => "bus/inner-raw-receipts",
+    on_bare_raw => "bus/bare-raw-receipts",
 );
 
 #[ruststream::app(runtime = embassy)]
@@ -317,11 +391,15 @@ fn app(bus: Bus, framed: Bus) -> EmbeddedApp<impl Mounts> {
                 .include(on_named_copy)
                 .include(on_dead)
                 .include(on_refused_copy)
+                .include(on_refused_raw)
+                .include(on_based)
+                .include(on_inner_raw)
                 .merge(
                     Router::local()
                         .publish_layer(Sign('i'))
                         .publish_layer(Frame)
                         .include(answer_inner)
+                        .include(answer_inner_raw)
                         .include(forward_inner)
                         .out(Inner, LocalMemoryPublish)
                         .include(inner_again)
@@ -333,6 +411,9 @@ fn app(bus: Bus, framed: Bus) -> EmbeddedApp<impl Mounts> {
                 .out(Stamped, LocalMemoryPublish)
                 .transform(Stamp)
                 .include(answer_raw)
+                .include(answer_raw_refused)
+                .include(answer_based)
+                .out_reply(BasedPublish)
                 .include(answer_coded)
                 .include(answer_batch.batch(nonzero!(4)))
                 .include(answer_refused)
@@ -365,10 +446,13 @@ fn app(bus: Bus, framed: Bus) -> EmbeddedApp<impl Mounts> {
                 .include(on_frames_reply)
                 .include(on_frames_copy)
                 .include(on_signed)
+                .include(on_bare_raw)
                 .merge(
                     Router::local()
                         .publish_layer(Sign('s'))
                         .include(answer_signed)
+                        .include(answer_bare_raw)
+                        .out_reply(BarePublish)
                         .build(),
                 )
         })
@@ -389,6 +473,11 @@ async fn answer_signed(job: &Job<'_>) -> Receipt {
     Receipt { bytes: job.0.len() }
 }
 
+#[subscriber(LocalMemorySource::new("bus/bare-raw"), reply("bus/bare-raw-receipts"))]
+async fn answer_bare_raw(job: &Job<'_>) -> Raw {
+    Raw(job.0.to_vec())
+}
+
 /// What the scenario keeps in statics.
 struct Stand {
     bus: Bus,
@@ -404,14 +493,59 @@ async fn after(bus: &Bus, subject: &str) -> Vec<String> {
     mem::take(&mut *SEEN.lock().expect("the log"))
 }
 
+/// The cases of the queue without headers.
+async fn check_framed(framed_bus: &Bus) {
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            "a reply to a queue without headers, framed",
+            "bus/frames",
+            &["bus/frames-receipts !"],
+        ),
+        (
+            "a kept copy to a queue without headers, framed",
+            "bus/frames-again",
+            &["bus/frames-copies !"],
+        ),
+        (
+            "a raw reply to a queue without headers, without the layer that signs one",
+            "bus/bare-raw",
+            &["bus/bare-raw-receipts !"],
+        ),
+        (
+            "a reply of a merged router that signs a header",
+            "bus/signed",
+            &["bus/signed-receipts s!"],
+        ),
+    ];
+    for &(what, subject, expected) in cases {
+        assert_eq!(after(framed_bus, subject).await, expected, "{what}");
+        passed(what);
+    }
+}
+
 async fn check(spawner: Spawner, stand: &'static Stand) {
     spawner
         .spawn(app::task(stand.bus.clone(), stand.framed.clone()).expect("the app task is free"));
     settle().await;
 
     let cases: &[(&str, &str, &[&str])] = &[
-        // Bytes the reply already holds go straight to the publisher.
-        ("a raw reply", "bus/raw", &["bus/raw-receipts "]),
+        // Bytes the reply already holds pass the layers like an encoded reply.
+        ("a raw reply", "bus/raw", &["bus/raw-receipts ba"]),
+        (
+            "a raw reply the layer refuses",
+            "bus/raw-refused",
+            &["the refused raw reply was made"],
+        ),
+        (
+            "a raw reply of a merged router",
+            "bus/inner-raw",
+            &["bus/inner-raw-receipts iba!"],
+        ),
+        (
+            "a raw reply through a publisher with base headers",
+            "bus/based",
+            &["bus/based-receipts baacme"],
+        ),
         ("a codec reply", "bus/coded", &["bus/receipts ba"]),
         ("a batch reply", "bus/batch", &["bus/batch-receipts ba"]),
         (
@@ -465,27 +599,7 @@ async fn check(spawner: Spawner, stand: &'static Stand) {
         assert_eq!(after(&stand.bus, subject).await, expected, "{what}");
         passed(what);
     }
-    let framed: &[(&str, &str, &[&str])] = &[
-        (
-            "a reply to a queue without headers, framed",
-            "bus/frames",
-            &["bus/frames-receipts !"],
-        ),
-        (
-            "a kept copy to a queue without headers, framed",
-            "bus/frames-again",
-            &["bus/frames-copies !"],
-        ),
-        (
-            "a reply of a merged router that signs a header",
-            "bus/signed",
-            &["bus/signed-receipts s!"],
-        ),
-    ];
-    for &(what, subject, expected) in framed {
-        assert_eq!(after(&stand.framed, subject).await, expected, "{what}");
-        passed(what);
-    }
+    check_framed(&stand.framed).await;
     assert!(
         REPORTED.load(Ordering::Relaxed),
         "a copy a layer refused reports a PipelinePublishError"
