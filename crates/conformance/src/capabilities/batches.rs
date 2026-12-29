@@ -1,6 +1,6 @@
 //! The batch suites: batching and settlement, and seeking a batch subscription.
 
-use std::{fmt, num::NonZeroUsize};
+use std::{any::type_name, fmt, num::NonZeroUsize};
 
 use futures::{Stream, StreamExt};
 use tokio::time::timeout;
@@ -15,10 +15,13 @@ use crate::helpers::unique_subject;
 use crate::lifecycle::shutdown_within;
 use ruststream_core::{
     BatchSubscriber, Connected, FromFramework, IncomingMessage, OutgoingMessage, Positioned,
-    Publisher, Seekable, Seeker, SendBroker, Settle, SubscriptionSource,
+    Publisher, Seekable, Seeker, SendBroker, Settle, Subscriber, SubscriptionSource,
 };
 
 /// Verifies the [`BatchSubscriber`] contract.
+///
+/// The subscriber declares that it delivers batches by setting
+/// [`Subscriber::DELIVERS_BATCHES`].
 ///
 /// Every published message arrives, in publish order, distributed over one or more non-empty
 /// batches. The elements of one batch settle one by one: in a batch of several, nacking one with
@@ -74,6 +77,14 @@ pub async fn batches<B, MkBroker, Src, MkSrc, Pub, MkPub>(
     // Smaller than the run, so a broker that ignores the size it is given is caught by the
     // batch-length assertion below rather than by luck of timing.
     const BATCH: NonZeroUsize = NonZeroUsize::new(3).unwrap();
+
+    // A run-time check: a crate whose subscriber declares nothing yet must keep building.
+    assert!(
+        <Src::Subscriber as Subscriber>::DELIVERS_BATCHES,
+        "batches: `{}` delivers batches and does not declare it: set \
+         `const DELIVERS_BATCHES: bool = true` in its `Subscriber` impl",
+        type_name::<Src::Subscriber>(),
+    );
 
     let subject = unique_subject("conformance.batches");
 
