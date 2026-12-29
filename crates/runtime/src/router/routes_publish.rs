@@ -54,7 +54,7 @@ use crate::publish::{ForReply, PublishTransform};
 #[cfg(ruststream_alloc)]
 use crate::publish::{
     NamesDestination, PublishPipeline, Publishes, ReplyPublisher, TypedPublisher, keeps_headers,
-    refused,
+    refused, warn_left_out,
 };
 use crate::publishing::PublishingDef;
 #[cfg(ruststream_alloc)]
@@ -256,7 +256,9 @@ impl_plain_route!(
         BatchPublishingRoute<Source, Def, DecodeCodec, ReplySource, Extra, Size>,
 );
 
-// A reply of ready bytes runs no publish layer, so only the copies are judged.
+// A reply of ready bytes runs the publish layers too, but its queue is not judged here: an app
+// with a header layer over such a reply to a queue without headers compiles and starts. The layer
+// is left out of the reply there, and startup warns. Only the copies are judged.
 impl_copies_under!(
     [Source, Def, DecodeCodec, ReplySource, Extra]
         RawReplyRoute<Source, Def, DecodeCodec, ReplySource, Extra>,
@@ -469,8 +471,7 @@ where
             policies,
             workers,
         } = self;
-        // See the encoded route for why the runner applies `global`. The pipeline travels along
-        // for shape, though a byte-for-byte reply never runs it.
+        // See the encoded route for why the runner applies `global`.
         let global = global.clone();
         let pipeline = pipeline.clone();
         // A byte-for-byte reply carries its own wire format and no transform stack, so the
@@ -507,6 +508,14 @@ where
                     pipeline.clone(),
                 )
                 .await?;
+                // Asked once the subscription is open, as for an encoded reply.
+                warn_left_out(
+                    pipeline.counts_on_headers(),
+                    || keeps_headers(&publisher, Some(def.reply_name())),
+                    &name,
+                    type_name::<Def::Reply>(),
+                    def.reply_name(),
+                );
                 let injections =
                     Def::Injections::resolve(extra, connected.as_ref(), &subscriber, &name)
                         .await

@@ -1255,6 +1255,7 @@ pub trait Publisher: MaybeSendSync + Clone {
     /// for, and for each retry copy or dead letter it publishes, and a publish layer may ask for
     /// each publish, so the answer is one the publisher already holds. Where the answer is `false`
     /// for a destination known at startup, a publish layer that writes headers is refused there.
+    /// A reply that carries its own bytes is not refused: it leaves without such a layer.
     fn carries_headers(&self, destination: &str) -> bool {
         let _ = destination;
         <<Self::Payload as PayloadForm>::Envelope as EnvelopeKind>::CARRIES_HEADERS

@@ -39,7 +39,7 @@ use ruststream::runtime::{
 use ruststream::testing::{TestApp, expect_published};
 use ruststream::{
     FromFramework, HeaderMap, Outgoing, OutgoingFor, PairError, PublishOutcome, PublishPolicy,
-    Publisher, Str, nonzero, subscriber,
+    Publisher, Serialized, Str, nonzero, subscriber,
 };
 use serde::{Deserialize, Serialize};
 use tokio::runtime::Builder;
@@ -836,6 +836,61 @@ async fn relay(order: &Order) -> Order {
 #[subscriber("otel.stamp.bare.in", reply("bare.otel.stamp.out"))]
 async fn relay_bare(order: &Order) -> Order {
     order.clone()
+}
+
+/// A reply that carries its own bytes.
+#[derive(Outgoing, Serialized)]
+struct Export(Vec<u8>);
+
+#[subscriber("otel.ready.in", reply("otel.ready.out"))]
+async fn export(order: &Order) -> Export {
+    Export(order.id.to_string().into_bytes())
+}
+
+#[subscriber("otel.ready.bare.in", reply("bare.otel.ready.out"))]
+async fn export_bare(order: &Order) -> Export {
+    Export(order.id.to_string().into_bytes())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn publish_layer_stamps_and_counts_a_reply_with_ready_bytes() {
+    let (otel, provider, exporter) = otel_with_memory_exporter();
+    let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
+        .publish_layer(otel.publish_layer())
+        .with_broker(MemoryBroker::new(), |b| {
+            b.include(export)
+                .include(export_bare)
+                .out_reply(BarePublish)
+        });
+
+    let tb = TestApp::start(app).await.expect("harness start failed");
+    for name in ["otel.ready.in", "otel.ready.bare.in"] {
+        tb.broker::<MemoryBroker>()
+            .message(&Order { id: 1 })
+            .to(name)
+            .publish()
+            .await
+            .expect("publish failed");
+    }
+
+    assert!(
+        stamp_of(&tb, "otel.ready.out").is_some(),
+        "a reply with headers carries the publish time",
+    );
+    let bare = tb
+        .broker::<MemoryBroker>()
+        .published::<Order>("bare.otel.ready.out")
+        .assert_called_once();
+    assert!(
+        bare.messages()[0].headers().is_empty(),
+        "a reply without headers arrives without them",
+    );
+    provider.force_flush().expect("flush failed");
+    assert_eq!(
+        u64_sum(&exporter, "messaging.client.sent.messages"),
+        2,
+        "both replies are counted",
+    );
 }
 
 /// The publish time stamped on the one reply published to `name`.

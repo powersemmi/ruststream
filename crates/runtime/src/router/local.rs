@@ -8,7 +8,7 @@
 
 use core::error::Error as StdError;
 use core::marker::PhantomData;
-use ruststream_core::{FromFramework, MaybeSend, MaybeSendSync, Places};
+use ruststream_core::{FromFramework, MaybeSend, MaybeSendSync, MaybeSync, Places};
 
 use crate::batch::BatchDef;
 use crate::handle::{AsBodyFn, AsDeclared, BodyTag};
@@ -20,12 +20,12 @@ use crate::publish::{
     OutPipeline, Outgoing, OverPipeline, PublishIdentity, PublishLayer, PublishPipeline,
     PublishStack, SendThrough, SinkOutcome,
 };
-use crate::publish_failure::Returned;
+use crate::publish_failure::{Refusal, Returned};
 use crate::settings::{BatchSized, Declared, DefMountCodec, MountsWith, Sequential};
 use crate::subscriber_def::SubscriberDef;
 use crate::{
     BatchSubscriber, Broker, Connected, LocalSourceMessage, OutgoingFor, PayloadForm, Publisher,
-    SourceSubscriber, SubscriptionSource,
+    Serialized, SourceSubscriber, SubscriptionSource,
 };
 
 use super::builder::Router;
@@ -293,6 +293,17 @@ impl<P: Publisher> SendThrough<P> for LocalPipeline<PublishIdentity> {
             .map_err(Returned::of::<P::Payload>)
             .map_err(|returned| returned.restore::<P::Payload>(out))
     }
+
+    fn send_ready<'a, 'p: 'a, Reply: Serialized + MaybeSync>(
+        &'a self,
+        send: &'a P,
+        destination: &'a str,
+        reply: &'a Reply,
+        encode: <P::Payload as PayloadForm>::Encode<'a>,
+        places: Places<'p>,
+    ) -> impl Future<Output = Result<(), Refusal<'p>>> + MaybeSend + 'a {
+        PublishPipeline::send_ready(&PublishIdentity, send, destination, reply, encode, places)
+    }
 }
 
 // The bottom of a local slot's publish path: the leaf call, lent the message as it arrives, with
@@ -334,6 +345,17 @@ impl<P: Publisher, H: PublishLayer, T: PublishPipeline> SendThrough<P>
         options: Option<&'a P::Options>,
     ) -> impl Future<Output = Result<(), BoxError>> + MaybeSend + 'a {
         self.0.send_through(out, send, options)
+    }
+
+    fn send_ready<'a, 'p: 'a, Reply: Serialized + MaybeSync>(
+        &'a self,
+        send: &'a P,
+        destination: &'a str,
+        reply: &'a Reply,
+        encode: <P::Payload as PayloadForm>::Encode<'a>,
+        places: Places<'p>,
+    ) -> impl Future<Output = Result<(), Refusal<'p>>> + MaybeSend + 'a {
+        SendThrough::send_ready(&self.0, send, destination, reply, encode, places)
     }
 }
 

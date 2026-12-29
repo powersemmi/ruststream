@@ -71,14 +71,19 @@ async fn consume_metrics_are_recorded_through_a_router() {
 }
 
 mod publish {
+    use std::error::Error;
+
     use allocation_counter::measure;
 
     use super::common::{Req, Resp};
     use crate::bare_queue::BarePublish;
     use ruststream::memory::prelude::*;
     use ruststream::metrics::Metrics;
-    use ruststream::runtime::BarePublishLayer;
+    use ruststream::runtime::{
+        BarePublishLayer, Outgoing as WireOutgoing, PublishLayer, PublishNext, PublishPipeline,
+    };
     use ruststream::testing::TestApp;
+    use ruststream::{Outgoing, Serialized};
     use tokio::runtime::Builder;
 
     #[subscriber("requests", reply("responses"))]
@@ -155,6 +160,68 @@ mod publish {
             let line =
                 format!(r#"ruststream_messages_published_total{{name="{name}",status="ok"}} 1"#);
             assert!(text.contains(&line), "{text}");
+        }
+    }
+
+    /// A reply that carries its own bytes.
+    #[derive(Outgoing, Serialized)]
+    struct Export(Vec<u8>);
+
+    #[subscriber("exports.requests", reply("exports"))]
+    async fn export(req: &Req) -> Export {
+        Export(req.n.to_string().into_bytes())
+    }
+
+    #[subscriber("refused.requests", reply("refused.exports"))]
+    async fn export_refused(req: &Req) -> Export {
+        Export(req.n.to_string().into_bytes())
+    }
+
+    /// Refuses every publish to a `refused.` destination.
+    #[derive(Clone)]
+    struct Refuse;
+
+    impl PublishLayer for Refuse {
+        async fn on_publish<'a, N: PublishPipeline, P: Publisher>(
+            &'a self,
+            out: &'a mut WireOutgoing<'_>,
+            next: PublishNext<'a, N, P>,
+        ) -> Result<(), Box<dyn Error + Send + Sync>> {
+            if out.name().starts_with("refused.") {
+                return Err("refused".into());
+            }
+            next.run(out).await
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn publish_metrics_count_a_reply_with_ready_bytes_and_a_refused_one() {
+        let metrics = Metrics::with_registry(prometheus::Registry::new()).unwrap();
+        let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
+            .publish_layer(Refuse)
+            .publish_layer(metrics.publish_layer())
+            .with_broker(MemoryBroker::new(), |b| {
+                b.include(export).include(export_refused)
+            });
+        let tb = TestApp::start(app).await.expect("startup failed");
+
+        for to in ["exports.requests", "refused.requests"] {
+            tb.message(&Req { n: 7 })
+                .to(to)
+                .publish()
+                .await
+                .expect("publish failed");
+        }
+
+        tb.broker::<MemoryBroker>()
+            .published::<Req>("exports")
+            .assert_called_once();
+        let text = metrics.export().unwrap();
+        for line in [
+            r#"ruststream_messages_published_total{name="exports",status="ok"} 1"#,
+            r#"ruststream_messages_published_total{name="refused.exports",status="error"} 1"#,
+        ] {
+            assert!(text.contains(line), "{line}: {text}");
         }
     }
 

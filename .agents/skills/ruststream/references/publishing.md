@@ -327,8 +327,9 @@ the delivery, before the handler and its codec. A header layer sets its header o
 absent, so that a copy keeps the one it came with.
 
 The app's layers wrap replies, batch replies, retry copies, dead letters and the `Out` slots of
-handlers included in a broker scope. A `Serialized` reply goes to the broker as it is and runs no
-publish layer, neither the app's nor a router's. A router's layers wrap what the router publishes,
+handlers included in a broker scope. A `Serialized` reply runs them as an encoded one does, though
+its bytes meet no codec and no transform. Over a destination without headers it leaves without a
+header layer, and the app warns of it at startup. A router's layers wrap what the router publishes,
 slots included. A position's transforms run first, then the router's layers, then those of the
 router it is merged into, then the app's, then the send. The `Out` slots of a router mounted with
 `include_router` run that router's layers alone, because a slot is typed at `include`. The same

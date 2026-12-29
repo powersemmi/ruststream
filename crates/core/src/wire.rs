@@ -11,8 +11,8 @@ use crate::EncodeBuf;
 /// A value that owns its byte layout: `Serialize` means the framework's codec does the work,
 /// `Serialized` means the type produces the bytes itself.
 ///
-/// A `Serialized` value leaves the service byte-for-byte with no codec anywhere on the path,
-/// selected purely by the type, on every typed surface: the `message(&value)` entry of a
+/// A `Serialized` value's bytes meet no codec anywhere on the path, selected purely by the type,
+/// on every typed surface: the `message(&value)` entry of a
 /// publish builder (an [`Out`](https://docs.rs/ruststream/latest/ruststream/runtime/struct.Out.html) slot, a transaction scope, any publisher),
 /// and the reply position (the same `.reply()` chain and `reply("dest")` clause an encoded
 /// reply uses).

@@ -36,7 +36,8 @@ pub trait PublishDynLayer: MaybeSendSync {
         next: PublishDynNext<'a>,
     ) -> PublishFut<'a>;
 
-    /// The name of this layer where it needs headers, asked once at startup. Machinery.
+    /// The name of this layer where it needs headers, asked at startup, and again for each reply
+    /// with ready bytes the list carries. Machinery.
     #[doc(hidden)]
     #[must_use]
     fn counts_on_headers(&self) -> Option<&'static str> {
@@ -48,6 +49,9 @@ pub trait PublishDynLayer: MaybeSendSync {
 /// the publisher's.
 trait RestOfPipeline: MaybeSendSync {
     fn run<'b>(&'b self, out: &'b mut Outgoing<'_>) -> PublishFut<'b>;
+
+    /// Whether what leaves for `destination` keeps headers.
+    fn carries_headers(&self, destination: &str) -> bool;
 }
 
 struct StaticTail<'a, N, P: Publisher> {
@@ -59,6 +63,10 @@ struct StaticTail<'a, N, P: Publisher> {
 impl<N: PublishPipeline, P: Publisher> RestOfPipeline for StaticTail<'_, N, P> {
     fn run<'b>(&'b self, out: &'b mut Outgoing<'_>) -> PublishFut<'b> {
         Box::pin(self.pipeline.run(out, self.send, self.options))
+    }
+
+    fn carries_headers(&self, destination: &str) -> bool {
+        self.send.carries_headers(destination)
     }
 }
 
@@ -75,13 +83,21 @@ impl<'a> PublishDynNext<'a> {
     /// Runs the next dynamic middleware, or the surrounding static pipeline if the list is done.
     pub fn run(self, out: &'a mut Outgoing<'_>) -> PublishFut<'a> {
         match self.rest.split_first() {
-            Some((middleware, rest)) => middleware.on_publish(
-                out,
-                PublishDynNext {
+            Some((middleware, rest)) => {
+                let next = PublishDynNext {
                     rest,
                     tail: self.tail,
-                },
-            ),
+                };
+                // As in a static stack: a layer that needs headers is left out of a reply with
+                // ready bytes to a destination without them.
+                if out.is_ready_reply()
+                    && middleware.counts_on_headers().is_some()
+                    && !next.tail.carries_headers(out.name())
+                {
+                    return next.run(out);
+                }
+                middleware.on_publish(out, next)
+            }
             None => self.tail.run(out),
         }
     }
@@ -169,7 +185,8 @@ impl<Layer: BarePublishLayer> PublishDynLayer for Layer {
 ///
 /// A list of [`BarePublishLayer`]s serves queues with headers and without. A list holding a layer
 /// that needs headers, over a queue without them, is refused when the app starts with an error
-/// that names that layer.
+/// that names that layer. A reply that carries its own bytes is not refused: it leaves without the
+/// list's header layers, and the app warns of it at startup.
 ///
 /// ```
 /// # #[cfg(feature = "json")]
