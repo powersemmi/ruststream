@@ -185,7 +185,8 @@ impl<Layer: BarePublishLayer> PublishDynLayer for Layer {
 ///
 /// A list of [`BarePublishLayer`]s serves queues with headers and without. A list holding a layer
 /// that needs headers, over a queue without them, is refused when the app starts with an error
-/// that names that layer.
+/// that names that layer. A reply that carries its own bytes is not refused: it leaves without the
+/// list's header layers, and the app warns of it at startup.
 ///
 /// ```
 /// # #[cfg(feature = "json")]
