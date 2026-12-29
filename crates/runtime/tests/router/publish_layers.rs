@@ -342,10 +342,8 @@ fn ready_bytes() -> impl RouterDef<MemoryBroker> {
         .build()
 }
 
-// A reply that holds its bytes goes to the broker as it is. The change that gives such replies
-// their layers turns this test round.
 #[tokio::test]
-async fn a_serialized_reply_runs_no_publish_layer() {
+async fn a_serialized_reply_runs_the_router_layer_before_the_app_layer() {
     let app = RustStream::new(AppInfo::new("layers-ready", "0.1.0"))
         .publish_layer(Tag("a"))
         .with_broker(MemoryBroker::new(), |b| b.include_router(ready_bytes()));
@@ -357,7 +355,10 @@ async fn a_serialized_reply_runs_no_publish_layer() {
         .broker::<MemoryBroker>()
         .published::<Order>("layers.ready.receipts")
         .assert_called_once();
-    assert_eq!(published.messages()[0].headers().get_str("x-seen"), None);
+    assert_eq!(
+        published.messages()[0].headers().get_str("x-seen"),
+        Some("ra")
+    );
 }
 
 fn outer() -> impl RouterDef<MemoryBroker> {

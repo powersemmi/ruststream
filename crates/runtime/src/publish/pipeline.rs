@@ -2,6 +2,7 @@
 
 use core::any::type_name;
 use core::fmt;
+use futures::future::Either;
 pub use ruststream_core::PublishIdentity;
 use ruststream_core::diag::warn;
 use ruststream_core::{MaybeSend, MaybeSendSync, MaybeSync, Places};
@@ -11,7 +12,7 @@ use crate::lifecycle::BoxError;
 use crate::publish_failure::{Refusal, Returned};
 #[cfg(feature = "testing")]
 use crate::testing::coordinator::PipelinePublish;
-use crate::{FromFramework, HeaderSet, OutgoingMessage, PayloadForm, Publisher};
+use crate::{FromFramework, HeaderSet, OutgoingMessage, PayloadForm, Publisher, Serialized};
 
 /// A static publish pipeline: an around-style chain of [`PublishLayer`] ending in
 /// the broker send.
@@ -56,6 +57,33 @@ pub trait PublishPipeline: MaybeSendSync {
         error
     }
 
+    /// Sends a reply that carries its own bytes: through the layers, or straight to `send` where
+    /// none runs, with no message built. A reply that writes its bytes writes them into `encode`.
+    ///
+    /// The publisher's base headers go with it where `destination` keeps headers, and a refusal
+    /// moves the message into one of `places`, carrying it as the layers left it.
+    #[doc(hidden)]
+    fn send_ready<'a, 'p: 'a, P: Publisher, Reply: Serialized + MaybeSync>(
+        &'a self,
+        send: &'a P,
+        destination: &'a str,
+        reply: &'a Reply,
+        encode: <P::Payload as PayloadForm>::Encode<'a>,
+        places: Places<'p>,
+    ) -> impl Future<Output = Result<(), Refusal<'p>>> + MaybeSend + 'a {
+        async move {
+            let payload = ready_payload::<P, _>(reply, encode)?;
+            let headers = ready_base(send, destination)
+                .cloned()
+                .unwrap_or_else(HeaderSet::new);
+            let mut out =
+                <P::Payload as PayloadForm>::rebuilt(destination.into(), payload, headers);
+            out.mark_ready_reply();
+            let sent = self.run(&mut out, send, None).await;
+            sent.map_err(|err| Refusal::of(err, &mut out, places).sent_to(destination, out.name()))
+        }
+    }
+
     /// Sends one retry or dead-letter copy a mount kept: through the layers, or straight to
     /// `send` where none runs, with no message built.
     ///
@@ -83,6 +111,23 @@ pub trait PublishPipeline: MaybeSendSync {
     }
 }
 
+/// The bytes of `reply` in the form the publisher `P` declares. A reply that holds them leaves
+/// `encode` untouched.
+fn ready_payload<'a, 'p, P: Publisher, Reply: Serialized>(
+    reply: &'a Reply,
+    encode: <P::Payload as PayloadForm>::Encode<'a>,
+) -> Result<<P::Payload as PayloadForm>::Form<'a>, Refusal<'p>> {
+    <P::Payload as PayloadForm>::serialized(reply, encode)
+        .map_err(|err| Refusal::new(BoxError::from(err)))
+}
+
+/// The base headers a reply with ready bytes takes to `destination`: none where the destination
+/// keeps no headers, so a base never gets such a reply refused.
+fn ready_base<'a, P: Publisher>(send: &'a P, destination: &str) -> Option<&'a HeaderSet> {
+    send.base_headers()
+        .filter(|_| send.carries_headers(destination))
+}
+
 /// The last step of a typed publish: how the message reaches the leaf publisher `P`.
 ///
 /// Every [`PublishPipeline`] is one for every [`Publisher`], through a forwarding impl whose
@@ -98,6 +143,16 @@ pub(crate) trait SendThrough<P: Publisher>: MaybeSync {
         send: &'a P,
         options: Option<&'a P::Options>,
     ) -> impl Future<Output = Result<(), BoxError>> + MaybeSend + 'a;
+
+    /// Sends a reply that carries its own bytes to `destination`.
+    fn send_ready<'a, 'p: 'a, Reply: Serialized + MaybeSync>(
+        &'a self,
+        send: &'a P,
+        destination: &'a str,
+        reply: &'a Reply,
+        encode: <P::Payload as PayloadForm>::Encode<'a>,
+        places: Places<'p>,
+    ) -> impl Future<Output = Result<(), Refusal<'p>>> + MaybeSend + 'a;
 }
 
 impl<Pipeline: PublishPipeline, P: Publisher> SendThrough<P> for Pipeline {
@@ -110,9 +165,48 @@ impl<Pipeline: PublishPipeline, P: Publisher> SendThrough<P> for Pipeline {
     ) -> impl Future<Output = Result<(), BoxError>> + MaybeSend + 'a {
         self.run(out, send, options)
     }
+
+    #[inline]
+    fn send_ready<'a, 'p: 'a, Reply: Serialized + MaybeSync>(
+        &'a self,
+        send: &'a P,
+        destination: &'a str,
+        reply: &'a Reply,
+        encode: <P::Payload as PayloadForm>::Encode<'a>,
+        places: Places<'p>,
+    ) -> impl Future<Output = Result<(), Refusal<'p>>> + MaybeSend + 'a {
+        PublishPipeline::send_ready(self, send, destination, reply, encode, places)
+    }
 }
 
 impl PublishPipeline for PublishIdentity {
+    async fn send_ready<'a, 'p: 'a, P: Publisher, Reply: Serialized + MaybeSync>(
+        &'a self,
+        send: &'a P,
+        destination: &'a str,
+        reply: &'a Reply,
+        encode: <P::Payload as PayloadForm>::Encode<'a>,
+        places: Places<'p>,
+    ) -> Result<(), Refusal<'p>> {
+        let payload = ready_payload::<P, _>(reply, encode)?;
+        let msg = match ready_base(send, destination) {
+            None => OutgoingMessage::with_payload(destination, payload),
+            #[cfg(ruststream_alloc)]
+            Some(base) => OutgoingMessage::assembled(destination, payload, base.clone()),
+            // The publisher holds its base, and the message borrows it there.
+            #[cfg(not(ruststream_alloc))]
+            Some(base) => OutgoingMessage::assembled(destination, payload, base),
+        };
+        #[cfg(feature = "testing")]
+        let recorded = PipelinePublish::capture::<_, P::Options>(&msg, None);
+        let outcome = send.send(msg, None, FromFramework::__VALUE).await;
+        #[cfg(feature = "testing")]
+        if outcome.is_ok() {
+            recorded.sent().await;
+        }
+        outcome.map_err(|failed| Refusal::returned::<P::Payload>(failed, places))
+    }
+
     async fn send_copy<'a, 'p: 'a, P: Publisher>(
         &'a self,
         send: &'a P,
@@ -210,14 +304,21 @@ impl<Head: PublishLayer, Tail: PublishPipeline> PublishPipeline for PublishStack
         send: &'a P,
         options: Option<&'a P::Options>,
     ) -> impl Future<Output = Result<(), BoxError>> + MaybeSend + 'a {
-        self.head.on_publish(
-            out,
-            PublishNext {
-                tail: &self.tail,
-                send,
-                options,
-            },
-        )
+        // A reply with ready bytes reached a destination without headers before any layer saw
+        // it, so a layer that needs them is left out there instead of getting it refused. The
+        // constant comes first: a layer that needs none costs nothing here.
+        if Head::COUNTS_ON_HEADERS && out.is_ready_reply() && !send.carries_headers(out.name()) {
+            Either::Left(self.tail.run(out, send, options))
+        } else {
+            Either::Right(self.head.on_publish(
+                out,
+                PublishNext {
+                    tail: &self.tail,
+                    send,
+                    options,
+                },
+            ))
+        }
     }
 }
 
@@ -286,7 +387,9 @@ where
 ///
 /// A header layer over a queue without headers does not compile, or is refused when the app starts
 /// where the types do not show the pair: keep it on a router of the queues that have them
-/// ([`Router::publish_layer`](crate::Router::publish_layer)) and off the app.
+/// ([`Router::publish_layer`](crate::Router::publish_layer)) and off the app. A reply that carries
+/// its own bytes is the exception: one to a destination without headers leaves without the layer,
+/// and the app warns of it at startup.
 ///
 /// # Examples
 ///

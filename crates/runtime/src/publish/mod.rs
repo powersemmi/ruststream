@@ -66,7 +66,7 @@ pub use bare::{BareOutgoing, BarePublishLayer, BarePublishNext};
 pub use bare::{
     HeadersOptional, QueueOf, ReplyLeaf, ReplyOf, RetryCopiesAndDeadLettersOf, ServesBare, SlotOf,
 };
-pub(crate) use bare::{Publishes, refused};
+pub(crate) use bare::{Publishes, refused, warn_left_out};
 pub use builder::message_of;
 #[cfg(test)]
 #[cfg(ruststream_alloc)]
