@@ -27,6 +27,10 @@ compio_bench_features := "compio,memory,macros,json"
 # Its legs below build it alone.
 embassy_tests_exclude := "--exclude ruststream-runtime-embassy"
 
+# The published crates whose doc examples and lints also run one crate at a time, with all of its
+# features. The embassy runtime runs beside them, with a feature set of its own.
+each_crate := "ruststream-core ruststream-macros ruststream-runtime ruststream-memory ruststream-runtime-tokio ruststream-runtime-compio ruststream-asyncapi ruststream-observability ruststream-testing ruststream-conformance ruststream-cli ruststream"
+
 # The two runtimes, `tokio` and `embassy`, are additive features: every workspace leg builds with
 # all of them. The embassy set is the facade of a device service, the one build that leaves tokio
 # out of the dependency graph.
@@ -59,6 +63,11 @@ check: && check-firmware
     cargo clippy --workspace {{ embassy_tests_exclude }} --lib --bins --tests --examples \
         --all-features \
         -- -D warnings
+    # The builds of `test-doc-each`: a crate alone, its dependencies featured only as it asks.
+    for crate in {{ each_crate }}; do \
+        cargo clippy -p "$crate" --all-features --lib --tests -- -D warnings || exit 1; \
+    done
+    cargo clippy -p ruststream-runtime-embassy --features alloc --lib --tests -- -D warnings
     cargo clippy --benches --no-default-features --features {{ bench_features }} -- -D warnings
     cargo clippy --bench consume_compio --no-default-features \
         --features {{ compio_bench_features }} -- -D warnings
@@ -397,6 +406,7 @@ test:
     # selected; `link_defmt_unselected` is the test that links and runs it.
     cargo test --workspace {{ embassy_tests_exclude }} --all-features --tests
     cargo test --workspace {{ embassy_tests_exclude }} --all-features --doc
+    just test-doc-each
     # The embassy runtime's host tests: the embedded runner and the local bus.
     cargo test -p ruststream-runtime-embassy --features alloc
     cargo test -p ruststream-memory --no-default-features --features embassy
@@ -432,6 +442,15 @@ test:
     cargo test -p ruststream --doc --no-default-features
     # The embassy runtime without a heap, under an allocator that fails the framework's own.
     just test-no-alloc
+
+# The doc examples of each published crate alone: a workspace run turns on for every crate the
+# features its neighbours name, which hides an example its own crate cannot build.
+test-doc-each:
+    for crate in {{ each_crate }}; do \
+        cargo test -p "$crate" --all-features --doc || exit 1; \
+    done
+    # Not every feature: https://github.com/powersemmi/ruststream/issues/936
+    cargo test -p ruststream-runtime-embassy --features alloc --doc
 
 # What a change costs per message: instructions and allocations through valgrind, then wall-clock
 # times printed for reference, then the document the benchmarks page publishes.
