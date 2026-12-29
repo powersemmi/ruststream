@@ -21,6 +21,8 @@ use core::fmt;
 use core::future::ready;
 use core::marker::PhantomData;
 use ruststream_core::{MaybeSend, MaybeSendSync, MaybeSync};
+#[cfg(ruststream_alloc)]
+use thiserror::Error;
 
 use crate::lifecycle::BoxError;
 #[cfg(ruststream_alloc)]
@@ -157,11 +159,25 @@ pub struct Out<P, M = DefaultSlot, Body = ()>(OutVocabulary<P, M, Body>);
 /// The phantom carrying the [`Out`] marker's declared positions.
 type OutVocabulary<P, M, Body> = PhantomData<fn() -> (P, M, Body)>;
 
+/// A slot's publisher that could not be paired at startup: the slot and the cause, with the pairing
+/// failure as its source.
+#[cfg(ruststream_alloc)]
+#[derive(Debug, Error)]
+// The cause is in the text as well as in the source: the CLI prints the error alone.
+#[error("pairing the publisher for the `{slot}` slot failed: {source}")]
+pub(crate) struct SlotPairError {
+    pub(crate) slot: &'static str,
+    #[source]
+    pub(crate) source: PairError,
+}
+
 /// Why a subscription's injections could not be prepared, reported as the cause itself.
 // No `Error` impl: that leaves no blanket way to box it, so a caller always gets the cause.
 #[derive(Debug)]
 pub(crate) enum ResolveError {
     Pair(PairError),
+    #[cfg(ruststream_alloc)]
+    Slot(SlotPairError),
     #[cfg(ruststream_alloc)]
     NeedsHeaders(LayerNeedsHeadersError),
 }
@@ -171,6 +187,8 @@ impl ResolveError {
     pub(crate) fn startup_failure(self, subscription: &str) -> BoxError {
         match self {
             Self::Pair(err) => startup_failure("injections", subscription, err),
+            #[cfg(ruststream_alloc)]
+            Self::Slot(err) => startup_failure("injections", subscription, err),
             #[cfg(ruststream_alloc)]
             Self::NeedsHeaders(err) => startup_failure("injections", subscription, err),
         }
@@ -182,6 +200,8 @@ impl fmt::Display for ResolveError {
         match self {
             Self::Pair(err) => err.fmt(f),
             #[cfg(ruststream_alloc)]
+            Self::Slot(err) => err.fmt(f),
+            #[cfg(ruststream_alloc)]
             Self::NeedsHeaders(err) => err.fmt(f),
         }
     }
@@ -190,6 +210,13 @@ impl fmt::Display for ResolveError {
 impl From<PairError> for ResolveError {
     fn from(err: PairError) -> Self {
         Self::Pair(err)
+    }
+}
+
+#[cfg(ruststream_alloc)]
+impl From<SlotPairError> for ResolveError {
+    fn from(err: SlotPairError) -> Self {
+        Self::Slot(err)
     }
 }
 
@@ -205,6 +232,7 @@ impl From<ResolveError> for BoxError {
     fn from(err: ResolveError) -> Self {
         match err {
             ResolveError::Pair(err) => Self::from(err),
+            ResolveError::Slot(err) => Self::from(err),
             ResolveError::NeedsHeaders(err) => Self::from(err),
         }
     }

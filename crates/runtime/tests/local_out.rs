@@ -7,13 +7,19 @@
 #![allow(clippy::future_not_send)]
 
 use std::convert::Infallible;
+use std::error::Error;
+use std::future::ready;
+use std::iter::successors;
 use std::sync::Arc;
 
 use crate::local_run::run_one;
 use ruststream_core::{
-    Broker, CallerName, MessageHeaders, NoHeaders, OutgoingDestination, Publisher,
+    Broker, CallerName, MessageHeaders, NoHeaders, OutgoingDestination, PairError, PublishPolicy,
+    Publisher,
 };
-use ruststream_memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemorySource};
+use ruststream_memory::local::{
+    ConnectedLocalMemoryBroker, LocalMemoryBroker, LocalMemoryPublish, LocalMemorySource,
+};
 use ruststream_runtime::{
     Context, ContextKind, Deserialized, Handle, HandlerOutcome, Input, OpenRoutes, OutEntry,
     OutSlot, Outgoing, Outs, PublishTransform, PublishedThrough, Reads, Router, ScopeDelivery,
@@ -143,4 +149,53 @@ async fn a_slot_transform_stamps_what_the_body_publishes_through_a_local_chain()
         "the slot transform's header"
     );
     assert_eq!(audited.detached, 0, "work detached by the delivery");
+}
+
+/// The broker's own error, the type a service looks for in a failed start.
+#[derive(Debug, thiserror::Error)]
+#[error("the broker refuses the publisher")]
+struct Refused;
+
+/// The local publisher's policy, against a broker that refuses it.
+struct RefusingLocal;
+
+impl PublishPolicy<ConnectedLocalMemoryBroker<4>> for RefusingLocal {
+    type Live = <LocalMemoryPublish as PublishPolicy<ConnectedLocalMemoryBroker<4>>>::Live;
+
+    fn pair(
+        self,
+        _connected: &ConnectedLocalMemoryBroker<4>,
+    ) -> impl Future<Output = Result<Self::Live, PairError>> {
+        ready(Err(PairError::new(Refused)))
+    }
+}
+
+#[tokio::test]
+async fn a_slot_of_a_local_chain_keeps_the_error_of_the_broker() {
+    let connected = LocalMemoryBroker::<4>::new()
+        .connect()
+        .await
+        .expect("the bus connects");
+
+    let failed = Router::<LocalMemoryBroker<4>, _, _, _, _>::local()
+        .include(subscriber(LocalMemorySource::new("orders"), Mirror).build())
+        .out(Audit, RefusingLocal)
+        .build()
+        .open(&connected, &ScopeDelivery::new())
+        .await
+        .map(drop)
+        .expect_err("the route must not open");
+
+    let first: &(dyn Error + 'static) = &*failed;
+    let links: Vec<_> = successors(Some(first), |link| (*link).source()).collect();
+    assert!(links.iter().any(|link| link.is::<Refused>()), "{links:?}");
+    assert_eq!(
+        links.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        [
+            "pairing the publisher for the `Audit` slot failed: \
+             pairing a publisher failed: the broker refuses the publisher",
+            "pairing a publisher failed: the broker refuses the publisher",
+            "the broker refuses the publisher",
+        ]
+    );
 }

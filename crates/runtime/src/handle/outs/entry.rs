@@ -5,10 +5,6 @@
 #![allow(clippy::future_not_send)]
 
 #[cfg(ruststream_alloc)]
-use alloc::boxed::Box;
-#[cfg(ruststream_alloc)]
-use alloc::format;
-#[cfg(ruststream_alloc)]
 use alloc::vec::Vec;
 use core::fmt;
 use core::marker::PhantomData;
@@ -16,9 +12,9 @@ use core::ops::Deref;
 use core::time::Duration;
 use ruststream_core::{Handover, MaybeSend, MaybeSendSync, MaybeSync, PlaceRoom, Places};
 
-#[cfg(ruststream_alloc)]
-use crate::PairError;
 use crate::codec::ActiveCodec as Codec;
+#[cfg(ruststream_alloc)]
+use crate::inject::SlotPairError;
 use crate::inject::{FromStartup, ResolveError};
 #[cfg(ruststream_alloc)]
 use crate::metadata::OutgoingMessageMetadata;
@@ -669,11 +665,9 @@ where
         #[cfg(not(feature = "testing"))]
         let live = pairing.await;
         #[cfg(ruststream_alloc)]
-        let live = live.map_err(|err| {
-            PairError::from_boxed(Box::from(format!(
-                "pairing the publisher for the `{}` slot failed: {err}",
-                M::NAME,
-            )))
+        let live = live.map_err(|source| SlotPairError {
+            slot: M::NAME,
+            source,
         })?;
         #[cfg(not(ruststream_alloc))]
         let live = live?;
