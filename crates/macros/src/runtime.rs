@@ -1,5 +1,5 @@
-//! The runtime the generated code targets, chosen once per crate by the facade's runtime feature,
-//! and the spellings that differ between the two.
+//! The runtime an app runs on, named by the `runtime` argument of `#[ruststream::app]` (tokio
+//! without it), and the spellings that differ between the runtimes.
 
 use syn::punctuated::Punctuated;
 use syn::{Path, PathSegment, Token, TypeParamBound};

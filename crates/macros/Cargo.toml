@@ -30,7 +30,13 @@ syn = { version = "3", features = ["full", "visit", "visit-mut"] }
 
 [dev-dependencies]
 # The expansions are tested the way a service meets them: through the facade.
-ruststream = { path = "../ruststream", features = ["macros", "memory", "json", "testing"] }
+# `embassy` and `compio` for the doc examples of those runtimes. The embassy examples link against
+# the harness's time driver, which `testing` brings.
+ruststream = { path = "../ruststream", features = ["macros", "memory", "json", "testing", "embassy", "compio"] }
+# The executor an embassy app's task runs on, as a device crate names it.
+embassy-executor = { workspace = true, features = ["platform-std", "executor-thread"] }
+# The generator behind `#[wire(prost)]` in the examples.
+prost = "0.14"
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1.49", features = ["rt-multi-thread", "macros", "sync", "time", "net", "test-util"] }
 
