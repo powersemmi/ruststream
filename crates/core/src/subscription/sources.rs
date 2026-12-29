@@ -330,34 +330,56 @@ impl<S, P> StartAt<S, P> {
     /// ```
     /// # #[cfg(feature = "json")]
     /// # mod demo {
-    /// use std::time::Duration;
-    ///
     /// use ruststream::memory::prelude::*;
+    /// use ruststream::memory::{ConnectedMemoryBroker, MemoryError, MemorySubscriber, Retaining};
     /// use ruststream::runtime::{Declared, SubscriberBuilder};
-    /// use ruststream::{Buffered, StartAt};
+    /// use ruststream::{BrokerMoves, StartAt, Subscribe, SubscriptionSource};
     /// use serde::Deserialize;
     ///
-    /// /// A broker crate's setting that still reaches its descriptor once the mount site wrapped
-    /// /// it in `StartAt`: the position stays where the mount site put it.
-    /// pub trait Linger {
-    ///     type Out;
-    ///     fn linger(self, wait: Duration) -> Self::Out;
+    /// /// A broker crate's descriptor, with a setting of its own.
+    /// #[derive(Clone)]
+    /// pub struct LogSource {
+    ///     name: String,
     /// }
     ///
-    /// impl<Def: Declared, State, DefCodec> Linger
-    ///     for SubscriberBuilder<Def, StartAt<MemorySource, MemoryPosition>, State, DefCodec>
-    /// {
-    ///     type Out = SubscriberBuilder<
-    ///         Def,
-    ///         StartAt<Buffered<MemorySource>, MemoryPosition>,
-    ///         State,
-    ///         DefCodec,
-    ///     >;
+    /// impl LogSource {
+    ///     fn new(name: &str) -> Self {
+    ///         Self { name: name.to_owned() }
+    ///     }
     ///
-    ///     fn linger(self, wait: Duration) -> Self::Out {
-    ///         self.map_source(|source| {
-    ///             source.map_inner(|inner| Buffered::new(inner).max_wait(wait))
-    ///         })
+    ///     fn shard(mut self, shard: u16) -> Self {
+    ///         self.name = format!("{}.{shard}", self.name);
+    ///         self
+    ///     }
+    /// }
+    /// #
+    /// # impl SubscriptionSource<ConnectedMemoryBroker<Retaining>> for LogSource {
+    /// #     type Subscriber = MemorySubscriber<Retaining>;
+    /// #     type Copies = BrokerMoves;
+    /// #
+    /// #     fn name(&self) -> &str {
+    /// #         &self.name
+    /// #     }
+    /// #
+    /// #     async fn subscribe(
+    /// #         self,
+    /// #         connected: &ConnectedMemoryBroker<Retaining>,
+    /// #     ) -> Result<Self::Subscriber, MemoryError> {
+    /// #         Subscribe::subscribe(connected, &self.name).await
+    /// #     }
+    /// # }
+    ///
+    /// /// The setting once the mount site wrapped the descriptor in `StartAt`: the position stays where
+    /// /// the mount site put it.
+    /// pub trait Shard {
+    ///     fn shard(self, shard: u16) -> Self;
+    /// }
+    ///
+    /// impl<Def: Declared, State, DefCodec> Shard
+    ///     for SubscriberBuilder<Def, StartAt<LogSource, MemoryPosition>, State, DefCodec>
+    /// {
+    ///     fn shard(self, shard: u16) -> Self {
+    ///         self.map_source(|source| source.map_inner(|inner| inner.shard(shard)))
     ///     }
     /// }
     ///
@@ -366,22 +388,16 @@ impl<S, P> StartAt<S, P> {
     ///     id: u64,
     /// }
     ///
-    /// #[subscriber(MemorySource)]
-    /// async fn rebuild(entries: &[Entry]) -> HandlerOutcome {
-    ///     tracing::info!(count = entries.len(), "replayed a batch");
+    /// #[subscriber(LogSource::new("audit"))]
+    /// async fn rebuild(entry: &Entry) -> HandlerOutcome {
+    ///     tracing::info!(entry.id, "replayed");
     ///     HandlerOutcome::ack()
     /// }
     ///
     /// fn app() -> RustStream {
     ///     let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(1024)));
     ///     RustStream::new(AppInfo::new("audit", "0.1.0")).with_broker(broker, |b| {
-    ///         b.include(
-    ///             rebuild
-    ///                 .name("audit")
-    ///                 .batch(nonzero!(64))
-    ///                 .start_at(MemoryPosition::start())
-    ///                 .linger(Duration::from_millis(25)),
-    ///         )
+    ///         b.include(rebuild.start_at(MemoryPosition::start()).shard(3))
     ///     })
     /// }
     /// # }

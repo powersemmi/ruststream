@@ -2,9 +2,9 @@
 //!
 //! This is broker-author machinery. Every broker offers [`BatchSubscriber`], because every batch
 //! handler asks for one; a broker whose client batches on the wire implements it directly, and a
-//! broker whose transport delivers one message at a time gives its subscriber the capability
-//! through [`BufferedSubscriber`], which assembles the batches on the client. The wrapper is
-//! explicit: a blanket impl would collide with the native ones broker crates write.
+//! broker whose transport delivers one message at a time builds its batches from
+//! [`BufferedSubscriber`], which wraps any [`Subscriber`] and assembles the batches on the client.
+//! The wrapper is explicit: a blanket impl would collide with the native ones broker crates write.
 //!
 //! A service never names it. The batch size is the registration's
 //! [`batch(n)`](https://docs.rs/ruststream/latest/ruststream/runtime/trait.SubscriberSettings.html#method.batch) and arrives as the argument of
@@ -40,6 +40,11 @@ const DEFAULT_MAX_WAIT: Duration = Duration::from_millis(10);
 /// partial batch spends waiting, not the time spent taking ready deliveries. An idle subscription
 /// waits indefinitely for the first delivery. The default deadline is 10 ms.
 ///
+/// It is for a subscription that delivers one message at a time. Over one that delivers batches
+/// itself ([`Subscriber::DELIVERS_BATCHES`]) the service does not build: drop `Buffered` and mount
+/// the handler with `.batch(n)`. `cargo build` reports this for a binary or a library that builds
+/// the app and `cargo test` where a test builds the app, while `cargo check` does not report it.
+///
 /// Under the `testing` harness, injecting through `tb.message(&value).publish()` drives the whole
 /// reaction to a standstill before it returns, which closes the batch: one call per message yields
 /// one batch per message, each holding a single element. A test that wants a longer batch takes a
@@ -53,22 +58,63 @@ const DEFAULT_MAX_WAIT: Duration = Duration::from_millis(10);
 /// # mod demo {
 /// use std::time::Duration;
 ///
-/// use ruststream::Buffered;
+/// use futures::Stream;
 /// use ruststream::memory::prelude::*;
+/// use ruststream::memory::{ConnectedMemoryBroker, MemoryError, MemorySubscriber};
 /// use ruststream::runtime::{Declared, SubscriberBuilder};
+/// use ruststream::{BrokerMoves, Buffered, Subscribe, Subscriber, SubscriptionSource};
 /// use serde::Deserialize;
 ///
-/// /// A broker crate's mount-site step for a transport that delivers one message at a time: the
-/// /// batches are assembled on the client, and a partial one closes `wait` after it opened.
+/// /// The subscriber of a transport that delivers one message at a time: it streams and has no
+/// /// batches of its own.
+/// pub struct RadioSubscriber(MemorySubscriber);
+///
+/// impl Subscriber for RadioSubscriber {
+///     type Message = <MemorySubscriber as Subscriber>::Message;
+///     type Error = <MemorySubscriber as Subscriber>::Error;
+///
+///     fn stream(&mut self) -> impl Stream<Item = Result<Self::Message, Self::Error>> + Send + '_ {
+///         self.0.stream()
+///     }
+/// }
+///
+/// /// The broker crate's descriptor, which opens a `RadioSubscriber`.
+/// #[derive(Clone)]
+/// pub struct RadioSource(&'static str);
+/// #
+/// # impl RadioSource {
+/// #     fn new(name: &'static str) -> Self {
+/// #         Self(name)
+/// #     }
+/// # }
+/// #
+/// # impl SubscriptionSource<ConnectedMemoryBroker> for RadioSource {
+/// #     type Subscriber = RadioSubscriber;
+/// #     type Copies = BrokerMoves;
+/// #
+/// #     fn name(&self) -> &str {
+/// #         self.0
+/// #     }
+/// #
+/// #     async fn subscribe(
+/// #         self,
+/// #         connected: &ConnectedMemoryBroker,
+/// #     ) -> Result<RadioSubscriber, MemoryError> {
+/// #         Ok(RadioSubscriber(Subscribe::subscribe(connected, self.0).await?))
+/// #     }
+/// # }
+///
+/// /// The crate's mount-site step: the batches are assembled on the client, and a partial one closes
+/// /// `wait` after it opened.
 /// pub trait Linger {
 ///     type Out;
 ///     fn linger(self, wait: Duration) -> Self::Out;
 /// }
 ///
 /// impl<Def: Declared, State, DefCodec> Linger
-///     for SubscriberBuilder<Def, MemorySource, State, DefCodec>
+///     for SubscriberBuilder<Def, RadioSource, State, DefCodec>
 /// {
-///     type Out = SubscriberBuilder<Def, Buffered<MemorySource>, State, DefCodec>;
+///     type Out = SubscriberBuilder<Def, Buffered<RadioSource>, State, DefCodec>;
 ///
 ///     fn linger(self, wait: Duration) -> Self::Out {
 ///         self.map_source(|source| Buffered::new(source).max_wait(wait))
@@ -80,24 +126,50 @@ const DEFAULT_MAX_WAIT: Duration = Duration::from_millis(10);
 ///     id: u64,
 /// }
 ///
-/// #[subscriber(MemorySource)]
+/// #[subscriber(RadioSource::new("orders"))]
 /// async fn settle(orders: &[Order]) -> HandlerOutcome {
 ///     tracing::info!(count = orders.len(), "settled a batch");
 ///     HandlerOutcome::ack()
 /// }
 ///
-/// fn app() -> RustStream {
+/// pub fn app() -> RustStream {
 ///     RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
 ///         b.include(
 ///             settle
-///                 .name("orders")
 ///                 .batch(nonzero!(64))
 ///                 .linger(Duration::from_millis(20)),
 ///         )
 ///     })
 /// }
 /// # }
-/// # fn main() {}
+/// # fn main() {
+/// #     #[cfg(feature = "json")]
+/// #     let _app = demo::app();
+/// # }
+/// ```
+///
+/// The in-memory broker delivers batches itself, so wrapping its source does not build:
+///
+/// ```compile_fail,E0080
+/// use ruststream::Buffered;
+/// use ruststream::memory::prelude::*;
+/// use serde::Deserialize;
+///
+/// #[derive(Deserialize)]
+/// struct Order {
+///     id: u64,
+/// }
+///
+/// #[subscriber(Buffered::<MemorySource>::new(MemorySource::new("orders")))]
+/// async fn settle(orders: &[Order]) -> HandlerOutcome {
+///     let _ = orders.len();
+///     HandlerOutcome::ack()
+/// }
+///
+/// fn main() {
+///     let _app = RustStream::new(AppInfo::new("orders", "0.1.0"))
+///         .with_broker(MemoryBroker::new(), |b| b.include(settle.batch(nonzero!(64))));
+/// }
 /// ```
 #[derive(Debug, Clone)]
 pub struct Buffered<S> {
@@ -205,8 +277,8 @@ where
 /// As a plain [`Subscriber`] it forwards to the wrapped subscriber unchanged; as a
 /// [`BatchSubscriber`] it assembles batches by the size it is asked for and its own deadline.
 ///
-/// A broker crate can also build one around a subscriber it already has, which is how a
-/// transport with no native batches implements the capability:
+/// It wraps any subscriber, and a broker crate builds the batches of its own subscriber from it.
+/// A subscriber built this way sets [`Subscriber::DELIVERS_BATCHES`]:
 ///
 /// ```
 /// use std::num::NonZeroUsize;
@@ -228,6 +300,8 @@ where
 /// impl<S: Subscriber> Subscriber for Batching<S> {
 ///     type Message = S::Message;
 ///     type Error = S::Error;
+///
+///     const DELIVERS_BATCHES: bool = true;
 ///
 ///     fn stream(&mut self) -> impl Stream<Item = Result<Self::Message, Self::Error>> + Send + '_ {
 ///         self.0.stream()

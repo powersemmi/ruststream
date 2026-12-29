@@ -344,6 +344,7 @@ pub async fn carries<
 /// # impl Subscriber for RowSubscriber {
 /// #     type Message = MemoryMessage;
 /// #     type Error = std::convert::Infallible;
+/// #     const DELIVERS_BATCHES: bool = true;
 /// #     fn stream(&mut self) -> impl Stream<Item = Result<MemoryMessage, Self::Error>> + Send + '_ {
 /// #         self.0.stream()
 /// #     }
