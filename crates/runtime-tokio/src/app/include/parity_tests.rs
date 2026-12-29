@@ -30,8 +30,11 @@ use ruststream::memory::{
 };
 use ruststream_runtime::codec::JsonCodec;
 
+#[path = "../../../../runtime/tests/support/one_at_a_time.rs"]
+mod one_at_a_time;
 mod slots;
 
+use one_at_a_time::OneAtATime;
 use slots::{
     Analytics, BatchGatewayInContext, Gateway, Ledger, Mirror, PairMirror, RawGateway, RawMirror,
     Trace,
@@ -458,7 +461,7 @@ fn reply_axes() -> impl RouterDef<Bus> {
             subscriber("orders", ConfirmBatchesInContext)
                 .reply()
                 .to("confirmations")
-                .map_source(Buffered::new)
+                .map_source(|source| Buffered::new(OneAtATime(source)))
                 .batch(nonzero!(4))
                 .build(),
         )

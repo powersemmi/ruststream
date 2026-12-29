@@ -3,6 +3,7 @@
 //! subscriber.
 
 use crate::common;
+use crate::one_at_a_time::{OneAtATime, OneAtATimeSubscriber};
 
 use std::num::NonZeroUsize;
 use std::time::Duration;
@@ -31,13 +32,13 @@ fn batch(size: usize) -> NonZeroUsize {
 async fn buffered<Log: LogMode>(
     broker: &MemoryBroker<Log>,
     max_wait: Duration,
-) -> BufferedSubscriber<MemorySubscriber<Log>> {
+) -> BufferedSubscriber<OneAtATimeSubscriber<MemorySubscriber<Log>>> {
     let connected = broker
         .clone()
         .connect()
         .await
         .expect("memory connect is infallible");
-    Buffered::new(Name::new("buffered"))
+    Buffered::new(OneAtATime(Name::new("buffered")))
         .max_wait(max_wait)
         .subscribe(&connected)
         .await

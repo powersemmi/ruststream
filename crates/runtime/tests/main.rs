@@ -14,6 +14,8 @@ mod copied_queue;
 mod local_run;
 #[path = "support/log_capture.rs"]
 mod log_capture;
+#[path = "support/one_at_a_time.rs"]
+mod one_at_a_time;
 #[path = "support/priority_broker.rs"]
 mod priority_broker;
 

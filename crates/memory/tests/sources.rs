@@ -10,6 +10,8 @@ use ruststream::{
     Unnamed, nonzero,
 };
 
+use crate::one_at_a_time::OneAtATime;
+
 /// The generic clone keeps the assertion honest: a `Copy` placeholder would otherwise make
 /// the call read as redundant at the call site.
 fn clone_of<T: Clone>(value: &T) -> T {
@@ -58,7 +60,7 @@ async fn a_source_reports_the_address_its_broker_gives_the_name() {
         address.clone(),
     );
     assert_eq!(
-        Buffered::new(MemorySource::new("orders"))
+        Buffered::new(OneAtATime(MemorySource::new("orders")))
             .redelivery_address(&connected)
             .await
             .expect("client-side batching changes no address"),

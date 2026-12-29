@@ -38,6 +38,8 @@ impl<Sub: Subscriber> Subscriber for Cooperative<Sub> {
     type Message = Sub::Message;
     type Error = Sub::Error;
 
+    const DELIVERS_BATCHES: bool = Sub::DELIVERS_BATCHES;
+
     fn stream(&mut self) -> impl Stream<Item = Result<Self::Message, Self::Error>> + '_ {
         let probe = self.0.ready_hint();
         Bounded::new(self.0.stream(), YIELD_AFTER, probe)

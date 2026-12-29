@@ -275,6 +275,8 @@ impl<const CAP: usize> Subscriber for LocalMemorySubscriber<CAP> {
     type Message = LocalMemoryMessage<CAP>;
     type Error = Infallible;
 
+    const DELIVERS_BATCHES: bool = true;
+
     fn stream(&mut self) -> impl Stream<Item = Result<Self::Message, Self::Error>> + '_ {
         Deliveries { subscriber: self }
     }

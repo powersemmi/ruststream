@@ -156,6 +156,13 @@ where
     }
 
     async fn subscribe(self, connected: &C) -> Result<Self::Subscriber, C::Error> {
+        // A build error: the types hold the answer before the service starts.
+        const {
+            assert!(
+                !<S::Subscriber as Subscriber>::DELIVERS_BATCHES,
+                "this subscription delivers batches itself: drop `Buffered` and mount the handler with `.batch(n)`"
+            );
+        }
         Ok(BufferedSubscriber {
             inner: self.source.subscribe(connected).await?,
             max_wait: self.max_wait,
@@ -268,6 +275,8 @@ impl<S> BufferedSubscriber<S> {
 impl<S: Subscriber> Subscriber for BufferedSubscriber<S> {
     type Message = S::Message;
     type Error = S::Error;
+
+    const DELIVERS_BATCHES: bool = true;
 
     fn stream(&mut self) -> impl Stream<Item = Result<Self::Message, Self::Error>> + Send + '_ {
         self.inner.stream()

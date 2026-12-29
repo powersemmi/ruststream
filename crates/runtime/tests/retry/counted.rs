@@ -6,6 +6,7 @@
 
 use crate::common;
 use crate::copied_queue::ShapedSubscriber;
+use crate::one_at_a_time::OneAtATime;
 
 use std::future::ready;
 use std::time::Duration;
@@ -218,10 +219,10 @@ where
     }
 }
 
-#[subscriber(Buffered::<CountedStream>::new(CountedStream {
+#[subscriber(Buffered::<OneAtATime<CountedStream>>::new(OneAtATime(CountedStream {
     stream: "entries",
     mode: ReadMode::Fresh,
-}))]
+})))]
 async fn batched(orders: &[Order]) -> HandlerOutcome {
     let _ = orders.len();
     HandlerOutcome::ack()
@@ -239,10 +240,10 @@ async fn replayed(order: &Order) -> HandlerOutcome {
     HandlerOutcome::ack()
 }
 
-#[subscriber(Buffered::<CountedStream>::new(CountedStream {
+#[subscriber(Buffered::<OneAtATime<CountedStream>>::new(OneAtATime(CountedStream {
     stream: "entries",
     mode: ReadMode::Pending,
-}))]
+})))]
 async fn counting(orders: &[Order]) -> HandlerOutcome {
     let _ = orders.len();
     HandlerOutcome::ack()

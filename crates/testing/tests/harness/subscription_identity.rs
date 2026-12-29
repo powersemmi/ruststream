@@ -13,6 +13,7 @@
 use std::error::Error;
 use std::time::Duration;
 
+use crate::one_at_a_time::OneAtATime;
 use ruststream::memory::{MemoryBroker, MemoryPublish, MemorySource};
 use ruststream::runtime::{AppInfo, HandlerOutcome, Out, RustStream, SubscriberSettings};
 use ruststream::testing::TestApp;
@@ -36,7 +37,8 @@ async fn take_order(order: &Order) -> HandlerOutcome {
 }
 
 /// Takes orders in pairs, and a lone order once `HOLD` has passed; it reports the name `orders`.
-#[subscriber(Buffered::<MemorySource>::new(MemorySource::new("orders")).max_wait(HOLD))]
+#[subscriber(Buffered::<OneAtATime<MemorySource>>::new(OneAtATime(MemorySource::new("orders")))
+    .max_wait(HOLD))]
 async fn take_orders_in_pairs(orders: &[Order]) -> HandlerOutcome {
     let _ = orders;
     HandlerOutcome::ack()

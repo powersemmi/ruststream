@@ -286,6 +286,8 @@ impl<const MESSAGES: usize, const PAYLOAD: usize, const SUBSCRIPTIONS: usize> Su
     type Message = LocalMemoryMessage<MESSAGES, PAYLOAD, SUBSCRIPTIONS>;
     type Error = Infallible;
 
+    const DELIVERS_BATCHES: bool = true;
+
     fn stream(&mut self) -> impl Stream<Item = Result<Self::Message, Self::Error>> + '_ {
         Deliveries { subscriber: self }
     }

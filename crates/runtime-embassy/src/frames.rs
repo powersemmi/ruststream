@@ -130,6 +130,8 @@ impl Subscriber for FrameSubscriber {
     type Message = FrameDelivery;
     type Error = Infallible;
 
+    const DELIVERS_BATCHES: bool = true;
+
     fn stream(&mut self) -> impl Stream<Item = Result<FrameDelivery, Infallible>> + '_ {
         Deliveries { subscriber: self }
     }
