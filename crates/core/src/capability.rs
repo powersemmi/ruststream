@@ -119,6 +119,11 @@ pub trait BatchSubscriber: Subscriber {
 /// from the batch context, which carries no position. The in-memory broker's
 /// `MemoryContext`, with its `Position` and `SeekHandle` keys, is the model.
 ///
+/// A seek is made from a handler while nothing else of the subscription is read, so it must not
+/// wait for the reader. The suites of
+/// [`conformance::capabilities`](https://docs.rs/ruststream/latest/ruststream/conformance/capabilities/index.html)
+/// hold an implementation to that, `seeking_with_backlog` with a long backlog unread.
+///
 /// # Examples
 ///
 /// ```
@@ -157,11 +162,13 @@ pub trait Seeker: Clone + MaybeSendSync + 'static {
 
     /// Moves the subscription to `to`; subsequent deliveries resume from there.
     ///
-    /// Once the returned future resolves, the next delivery yielded by the subscription
-    /// reflects the new position. For a position captured from a delivered message the resume
-    /// point is fixed by the [`Positioned`] contract: that message is delivered again. For a
-    /// position built by a broker constructor (earliest, a timestamp) the resume point is
-    /// defined by the broker's own position documentation.
+    /// Once the returned future resolves, the subscription stands at the new position. Nothing from
+    /// before it arrives, though a delivery held unsettled across the seek may come once more.
+    /// Every record from the position on arrives. Some may arrive more than once and out of order.
+    /// For a position captured from a delivered message the resume point is fixed by the
+    /// [`Positioned`] contract: that message is delivered again. For a position built by a broker
+    /// constructor (earliest, a timestamp) the resume point is defined by the broker's own position
+    /// documentation.
     ///
     /// # Errors
     ///

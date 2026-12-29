@@ -141,7 +141,9 @@ use crate::bindable::Bindable;
 /// # 7. Capabilities
 ///
 /// A capability trait is implemented only where the transport supports it, and each has its own
-/// suite in [`conformance::capabilities`][conformance-capabilities]:
+/// suite in [`conformance::capabilities`][conformance-capabilities]. A seekable subscriber also
+/// runs `seeking_with_backlog` there, with a backlog well over twice any buffer the
+/// crate keeps:
 ///
 /// | Trait | For a broker that supports |
 /// |---|---|

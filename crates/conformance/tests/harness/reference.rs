@@ -147,6 +147,18 @@ async fn memory_broker_passes_owned_transactions_suite() {
 
 #[allow(clippy::redundant_closure, clippy::redundant_closure_for_method_calls)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn memory_broker_passes_seeking_with_backlog_suite() {
+    capabilities::seeking_with_backlog(
+        || MemoryBroker::retaining(Retention::Messages(nonzero!(1000))),
+        |name| MemorySource::new(name),
+        |broker| broker.publisher(),
+        nonzero!(1000),
+    )
+    .await;
+}
+
+#[allow(clippy::redundant_closure, clippy::redundant_closure_for_method_calls)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn memory_broker_passes_seeking_suite() {
     capabilities::seeking(
         replaying,
