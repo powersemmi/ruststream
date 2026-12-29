@@ -576,7 +576,7 @@ pub trait Codec: Send + Sync + Clone {
 /// # Examples
 ///
 /// ```
-/// # #[cfg(all(feature = "macros", feature = "memory", feature = "json"))]
+/// # #[cfg(feature = "json")]
 /// # mod demo {
 /// use ruststream::codec::{Codec, CodecError, FrameNames, JsonCodec};
 /// use ruststream::memory::prelude::*;
