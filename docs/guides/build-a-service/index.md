@@ -36,3 +36,17 @@ CI builds both and runs their tests on every change.
 Each side of the shop is a module: `orders.rs`, `payments.rs`, `shipping.rs` and `notifications.rs`.
 `state.rs` holds what the subscribers share, `observability.rs` a middleware of the shop's own, and `service.rs` assembles the app.
 `main.rs` is the command-line entry point, and `http.rs` runs the same shop beside an HTTP server.
+
+## Dependencies
+
+The shop needs these dependencies, in both forms of the code.
+The `JsonSchema` derive of the messages needs `schemars`.
+
+```toml title="Cargo.toml"
+[dependencies]
+ruststream = { version = "0.8", features = ["macros", "memory", "json", "cbor", "asyncapi"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+tracing = "0.1"
+```

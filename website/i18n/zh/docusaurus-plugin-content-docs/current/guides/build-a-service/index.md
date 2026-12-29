@@ -36,3 +36,17 @@ CI 在每次改动时构建这两者，并运行它们的测试。
 商店的每个部分是一个模块：`orders.rs`、`payments.rs`、`shipping.rs` 和 `notifications.rs`。
 `state.rs` 存放订阅者共享的内容，`observability.rs` 是商店自己的一个中间件，`service.rs` 组装应用。
 `main.rs` 是命令行入口，`http.rs` 让同一个商店运行在 HTTP 服务器旁边。
+
+## 依赖
+
+两种写法的代码都需要下面这些依赖。
+消息上的 `JsonSchema` derive 需要 `schemars`。
+
+```toml title="Cargo.toml"
+[dependencies]
+ruststream = { version = "0.8", features = ["macros", "memory", "json", "cbor", "asyncapi"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+tracing = "0.1"
+```

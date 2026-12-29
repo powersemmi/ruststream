@@ -24,6 +24,7 @@ ruststream = { version = "0.8", features = ["macros", "json", "cbor", "asyncapi"
 ruststream-nats = { version = "0.8", features = ["asyncapi"] }
 ```
 
+В [зависимостях магазина](./index.md) меняется только строка `ruststream`, и к ним добавляется крейт брокера. Остальные строки остаются.
 Фича `memory` больше не нужна.
 Фичи `testing` обоих крейтов переносятся в `[dev-dependencies]`.
 

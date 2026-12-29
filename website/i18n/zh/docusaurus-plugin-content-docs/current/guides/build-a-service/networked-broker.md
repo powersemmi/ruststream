@@ -24,6 +24,7 @@ ruststream = { version = "0.8", features = ["macros", "json", "cbor", "asyncapi"
 ruststream-nats = { version = "0.8", features = ["asyncapi"] }
 ```
 
+[商店的依赖](./index.md)里只有 `ruststream` 这一行要改，再加上 Broker crate；其他行保持不变。
 不再需要 `memory` feature。
 两个 crate 的 `testing` feature 放进 `[dev-dependencies]`。
 

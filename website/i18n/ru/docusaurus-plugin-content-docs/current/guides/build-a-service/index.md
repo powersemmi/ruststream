@@ -36,3 +36,17 @@ CI собирает обе версии и запускает их тесты п
 Каждая часть магазина - отдельный модуль: `orders.rs`, `payments.rs`, `shipping.rs` и `notifications.rs`.
 `state.rs` содержит то, что подписчики используют совместно, `observability.rs` - собственный middleware магазина, а `service.rs` собирает приложение.
 `main.rs` - точка входа командной строки, а `http.rs` запускает тот же магазин рядом с HTTP-сервером.
+
+## Зависимости
+
+Магазину нужны эти зависимости, в обеих формах кода.
+Для derive-макроса `JsonSchema` у сообщений нужен `schemars`.
+
+```toml title="Cargo.toml"
+[dependencies]
+ruststream = { version = "0.8", features = ["macros", "memory", "json", "cbor", "asyncapi"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+tracing = "0.1"
+```

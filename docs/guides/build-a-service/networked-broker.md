@@ -24,6 +24,7 @@ ruststream = { version = "0.8", features = ["macros", "json", "cbor", "asyncapi"
 ruststream-nats = { version = "0.8", features = ["asyncapi"] }
 ```
 
+In the [shop's dependencies](./index.md) only the `ruststream` line changes and the broker crate joins them; the other lines stay.
 The `memory` feature is no longer needed.
 The `testing` features of both crates go into `[dev-dependencies]`.
 

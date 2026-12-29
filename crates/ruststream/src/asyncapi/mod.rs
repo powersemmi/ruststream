@@ -18,8 +18,9 @@
 //!
 //! # Schemas
 //!
-//! - [Schemas][schemas]: a payload type that derives `JsonSchema` (re-exported as [`schemars`])
-//!   gets a payload schema.
+//! - [Schemas][schemas]: a payload type that derives `JsonSchema` gets a payload schema. The trait
+//!   is re-exported through [`schemars`]; the derive needs `schemars` among the service's
+//!   dependencies.
 //! - [MessageInfo][message-info]: [`MessageInfo`](crate::MessageInfo) names and describes a
 //!   message component whatever the Rust type is called.
 //! - [messages_without_schema][without-schema]: [`Spec::messages_without_schema`] lists the gaps
