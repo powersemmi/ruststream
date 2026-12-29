@@ -24,10 +24,11 @@ const LABEL: &str = "seeking_with_backlog";
 ///
 /// A service seeks from a handler, and with one worker nothing else is read until the handler
 /// returns. The suite does the same with `backlog` messages published: it takes a delivery,
-/// holds it, reads nothing else and awaits the seek. Pass more than any buffer between the
-/// broker's reader and the handler holds (a channel of the crate, a client's prefetch), and no
-/// more than the subscription retains, which only the broker's crate knows. Run it beside
-/// [`seeking`](super::seeking), and over the in-process form too.
+/// holds it, reads nothing else and awaits the seek. The seek back is made from the middle of the
+/// log, with a little under half of the backlog unread. Pass well over twice what any buffer
+/// between the broker's reader and the handler holds (a channel of the crate, a client's
+/// prefetch), and no more than the subscription retains, which only the broker's crate knows. Run
+/// it beside [`seeking`](super::seeking), and over the in-process form too.
 ///
 /// The steps, each under a timeout:
 ///

@@ -4,7 +4,10 @@ use std::{
     convert::Infallible,
     future::pending,
     num::NonZeroUsize,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use futures::{FutureExt, Stream, StreamExt, stream};
@@ -31,16 +34,22 @@ enum Fault {
     KeepsPrefetch,
     /// Settling a delivery taken before a seek moves the subscription to just past it.
     LateSettlementMoves,
+    /// Only handing back a delivery taken before a seek moves the subscription.
+    LateHandBackMoves,
+    /// Only an acknowledgement made before anything is read after the seek moves the subscription.
+    LateAckBeforeReadingMoves,
     /// A seek leaves only a buffer's worth of the log to be read.
     LosesTail,
     /// The shutdown waits for a subscription that was sought and left unread.
     ShutdownWaitsForTheReader,
 }
 
-/// What a subscription's parts share: how many seeks were made, and whether one has been.
+/// What a subscription's parts share: how many seeks were made, and whether anything was
+/// delivered since the last one.
 #[derive(Debug, Default)]
 struct Shared {
     seeks: Mutex<usize>,
+    read_since_seek: AtomicBool,
 }
 
 impl Shared {
@@ -151,6 +160,7 @@ impl Subscriber for StuckSubscriber {
                                 Err(never) => match never {},
                             });
                     }
+                    shared.read_since_seek.store(true, Ordering::SeqCst);
                     let msg = StuckMessage {
                         inner,
                         fault,
@@ -192,6 +202,7 @@ impl Seeker for StuckSeeker {
         let earlier = {
             let mut seeks = self.shared.seeks.lock().expect("no panic under the lock");
             *seeks += 1;
+            self.shared.read_since_seek.store(false, Ordering::SeqCst);
             *seeks - 1
         };
         // The seek made before anything is read finds the reader idle.
@@ -211,15 +222,21 @@ struct StuckMessage {
 }
 
 impl StuckMessage {
-    /// Where settling this delivery moves the subscription, under the fault that moves it.
-    fn moves_to(&self) -> Option<MemoryPosition> {
-        (matches!(self.fault, Some(Fault::LateSettlementMoves))
-            && self.shared.seeks() > self.seeks_at_delivery)
-            .then(|| {
-                let index = u64::from_be_bytes(self.inner.payload().try_into().expect("an index"));
-                let index = usize::try_from(index).expect("an index fits");
-                MemoryPosition::sequence(index + 1)
-            })
+    /// Where settling this delivery moves the subscription, under a fault that moves it.
+    fn moves_to(&self, handed_back: bool) -> Option<MemoryPosition> {
+        let faulty = match self.fault {
+            Some(Fault::LateSettlementMoves) => true,
+            Some(Fault::LateHandBackMoves) => handed_back,
+            Some(Fault::LateAckBeforeReadingMoves) => {
+                !handed_back && !self.shared.read_since_seek.load(Ordering::SeqCst)
+            }
+            _ => false,
+        };
+        (faulty && self.shared.seeks() > self.seeks_at_delivery).then(|| {
+            let index = u64::from_be_bytes(self.inner.payload().try_into().expect("an index"));
+            let index = usize::try_from(index).expect("an index fits");
+            MemoryPosition::sequence(index + 1)
+        })
     }
 }
 
@@ -235,7 +252,7 @@ impl IncomingMessage for StuckMessage {
 
 impl Settle for StuckMessage {
     async fn ack(self) -> Result<(), AckError> {
-        let moves = self.moves_to();
+        let moves = self.moves_to(false);
         let seeker = self.seeker.clone();
         self.inner.ack().await?;
         if let Some(to) = moves {
@@ -245,7 +262,7 @@ impl Settle for StuckMessage {
     }
 
     async fn nack(self, requeue: bool) -> Result<(), AckError> {
-        let moves = self.moves_to();
+        let moves = self.moves_to(true);
         let seeker = self.seeker.clone();
         self.inner.nack(requeue).await?;
         if let Some(to) = moves {
@@ -300,6 +317,18 @@ async fn seeking_with_backlog_catches_an_old_delivery_after_the_seek() {
 #[should_panic(expected = "settling the delivery held across the seek must not move")]
 async fn seeking_with_backlog_catches_a_late_settlement_that_moves_the_position() {
     check(Some(Fault::LateSettlementMoves)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[should_panic(expected = "after a seek back with the held delivery handed back")]
+async fn seeking_with_backlog_catches_a_late_hand_back_that_moves_the_position() {
+    check(Some(Fault::LateHandBackMoves)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[should_panic(expected = "acknowledging the delivery held across the seek before reading on")]
+async fn seeking_with_backlog_catches_a_late_ack_before_reading_that_moves_the_position() {
+    check(Some(Fault::LateAckBeforeReadingMoves)).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
