@@ -175,7 +175,10 @@ async fn parks_a_continuation(_order: &Order) -> HandlerOutcome {
 /// A failing `after_startup` hook unwinds what startup built, in the teardown's own order: the
 /// in-flight continuations drain first, then the connected broker shuts down, and only then does
 /// `start` return the hook's error.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+///
+/// On the paused clock a timeout fires only once every task waits, so a `start` still pending at
+/// one is waiting for the continuation.
+#[tokio::test(start_paused = true)]
 async fn failed_after_startup_drains_continuations_then_unwinds_the_brokers() {
     // The run is not `Send`, so it is driven on a local set of the test.
     LocalSet::new()
@@ -203,7 +206,7 @@ async fn failed_after_startup_drains_continuations_then_unwinds_the_brokers() {
             CONT_IN_FLIGHT_TEST.notified().await;
 
             // The continuation is parked: the unwind must wait for it, so start() cannot resolve yet.
-            let premature = timeout(Duration::from_millis(300), &mut start_task).await;
+            let premature = timeout(Duration::from_secs(1), &mut start_task).await;
             assert!(
                 premature.is_err(),
                 "start() returned before draining post-settle continuations",

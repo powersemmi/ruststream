@@ -8,6 +8,7 @@ use std::convert::Infallible;
 use std::future::{pending, ready};
 use std::io;
 use std::num::NonZeroUsize;
+use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::channel;
@@ -16,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use event_listener::{Event, Listener};
 use futures::StreamExt;
+use futures::future::select;
 use ruststream_memory::local::LocalMemoryBroker;
 use ruststream_runtime::{AppInfo, HandlerOutcome, Workers, subscriber};
 use ruststream_runtime_compio::{Cores, RustStream, RustStreamError, time, yield_now};
@@ -103,6 +105,9 @@ fn shutdown_waits_for_an_in_flight_handler_and_its_continuation() {
         Arc::clone(&began),
         Arc::clone(&shutting),
     );
+    // Reached by the hook that runs once the brokers have closed.
+    let closed = Arc::new(Latch::default());
+    let close_seen = Arc::clone(&closed);
 
     let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
         .on_shutdown(async move |_state: Arc<()>| {
@@ -113,6 +118,7 @@ fn shutdown_waits_for_an_in_flight_handler_and_its_continuation() {
             let log = log.clone();
             async move |_state: Arc<()>| {
                 log.add("after_shutdown");
+                closed.reach();
                 Ok::<_, Infallible>(())
             }
         })
@@ -125,13 +131,20 @@ fn shutdown_waits_for_an_in_flight_handler_and_its_continuation() {
                         On(move |_| {
                             let (log, gate, began) =
                                 (log.clone(), Arc::clone(&gate), Arc::clone(&began));
+                            let closed = Arc::clone(&close_seen);
                             async move {
                                 log.add("handler start");
                                 began.reach();
                                 gate.reached(1).await;
                                 log.add("handler end");
                                 Err(HandlerOutcome::ack().and_after(async move {
-                                    time::sleep(Duration::from_millis(20)).await;
+                                    // A shutdown that does not wait for this closes the brokers
+                                    // well within the limit, and their close ends the wait.
+                                    select(
+                                        pin!(closed.reached(1)),
+                                        time::sleep(Duration::from_secs(1)),
+                                    )
+                                    .await;
                                     log.add("continuation");
                                 }))
                             }
