@@ -3,7 +3,7 @@
 use std::future::poll_fn;
 use std::iter;
 use std::pin::Pin;
-use std::sync::mpsc;
+use std::sync::mpsc::{self, TryRecvError};
 use std::task::{Context, Poll};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -167,7 +167,8 @@ fn allocations_after_warm_up(mut arm: impl FnMut()) -> u64 {
 fn timers_armed_together_cost_no_allocation_once_the_wheel_has_grown() {
     const COUNT: usize = 1000;
     test_runtime().expect("a compio runtime").block_on(async {
-        let deadline = Instant::now() + DELAY;
+        // Far enough that no round, however late, finds a sleep due.
+        let deadline = Instant::now() + Duration::from_secs(60);
         let mut sleeps: Vec<Sleep> = iter::repeat_with(|| CompioClock.sleep_until(deadline))
             .take(COUNT)
             .collect();
@@ -343,17 +344,18 @@ fn a_sleep_waiting_on_another_core_goes_on_when_the_core_that_armed_it_ends() {
     let (armed, wait_armed) = mpsc::channel::<()>();
     let (waiting, wait_waiting) = mpsc::channel::<()>();
     let (done, wait_done) = mpsc::channel::<()>();
+    let started = Instant::now();
 
     let first = thread::spawn(move || {
         test_runtime()
             .expect("a compio runtime")
             .block_on(async move {
-                let mut sleep = time::sleep(DELAY);
+                let mut sleep = time::sleep(LONG);
                 assert!(poll_once(&mut sleep).is_pending());
                 to_other.send(sleep).expect("the other core is up");
                 armed.send(()).expect("the test waits");
-                // The runtime ends once the other core waits on the sleep.
-                while wait_waiting.try_recv().is_err() {
+                // The runtime ends once the other core waits on the sleep, or gave up on it.
+                while wait_waiting.try_recv() == Err(TryRecvError::Empty) {
                     time::sleep(Duration::from_millis(1)).await;
                 }
             });
@@ -369,14 +371,21 @@ fn a_sleep_waiting_on_another_core_goes_on_when_the_core_that_armed_it_ends() {
                 if !announced {
                     announced = true;
                     waiting.send(()).expect("the first core waits");
+                    assert!(poll.is_pending(), "the sleep ended before it was waited on");
                 }
                 poll
             }));
         done.send(()).expect("the test waits");
     });
     first.join().expect("the first core ended");
+    assert_eq!(
+        wait_done.try_recv(),
+        Err(TryRecvError::Empty),
+        "the sleep did not outlast the core that armed it",
+    );
     assert!(
-        wait_done.recv_timeout(Duration::from_secs(5)).is_ok(),
+        wait_done.recv_timeout(DEADLINE).is_ok(),
         "the sleep never woke after the core that armed it ended",
     );
+    assert!(started.elapsed() >= LONG, "the sleep ended early");
 }
