@@ -103,10 +103,10 @@ where
             .response()
             .await
             .map_err(|err| match err {
-                // Nobody responded: the quote service may be back by the next attempt.
-                RequestError::NotSent(_) | RequestError::TimedOut => HandlerOutcome::retry(),
                 // The response is not a quote, and the next one would not be either.
-                _ => HandlerOutcome::drop(),
+                RequestError::Decode(_) => HandlerOutcome::drop(),
+                // No response came: the next attempt may get one.
+                _ => HandlerOutcome::retry(),
             })?;
         let priced = Priced {
             id: order.id,
@@ -329,12 +329,14 @@ fn main() {}
 
 #[cfg(test)]
 mod tests {
-    use std::error::Error;
+    use std::{error::Error, future::ready, sync::Arc};
 
     use ruststream::memory::prelude::*;
     use ruststream::testing::TestApp;
+    use ruststream::{ConnectedBroker, nonzero};
+    use tokio::sync::Notify;
 
-    use super::{Order, Priced, Waiting, app};
+    use super::{Order, Price, Priced, Pricing, QuoteRequest, Waiting, app};
 
     #[tokio::test]
     async fn an_order_is_priced_by_the_quote_service() -> Result<(), Box<dyn Error>> {
@@ -392,6 +394,57 @@ mod tests {
             .subscriber("orders.stock")
             .assert_called_once()
             .settled(HandlerOutcome::drop());
+        Ok(())
+    }
+
+    /// A quote service that takes a request and never responds.
+    struct SilentQuotes {
+        asked: Arc<Notify>,
+    }
+
+    impl Handle<QuoteRequest> for SilentQuotes {
+        fn handle(
+            &self,
+            _request: &QuoteRequest,
+            _outs: &(),
+            _ctx: &mut Context<'_>,
+        ) -> impl Future<Output = Result<(), HandlerOutcome>> {
+            self.asked.notify_one();
+            ready(Ok(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn an_order_is_retried_when_the_broker_fails_before_the_quote()
+    -> Result<(), Box<dyn Error>> {
+        let asked = Arc::new(Notify::new());
+        let silent_quotes = SilentQuotes {
+            asked: Arc::clone(&asked),
+        };
+        let bus = MemoryBroker::new();
+        let app = RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(bus.clone(), |b| {
+            b.include(subscriber("orders", Price).build())
+                // The shut-down bus redelivers the retry at once: one attempt ends the test.
+                .max_attempts(nonzero!(1u32))
+                .out(Pricing, Request)
+                .include(subscriber("quotes.request", silent_quotes).build())
+        });
+        let tb = TestApp::start(app).await?;
+        let broker = tb.broker::<MemoryBroker>();
+        let order = Order { id: 4 };
+        // The broker goes away while the handler waits for the quote.
+        let (published, closed) =
+            tokio::join!(broker.message(&order).to("orders").publish(), async {
+                asked.notified().await;
+                bus.connect().await?.shutdown().await
+            });
+        published?;
+        closed?;
+
+        broker
+            .subscriber("orders")
+            .assert_called_once()
+            .settled(HandlerOutcome::retry());
         Ok(())
     }
 }

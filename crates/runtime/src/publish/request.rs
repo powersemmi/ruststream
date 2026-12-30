@@ -432,10 +432,10 @@ impl<T: Input> DecodedResponse for T where T::Axis: ReadByCodec {}
 ///             tracing::info!(order.id, quote.price, "priced");
 ///             HandlerOutcome::ack()
 ///         }
-///         // Nobody responded: the pricing service may be back by the next attempt.
-///         Err(RequestError::NotSent(_) | RequestError::TimedOut) => HandlerOutcome::retry(),
 ///         // The response is not a quote, and another request brings the same one.
-///         Err(_) => HandlerOutcome::drop(),
+///         Err(RequestError::Decode(_)) => HandlerOutcome::drop(),
+///         // No response came: the next attempt may get one.
+///         Err(_) => HandlerOutcome::retry(),
 ///     }
 /// }
 /// # }
