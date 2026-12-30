@@ -758,6 +758,10 @@ pub trait PendingResponse: MaybeSend {
     ///
     /// A response that is already here is returned even when that time has passed.
     ///
+    /// A shutdown of the broker ends at once a wait that has no response yet, whether it is under
+    /// way or begins afterwards: it reports [`NoResponse::Failed`], never
+    /// [`NoResponse::TimedOut`].
+    ///
     /// # Cancel safety
     ///
     /// Dropping the future gives the response up, as dropping the value does.

@@ -55,6 +55,8 @@ use crate::bindable::Bindable;
 /// Each transition consumes its state, so a subscribe or a publish after shutdown does not compile
 /// for the owner of the handle. A handle that aliases the connection (a publisher paired earlier,
 /// a clone of a shareable connected form) returns an error after shutdown, never a silent success.
+/// A [`Requester`](crate::Requester) broker also ends the requests that wait for a response, as
+/// [`PendingResponse::wait`](crate::PendingResponse::wait) describes.
 /// A task the broker starts for itself runs on the runtime `connect` ran on.
 ///
 /// Example: `NatsBroker` and `ConnectedNatsBroker` in [`broker.rs`][nats-broker];
