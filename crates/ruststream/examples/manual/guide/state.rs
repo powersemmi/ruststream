@@ -6,40 +6,34 @@ use std::sync::Arc;
 use ruststream::memory::prelude::*;
 
 use crate::notifications::{MailError, Mailer};
-use crate::payments::Gateway;
-
-/// The card limit the payment provider enforces, in cents.
-const CARD_LIMIT_CENTS: u64 = 100_000;
-/// How many charges a second the payment provider accepts.
-const CHARGES_PER_SECOND: u32 = 50;
+use crate::payments::PaymentProvider;
 
 // --8<-- [start:state]
 /// The app's state: each field reaches a subscriber as `State<FieldType>`.
-#[derive(Clone)]
-pub(crate) struct Shop {
-    pub(crate) gateway: Arc<Gateway>,
+pub(crate) struct Shop<G> {
+    pub(crate) gateway: Arc<G>,
     pub(crate) mailer: Arc<Mailer>,
 }
 
-// What `#[derive(FromRef)]` writes for each field: `State<Arc<Gateway>>` resolves through it.
-impl FromRef<Shop> for Arc<Gateway> {
-    fn from_ref(shop: &Shop) -> Self {
+// What `#[derive(FromRef)]` writes for each field: `State<Arc<G>>` resolves through it.
+impl<G: PaymentProvider> FromRef<Shop<G>> for Arc<G> {
+    fn from_ref(shop: &Shop<G>) -> Self {
         shop.gateway.clone()
     }
 }
 
-impl FromRef<Shop> for Arc<Mailer> {
-    fn from_ref(shop: &Shop) -> Self {
+impl<G> FromRef<Shop<G>> for Arc<Mailer> {
+    fn from_ref(shop: &Shop<G>) -> Self {
         shop.mailer.clone()
     }
 }
 
-impl Shop {
+impl<G: PaymentProvider> Shop<G> {
     /// Opens the clients. The app runs it once, before the first subscription opens; an error
     /// stops the startup.
-    pub(crate) async fn open() -> Result<Self, MailError> {
+    pub(crate) async fn open(gateway: G) -> Result<Self, MailError> {
         Ok(Self {
-            gateway: Arc::new(Gateway::new(CARD_LIMIT_CENTS, CHARGES_PER_SECOND)),
+            gateway: Arc::new(gateway),
             mailer: Arc::new(Mailer::connect("smtp://mail.internal:25").await?),
         })
     }

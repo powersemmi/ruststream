@@ -5,9 +5,11 @@
 // The app and its handlers are not `Send`: the harness polls them inside the test's future.
 #![allow(clippy::future_not_send)]
 
+use std::cell::OnceCell;
 use std::convert::Infallible;
 use std::error::Error;
 use std::fmt;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -17,8 +19,8 @@ use ruststream::memory::local::prelude::{
 };
 use ruststream::runtime::{
     Context, Deserialized, EmbeddedApp, Handle, HandlerOutcome, Input, MessageWire, Mounts,
-    OutEntry, OutSlot, Outs, PublishedThrough, Reads, Serialized, SerializedWire, SoloDeserialized,
-    WireBytes, subscriber,
+    OutEntry, OutSlot, Outs, PublishExt, PublishedThrough, Reads, Serialized, SerializedWire,
+    SoloDeserialized, WireBytes, subscriber,
 };
 use ruststream::testing::embedded::TestApp;
 use ruststream::{
@@ -110,13 +112,11 @@ where
 }
 
 /// The tank's app, with the limits the board reads from its flash.
-fn tank(bus: Bus) -> EmbeddedApp<impl Mounts<State = Limits>> {
-    EmbeddedApp::new()
-        .with_state(Limits { alarm: 200 })
-        .with_broker(bus, |b| {
-            b.include(subscriber(LocalMemorySource::new("tank/level"), Raise).build())
-                .out(Alerts, LocalMemoryPublish)
-        })
+fn tank(bus: Bus, limits: Limits) -> EmbeddedApp<impl Mounts<State = Limits>> {
+    EmbeddedApp::new().with_state(limits).with_broker(bus, |b| {
+        b.include(subscriber(LocalMemorySource::new("tank/level"), Raise).build())
+            .out(Alerts, LocalMemoryPublish)
+    })
 }
 
 /// A frame the test publishes, to the destination it names.
@@ -147,7 +147,7 @@ impl MessageWire for Sent {
 #[test]
 fn an_alarm_goes_through_its_slot() -> Result<(), Box<dyn Error>> {
     block_on(async {
-        let tb = TestApp::with_state(tank(Bus::new()), |_brokers| Limits { alarm: 50 }).await?;
+        let tb = TestApp::start(tank(Bus::new(), Limits { alarm: 50 })).await?;
         tb.broker::<Bus>()
             .message(&Sent(b"\x64"))
             .to("tank/level")
@@ -165,7 +165,7 @@ fn an_alarm_goes_through_its_slot() -> Result<(), Box<dyn Error>> {
 #[test]
 fn a_hook_checks_each_alarm_as_it_goes_out() -> Result<(), Box<dyn Error>> {
     block_on(async {
-        let tb = TestApp::with_state(tank(Bus::new()), |_brokers| Limits { alarm: 50 }).await?;
+        let tb = TestApp::start(tank(Bus::new(), Limits { alarm: 50 })).await?;
         let hooked = Arc::new(AtomicUsize::new(0));
         let seen = Arc::clone(&hooked);
         tb.out::<Alerts>().on_publish(async move |alerts| {
@@ -185,11 +185,42 @@ fn a_hook_checks_each_alarm_as_it_goes_out() -> Result<(), Box<dyn Error>> {
 }
 // --8<-- [end:on-publish]
 
-// --8<-- [start:with-state]
+// The deprecated `with_state` still replaces the state until it is removed.
+#[allow(
+    deprecated,
+    reason = "the subject is the deprecated `TestApp::with_state`"
+)]
+#[test]
+fn with_state_replaces_the_apps_state() -> Result<(), Box<dyn Error>> {
+    block_on(async {
+        let sensor = Rc::new(OnceCell::new());
+        let taken = Rc::clone(&sensor);
+        let app = tank(Bus::new(), Limits { alarm: 200 });
+        let tb = TestApp::with_state(app, move |brokers| {
+            let _ = taken.set(brokers.broker::<Bus>().publisher());
+            Limits { alarm: 50 }
+        })
+        .await?;
+        let sensor = sensor
+            .get()
+            .ok_or("the closure was not asked for the bus")?;
+        sensor
+            .message(&Sent(b"\x64"))
+            .to("tank/level")
+            .publish()
+            .await?;
+        tb.settle().await?;
+        tb.out::<Alerts>().assert_called_once();
+        tb.shutdown().await?;
+        Ok(())
+    })
+}
+
+// --8<-- [start:other-dependencies]
 #[test]
 fn the_board_alarms_from_the_tests_limit() -> Result<(), Box<dyn Error>> {
     block_on(async {
-        let tb = TestApp::start(tank(Bus::new())).await?;
+        let tb = TestApp::start(tank(Bus::new(), Limits { alarm: 200 })).await?;
         tb.broker::<Bus>()
             .message(&Sent(b"\x64"))
             .to("tank/level")
@@ -198,7 +229,7 @@ fn the_board_alarms_from_the_tests_limit() -> Result<(), Box<dyn Error>> {
         tb.out::<Alerts>().assert_not_called();
         tb.shutdown().await?;
 
-        let tb = TestApp::with_state(tank(Bus::new()), |_brokers| Limits { alarm: 50 }).await?;
+        let tb = TestApp::start(tank(Bus::new(), Limits { alarm: 50 })).await?;
         tb.broker::<Bus>()
             .message(&Sent(b"\x64"))
             .to("tank/level")
@@ -209,4 +240,4 @@ fn the_board_alarms_from_the_tests_limit() -> Result<(), Box<dyn Error>> {
         Ok(())
     })
 }
-// --8<-- [end:with-state]
+// --8<-- [end:other-dependencies]

@@ -24,6 +24,7 @@ ruststream = { version = "0.8", features = ["macros", "json", "cbor", "asyncapi"
 ruststream-nats = { version = "0.8", features = ["asyncapi"] }
 ```
 
+In the [shop's dependencies](./index.md) only the `ruststream` line changes and the broker crate joins them; the other lines stay.
 The `memory` feature is no longer needed.
 The `testing` features of both crates go into `[dev-dependencies]`.
 
@@ -38,11 +39,11 @@ The entry point builds the shop on a `NatsBroker`, which, like the in-memory bro
 ```rust title="main.rs"
 use ruststream_nats::prelude::*;
 
-use crate::state::Shop;
+use crate::payments::Gateway;
 
 #[ruststream::app]
-fn app() -> impl App<State = Shop> {
-    service::shop(NatsBroker::new("nats://localhost:4222"))
+fn app() -> impl App {
+    service::shop(NatsBroker::new("nats://localhost:4222"), Gateway::production())
 }
 ```
 
@@ -56,10 +57,10 @@ use std::process::ExitCode;
 use ruststream::runtime::cli::run_main;
 use ruststream_nats::prelude::*;
 
-use crate::state::Shop;
+use crate::payments::Gateway;
 
-fn app() -> impl App<State = Shop> {
-    service::shop(NatsBroker::new("nats://localhost:4222"))
+fn app() -> impl App {
+    service::shop(NatsBroker::new("nats://localhost:4222"), Gateway::production())
 }
 
 fn main() -> ExitCode {
@@ -72,9 +73,10 @@ fn main() -> ExitCode {
 
 The other files change in two ways.
 Each imports `ruststream_nats::prelude::*` in place of `ruststream::memory::prelude::*`.
-Each router returns `RouterDef<NatsBroker, Shop>`, and `shop` takes a broker whose type is `NatsBroker`.
+Each router returns `RouterDef<NatsBroker, Shop<G>>`, and `shop` takes a broker whose type is `NatsBroker`.
 The codecs, the slots, the attempt cap and the dead-letter topic stay as they are.
 `http.rs` binds its publisher token on `NatsBroker::new(..).bindable()` the same way.
+Its `serve` function takes a `ruststream_nats::NatsPublisher` in place of `MemoryPublisher`.
 
 ## The tests
 
@@ -92,6 +94,7 @@ pub(crate) fn test_broker() -> NatsBroker {
 In process, the address is only parsed, never dialled.
 The tests ask for the broker by its type, `tb.broker::<NatsBroker>()`.
 Nothing else in them changes, the delay of chapter 8 and the AsyncAPI document included.
+The one exception is the test in `http.rs` that sends the process a termination signal: it starts the shop for real and reads `orders.placed` with `MemoryBroker`'s own `subscribe`, so it stays with the in-memory shop.
 
 ## What NATS changes
 

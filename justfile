@@ -48,7 +48,7 @@ default: check
 check: && check-firmware
     cargo fmt --all -- --check
     # The check crates are workspaces of their own, which `--all` above does not reach.
-    for manifest in checks/{embedded-broker,firmware-noalloc,no-std-probe,noalloc}/Cargo.toml; do \
+    for manifest in checks/{embedded-broker,firmware-noalloc,guides,no-std-probe,noalloc}/Cargo.toml; do \
         cargo fmt --manifest-path "$manifest" --all -- --check || exit 1; \
     done
     # The site's excerpts: every `reference=` names a file and a region that exist, and the fences
@@ -74,6 +74,9 @@ check: && check-firmware
     cargo clippy --benches --no-default-features --features {{ bench_features }} -- -D warnings
     cargo clippy --bench consume_compio --no-default-features \
         --features {{ compio_bench_features }} -- -D warnings
+    # The guides' code as their reader builds it, with the dependencies the pages name.
+    cargo clippy --manifest-path checks/guides/tutorial/Cargo.toml -- -D warnings
+    cargo clippy --manifest-path checks/guides/shop/Cargo.toml -- -D warnings
     cargo clippy --workspace --no-default-features -- -D warnings
     # The embedded runner on its own, in both variants (a workspace build above has the variant
     # its neighbours chose).
@@ -562,7 +565,7 @@ bench *ARGS:
 fmt:
     cargo fmt --all
     # The check crates are workspaces of their own, which `--all` above does not reach.
-    for manifest in checks/{embedded-broker,firmware-noalloc,no-std-probe,noalloc}/Cargo.toml; do \
+    for manifest in checks/{embedded-broker,firmware-noalloc,guides,no-std-probe,noalloc}/Cargo.toml; do \
         cargo fmt --manifest-path "$manifest" --all || exit 1; \
     done
 

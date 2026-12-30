@@ -18,13 +18,13 @@ mod state;
 
 use ruststream::memory::prelude::*;
 
-use crate::state::Shop;
+use crate::payments::Gateway;
 
 // --8<-- [start:main]
 /// `run` starts the shop; `asyncapi gen` prints its AsyncAPI document.
 #[ruststream::app(flavor = "current_thread")]
-fn app() -> impl App<State = Shop> {
-    service::shop(MemoryBroker::new())
+fn app() -> impl App {
+    service::shop(MemoryBroker::new(), Gateway::production())
 }
 // --8<-- [end:main]
 

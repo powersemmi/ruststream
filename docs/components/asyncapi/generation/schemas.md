@@ -11,7 +11,7 @@ import TabItem from '@theme/TabItem';
 
 A message type that derives `JsonSchema` gives its message a payload schema in the document.
 
-The crate re-exports `schemars` as `ruststream::schemars`, so a service needs no dependency of its own for the derive.
+A service that derives it names `schemars = "1"` among its dependencies: the derive writes paths to a crate of that name.
 The schema is JSON Schema draft 07, the draft the AsyncAPI Schema Object extends.
 Doc comments on the type and its fields become descriptions in the schema, and the type's doc comment is the message's description.
 `serde` attributes shape the schema as they shape the wire: a renamed field or an `Option` reads the same in both.

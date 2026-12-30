@@ -30,6 +30,8 @@ mod busy;
 mod drive;
 mod staged;
 
+// Re-exported while `TestBrokers` stays public, until 0.9.
+#[allow(deprecated)]
 pub use brokers::TestBrokers;
 use brokers::registration_of;
 pub(crate) use brokers::{BrokerEntry, Mode};
@@ -54,12 +56,12 @@ const DEFAULT_SETTLE_DEADLINE: Duration = Duration::from_secs(10);
 /// per-broker assertions addressed by the production broker type, so one test body runs in both
 /// modes and only the start call differs.
 ///
-/// Build one with [`start`](Self::start) (runs the app's real `on_startup`),
-/// [`with_state`](Self::with_state) (injects a mirror state for non-broker dependencies) or
+/// Build one with [`start`](Self::start) (runs the app's real `on_startup`) or
 /// [`with`](Self::with) (adds [stand-ins](crate::StandIns) for the other services); against running
-/// brokers, [`start_live`](Self::start_live) or [`with_live`](Self::with_live). Drive
-/// input with [`broker`](Self::broker) / [`broker_named`](Self::broker_named) and assert on what
-/// happened.
+/// brokers, [`start_live`](Self::start_live) or [`with_live`](Self::with_live). A test gives the app
+/// other dependencies through the parameter of the app function: `TestApp::start(app(deps))`.
+/// Drive input with [`broker`](Self::broker) / [`broker_named`](Self::broker_named) and assert on
+/// what happened.
 ///
 /// Every subscription loop and every worker of `workers(n)` runs as a task on the
 /// test's own runtime, whatever runtime the generated `main` builds, and a `threads(n)`
@@ -487,17 +489,21 @@ impl<State: Send + Sync + 'static> TestApp<State> {
         .await
     }
 
-    /// Starts the harness with an injected mirror `state`, instead of running the app's
-    /// `on_startup`. `build` receives the brokers so it can wire the mirror state's publishers onto
-    /// the same transports (`tb.broker::<MemoryBroker>().publisher()`) and supply fakes for
-    /// non-broker dependencies. Each broker connects in process first, so the mirror state's
-    /// publishers pair against connected brokers.
+    /// Starts the harness with the state `build` returns, in place of the one the app's
+    /// `on_startup` produces. Each broker connects in process first, and `build` receives the
+    /// brokers, so the state's publishers pair against connected ones.
     ///
     /// # Errors
     ///
     /// Returns [`TestError::NoTransport`] if a broker of the app has no in-process mode,
     /// [`TestError::Connect`] if a broker fails to connect in process, or
     /// [`TestError::Subscribe`] if a subscription fails to open.
+    // The deprecated method hands out the deprecated `TestBrokers`.
+    #[allow(deprecated)]
+    #[deprecated(
+        since = "0.8.2",
+        note = "give the app function its dependencies as a parameter and start it with the test's own: `TestApp::start(app(deps))`"
+    )]
     pub async fn with_state<A, F>(app: A, build: F) -> Result<Self, TestError>
     where
         A: App<State = State>,

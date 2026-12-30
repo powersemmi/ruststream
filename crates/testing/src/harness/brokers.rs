@@ -59,10 +59,16 @@ pub(super) fn registration_of(broker: TypeId) -> Option<&'static TestableRegistr
 
 /// Borrowed view of the app's brokers handed to a [`TestApp::with_state`] builder, so it can wire a
 /// mirror state's publishers onto the same bus the assertions read.
+#[deprecated(
+    since = "0.8.2",
+    note = "it is handed out only by the deprecated `TestApp::with_state`; for a publisher, bind a token with `bindable()` and `bind(policy)` before the start and call `live()` on it once the app is started"
+)]
 pub struct TestBrokers<'a> {
     pub(super) entries: &'a [BrokerEntry],
 }
 
+// The deprecated `TestBrokers` keeps its methods until 0.9.
+#[allow(deprecated)]
 impl fmt::Debug for TestBrokers<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TestBrokers")
@@ -71,6 +77,8 @@ impl fmt::Debug for TestBrokers<'_> {
     }
 }
 
+// The deprecated `TestBrokers` keeps its methods until 0.9.
+#[allow(deprecated)]
 impl TestBrokers<'_> {
     /// Returns the connected form of the unique registered broker of type `B`, for building a
     /// mirror state's publishers (`tb.broker::<MemoryBroker>().publisher()`).

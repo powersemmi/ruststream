@@ -115,16 +115,14 @@ async fn on_stuck(job: &Job<'_>) -> HandlerOutcome {
 }
 
 #[ruststream::app(runtime = embassy)]
-fn capped_app(bus: TightBus) -> EmbeddedApp<impl Mounts<State = Lost>> {
-    EmbeddedApp::new()
-        .with_state(Lost::default())
-        .with_broker(bus, |b| {
-            b.include(on_stuck)
-                .include(on_capped)
-                .max_attempts(nonzero!(2u32))
-                .dead_letter("capped.dead")
-                .retry_capacity::<1>()
-        })
+fn capped_app(bus: TightBus, lost: Lost) -> EmbeddedApp<impl Mounts<State = Lost>> {
+    EmbeddedApp::new().with_state(lost).with_broker(bus, |b| {
+        b.include(on_stuck)
+            .include(on_capped)
+            .max_attempts(nonzero!(2u32))
+            .dead_letter("capped.dead")
+            .retry_capacity::<1>()
+    })
 }
 
 #[test]
@@ -133,7 +131,7 @@ fn a_dead_letter_sent_from_a_full_store_that_the_bus_refuses_reaches_the_error_c
     block_on(async {
         let lost = Lost::default();
         let shared = lost.clone();
-        let tb = TestApp::with_state(capped_app(TightBus::new()), move |_| shared).await?;
+        let tb = TestApp::start(capped_app(TightBus::new(), shared)).await?;
         // The dead-letter subscription holds this message for the hour, so it has no room.
         for (destination, job) in [("capped.dead", b"x"), ("capped", b"a"), ("capped", b"b")] {
             tb.broker::<TightBus>()

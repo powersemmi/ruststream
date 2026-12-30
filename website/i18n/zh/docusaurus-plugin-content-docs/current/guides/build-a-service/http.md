@@ -17,6 +17,19 @@ HTTP 请求不应自己向 Broker 发布：Broker 故障会让请求失败，而
 请求在一个事务中写入订单和它的事件，中继稍后发布已存储的事件。
 Broker 故障只会推迟事件，不会丢失任何事件。如果在发布和删除之间发生崩溃，事件会再发布一次，所以每个订单商店至少会看到一次。
 
+## 依赖
+
+`http.rs` 在[商店的依赖](./index.md)之上增加了 `logging` feature、两个 `tokio` feature，以及 `tokio-util` 和 `axum`。
+`ruststream` 和 `tokio` 两行替换原来的两行，另外两行是新增的。
+
+```toml title="Cargo.toml"
+[dependencies]
+ruststream = { version = "0.8", features = ["macros", "memory", "json", "cbor", "asyncapi", "logging"] }
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+tokio-util = "0.7"
+axum = "0.8"
+```
+
 ## 存储
 
 使用真实数据库时，订单和 outbox 是在一个事务中写入的两张表。

@@ -2,6 +2,7 @@
 //! workers are settings on the mount chain.
 
 use std::future::ready;
+use std::marker::PhantomData;
 
 use ruststream::codec::JsonCodec;
 use ruststream::memory::prelude::*;
@@ -11,7 +12,7 @@ use tokio::task;
 
 use crate::notifications::{Notice, Notices};
 use crate::orders::{Line, within_bounds};
-use crate::payments::{INTERNAL, Paid};
+use crate::payments::{INTERNAL, Paid, PaymentProvider};
 use crate::state::Shop;
 
 /// How many items fit into one parcel.
@@ -77,14 +78,14 @@ async fn book_courier(packed: &Packed) -> String {
 
 // --8<-- [start:pack]
 /// Packs a paid order into parcels.
-struct Pack;
+struct Pack<G>(PhantomData<G>);
 
-impl Handle<Paid, Packed, (), (), Shop> for Pack {
+impl<G: PaymentProvider> Handle<Paid, Packed, (), (), Shop<G>> for Pack<G> {
     fn handle(
         &self,
         paid: &Paid,
         _outs: &(),
-        _ctx: &mut Context<'_, (), Shop>,
+        _ctx: &mut Context<'_, (), Shop<G>>,
     ) -> impl Future<Output = Result<Packed, HandlerOutcome>> {
         if !within_bounds(&paid.lines) {
             tracing::warn!(
@@ -105,9 +106,9 @@ impl Handle<Paid, Packed, (), (), Shop> for Pack {
 
 // --8<-- [start:dispatch]
 /// Books a courier for a packed order and tells the customer.
-struct Dispatch;
+struct Dispatch<G>(PhantomData<G>);
 
-impl<Entry> Handle<Packed, (), Outs<(Entry,)>, (), Shop> for Dispatch
+impl<Entry, G: PaymentProvider> Handle<Packed, (), Outs<(Entry,)>, (), Shop<G>> for Dispatch<G>
 where
     Entry: OutEntry<Notices, Wire: Publisher>,
 {
@@ -115,7 +116,7 @@ where
         &self,
         packed: &Packed,
         outs: &Outs<(Entry,)>,
-        _ctx: &mut Context<'_, (), Shop>,
+        _ctx: &mut Context<'_, (), Shop<G>>,
     ) -> Result<(), HandlerOutcome> {
         let tracking = book_courier(packed).await;
         let notice = Notice {
@@ -131,11 +132,11 @@ where
 
 // --8<-- [start:routes]
 /// The shipping side's subscribers. Both read the shop's own topics, so both decode CBOR.
-pub(crate) fn routes() -> impl RouterDef<MemoryBroker, Shop> {
+pub(crate) fn routes<G: PaymentProvider>() -> impl RouterDef<MemoryBroker, Shop<G>> {
     Router::new()
         .with_codec(INTERNAL)
         .include(
-            subscriber(Paid::DESTINATION, Pack)
+            subscriber(Paid::DESTINATION, Pack::<G>(PhantomData))
                 .describe("Packs a paid order into parcels.")
                 // Packing is computation: two threads of its own keep it off the app's runtime.
                 .threads(nonzero!(2))
@@ -147,7 +148,7 @@ pub(crate) fn routes() -> impl RouterDef<MemoryBroker, Shop> {
         .codec(INTERNAL)
         .build()
         .include(
-            subscriber(Packed::DESTINATION, Dispatch)
+            subscriber(Packed::DESTINATION, Dispatch::<G>(PhantomData))
                 .describe("Books a courier for a packed order and tells the customer.")
                 // Booking waits on the courier's API, so four bookings run at once.
                 .workers(nonzero!(4))
@@ -170,6 +171,7 @@ mod tests {
 
     use super::{Line, Packed, Parcel, plan};
     use crate::orders::MAX_QUANTITY;
+    use crate::payments::Gateway;
     use crate::payments::Paid;
     use crate::service::{shop, test_broker};
 
@@ -199,7 +201,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_paid_order_past_the_bounds_is_not_packed() -> Result<(), Box<dyn Error>> {
-        let tb = TestApp::start(shop(test_broker())).await?;
+        let tb = TestApp::start(shop(test_broker(), Gateway::production())).await?;
         let broker = tb.broker::<MemoryBroker>();
         let paid = Paid {
             order: 12,

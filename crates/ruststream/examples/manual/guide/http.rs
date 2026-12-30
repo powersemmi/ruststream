@@ -46,6 +46,7 @@ use tokio::time;
 use tokio_util::sync::CancellationToken;
 
 use crate::orders::{Order, RequestMeta, total_cents};
+use crate::payments::Gateway;
 use crate::service::shop;
 
 // --8<-- [start:store]
@@ -137,7 +138,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let egress = broker.bind(Publish);
     // The shop starts first: a broker that refuses to connect stops the process before HTTP
     // takes a request.
-    let running = shop(broker).start().await?;
+    let running = shop(broker, Gateway::production()).start().await?;
     let egress = running.publisher(egress).await?;
 
     let listener = TcpListener::bind("127.0.0.1:8080").await?;
@@ -224,6 +225,7 @@ mod tests {
     use super::serve;
     use super::{Store, place_order, relay_outbox, relay_pending};
     use crate::orders::{Line, Order};
+    use crate::payments::Gateway;
     use crate::service::{shop, test_broker};
 
     fn order(id: u64) -> Order {
@@ -254,7 +256,7 @@ mod tests {
     async fn an_order_taken_over_http_reaches_the_shop() -> Result<(), Box<dyn Error>> {
         let broker = test_broker().bindable();
         let egress = broker.bind(Publish);
-        let tb = TestApp::start(shop(broker)).await?;
+        let tb = TestApp::start(shop(broker, Gateway::production())).await?;
         let egress = egress.live().await?;
         let store = Arc::new(Mutex::new(Store::default()));
 
@@ -279,7 +281,7 @@ mod tests {
     async fn an_event_the_broker_refused_stays_in_the_outbox() -> Result<(), Box<dyn Error>> {
         let broker = test_broker().bindable();
         let egress = broker.bind(Publish);
-        let tb = TestApp::start(shop(broker)).await?;
+        let tb = TestApp::start(shop(broker, Gateway::production())).await?;
         let egress = egress.live().await?;
         tb.shutdown().await?;
         let store = Arc::new(Mutex::new(Store::default()));
@@ -319,7 +321,7 @@ mod tests {
     async fn the_relay_hands_pending_rows_over_when_it_stops() -> Result<(), Box<dyn Error>> {
         let broker = test_broker().bindable();
         let egress = broker.bind(Publish);
-        let tb = TestApp::start(shop(broker)).await?;
+        let tb = TestApp::start(shop(broker, Gateway::production())).await?;
         let egress = egress.live().await?;
         let store = Arc::new(Mutex::new(Store::default()));
         take(&store, 3).await;
@@ -376,7 +378,7 @@ mod tests {
         let mut placed = broker.subscribe("orders.placed");
         let broker = broker.bindable();
         let egress = broker.bind(Publish);
-        let running = shop(broker).start().await?;
+        let running = shop(broker, Gateway::production()).start().await?;
         let egress = running.publisher(egress).await?;
         let health = running.health();
         let listener = TcpListener::bind("127.0.0.1:0").await?;

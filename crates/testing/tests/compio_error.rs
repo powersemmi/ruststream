@@ -65,9 +65,9 @@ async fn on_answers_stuck(ask: &Ask<'_>) -> HandlerOutcome {
     HandlerOutcome::ack()
 }
 
-fn app() -> RustStream<Identity, Lost> {
+fn app(lost: Lost) -> RustStream<Identity, Lost> {
     RustStream::new(AppInfo::new("asks", "0.1.0"))
-        .on_startup(async move |(): ()| Ok::<_, Infallible>(Lost::default()))
+        .on_startup(async move |(): ()| Ok::<_, Infallible>(lost))
         .with_broker(TightBus::new(), |b| {
             b.include(on_answers_stuck)
                 .include(on_ask)
@@ -80,7 +80,7 @@ fn a_reply_the_bus_refuses_reaches_the_error_continuation_once() -> Result<(), B
     Runtime::new()?.block_on(async {
         let lost = Lost::default();
         let shared = lost.clone();
-        let tb = TestApp::with_state(app(), move |_| shared).await?;
+        let tb = TestApp::start(app(shared)).await?;
         // The first message fills the one slot of the answers subscription for the hour.
         for (destination, body) in [("answers", b"x"), ("ask", b"?")] {
             tb.broker::<TightBus>()

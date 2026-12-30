@@ -204,7 +204,7 @@ jobs:
         # The check crates are workspaces of their own, which `--all` does not reach.
         run: |
           cargo fmt --all -- --check
-          for manifest in checks/{embedded-broker,firmware-noalloc,no-std-probe,noalloc}/Cargo.toml; do
+          for manifest in checks/{embedded-broker,firmware-noalloc,guides,no-std-probe,noalloc}/Cargo.toml; do
             cargo fmt --manifest-path "$manifest" --all -- --check
           done
 
@@ -234,6 +234,9 @@ jobs:
             --features memory,macros,json,tokio -- -D warnings
           cargo clippy --locked --bench consume_compio --no-default-features \
             --features compio,memory,macros,json -- -D warnings
+          # The guides' code as their reader builds it, with the dependencies the pages name.
+          cargo clippy --locked --manifest-path checks/guides/tutorial/Cargo.toml -- -D warnings
+          cargo clippy --locked --manifest-path checks/guides/shop/Cargo.toml -- -D warnings
           cargo clippy --locked --workspace --no-default-features -- -D warnings
           cargo clippy --locked -p ruststream-runtime-embassy --no-default-features -- -D warnings
           cargo clippy --locked -p ruststream-runtime-embassy --features alloc -- -D warnings

@@ -1,0 +1,23 @@
+error: use of deprecated struct `ruststream::testing::embedded::TestBrokers`: it is handed out only by the deprecated `TestApp::with_state`
+ --> tests/ui/testing_with_state_deprecated_embedded.rs:9:46
+  |
+9 | use ruststream::testing::embedded::{TestApp, TestBrokers};
+  |                                              ^^^^^^^^^^^
+  |
+note: the lint level is defined here
+ --> tests/ui/testing_with_state_deprecated_embedded.rs:3:9
+  |
+3 | #![deny(deprecated)]
+  |         ^^^^^^^^^^
+
+error: use of deprecated struct `ruststream::testing::embedded::TestBrokers`: it is handed out only by the deprecated `TestApp::with_state`
+  --> tests/ui/testing_with_state_deprecated_embedded.rs:21:26
+   |
+21 | fn own_limits(_brokers: &TestBrokers<'_>) -> Limits {
+   |                          ^^^^^^^^^^^
+
+error: use of deprecated associated function `ruststream::testing::embedded::TestApp::with_state`: give the app function its dependencies as a parameter and start it with the test's own: `TestApp::start(app(deps))`
+  --> tests/ui/testing_with_state_deprecated_embedded.rs:26:23
+   |
+26 |     let tb = TestApp::with_state(app(), own_limits).await?;
+   |                       ^^^^^^^^^^

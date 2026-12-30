@@ -71,21 +71,19 @@ async fn on_hot(readings: &[Reading], ctx: &mut Context<'_, (), Total>) -> Vec<H
 }
 
 #[ruststream::app(runtime = embassy)]
-fn app(bus: Bus) -> EmbeddedApp<impl Mounts<State = Total>> {
-    EmbeddedApp::new()
-        .with_state(Total::default())
-        .with_broker(bus, |b| {
-            b.include(on_sum.batch(nonzero!(3)))
-                .include(on_hot.batch(nonzero!(3)))
-                .retry_capacity::<3>()
-        })
+fn app(bus: Bus, total: Total) -> EmbeddedApp<impl Mounts<State = Total>> {
+    EmbeddedApp::new().with_state(total).with_broker(bus, |b| {
+        b.include(on_sum.batch(nonzero!(3)))
+            .include(on_hot.batch(nonzero!(3)))
+            .retry_capacity::<3>()
+    })
 }
 
 /// Starts the app with a total the test keeps a handle to.
 async fn start() -> Result<(TestApp, Total), Box<dyn Error>> {
     let total = Total::default();
     let held = Arc::clone(&total);
-    let tb = TestApp::with_state(app(Bus::new()), move |_| held).await?;
+    let tb = TestApp::start(app(Bus::new(), held)).await?;
     Ok((tb, total))
 }
 

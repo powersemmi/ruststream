@@ -1,0 +1,6 @@
+# The guides' code built as their reader builds it, one crate per service with the dependencies its
+# pages name. A workspace of its own: a member of the main workspace gives its features to every
+# workspace leg. Each command names one manifest, so the members' features stay apart.
+[workspace]
+members = ["shop", "tutorial"]
+resolver = "3"

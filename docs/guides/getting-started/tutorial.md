@@ -26,6 +26,7 @@ edition = "2024"
 
 [dependencies]
 ruststream = { version = "0.8", features = ["macros", "memory", "json", "asyncapi", "logging"] }
+schemars = "1"
 serde = { version = "1", features = ["derive"] }
 tracing = "0.1"
 ```
@@ -55,8 +56,8 @@ drops or requeues the message. You can return `()` or `Result<(), E>` instead, w
 `HandlerOutcome` in `Err` settles the message the way it names, and any other error drops it.
 
 The `JsonSchema` derive puts the payload's schema into the AsyncAPI document of step 6. The type's
-doc comment becomes the message description there. You need no extra dependency for it: the
-`asyncapi` feature re-exports `schemars`.
+doc comment becomes the message description there. The derive needs `schemars` among the service's
+dependencies.
 
 ## 3. Wire it into an app
 

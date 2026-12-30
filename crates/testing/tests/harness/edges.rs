@@ -119,6 +119,10 @@ async fn addressing_an_unregistered_broker_type_names_it() {
 /// way, because that is where a wrong publisher would otherwise be wired.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[should_panic(expected = "no registered broker of type")]
+#[allow(
+    deprecated,
+    reason = "the subject is the view `TestApp::with_state` hands out"
+)]
 async fn a_mirror_state_addressing_an_unregistered_broker_type_names_it() {
     let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
         .with_broker(MemoryBroker::new(), |b| b.include(handle_orders));
@@ -133,6 +137,10 @@ async fn a_mirror_state_addressing_an_unregistered_broker_type_names_it() {
 /// says which type was ambiguous.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[should_panic(expected = "more than one broker of type")]
+#[allow(
+    deprecated,
+    reason = "the subject is the view `TestApp::with_state` hands out"
+)]
 async fn a_mirror_state_addressing_a_duplicated_broker_type_names_it() {
     let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
         .with_broker_labeled("a", MemoryBroker::new(), |b| b.include(handle_orders))

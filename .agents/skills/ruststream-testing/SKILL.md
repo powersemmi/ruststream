@@ -183,8 +183,8 @@ assertions, reading the record at that moment, and the publish returns after it 
 ```rust
 #[tokio::test(start_paused = true)]
 async fn a_failing_charge_lands_on_the_dead_letter() -> Result<(), Box<dyn Error>> {
-    // `with_state` replaces what `on_startup` builds; the closure receives the app's own state type.
-    let tb = TestApp::with_state(app(), |_| Shop { gateway: Gateway::failing() }).await?;
+    // The app function takes the gateway: the test passes its own and starts the same app.
+    let tb = TestApp::start(app(Gateway::failing())).await?;
     tb.message(&Payment { id: 7 }).to("payments").publish().await?;
     let broker = tb.broker::<MemoryBroker>();
     broker
@@ -203,10 +203,12 @@ async fn a_failing_charge_lands_on_the_dead_letter() -> Result<(), Box<dyn Error
 }
 ```
 
-### Replace state with `with_state`, not with a second builder
+### Pass a replaced dependency to the app function, never build a second app
 
-`TestApp::with_state(app(), |_| state)` starts the same app with a state the test built in place
-of `on_startup`. Builder methods such as `app().state(..)` do not exist for this.
+What a test replaces is a parameter of the app function, such as `fn app(gateway: Gateway) -> impl App`.
+`main` passes the production one, the test passes its own, and `TestApp::start(app(gateway))` runs
+the same app. A fake with a type of its own sits behind a trait that the app function and the handler
+are generic over, so the production type holds no test code.
 
 ### Every harness call is fallible
 
@@ -235,7 +237,7 @@ state in `static` counters. See the `ruststream` skill, `references/embedded.md`
 
 | Need | Call |
 |---|---|
-| Start | `TestApp::start(app()).await?`, `TestApp::with_state(app(), \|_\| state).await?` |
+| Start | `TestApp::start(app()).await?`; `TestApp::start(app(deps)).await?` with the dependencies the test passes |
 | Other services | `TestApp::with(app(), \|stand_ins\| ..)`, then `.respond(..)`, `.receive(..)`, `.include(..)` on `stand_ins.broker::<B>()`, or `broker_named::<B>(label)` where two brokers share a type |
 | Input | `broker.message(&v).to("name").publish().await?`; `tb.message(&v)` in a single-broker app; a type with a declared name needs no `.to(..)` |
 | Headers | `broker.publish_with_headers("name", &v, &meta).await?`; `.with_headers(&meta)` on the input builder only for a type declaring `#[outgoing(headers = Meta)]` |

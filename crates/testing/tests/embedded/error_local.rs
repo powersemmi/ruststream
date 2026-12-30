@@ -69,9 +69,9 @@ async fn rc_job(job: &Job<'_>, ctx: &mut Context<'_, (), Log>) -> HandlerOutcome
 }
 
 #[ruststream::app(runtime = embassy)]
-fn rc_app(bus: Bus) -> EmbeddedApp<impl Mounts<State = Log>> {
+fn rc_app(bus: Bus, log: Log) -> EmbeddedApp<impl Mounts<State = Log>> {
     EmbeddedApp::new()
-        .with_state(Log::default())
+        .with_state(log)
         .with_broker(bus, |b| b.include(rc_job).retry_capacity::<1>())
 }
 
@@ -80,7 +80,7 @@ fn an_error_continuation_may_hold_a_value_that_is_not_send() -> Result<(), Box<d
     block_on(async {
         let log = Log::default();
         let shared = log.clone();
-        let tb = TestApp::with_state(rc_app(Bus::new()), move |_| shared).await?;
+        let tb = TestApp::start(rc_app(Bus::new(), shared)).await?;
         tb.broker::<Bus>()
             .message(&Sent(b"1"))
             .to("rc-job")
