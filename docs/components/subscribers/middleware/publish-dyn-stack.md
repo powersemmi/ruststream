@@ -25,6 +25,7 @@ The layer has no macro form: the same impl serves both forms, and only the handl
 A list of `BarePublishLayer`s serves publishers [with headers and without](./publish-layer.md#publishers-without-headers).
 A layer that implements `PublishDynLayer` itself is a header layer.
 Startup refuses a list holding one over a publisher without headers, and names that layer.
+A `Serialized` reply is the exception: it leaves without the list's header layers, and the app warns of it at startup.
 
 ## Example
 
