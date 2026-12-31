@@ -17,7 +17,7 @@ A destination that takes no headers gets the payload alone.
 A cap without a destination rejects the delivery instead, and a warning names the subscription.
 The cap reads the broker's count where a delivery reports one, through [`redelivery_count`](api:ruststream::IncomingMessage::redelivery_count), and the framework's [`RETRY_COUNT_HEADER`](api:ruststream::runtime::RETRY_COUNT_HEADER) otherwise.
 A subscription mode whose descriptor [says it keeps no count](api:ruststream::CountsDeliveries::uncounted) is read by the header alone.
-The in-memory broker reports its deliveries, so the cap there counts its redeliveries.
+The in-memory broker's subscriptions declare its count, so the cap there counts its redeliveries whichever publisher the dead letter leaves through.
 A [`retry()`](./messages/handler-outcome.md) and a [`retry_after(delay)`](./messages/retry-after.md) are both capped.
 So is a [failure policy](./failure-policy.md) of `retry` or `retry_after`, after a panic or a decode failure.
 A [panic in a batch handler](./failure-policy.md#a-panic-in-a-batch-handler) counts for each message of the batch.
@@ -44,7 +44,9 @@ A subscription mode that says why it keeps no count names its own way out, and t
 Where the types at the mount site already say that nothing counts, the registration does not compile.
 Where only a value says so, a destination name or a subscription mode, the service refuses to start, and the error names the subscription and the remedy.
 The exception is a name a transform chooses per delivery, which is only warned about.
-A function generic over its descriptor that declares a cap or a dead letter also states in its bounds how the descriptor sends retry copies, as `S: SubscriptionSource<C, Copies = AddressedCopies>` with the connected type of the broker for `C`.
+A function generic over its descriptor that declares a cap or a dead letter also states in its bounds the `Copies` the descriptor declares, with the connected type of the broker for `C`.
+Where the runtime counts with a header, that is `S: SubscriptionSource<C, Copies = AddressedCopies>`.
+Where the broker counts, as the in-memory broker does, it is `S: SubscriptionSource<C, Copies = Counted<AddressedCopies>> + CountsDeliveries<C>`.
 
 ## Example
 

@@ -17,8 +17,8 @@ use ruststream::runtime::{
 };
 use ruststream::testing::{Coordinator, InProcess, TestApp, TestableBroker};
 use ruststream::{
-    AddressedCopies, Connected, ConnectedBroker, DefaultPublish, OutgoingMessage, PairError,
-    RawMessage, SendBroker, Subscribe, register_testable_broker,
+    AddressedCopies, AddressesCopies, Connected, ConnectedBroker, DefaultPublish, OutgoingMessage,
+    PairError, RawMessage, SendBroker, Subscribe, register_testable_broker,
 };
 
 use crate::bare_queue::{BarePublish, BareQueue};
@@ -290,7 +290,7 @@ async fn audit(_order: &Order) -> HandlerOutcome {
 fn under_a_header_layer<B>(broker: B) -> impl App
 where
     B: SendBroker + 'static,
-    Connected<B>: DefaultPublish + Subscribe<Copies = AddressedCopies> + Send + Sync + 'static,
+    Connected<B>: DefaultPublish + Subscribe<Copies: AddressesCopies> + Send + Sync + 'static,
     <Connected<B> as Subscribe>::Subscriber: Send + Sync + 'static,
     <Connected<B> as DefaultPublish>::Policy: Send + Sync + 'static,
     <<Connected<B> as DefaultPublish>::Policy as PublishPolicy<Connected<B>>>::Live:

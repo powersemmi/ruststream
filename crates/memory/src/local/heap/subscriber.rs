@@ -159,7 +159,8 @@ impl IntoSource for LocalMemorySource {
 impl<const CAP: usize> SubscriptionSource<ConnectedLocalMemoryBroker<CAP>> for LocalMemorySource {
     type Subscriber = LocalMemorySubscriber<CAP>;
     // The bus moves nothing on its own, and one name is both ends of it, so a copy goes back to
-    // the name the subscription reads.
+    // the name the subscription reads. Not `Counted`: this bus holds no delay of its own, so a
+    // delayed retry is a copy the runtime publishes, and the retry header carries its count on.
     type Copies = AddressedCopies;
 
     fn name(&self) -> &str {

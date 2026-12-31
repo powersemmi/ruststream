@@ -4,6 +4,7 @@
 // A test drives the app on its own task; the app's cold path carries no Send.
 #![allow(clippy::future_not_send)]
 
+use crate::bare_queue::BarePublish;
 use crate::common;
 use crate::copied_queue::ShapedSubscriber;
 use crate::one_at_a_time::OneAtATime;
@@ -23,6 +24,18 @@ use ruststream::{
 };
 
 const RETRY_DELAY: Duration = Duration::from_secs(5);
+
+#[subscriber("bins.now")]
+async fn not_yet(order: &Order) -> HandlerOutcome {
+    let _ = order.id;
+    HandlerOutcome::retry()
+}
+
+#[subscriber("bins.later")]
+async fn not_yet_later(order: &Order) -> HandlerOutcome {
+    let _ = order.id;
+    HandlerOutcome::retry_after(RETRY_DELAY)
+}
 
 /// A queue whose broker counts its deliveries and leaves the delayed copy to this process.
 #[derive(Debug, Clone)]
@@ -282,4 +295,44 @@ async fn a_wrapping_descriptor_is_refused_in_the_uncounted_mode_of_the_wrapped_o
             .max_attempts(nonzero!(3u32))
     });
     TestApp::start(app).await.expect("startup failed");
+}
+
+// The publisher of the copies writes no headers, so only the broker's own count can reach the cap.
+#[tokio::test(start_paused = true)]
+async fn a_cap_on_the_memory_broker_holds_with_no_header_anywhere() {
+    let app =
+        RustStream::new(AppInfo::new("counted", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+            b.include(not_yet)
+                .max_attempts(nonzero!(3u32))
+                .dead_letter("bins.now.dead")
+                .out_retry(BarePublish)
+                .include(not_yet_later)
+                .max_attempts(nonzero!(3u32))
+                .dead_letter("bins.later.dead")
+                .out_retry(BarePublish)
+        });
+    let tb = TestApp::start(app).await.expect("startup failed");
+
+    for name in ["bins.now", "bins.later"] {
+        tb.message(&Order { id: 6 })
+            .to(name)
+            .publish()
+            .await
+            .expect("publish");
+    }
+    tb.advance(RETRY_DELAY).await.expect("the second delivery");
+    tb.advance(RETRY_DELAY).await.expect("the third delivery");
+
+    for (name, dead) in [
+        ("bins.now", "bins.now.dead"),
+        ("bins.later", "bins.later.dead"),
+    ] {
+        tb.broker::<MemoryBroker>()
+            .subscriber(name)
+            .assert_called(3);
+        tb.broker::<MemoryBroker>()
+            .published::<Order>(dead)
+            .assert_called_once()
+            .with(&Order { id: 6 });
+    }
 }
