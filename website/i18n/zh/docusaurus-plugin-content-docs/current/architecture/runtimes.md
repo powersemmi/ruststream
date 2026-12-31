@@ -54,7 +54,7 @@ broker 的选项步骤以 `PublishSink<Options = ..>` 为界，在任一运行�
 tokio 运行器提供 `workers(n)`、`threads(n)`、信号处理、指标、OpenTelemetry 和 CLI。
 compio 运行器提供按核心放置的 `workers(n)`、`threads(n)` 和 `by_key`，告诉处理器自己在哪个核心上运行的 `Core`，信号处理、优雅关闭、健康状态，以及经由 `run_main` 的 `asyncapi gen`。
 核心 0 接收所有订阅，`threads(n)` 挂载从核心 1 起独占 `n` 个核心。
-组件页面[Compio 运行时](../components/application/compio-runtime/index.md)展示了一个服务及其放置方式。
+组件页面[Compio 运行时](../components/application/compio-runtime/index.md)展示了一个服务，[放置](../components/application/compio-runtime/placement.md)页面说明订阅在哪个核心上运行。
 embassy 运行器提供固定数量的 worker（`.pool::<N>()` 和 `.keyed::<N>()`）、容量在挂载处声明的重试存储（`.retry_capacity::<CAP>()`）、存放被拒绝发布的消息的位置（`.refusal_capacity::<N>()`），以及通过 `Control` 和 `Health` 进行的关闭与健康状态。
 某个运行器没有提供的条目，在另一个运行器上使用就是编译错误。
 
@@ -85,7 +85,7 @@ embassy 运行器有两种构建形态，一次构建只含其中一种。
 
 形态由构建选定，所以处理器不会按它分支。
 带堆形态的类型在固定形态中无法解析，超出的容量是点名该容量的编译错误。
-组件页面[嵌入式运行时](../components/application/embedded-runtime/index.md)展示了一个固定形态下的完整设备服务，以及挂载处要指定的每项容量。
+组件页面[嵌入式运行时](../components/application/embedded-runtime/index.md)展示了一个固定形态下的完整设备服务，[容量](../components/application/embedded-runtime/capacities.md)页面列出它要指定的每项容量。
 
 ## 测试
 

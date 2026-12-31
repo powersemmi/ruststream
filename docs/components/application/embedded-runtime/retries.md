@@ -20,7 +20,7 @@ On the local bus, a mount without it does not keep the delay: the delivery comes
 
 A full store is a failed publish, and [`.error`](../../subscribers/messages/error.md) receives the copy.
 Without `.error` the failure is reported to the logger and the copy is lost.
-A copy of a payload over 256 bytes cannot be kept, and is a failed publish too.
+Without `alloc` a copy of a payload over 256 bytes cannot be kept, and is a failed publish too.
 
 ## Work after the ack
 

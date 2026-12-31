@@ -133,7 +133,7 @@ The mount adds the handler and names the publisher behind the slot.
 </Tabs>
 
 On the device, `#[ruststream::app(runtime = embassy)]` puts this function in front of the board's executor.
-The [embedded runtime](../../components/application/embedded-runtime/index.md) page shows the rest of the device surface: retries on the board's clock, continuations and batches.
+The pages under the [embedded runtime](../../components/application/embedded-runtime/index.md) show the rest of the device surface: [retries](../../components/application/embedded-runtime/retries.md) on the board's clock, continuations and [batches](../../components/application/embedded-runtime/batches.md).
 
 ## Testing it on the host
 

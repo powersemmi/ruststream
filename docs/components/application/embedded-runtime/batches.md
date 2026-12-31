@@ -1,12 +1,14 @@
 ---
 sidebar_position: 3
 title: Batches on a device
-description: "On a device a batch handler takes a slice, and the mount names how many messages it holds, from 1 to 16."
+description: "On a device without a heap a batch handler takes a slice, and the mount names how many messages it holds, from 1 to 16."
 ---
 
 # Batches on a device
 
-On a device a batch handler takes a slice, and the mount names how many messages it holds, from 1 to 16.
+On a device without a heap a batch handler takes a slice, and the mount names how many messages it holds, from 1 to 16.
+
+With a heap the size has no such limit, and a [batch handler](../../subscribers/batches.md) is written as on a server: `batch(n)`, with a `Vec` in place of `Outcomes`.
 
 The messages deserialize themselves, are decoded by the mount's codec, or are values the subscription already carries.
 

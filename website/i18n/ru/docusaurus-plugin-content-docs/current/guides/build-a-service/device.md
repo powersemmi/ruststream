@@ -133,7 +133,7 @@ serde = { version = "1", default-features = false, features = ["derive"] }
 </Tabs>
 
 На устройстве `#[ruststream::app(runtime = embassy)]` ставит эту функцию перед исполнителем платы.
-Остальную поверхность для устройства показывает страница [встраиваемого рантайма](../../components/application/embedded-runtime/index.md): повторы по часам платы, продолжения и пакеты.
+Остальную поверхность для устройства показывают страницы раздела [встраиваемого рантайма](../../components/application/embedded-runtime/index.md): [повторы](../../components/application/embedded-runtime/retries.md) по часам платы, продолжения и [пакеты](../../components/application/embedded-runtime/batches.md).
 
 ## Тестирование на хосте
 
