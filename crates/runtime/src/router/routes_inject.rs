@@ -55,7 +55,7 @@ use super::mount_sink::MountSink;
 use super::routes::MountRoute;
 #[cfg(ruststream_alloc)]
 use super::routes::RouteMeta;
-use super::routes::{RouteMetadata, RouteSubscription, impl_copies_under, impl_plain_route};
+use super::routes::{RouteMetadata, RouteSubscription, impl_plain_route};
 #[cfg(ruststream_alloc)]
 use super::{SourceBatch, SourceMessage};
 
@@ -159,12 +159,6 @@ impl_plain_route!(
         BatchInjectRoute<Source, Def, DecodeCodec, Extra, Size>,
 );
 
-impl_copies_under!(
-    [Source, Def, DecodeCodec, Extra] InjectRoute<Source, Def, DecodeCodec, Extra>,
-    [Source, Def, DecodeCodec, Extra, Size]
-        BatchInjectRoute<Source, Def, DecodeCodec, Extra, Size>,
-);
-
 impl<B, Source, Def, DecodeCodec, Extra> RouteSubscription<B>
     for InjectRoute<Source, Def, DecodeCodec, Extra>
 where
@@ -262,10 +256,9 @@ where
                     copies,
                 )
                 .await?;
-                let injections =
-                    Def::Injections::resolve(extra, connected.as_ref(), &subscriber, &name)
-                        .await
-                        .map_err(BoxError::from)?;
+                let injections = Def::Injections::resolve(extra, connected.as_ref(), &subscriber)
+                    .await
+                    .map_err(BoxError::from)?;
                 let handler = InjectHandler {
                     def,
                     codec,
@@ -342,10 +335,9 @@ where
                     copies,
                 )
                 .await?;
-                let injections =
-                    Def::Injections::resolve(extra, connected.as_ref(), &subscriber, &name)
-                        .await
-                        .map_err(BoxError::from)?;
+                let injections = Def::Injections::resolve(extra, connected.as_ref(), &subscriber)
+                    .await
+                    .map_err(BoxError::from)?;
                 let handler = <Def::Input as BatchLane<DecodeCodec>>::injecting::<
                     Def,
                     SourceMessage<B, Source>,

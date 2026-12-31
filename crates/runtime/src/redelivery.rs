@@ -47,18 +47,16 @@ use crate::poll_diagnostics::PollDiagnostics;
 use crate::publish::PublishIdentity;
 use crate::publish::{
     ForReply, PublishContext, PublishPipeline, PublishTransform, PublishTransformIdentity,
-    keeps_headers,
 };
-#[cfg(ruststream_alloc)]
-use crate::publish::{Publishes, refused};
 use crate::publish_failure::Refusal;
 #[cfg(all(test, ruststream_alloc))]
 use crate::shared::subscription_name;
 use crate::shared::{SubscriptionName, subscription_name_of};
 use crate::{
     AddressedCopies, Broker, BrokerMoves, Connected, ConnectedBroker, DeclareRetryError,
-    DefaultPublish, NamedCopies, OutgoingMessage, PairError, PayloadForm, PublishPolicy, Publisher,
-    RedeliveryAddress, RedeliveryAddressed, RetryDeclaration, SubscriptionSource,
+    DefaultPublish, EnvelopeKind, NamedCopies, OutgoingMessage, PairError, PayloadForm,
+    PublishPolicy, Publisher, RedeliveryAddress, RedeliveryAddressed, RetryDeclaration,
+    SubscriptionSource,
 };
 
 #[cfg(feature = "testing")]
@@ -72,7 +70,7 @@ pub(crate) use counted::counted_by_broker;
 pub(crate) use counted::headers_of_copy;
 pub(crate) use counted::require_count;
 pub use counted::{
-    CopiesThrough, CopiesUnder, CopyEnvelope, CountSource, DefaultCopies, KeepsCount, ReadsCount,
+    CopiesThrough, CopyEnvelope, CountSource, DefaultCopies, KeepsCount, ReadsCount,
 };
 pub use kept::{
     AddressedCopy, AppliesDeclaration, CopyPublisher, DeclaredOn, KeepCopies, KeptAddress,
@@ -284,7 +282,10 @@ where
     }
 
     fn keeps_headers(&self, destination: Option<&str>) -> bool {
-        keeps_headers(&self.live, destination)
+        destination.map_or(
+            <<Live::Payload as PayloadForm>::Envelope as EnvelopeKind>::CARRIES_HEADERS,
+            |destination| self.live.carries_headers(destination),
+        )
     }
 }
 
@@ -966,7 +967,6 @@ where
                 source: err,
             })
         })?;
-    let layers = pipeline.counts_on_headers();
     let paired = publisher.pair(connected, pipeline).await.map_err(|err| {
         BoxError::from(RetryPairError {
             subscription: diagnostic_name(subscription),
@@ -1021,22 +1021,6 @@ where
             destination,
             route.publisher.keeps_headers(destination),
         )?;
-        refused(
-            layers,
-            || route.publisher.keeps_headers(destination),
-            subscription,
-            destination,
-            Publishes::RetryCopies,
-        )?;
-        if let Some(dead_letter) = declaration.dead_letter() {
-            refused(
-                layers,
-                || route.publisher.keeps_headers(Some(dead_letter)),
-                subscription,
-                Some(dead_letter),
-                Publishes::DeadLetters,
-            )?;
-        }
     }
     let mut delivery = Delivery::for_subscription(scope, subscription, declaration);
     delivery.answered(uncounted);

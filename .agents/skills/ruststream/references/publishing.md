@@ -307,43 +307,19 @@ would lose the mount site's codec).
 A published message passes two levels. A `PublishTransform` sits on one position, chained with
 `.transform(..)` after the `.out(..)` that named it; a `PublishLayer` sits on the application,
 added with `.publish_layer(..)` before `with_broker`, or on one router, added with
-`Router::publish_layer` before its first `include`. A layer that writes no header implements
-`BarePublishLayer` (it sees the destination and the payload) and runs over publishers with headers
-and without; that is the one to write unless the layer needs a header. A layer that writes headers
-implements `PublishLayer`: over a publisher without headers (`Bare<..>`) it does not compile at any
-position (replies, batch replies, `Out` slots, retry copies, dead letters), and what the types do not
-show is refused when the app starts (a publisher that picks the envelope by name, the app's layer
-over a router mounted with `include_router`, a router's layer over a router merged into it, a
-`PublishDynStack` holding a header layer). Names given with `.to(..)`, a template, a layer or a
-transform, and the names a hand-written `Handle` body publishes its slots to, are known only at the
-publish: a publisher that writes no headers to such a name refuses a message that has them, so the
-publish returns its error to the caller. A retry copy or a dead letter has no caller, so it leaves
-there as the payload alone, with a warning. A hand-written body that publishes through a `Bare<..>`
-publisher under a header layer fails the build. A service generic over its broker that adds a
-publish layer of either kind bounds the publisher as
-`Publisher<Payload: PayloadForm<Envelope = Headered>>`.
-
-A retry copy or a dead letter passes the publish layers with the payload and the headers of the
-delivery, so a layer that rewrites every payload is right only where the reading side undoes it in
-the delivery, before the handler and its codec. A header layer sets its header only where it is
-absent, so that a copy keeps the one it came with.
-
-The app's layers wrap replies, batch replies, retry copies, dead letters and the `Out` slots of
-handlers included in a broker scope. A `Serialized` reply runs them as an encoded one does, though
-its bytes meet no codec and no transform. Over a destination without headers it leaves without a
-header layer, and the app warns of it at startup. A router's layers wrap what the router publishes,
-slots included. A position's transforms run first, then the router's layers, then those of the
-router it is merged into, then the app's, then the send. The `Out` slots of a router mounted with
-`include_router` run that router's layers alone, because a slot is typed at `include`. The same
-layer on the app and on a router runs twice on that router's replies and copies. To run a publish
-layer once on every publish:
+`Router::publish_layer` before its first `include`. The app's layers wrap replies, batch replies,
+retry copies, dead letters and the `Out` slots of handlers included in a broker scope. A
+`Serialized` reply goes to the broker as it is and runs no publish layer, neither the app's nor a
+router's. A router's
+layers wrap what the router publishes, slots included. A position's transforms run first,
+then the router's layers, then those of the router it is merged into, then the app's, then the
+send. The `Out` slots of a router mounted with `include_router` run that router's layers alone,
+because a slot is typed at `include`. The same layer on the app and on a router runs twice on that
+router's replies and copies. To run a publish layer once on every publish:
 
 - where no router has an `Out` slot, add it to the app alone;
 - otherwise add it to every router, mount each with its own `include_router` and every handler
   through a router, and leave it off the app.
-
-A `PublishLayer` follows this rule where every publisher under it writes headers. Otherwise add it
-to the routers whose publishers all do, and leave it off the app.
 
 A router merged into one that has the layer runs it twice on its replies and copies.
 

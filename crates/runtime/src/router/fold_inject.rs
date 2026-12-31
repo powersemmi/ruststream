@@ -64,7 +64,7 @@ where
         let (name, subscriber, delivery) =
             open_local_subscription::<B, _, _>(source, connected, scope, declaration).await?;
         // Resolved before the loop starts, so every slot the body reaches is live.
-        let injections = Def::Injections::resolve(extra, connected, &subscriber, &name)
+        let injections = Def::Injections::resolve(extra, connected, &subscriber)
             .await
             .map_err(|err| err.startup_failure(&name))?;
         let handler = InjectHandler {
@@ -129,7 +129,7 @@ where
         let (name, subscriber, delivery) =
             open_local_subscription::<B, _, _>(source, connected, scope, declaration).await?;
         // Resolved before the loop starts, so every slot the body reaches is live.
-        let injections = Def::Injections::resolve(extra, connected, &subscriber, &name)
+        let injections = Def::Injections::resolve(extra, connected, &subscriber)
             .await
             .map_err(|err| err.startup_failure(&name))?;
         let handler =

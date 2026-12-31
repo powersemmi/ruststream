@@ -15,7 +15,6 @@ use crate::bindings::Bindings;
 use crate::codec::CodecError;
 use crate::from_framework::FromFramework;
 use crate::outgoing::{Outgoing, OutgoingName};
-use crate::queue::{FitsLayers, HeaderedQueue, PayloadQueue, PublishIdentity};
 use crate::refusal::{Places, SinkOutcome, SinkRefusal};
 use crate::wire::{Serialized, WireFailure};
 use crate::{ConnectedBroker, Headers, MaybeSend, MaybeSendSync, OutgoingMessage};
@@ -394,17 +393,9 @@ pub trait EnvelopeKind: sealed::Kind {
     /// Whether the envelope has room for headers.
     #[doc(hidden)]
     const CARRIES_HEADERS: bool;
-
-    /// The queue of such an envelope, as the publish layers over it are judged.
-    #[doc(hidden)]
-    type Queue<Publisher, Position>: FitsLayers<PublishIdentity>;
 }
 
 /// The envelope with headers beside the payload, what [`Lend`] and [`Take`] travel in.
-///
-/// Generic code asks for a publisher whose envelope has headers with
-/// `Publisher<Payload: PayloadForm<Envelope = Headered>>`. A service generic over its broker that
-/// adds a publish layer states that bound.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Headered;
 
@@ -414,12 +405,10 @@ pub struct PayloadOnly;
 
 impl EnvelopeKind for Headered {
     const CARRIES_HEADERS: bool = true;
-    type Queue<Publisher, Position> = HeaderedQueue<Publisher, Position>;
 }
 
 impl EnvelopeKind for PayloadOnly {
     const CARRIES_HEADERS: bool = false;
-    type Queue<Publisher, Position> = PayloadQueue<Publisher, Position>;
 }
 
 /// The forms a [`Bare`] envelope travels as: [`Lend`] and [`Take`]. Machinery.
@@ -434,9 +423,6 @@ impl WireForm for Lend {}
 impl WireForm for Take {}
 
 /// The declaration that an envelope has no headers: nothing travels beside the payload.
-///
-/// A publish layer that writes headers does not compile over a publisher that declares it. One
-/// that writes none (a `BarePublishLayer`) runs over it.
 ///
 /// It has two uses. A publisher names it as its [`Publisher::Payload`], over the form the payload
 /// travels in ([`Lend`] or [`Take`]). A subscription names it as its
@@ -1251,11 +1237,8 @@ pub trait Publisher: MaybeSendSync + Clone {
     /// the envelope by the destination's name declares [`Lend`] or [`Take`] and overrides this to
     /// answer per name; a policy fixed to one envelope without headers declares [`Bare`].
     /// A retry copy or a dead letter sent where this answers `false` is the payload alone.
-    /// The runtime asks when a subscription opens, for each reply a transform reads the answer
-    /// for, and for each retry copy or dead letter it publishes, and a publish layer may ask for
-    /// each publish, so the answer is one the publisher already holds. Where the answer is `false`
-    /// for a destination known at startup, a publish layer that writes headers is refused there.
-    /// A reply that carries its own bytes is not refused: it leaves without such a layer.
+    /// The runtime asks when a subscription opens and for each retry copy or dead letter it
+    /// publishes, so the answer is one the publisher already holds.
     fn carries_headers(&self, destination: &str) -> bool {
         let _ = destination;
         <<Self::Payload as PayloadForm>::Envelope as EnvelopeKind>::CARRIES_HEADERS

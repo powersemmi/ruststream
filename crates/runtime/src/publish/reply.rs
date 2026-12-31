@@ -8,8 +8,7 @@ use ruststream_core::{MaybeSend, MaybeSendSync, MaybeSync, Places};
 use serde::Serialize;
 
 use super::{
-    BatchPublishTransform, PublishContext, PublishPipeline, ReplyLeaf, Transactional,
-    TypedPublisher,
+    BatchPublishTransform, PublishContext, PublishPipeline, Transactional, TypedPublisher,
 };
 use crate::HeaderSet;
 use crate::codec::ActiveCodec as Codec;
@@ -171,7 +170,7 @@ impl fmt::Display for BatchRefusal<'_> {
 /// [`Transactional`] one (all replies of a batch inside one transaction). Sealed: implemented by
 /// exactly those two types. `Cx` is the originating batch handler's context type, threaded so the
 /// static [`PublishTransform`](crate::PublishTransform) reads the delivery while publishing each reply.
-pub trait ReplyPublisher<Cx = ()>: Sealed + ReplyLeaf + MaybeSendSync {
+pub trait ReplyPublisher<Cx = ()>: Sealed + MaybeSendSync {
     /// The payload form of the publisher underneath, so a batch's replies encode into what that
     /// form carries. See [`Publisher::Payload`].
     type Payload: PayloadForm;

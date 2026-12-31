@@ -36,7 +36,7 @@ use super::fold_batch::{
 };
 use super::fold_plan::{
     BatchWidth, Dispatched, OneTaskDispatch, OneTaskPlanned, OpenOneTaskRoute, OpenedDispatch,
-    SequentialPlan, require_kept_count, require_kept_headers,
+    SequentialPlan, require_kept_count,
 };
 use super::local::LocalPipeline;
 use super::routes::{AttemptsCounted, BatchRoute, SubscribeRoute};
@@ -502,12 +502,6 @@ where
         uncounted,
         path.as_ref(),
     )?;
-    require_kept_headers(
-        &route.name,
-        &route.delivery.declaration,
-        pipeline.counts_on_headers(),
-        path.as_ref(),
-    )?;
     Ok(OpenedDispatch {
         route,
         layers: layers.clone(),
@@ -568,12 +562,6 @@ where
         &route.name,
         &route.delivery.declaration,
         uncounted,
-        path.as_ref(),
-    )?;
-    require_kept_headers(
-        &route.name,
-        &route.delivery.declaration,
-        pipeline.counts_on_headers(),
         path.as_ref(),
     )?;
     Ok(OpenedBatchDispatch { route, plan, path })
