@@ -10,12 +10,14 @@
 //! - [Export][export]: [`Otel::builder`] configures the OTLP export while the app is built,
 //!   [`Otel::start`] installs the exporters and the `tracing` bridge inside the runtime and
 //!   returns the [`RunningOtel`] whose [`shutdown`](RunningOtel::shutdown) flushes them, and
-//!   [`Otel::consume_layer`] and [`Otel::publish_layer`] record the dispatch metrics listed on
-//!   [`Otel`].
+//!   [`Otel::consume_layer`] and [`Otel::publish_layer`] record the [dispatch metrics][metrics].
+//! - [Your own telemetry][own]: the service's instruments, subscriber and exporters.
 //!
 //! [observability]: https://powersemmi.github.io/ruststream/latest/components/observability/
 //! [propagation]: https://powersemmi.github.io/ruststream/latest/components/observability/otel-propagation/
 //! [export]: https://powersemmi.github.io/ruststream/latest/components/observability/otel-export/
+//! [metrics]: https://powersemmi.github.io/ruststream/latest/components/observability/otel-export/dispatch-metrics/
+//! [own]: https://powersemmi.github.io/ruststream/latest/components/observability/otel-export/own-telemetry/
 
 #[doc(inline)]
 pub use ruststream_observability::otel::*;

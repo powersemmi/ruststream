@@ -22,7 +22,7 @@ The layer writes the consumer's context into the delivery's working headers, whe
 It copies `traceparent` and `tracestate` from the working headers onto every reply, so the next service continues the same trace with the consumer span as the parent.
 `for_batch(otel.propagation())` puts it on a [batch reply](../subscribers/publishing/transforms/batch-transform.md).
 The headers are parsed and written by the OpenTelemetry SDK's W3C propagator, which follows the specification strictly.
-Propagation works with any `tracing` subscriber, or none; [Export](./otel-export.md) sends the spans to a collector.
+Propagation works with any `tracing` subscriber, or none; [Export](./otel-export/index.md) sends the spans to a collector.
 
 ## Example
 
