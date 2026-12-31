@@ -738,7 +738,10 @@ async fn a_header_refused_by_an_undeclared_publisher_is_logged_for_either_reply(
     ] {
         request(&tb, subscription).await;
         assert_lost_once(&tb, subscription, destination, sends);
-        let lines = logged(subscription, "publishing the message failed; message lost");
+        let lines = logged(
+            subscription,
+            "publishing the message failed and is not repeated; the message is lost unless the broker took it",
+        );
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(lines[0].contains(&cause_of(destination)), "{lines:?}");
     }

@@ -91,7 +91,7 @@ fn a_reply_the_bus_refuses_is_logged_with_its_subscription_and_message_type()
         lines[0].starts_with("WARN ruststream::dispatch:"),
         "{lines:?}"
     );
-    assert!(lines[0].contains("message lost"), "{lines:?}");
+    assert!(lines[0].contains("publishing the message failed and is not repeated; the message is lost unless the broker took it"), "{lines:?}");
     assert!(lines[0].contains("destination=answers"), "{lines:?}");
     assert!(
         lines[0].contains("message_type=embedded_diagnostics::refused_reply::Answer"),

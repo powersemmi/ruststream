@@ -443,7 +443,7 @@ async fn a_router_layer_that_refuses_fails_the_publish_it_wraps() {
     broker
         .published::<Receipt>("layers.receipts")
         .assert_called(0);
-    let lines = captured.lines_with("publishing the message failed; message lost");
+    let lines = captured.lines_with("publishing the message failed and is not repeated; the message is lost unless the broker took it");
     assert_eq!(lines.len(), 1, "{lines:?}");
     for needle in [
         "subscription=layers.requests",
@@ -499,7 +499,7 @@ async fn a_layer_that_refuses_a_retry_copy_loses_it_whichever_side_it_is_on() {
         broker
             .published::<Order>("layers.again")
             .assert_called_once();
-        let lines = captured.lines_with("message lost");
+        let lines = captured.lines_with("publishing the message failed");
         assert_eq!(lines.len(), 1, "on_app={on_app}: {lines:?}");
         for needle in [
             "subscription=layers.again",

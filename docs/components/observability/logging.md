@@ -13,7 +13,7 @@ The app selects the logger the framework reports through, and the `logging` feat
 
 ## The logger
 
-The framework reports while it dispatches, publishes and starts or stops the service, and it reports what it loses or refuses, such as a message that failed to decode, a publish that was lost, or an ack the broker does not support.
+The framework reports while it dispatches, publishes and starts or stops the service, and it reports what fails or is refused, such as a message that failed to decode, a publish that failed, or an ack the broker does not support.
 Each report names the subscription and the message type.
 Nothing is reported until the app selects a logger with [`logger`](api:ruststream::runtime::RustStream::logger), as the [example](#example) below does with `.logger(TracingLogger)`, imported from `ruststream::diagnostics`.
 
@@ -32,7 +32,7 @@ The same `logger` step exists on [`EmbeddedApp`](api:ruststream::runtime::Embedd
 
 The level is the way to silence a report.
 Every warning stays on, and the logger hands each event to its backend, so `RUST_LOG=ruststream=error`, `log::set_max_level` or defmt's level drops what the service does not want.
-Decode failures and lost publishes are at `WARN`.
+Decode failures and failed publishes are at `WARN`.
 
 The selection is process-wide, like the `log` crate's.
 Two apps in one process share one logger, and the app that starts last decides.

@@ -75,7 +75,10 @@ fn assert_refused_reply(lines: &[String]) {
         lines[0].starts_with("WARN ruststream::dispatch:"),
         "{lines:?}"
     );
-    assert!(lines[0].contains("message lost"), "{lines:?}");
+    assert!(
+        lines[0].contains("the message is lost unless the broker took it"),
+        "{lines:?}"
+    );
     assert!(lines[0].contains("subscription=quoted"), "{lines:?}");
     assert!(lines[0].contains("destination=answers"), "{lines:?}");
     assert!(

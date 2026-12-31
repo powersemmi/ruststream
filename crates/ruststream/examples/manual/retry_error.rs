@@ -304,7 +304,7 @@ mod batch_error {
                     // Each element's `.error` receives the failure of that element's copy.
                     HandlerOutcome::retry_after(RECHECK).error(async move |failures: Failures| {
                         for failed in failures {
-                            tracing::error!(id, error = %failed.error(), "the copy is lost");
+                            tracing::error!(id, error = %failed.error(), "the retry publish failed");
                             lost.lock().expect("lost").push(id);
                         }
                     })

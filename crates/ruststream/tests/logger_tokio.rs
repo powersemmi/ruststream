@@ -112,7 +112,10 @@ fn assert_lost_reply(lines: &[String]) {
         lines[0].starts_with("WARN ruststream::dispatch:"),
         "{lines:?}"
     );
-    assert!(lines[0].contains("message lost"), "{lines:?}");
+    assert!(
+        lines[0].contains("the message is lost unless the broker took it"),
+        "{lines:?}"
+    );
     assert!(lines[0].contains("subscription=jobs"), "{lines:?}");
     assert!(lines[0].contains("message_type="), "{lines:?}");
     assert!(lines[0].contains("logger_tokio::Answer"), "{lines:?}");

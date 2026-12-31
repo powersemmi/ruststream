@@ -156,7 +156,7 @@ async fn a_failed_reply_publish_acks_the_whole_batch_and_logs_it() {
         broker.published::<Confirmation>("confirmations").decoded(),
         [Confirmation { id: 1 }],
     );
-    let lines = captured.lines_with("batch reply publish failed; replies lost");
+    let lines = captured.lines_with("batch reply publish failed and is not repeated; the replies are lost unless the broker took them");
     assert_eq!(lines.len(), 1, "{lines:?}");
     for needle in [
         "subscription=orders",

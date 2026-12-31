@@ -95,7 +95,7 @@ A core that fails or panics stops the others, and `run` returns the failure of t
 
 ## Diagnostics
 
-The runner reports what happens to the service (startup, a lost reply, a handler that panicked, a core that failed) through the logger the app selects, and reports nothing until it selects one: the app above selects `TracingLogger` with `.logger(TracingLogger)`.
+The runner reports what happens to the service (startup, a failed reply, a handler that panicked, a core that failed) through the logger the app selects, and reports nothing until it selects one: the app above selects `TracingLogger` with `.logger(TracingLogger)`.
 
 [`logger`](api:ruststream::runtime::compio::RustStream::logger) is applied when the app starts, before the brokers connect.
 `TracingLogger` is always available on compio; `LogLogger` needs the `log` feature.
