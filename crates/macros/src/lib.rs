@@ -1054,11 +1054,17 @@ pub fn derive_out_messages(item: TokenStream) -> TokenStream {
 /// * `#[in_messages(header = "event")]` with `#[in_messages(value = "..")]` on every variant:
 ///   the header's value names the variant, the document carries the header with its `const`
 ///   value in each message's headers schema, and a missing header or an unknown value is a
-///   decode error naming the header and the value seen.
+///   decode error naming the header and the value seen. The variant it names decodes once.
 ///
 /// Every variant wraps exactly one model, each model derives `MessageInfo`, a model appears
 /// once, the enum takes no generic parameters, and the enum derives no `MessageInfo` of its
-/// own: a set is not a message.
+/// own: a set is not a message. A variant owns its model, so a type that borrows the payload
+/// cannot be one.
+///
+/// A `serde` enum with `#[serde(tag = "..")]` or `#[serde(untagged)]` is an ordinary input type
+/// rather than a set: it covers `serde` formats only, and the document shows one message for it.
+/// The tagged form buffers the whole payload per delivery, and the untagged form needs a
+/// self-describing format.
 ///
 /// The header names the model:
 ///

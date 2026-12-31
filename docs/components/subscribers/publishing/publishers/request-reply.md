@@ -28,7 +28,7 @@ The time counts from the sending.
 [`RequestError`](api:ruststream::runtime::RequestError) says which step failed: `NotSent`, `TimedOut`, `Failed` when the broker failed before the response came, or `Decode`.
 After `Failed` and `TimedOut` the request may have reached the other service, so a retry may ask it twice.
 
-The response is read by the rules of a handler's [input](../../index.md): a `serde` type, a type that reads its own bytes, or a [message set](../../message-sets.md) where there are several responses.
+The response is read by the rules of a handler's [input](../../index.md): a `serde` type, a type that reads its own bytes, or a [message set](../../message-sets/index.md) where there are several responses.
 
 What reads a response is the first of these that is named:
 
@@ -39,7 +39,7 @@ What reads a response is the first of these that is named:
 A codec named after `.request()` is for the one response that differs, and the generated document keeps reporting the codec of the mount site for it.
 A type that reads its own bytes takes no codec, so naming one for it at the call does not compile.
 
-A handler leaves the codec of its responses to the mount site, unless the response is a [set](../../message-sets.md) declared with `by_codec`, whose variants the codec tells apart.
+A handler leaves the codec of its responses to the mount site, unless the response is a [set](../../message-sets/by-codec.md) declared with `by_codec`, whose variants the codec tells apart.
 Such a handler names the codec in the type of its slot, `Out<impl Requester<Registry>, Marker>`, or `ResponseCodec = Registry` on its [`OutEntry`](api:ruststream::runtime::OutEntry::ResponseCodec) in the manual form.
 A mount site that reads the responses with another codec then does not compile.
 

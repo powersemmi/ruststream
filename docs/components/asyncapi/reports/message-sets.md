@@ -10,7 +10,7 @@ import TabItem from '@theme/TabItem';
 
 # Message sets
 
-A subscription over an [`InMessages`](../../subscribers/message-sets.md) set lists one message per variant, each with its own name, description, headers and content type.
+A subscription over an [`InMessages`](../../subscribers/message-sets/index.md) set lists one message per variant, each with its own name, description, headers and content type.
 
 The `receive` operation names every model of the set, and the channel carries one message component per model.
 A `serde` model reports the content type of the codec of the mount and its payload schema; a model that reads its own bytes reports neither, by design, and is not counted by [`messages_without_schema`](api:ruststream::asyncapi::Spec::messages_without_schema).

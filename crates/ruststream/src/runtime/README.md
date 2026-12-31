@@ -52,7 +52,11 @@ below shows its attribute form and its manual form ([`subscriber`], [`Handle`]) 
   several message types on one subscription, declared as an enum that derives
   [`InMessages`](macro@crate::InMessages); a rule picks the variant (a header, a function, the
   frame the decode codec reads (`by_codec`), or the order of the variants), each model decodes through its own lane ([`InVariant`]), and the
-  document lists one message per variant ([`IncomingMessageMetadata`]).
+  document lists one message per variant ([`IncomingMessageMetadata`]). One page per rule:
+  [by header](https://powersemmi.github.io/ruststream/latest/components/subscribers/message-sets/by-header/),
+  [by function](https://powersemmi.github.io/ruststream/latest/components/subscribers/message-sets/by-function/),
+  [by codec](https://powersemmi.github.io/ruststream/latest/components/subscribers/message-sets/by-codec/),
+  [by order](https://powersemmi.github.io/ruststream/latest/components/subscribers/message-sets/by-order/).
 
 ## Messages
 
