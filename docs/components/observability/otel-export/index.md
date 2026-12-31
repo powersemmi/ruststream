@@ -71,7 +71,7 @@ An endpoint left unset comes from the standard `OTEL_EXPORTER_OTLP_*` environmen
 ## Traces and logs
 
 `start` installs a `tracing` subscriber that bridges spans into the tracer, so the spans of [Propagation](../otel-propagation.md) are exported with no further wiring.
-With the `logging` feature, the bridge and the [console logger](../logging.md) the generated `main` installs share one subscriber, in either order, and the log filter applies to the exported spans.
+With the `logging` feature, the bridge and the [console logger](../logging/console.md) the generated `main` installs share one subscriber, in either order, and the log filter applies to the exported spans.
 A service with a subscriber of its own turns the bridge off, or `start` fails: see [Your own telemetry](./own-telemetry.md).
 
 ## Dashboard and metrics

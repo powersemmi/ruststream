@@ -65,6 +65,6 @@ Read [Retries](./retries.md) when a handler asks for a message again later, or r
 
 Read [Batches](./batches.md) when a handler takes several messages at once.
 
-The app selects a logger with `.logger(LogLogger)` or `.logger(DefmtLogger)`, and nothing is reported until it does: see [Logging](../../observability/logging.md).
+The app selects a logger with `.logger(LogLogger)` or `.logger(DefmtLogger)`, and nothing is reported until it does: see [Logging](../../observability/logging/index.md).
 
 The embedded `TestApp` runs the service on the host: see [Testing an embedded app](../testing/embedded-app.md).
