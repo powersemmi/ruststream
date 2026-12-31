@@ -61,7 +61,7 @@ Depth:
    async `pair` builds the live `Publisher`; `Publisher: Clone`. `Publisher::Payload` is `Lend`
    (the client only reads the bytes) or `Take` (the client keeps a `BytesMut`), inside `Bare<..>`
    where the publisher writes no headers.
-   `Publisher::Options` holds the per-message settings, every field optional. `publish` returns
+   `Publisher::Options` holds the per-message settings, every field optional. `send` returns
    `PublishOutcome<'msg, Self::Error, Self::Payload>`: a refusal hands the unsent message back
    with `PublishMessageError::with_message(error, msg)`, or a bare error converts with `.into()` or
    `?`. `DefaultPublish` on the connected form names the policy replies and retry copies use.

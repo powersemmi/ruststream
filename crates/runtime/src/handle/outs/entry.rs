@@ -34,9 +34,6 @@ use crate::{
     PublishMessageError, PublishOutcome, PublishPolicy, Publisher, Requester,
     TransactionalPublisher,
 };
-// The slot forwards the deprecated trait too.
-#[allow(deprecated)]
-use crate::RequestReply;
 
 /// One arena entry: the wired live value of the marker `M`, plus the publish path the include
 /// site gave it - its encode codec and the pipeline every message leaving the slot travels.
@@ -529,25 +526,6 @@ where
                 .expect("a publish path with no layer reaches the publisher"));
         };
         Ok(SlotPending::new(sent, Pipe::from_publish_error))
-    }
-}
-
-// The deprecated round trip, for the services written before the builder's `.request()`.
-#[allow(deprecated)]
-impl<M: OutSlot, W: RequestReply, E: Clone + MaybeSendSync, Pipe: OutPipeline<W>, Body> RequestReply
-    for Slot<M, W, E, Pipe, Body>
-{
-    type Reply = W::Reply;
-
-    async fn request(
-        &self,
-        msg: OutgoingFor<'_, Self::Payload>,
-        timeout: Duration,
-    ) -> Result<Self::Reply, Self::Error> {
-        let request = self.wired.request(msg, timeout);
-        #[cfg(feature = "testing")]
-        let request = self.anchor.scoped(publishing_to(self.origin, request));
-        request.await.map_err(Pipe::from_publish_error)
     }
 }
 

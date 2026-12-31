@@ -983,38 +983,6 @@ pub trait Publisher: MaybeSendSync + Clone {
     /// ```
     type Options: Clone + Send + Sync + 'static;
 
-    /// Publishes a message to the broker, past the message builder.
-    ///
-    /// A service publishes with [`message(..).publish()`](https://docs.rs/ruststream/latest/ruststream/runtime/trait.PublishExt.html#method.message):
-    /// the builder resolves the destination, the codec and the headers, and the publish goes
-    /// through the transforms of the mount site and is seen by the test harness. A broker
-    /// implements [`send`](Self::send). A publisher that implements this method instead of `send`
-    /// works the same: each of the two calls the other by default.
-    ///
-    /// # Cancel safety
-    ///
-    /// As [`send`](Self::send).
-    ///
-    /// # Errors
-    ///
-    /// As [`send`](Self::send).
-    #[deprecated(
-        since = "0.8.1",
-        note = "publish through the message builder: `publisher.message(&value).publish()`; a \
-                broker implements `send`"
-    )]
-    fn publish<'msg>(
-        &self,
-        msg: OutgoingFor<'msg, Self::Payload>,
-        options: Option<&Self::Options>,
-    ) -> impl Future<Output = PublishOutcome<'msg, Self::Error, Self::Payload>> + MaybeSend {
-        // An async block, so that a publisher with neither method is refused by the build at this
-        // line, instead of a call that never ends.
-        async move {
-            self.send(msg, options, FromFramework::__VALUE).await // implement `send`: this publisher has neither `send` nor `publish`
-        }
-    }
-
     /// Sends a message to the broker, with the per-message settings the call site adjusted: the
     /// method a broker implements.
     ///
@@ -1038,33 +1006,6 @@ pub trait Publisher: MaybeSendSync + Clone {
     /// as it was written, so `Vec::from(payload)` and [`BytesMut::freeze`](crate::BytesMut::freeze) turn it into what
     /// the client speaks with no copy of the body; only a publish lending bytes the framework
     /// does not own is copied into that buffer.
-    ///
-    /// Every broker implements this method. It has a default only for the crates written before
-    /// it, which implement [`publish`](Self::publish): the two call each other, so a publisher
-    /// with neither does not build where it is used. The error is a recursion at the default of
-    /// `publish`, on a line that says which method to write.
-    ///
-    /// ```compile_fail
-    /// use ruststream::runtime::PublishExt;
-    /// use ruststream::{Lend, Outgoing, Publisher, Serialized};
-    ///
-    /// #[derive(Clone)]
-    /// struct Neither;
-    ///
-    /// impl Publisher for Neither {
-    ///     type Payload = Lend;
-    ///     type Error = std::io::Error;
-    ///     type Options = ();
-    /// }
-    ///
-    /// #[derive(Outgoing, Serialized)]
-    /// struct Order(Vec<u8>);
-    ///
-    /// # fn main() {
-    /// let order = Order(b"{}".to_vec());
-    /// drop(Neither.message(&order).to("orders").publish());
-    /// # }
-    /// ```
     ///
     /// # Cancel safety
     ///
@@ -1134,12 +1075,7 @@ pub trait Publisher: MaybeSendSync + Clone {
         msg: OutgoingFor<'msg, Self::Payload>,
         options: Option<&Self::Options>,
         by: FromFramework,
-    ) -> impl Future<Output = PublishOutcome<'msg, Self::Error, Self::Payload>> + MaybeSend {
-        let _ = by;
-        // The crates that implement `publish` are the subject of this default.
-        #[allow(deprecated)]
-        self.publish(msg, options)
-    }
+    ) -> impl Future<Output = PublishOutcome<'msg, Self::Error, Self::Payload>> + MaybeSend;
 
     /// [`send`](Self::send) with the refused message returned owned: moved into a box with
     /// `alloc`, and without it into one of `places`, which the side that publishes keeps.

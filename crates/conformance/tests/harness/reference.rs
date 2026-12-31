@@ -62,18 +62,6 @@ async fn memory_broker_clones_close_with_the_original() {
 
 #[allow(clippy::redundant_closure, clippy::redundant_closure_for_method_calls)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn memory_broker_passes_request_reply_suite() {
-    capabilities::request_reply(
-        MemoryBroker::new,
-        |name| MemorySource::new(name),
-        |broker| broker.requester(),
-        |broker| broker.publisher(),
-    )
-    .await;
-}
-
-#[allow(clippy::redundant_closure, clippy::redundant_closure_for_method_calls)]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn memory_broker_passes_requester_suite() {
     capabilities::requester(
         MemoryBroker::new,

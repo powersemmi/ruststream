@@ -26,15 +26,12 @@ use core::time::Duration;
 use crate::metadata::OutgoingMessageMetadata;
 use crate::publish::{DestinationUse, Names, Reads};
 #[cfg(feature = "testing")]
-use crate::testing::coordinator::{PipelinePublish, record_slot_publish};
+use crate::testing::coordinator::record_slot_publish;
 use crate::{
     CallerName, ConnectedBroker, FixedName, FromFramework, HeaderSet, NameTemplate,
     OutgoingDestination, OutgoingFor, OwnedTransactions, PublishOutcome, Publisher, Requester,
     TransactionalPublisher,
 };
-// The slot forwards the deprecated trait too.
-#[allow(deprecated)]
-use crate::RequestReply;
 
 mod position;
 
@@ -671,34 +668,6 @@ impl<P: Requester, M: OutSlot> SlotPublisher<P, M> {
         #[cfg(feature = "testing")]
         hooks.run().await;
         sent
-    }
-}
-
-// The deprecated round trip, for the services written before the builder's `.request()`.
-#[allow(deprecated)]
-impl<P: RequestReply, M: OutSlot> RequestReply for SlotPublisher<P, M> {
-    type Reply = P::Reply;
-
-    async fn request(
-        &self,
-        msg: OutgoingFor<'_, Self::Payload>,
-        timeout: Duration,
-    ) -> Result<Self::Reply, Self::Error> {
-        // A request takes no call-site options, so what it carried is the policy's defaults.
-        #[cfg(feature = "testing")]
-        let hooks = record_slot_publish::<P::Options, _>(M::NAME, &msg, None);
-        // A request reaches the broker directly rather than through the publish pipeline, so it
-        // is recorded here for the channel view as well.
-        #[cfg(feature = "testing")]
-        let recorded = PipelinePublish::capture::<_, P::Options>(&msg, None);
-        let reply = self.inner.request(msg, timeout).await;
-        #[cfg(feature = "testing")]
-        if reply.is_ok() {
-            recorded.sent().await;
-        }
-        #[cfg(feature = "testing")]
-        hooks.run().await;
-        reply
     }
 }
 
