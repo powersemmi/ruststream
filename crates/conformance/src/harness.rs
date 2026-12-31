@@ -26,7 +26,10 @@ use std::time::Duration;
 use futures::StreamExt;
 #[cfg(doc)]
 use ruststream_core::Subscribe;
-use ruststream_core::{Headers, OutgoingFor, OutgoingMessage, PayloadForm, Settle};
+use ruststream_core::{
+    ConnectedBroker, CopyPath, Headers, OutgoingFor, OutgoingMessage, PayloadForm, Settle,
+    Subscriber, SubscriptionSource,
+};
 #[cfg(doc)]
 use ruststream_runtime::testing::{InProcess, TestableBroker};
 use tokio::time::timeout;
@@ -96,6 +99,32 @@ pub(crate) fn set_header(headers: &mut Headers, name: &'static str, value: &'sta
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(2);
 const NEGATIVE_WAIT: Duration = Duration::from_millis(100);
+
+/// Whether a subscription of `Src` says its deliveries carry headers: the type of its source
+/// reads them, and so does the subscriber it opens.
+pub(crate) const fn says_headers<C, Src>() -> bool
+where
+    C: ConnectedBroker,
+    Src: SubscriptionSource<C>,
+{
+    <Src::Copies as CopyPath>::READS_HEADERS && <Src::Subscriber as Subscriber>::READS_HEADERS
+}
+
+/// Fails when a delivery carries one of `sent`, on a subscription that says it reads no headers.
+pub(crate) fn assert_reads_no_headers<'a, M: Settle>(
+    msg: &M,
+    sent: impl IntoIterator<Item = &'a str>,
+    check: &str,
+) {
+    for name in sent {
+        assert!(
+            msg.headers().get(name).is_none(),
+            "{check}: the subscription says it reads no headers, and the delivery carries \
+             {name:?}; a subscription whose deliveries carry headers leaves \
+             `Subscriber::READS_HEADERS` true and reads them through its source's `Copies`",
+        );
+    }
+}
 
 pub(crate) async fn expect_next<S, M, E>(stream: &mut S, label: &str) -> M
 where

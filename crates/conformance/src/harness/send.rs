@@ -209,6 +209,12 @@ impl<B: InProcess> Broker for InProcessBroker<B> {
 ///   from the stopped runtimes. A delivery received before the shutdown and settled with
 ///   `nack(requeue = true)` after it must answer an error, or come back: on its own subscription or
 ///   on a new connection.
+/// * **Headers.** A subscription says whether its deliveries carry headers: the type of its
+///   source's [`Copies`](SubscriptionSource::Copies) and
+///   [`Subscriber::READS_HEADERS`](ruststream_core::Subscriber::READS_HEADERS) of what it opens.
+///   One that says yes receives the headers it was published with byte for byte, or the publish is
+///   refused; one that says no receives each payload without them. A broker with two formats
+///   calls this check once per format, with the source of that format.
 ///
 /// Two lifecycle checks need something only the broker can say and are called separately:
 /// [`lifecycle::shutdown_flushes`](crate::lifecycle::shutdown_flushes) (what a shutdown must

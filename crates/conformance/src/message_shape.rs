@@ -29,6 +29,7 @@ use futures::{Stream, StreamExt};
 use serde_json::Value;
 use tokio::time::{Instant, timeout, timeout_at};
 
+use super::harness::{assert_reads_no_headers, says_headers};
 use super::helpers::unique_subject;
 #[cfg(feature = "asyncapi")]
 use ruststream_asyncapi::build_spec;
@@ -115,7 +116,8 @@ where
     let sent = publish_every_shape(&publisher, &subject).await;
     {
         let mut stream = std::pin::pin!(subscriber.stream());
-        receive_every_shape(&mut stream, &sent).await;
+        let says = says_headers::<Connected<B>, Src>();
+        receive_every_shape(&mut stream, &sent, says).await;
     }
 
     // Closed before the ladder subscribes: a consumer group that still counts this subscription
@@ -227,7 +229,7 @@ async fn publish_every_shape<Pub: Publisher>(publisher: &Pub, subject: &str) -> 
 /// Reads until every message that must arrive did, in whatever order the transport delivers them
 /// (a partitioned one spreads unkeyed records over partitions), then watches for a refused one
 /// arriving late. A redelivery of an accepted message is the transport's right and is settled.
-async fn receive_every_shape<S, M, E>(stream: &mut S, sent: &[Sent])
+async fn receive_every_shape<S, M, E>(stream: &mut S, sent: &[Sent], says_headers: bool)
 where
     S: Stream<Item = Result<M, E>> + Unpin,
     M: Settle,
@@ -270,6 +272,11 @@ where
                     &format!("the publish carrying {label}"),
                 );
             }
+            Awaited::Carrying(case) if !says_headers => assert_reads_no_headers(
+                &msg,
+                case.headers.iter().map(|(name, _)| name),
+                "header round trip",
+            ),
             Awaited::Carrying(case) => {
                 for (name, value) in case.headers.iter() {
                     assert_eq!(
