@@ -23,6 +23,7 @@
 // The shared body serves the local contract, whose futures carry no Send.
 #![allow(clippy::future_not_send)]
 
+use super::base::{settle_base, sink_base};
 use super::left_out::LeftOut;
 use core::error::Error as StdError;
 
@@ -364,8 +365,11 @@ impl<W, Head: PublishLayer + Clone, Tail: PublishPipeline + Clone> OutPipeline<W
     {
         // The pipeline mutates the message, so the borrowed publish takes ownership of its parts
         // here; only a slot that actually has middleware pays for that.
+        // What the constants did for this name, so that a stage that renames can undo it.
+        let (_, laid) = sink_base(&leaf, msg.name());
         let (name, payload, headers) = msg.into_owned_parts();
         let mut out = <W::Payload as PayloadForm>::rebuilt(name.into(), payload, headers);
+        out.seed_base(laid);
         // The middleware rewrites the message in place, so a refusal reports the message as the
         // stages left it, which is the one that was sent.
         self.run(&mut out, leaf, options).await.map_err(|error| {
@@ -414,11 +418,16 @@ where
     {
         // The transforms mutate the message and the call's settings, so both are taken by value
         // here; only a slot that actually mounts one pays for that.
+        // What the constants did for this name, so that a stage that renames can undo it.
+        let (_, laid) = sink_base(&leaf, msg.name());
         let (name, payload, headers) = msg.into_owned_parts();
         let mut out = <W::Payload as PayloadForm>::rebuilt(name.into(), payload, headers);
+        out.seed_base(laid);
         let mut resolved = options.cloned();
         self.stack
             .apply(&mut out, &mut resolved, &SlotContext::new(self.slot));
+        // A layer below sees the constants of the destination the transforms left.
+        settle_base(&mut out, leaf);
         // The rebuilt message is spent here, so what the transforms wrote moves on rather than
         // being copied on, and only what the transport needs alive travels with the send.
         let mut kept = <W::Payload as PayloadForm>::Spent::default();

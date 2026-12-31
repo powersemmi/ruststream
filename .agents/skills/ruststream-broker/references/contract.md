@@ -244,9 +244,11 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
   one that cannot hold a message back, and the conformance suite passes on it. A handle that
   carries a constant for a run of messages (a tenant, a producer name, a schema id) returns it from
   `base_headers` rather than writing it inside `publish`; the builder writes the call site's
-  headers over that base key by key. A delivery setting is not one of those - it belongs to the
-  message, as a field of `Options`. Errors and logs are self-explanatory: name the subscription and
-  the type involved, not just the raw error.
+  headers over that base key by key. The base goes on a message only where
+  `carries_headers(destination)` answers yes, and a `Transaction` of a publisher that picks by name
+  answers it, and returns `base_headers`, as that publisher does. A delivery setting is not one of
+  those - it belongs to the message, as a field of `Options`. Errors and logs are self-explanatory:
+  name the subscription and the type involved, not just the raw error.
 - Ship a `cargo generate` template per transport or topology (`templates/nats`, `templates/nats-js`)
   and render plus `cargo check` it in your own CI, so an API change breaks your build rather than a
   user's first one. Template blocks are additive only, and the package manifest is

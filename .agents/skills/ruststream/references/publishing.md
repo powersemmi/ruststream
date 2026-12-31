@@ -260,8 +260,9 @@ out.message(&Export(bytes)).to("egress").publish().await?;
 A message declaring `headers = Meta` publishes only with `.with_headers(&meta)` - forgetting it,
 or passing another type, does not compile. `with_headers` also takes an already-built `HeaderMap`
 by value. A `Serialize` type owned by another crate cannot derive `Outgoing`: wrap it in a newtype
-that does. The publisher may add a base of its own (`base_headers`, a tenant or a producer name);
-the builder lays that base down first and writes the call site's headers over it, key by key.
+that does. The publisher may add a base of its own (`base_headers`, a tenant or a producer name),
+which goes on a message only where its destination keeps headers; the builder lays that base down
+first and writes the call site's headers over it, key by key.
 
 ## Broker settings per message
 
@@ -314,8 +315,8 @@ or changes the payload). A layer that writes headers implements `PublishLayer`: 
 messages of a publisher have headers, and is left out where they have none (`Bare<..>`, or
 `carries_headers(destination)` answers no). A left-out layer does not run at all, and the other
 layers run. The choice is made for each publisher, not for each subscription, by the destination the
-message has when it reaches the layer. A `Serialized` reply follows the same rule and takes the
-publisher's `base_headers` where its destination has headers. The app warns of each layer and
+message has when it reaches the layer. A publisher's `base_headers` go on a message only where the
+destination it leaves for keeps headers, whichever stage named it. The app warns of each layer and
 destination left out, at startup or at the first such publish. A service generic over its broker
 adds a publish layer with no extra bound. A header the call site or a transform set is refused by a
 publisher that writes none to the destination; a retry copy or a dead letter leaves there as the

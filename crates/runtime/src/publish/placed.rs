@@ -153,4 +153,8 @@ impl<P: Publisher, const N: usize> PublishSink for SharedPlaces<'_, P, N> {
     fn base_headers(&self) -> Option<&HeaderSet> {
         self.0.publisher.base_headers()
     }
+
+    fn carries_headers(&self, destination: &str) -> bool {
+        self.0.publisher.carries_headers(destination)
+    }
 }

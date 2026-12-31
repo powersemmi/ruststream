@@ -397,8 +397,8 @@ impl<Layers, State, Pipeline> RustStream<Layers, State, Pipeline, Setup> {
     /// opens run no publish layer.
     ///
     /// A `Serialized` reply runs the publish layers as an encoded one does, with no codec and no
-    /// reply transform. It takes the publisher's
-    /// [`base_headers`](crate::Publisher::base_headers) where its destination keeps headers.
+    /// reply transform. A publisher's [`base_headers`](crate::Publisher::base_headers) go on a
+    /// message only where the destination it leaves for keeps headers.
     #[must_use]
     pub fn publish_layer<M>(
         self,

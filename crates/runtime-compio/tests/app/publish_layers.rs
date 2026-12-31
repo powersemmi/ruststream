@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use compio::runtime::Runtime;
 use ruststream::memory::local::{
-    ConnectedLocalMemoryBroker, LocalMemoryBroker, LocalMemoryPublish, LocalMemoryPublisher,
-    LocalMemorySource,
+    ConnectedLocalMemoryBroker, LocalMemoryBroker, LocalMemoryError, LocalMemoryPublish,
+    LocalMemoryPublisher, LocalMemorySource,
 };
 use ruststream::runtime::compio::{App, AppInfo, RustStream, Setup};
 use ruststream::runtime::{
@@ -17,8 +17,8 @@ use ruststream::runtime::{
 use ruststream::testing::compio::TestApp;
 use ruststream::{
     AddressesCopies, Broker, Connected, DefaultPublish, FromFramework, HeaderMap, OutSlot,
-    Outgoing, OutgoingFor, PairError, PublishOutcome, PublishPolicy, Publisher, Serialized,
-    Subscribe, nonzero, subscriber,
+    Outgoing, OutgoingFor, PairError, PublishMessageError, PublishOutcome, PublishPolicy,
+    Publisher, Serialized, Subscribe, nonzero, subscriber,
 };
 use serde::{Deserialize, Serialize};
 
@@ -695,6 +695,110 @@ fn the_clones_of_a_slot_are_told_once_and_two_slots_once_each() -> Result<(), Bo
         }
         let lines = captured.lines_with("is left out of the publish");
         assert_eq!(lines.len(), 2, "{lines:#?}");
+        tb.shutdown().await?;
+        Ok(())
+    })
+}
+
+/// [`Based`] over queues whose `bare.` names have no headers: it refuses a message with some there.
+#[derive(Clone)]
+struct Selective(Based);
+
+impl Publisher for Selective {
+    type Payload = <LocalMemoryPublisher<8> as Publisher>::Payload;
+    type Error = <LocalMemoryPublisher<8> as Publisher>::Error;
+    type Options = <LocalMemoryPublisher<8> as Publisher>::Options;
+
+    async fn send<'msg>(
+        &self,
+        msg: OutgoingFor<'msg, Self::Payload>,
+        options: Option<&Self::Options>,
+        by: FromFramework,
+    ) -> PublishOutcome<'msg, Self::Error, Self::Payload> {
+        if !self.carries_headers(msg.name()) && !msg.headers().is_empty() {
+            return Err(PublishMessageError::new(LocalMemoryError::ShutDown));
+        }
+        self.0.send(msg, options, by).await
+    }
+
+    fn base_headers(&self) -> Option<&HeaderMap> {
+        self.0.base_headers()
+    }
+
+    fn carries_headers(&self, destination: &str) -> bool {
+        !destination.starts_with("bare.")
+    }
+}
+
+struct SelectivePublish;
+
+impl PublishPolicy<ConnectedLocalMemoryBroker<8>> for SelectivePublish {
+    type Live = Selective;
+
+    async fn pair(
+        self,
+        connected: &ConnectedLocalMemoryBroker<8>,
+    ) -> Result<Self::Live, PairError> {
+        Ok(Selective(BasedPublish.pair(connected).await?))
+    }
+}
+
+#[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
+#[outgoing(name = "bare.receipts")]
+struct BareReceipt {
+    id: u32,
+}
+
+#[derive(OutSlot)]
+#[publishes(Order)]
+struct Selected;
+
+#[subscriber("layers.selected", reply)]
+async fn answer_selected(order: &Order) -> BareReceipt {
+    BareReceipt { id: order.id }
+}
+
+#[subscriber("layers.selected-slot")]
+async fn forward_selected(
+    order: &Order,
+    Out(out): Out<impl Publisher, Selected>,
+) -> HandlerOutcome {
+    match out.message(order).to("bare.forwarded").publish().await {
+        Ok(()) => HandlerOutcome::ack(),
+        Err(_) => HandlerOutcome::drop(),
+    }
+}
+
+#[test]
+fn a_publishers_base_is_left_off_a_name_without_headers() -> Result<(), Box<dyn Error>> {
+    let app = RustStream::new(AppInfo::new("layers", "0.1.0"))
+        .publish_layer(Tag("a"))
+        .with_broker(Bus::new(), |b| {
+            b.include(answer_selected)
+                .out_reply(SelectivePublish)
+                .include(forward_selected)
+                .out(Selected, SelectivePublish)
+        });
+
+    Runtime::new()?.block_on(async {
+        let tb = TestApp::start(app).await?;
+        for to in ["layers.selected", "layers.selected-slot"] {
+            tb.broker::<Bus>()
+                .message(&Order { id: 1 })
+                .to(to)
+                .publish()
+                .await?;
+            tb.settle().await?;
+        }
+        for name in ["bare.receipts", "bare.forwarded"] {
+            let published = tb.broker::<Bus>().published::<Order>(name);
+            let published = published.assert_called_once();
+            assert_eq!(
+                published.messages()[0].headers().get_str("x-tenant"),
+                None,
+                "{name}"
+            );
+        }
         tb.shutdown().await?;
         Ok(())
     })

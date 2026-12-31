@@ -7,8 +7,8 @@ use crate::codec::ActiveCodec as Codec;
 #[cfg(ruststream_default_codec)]
 use crate::codec::DefaultCodec;
 use crate::{
-    FromFramework, HeaderSet, MaybeSend, MaybeSendSync, OutgoingFor, PayloadForm, Publisher,
-    Transaction,
+    EnvelopeKind, FromFramework, HeaderSet, MaybeSend, MaybeSendSync, OutgoingFor, PayloadForm,
+    Publisher, Transaction,
 };
 use ruststream_core::{PlaceRoom, Places};
 pub use ruststream_core::{SinkOutcome, SinkRefusal};
@@ -106,10 +106,20 @@ pub trait PublishSink: MaybeSend {
     /// This is where [`Publisher::base_headers`] and [`Transaction::base_headers`] reach the
     /// builder: the blanket impls forward theirs, and a sink of the runtime's own (the erased
     /// publisher behind deferred redelivery, the test harness's injection point) forwards
-    /// whatever it wraps. The builder starts the outgoing header map from this and writes the
-    /// publish's headers over it key by key, so the call site has the last word.
+    /// whatever it wraps. Where the destination keeps headers
+    /// ([`carries_headers`](Self::carries_headers)), the builder starts the outgoing header map
+    /// from this and writes the publish's headers over it key by key, so the call site has the
+    /// last word.
     fn base_headers(&self) -> Option<&HeaderSet> {
         None
+    }
+
+    /// Whether what the sink sends to `destination` keeps headers, which decides whether
+    /// [`base_headers`](Self::base_headers) go on the message: [`Publisher::carries_headers`] and
+    /// [`Transaction::carries_headers`] reach the builder here.
+    fn carries_headers(&self, destination: &str) -> bool {
+        let _ = destination;
+        <<Self::Payload as PayloadForm>::Envelope as EnvelopeKind>::CARRIES_HEADERS
     }
 }
 
@@ -134,6 +144,10 @@ impl<P: Publisher> PublishSink for &P {
 
     fn base_headers(&self) -> Option<&HeaderSet> {
         (**self).base_headers()
+    }
+
+    fn carries_headers(&self, destination: &str) -> bool {
+        (**self).carries_headers(destination)
     }
 }
 
@@ -162,6 +176,10 @@ impl<T: Transaction> PublishSink for &mut T {
 
     fn base_headers(&self) -> Option<&HeaderSet> {
         (**self).base_headers()
+    }
+
+    fn carries_headers(&self, destination: &str) -> bool {
+        (**self).carries_headers(destination)
     }
 }
 
@@ -197,6 +215,10 @@ impl<P: KeepsPlaces> PublishSink for KeptPlaces<'_, P> {
 
     fn base_headers(&self) -> Option<&HeaderSet> {
         self.0.base_headers()
+    }
+
+    fn carries_headers(&self, destination: &str) -> bool {
+        self.0.carries_headers(destination)
     }
 }
 

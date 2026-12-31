@@ -35,6 +35,8 @@ enum TxFault {
     /// A transaction opened once the handle has met the shut-down bus fails to open. The honest
     /// answer of a client whose transactions need the connection.
     RefusesLateTransaction,
+    /// A transaction answers `carries_headers` otherwise than its publisher does.
+    AnswersForHeadersByItself,
 }
 
 /// One message a double's transaction buffers until the commit.
@@ -281,6 +283,10 @@ impl Transaction for FaultyTransaction {
     fn abort(self) -> impl Future<Output = Result<(), MemoryError>> {
         ready(Ok(()))
     }
+
+    fn carries_headers(&self, _destination: &str) -> bool {
+        !matches!(self.fault, TxFault::AnswersForHeadersByItself)
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -366,6 +372,17 @@ async fn owned_transactions_pass_a_transaction_refused_after_shutdown() {
         MemoryBroker::new,
         |name| MemorySource::new(name),
         |broker| FaultyOwnedPublisher::new(broker, TxFault::RefusesLateTransaction),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[should_panic(expected = "owned_transactions: a transaction must answer `carries_headers` as")]
+async fn owned_transactions_catch_a_transaction_that_answers_for_headers_by_itself() {
+    owned_transactions(
+        MemoryBroker::new,
+        |name| MemorySource::new(name),
+        |broker| FaultyOwnedPublisher::new(broker, TxFault::AnswersForHeadersByItself),
     )
     .await;
 }

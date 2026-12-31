@@ -40,6 +40,7 @@ mod sealed {
 }
 
 mod bare;
+mod base;
 mod builder;
 #[cfg(ruststream_alloc)]
 mod dynamic;

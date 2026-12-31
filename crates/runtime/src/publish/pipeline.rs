@@ -7,6 +7,7 @@ use ruststream_core::diag::warn;
 use ruststream_core::{MaybeSend, MaybeSendSync, MaybeSync, Places};
 
 use super::bare::keeps_headers;
+use super::base::{base_for, settle_base};
 use super::left_out::{LeftOut, Told, tell_publish};
 use super::{Outgoing, PipelinePublishError};
 use crate::lifecycle::BoxError;
@@ -81,11 +82,12 @@ pub trait PublishPipeline: MaybeSendSync {
     ) -> impl Future<Output = Result<(), Refusal<'p>>> + MaybeSend + 'a {
         async move {
             let payload = ready_payload::<P, _>(reply, encode)?;
-            let headers = ready_base(send, destination)
-                .cloned()
-                .unwrap_or_else(HeaderSet::new);
+            let (base, laid) =
+                base_for::<P::Payload>(send.base_headers(), || send.carries_headers(destination));
+            let headers = base.cloned().unwrap_or_else(HeaderSet::new);
             let mut out =
                 <P::Payload as PayloadForm>::rebuilt(destination.into(), payload, headers);
+            out.seed_base(laid);
             let sent = self.run(&mut out, send, None).await;
             sent.map_err(|err| Refusal::of(err, &mut out, places).sent_to(destination, out.name()))
         }
@@ -133,13 +135,6 @@ fn ready_payload<'a, 'p, P: Publisher, Reply: Serialized>(
 ) -> Result<<P::Payload as PayloadForm>::Form<'a>, Refusal<'p>> {
     <P::Payload as PayloadForm>::serialized(reply, encode)
         .map_err(|err| Refusal::new(BoxError::from(err)))
-}
-
-/// The base headers a reply with ready bytes takes to `destination`: none where the destination
-/// keeps no headers, so a base never gets such a reply refused.
-fn ready_base<'a, P: Publisher>(send: &'a P, destination: &str) -> Option<&'a HeaderSet> {
-    send.base_headers()
-        .filter(|_| send.carries_headers(destination))
 }
 
 /// The last step of a typed publish: how the message reaches the leaf publisher `P`.
@@ -216,7 +211,9 @@ impl PublishPipeline for PublishIdentity {
         places: Places<'p>,
     ) -> Result<(), Refusal<'p>> {
         let payload = ready_payload::<P, _>(reply, encode)?;
-        let msg = match ready_base(send, destination) {
+        let (base, _) =
+            base_for::<P::Payload>(send.base_headers(), || send.carries_headers(destination));
+        let msg = match base {
             None => OutgoingMessage::with_payload(destination, payload),
             #[cfg(ruststream_alloc)]
             Some(base) => OutgoingMessage::assembled(destination, payload, base.clone()),
@@ -274,6 +271,7 @@ impl PublishPipeline for PublishIdentity {
             );
             *out.headers_mut() = HeaderSet::new();
         }
+        settle_base(out, send);
         #[cfg(feature = "testing")]
         let copy = out.is_copy();
         // The broker is the last reader of this message, so what the stages produced travels

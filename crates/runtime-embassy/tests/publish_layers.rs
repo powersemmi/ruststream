@@ -179,6 +179,71 @@ impl PublishPolicy<ConnectedLocalMemoryBroker<4>> for BasedPublish {
     }
 }
 
+/// [`Based`] over queues whose `bare.` names have no headers: it refuses a message with some there.
+#[derive(Clone)]
+struct Selective(Based);
+
+impl Publisher for Selective {
+    type Payload = Form;
+    type Error = LocalMemoryError;
+    type Options = ();
+
+    fn base_headers(&self) -> Option<&HeaderMap> {
+        self.0.base_headers()
+    }
+
+    fn carries_headers(&self, destination: &str) -> bool {
+        !destination.starts_with("bare.")
+    }
+
+    async fn send<'msg>(
+        &self,
+        msg: OutgoingFor<'msg, Form>,
+        options: Option<&()>,
+        by: FromFramework,
+    ) -> PublishOutcome<'msg, LocalMemoryError, Form> {
+        if !self.carries_headers(msg.name()) && !msg.headers().is_empty() {
+            return Err(PublishMessageError::new(LocalMemoryError::ShutDown));
+        }
+        self.0.send(msg, options, by).await
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SelectivePublish;
+
+impl PublishPolicy<ConnectedLocalMemoryBroker<4>> for SelectivePublish {
+    type Live = Selective;
+
+    async fn pair(self, connected: &ConnectedLocalMemoryBroker<4>) -> Result<Selective, PairError> {
+        Ok(Selective(BasedPublish.pair(connected).await?))
+    }
+}
+
+#[derive(Outgoing, Serialized)]
+#[outgoing(name = "bare.slot")]
+struct BareSent(Vec<u8>);
+
+#[derive(OutSlot)]
+#[publishes(BareSent)]
+struct Selected;
+
+#[subscriber(LocalMemorySource::new("bus/selected"), reply("bare.selected"))]
+async fn answer_selected(job: &Job<'_>) -> Receipt {
+    Receipt { bytes: job.0.len() }
+}
+
+#[subscriber(LocalMemorySource::new("bus/selected-slot"))]
+async fn forward_selected(
+    job: &Job<'_>,
+    Out(out): Out<impl Publisher, Selected>,
+) -> HandlerOutcome {
+    match out.message(&BareSent(job.0.to_vec())).publish().await {
+        Ok(()) => HandlerOutcome::ack(),
+        Err(_) => HandlerOutcome::drop(),
+    }
+}
+
 /// What the slots send.
 #[derive(Outgoing, Serialized)]
 #[outgoing(name = "bus/slot")]
@@ -372,6 +437,8 @@ observer!(
     on_based => "bus/based-receipts",
     on_inner_raw => "bus/inner-raw-receipts",
     on_bare_raw => "bus/bare-raw-receipts",
+    on_bare_selected => "bare.selected",
+    on_bare_slot => "bare.slot",
 );
 
 #[ruststream::app(runtime = embassy)]
@@ -432,6 +499,12 @@ fn app(bus: Bus, framed: Bus) -> EmbeddedApp<impl Mounts> {
                 .out_retry(LocalMemoryPublish)
                 .to("bus/lost.refused")
                 .retry_capacity::<1>()
+                .include(on_bare_selected)
+                .include(on_bare_slot)
+                .include(answer_selected)
+                .out_reply(SelectivePublish)
+                .include(forward_selected)
+                .out(Selected, SelectivePublish)
         })
         // The way out beside a queue without headers: the chain keeps the layer that writes none,
         // and the layer that signs a header covers the merged router alone.
@@ -557,6 +630,16 @@ async fn check(spawner: Spawner, stand: &'static Stand) {
             "an Out slot with a transform of its own",
             "bus/stamped",
             &["bus/slot Tba"],
+        ),
+        (
+            "an encoded reply to a name without headers, without the publisher's base",
+            "bus/selected",
+            &["bare.selected "],
+        ),
+        (
+            "a slot publish to a name without headers, without the publisher's base",
+            "bus/selected-slot",
+            &["bare.slot "],
         ),
         (
             "a reply the layer refuses",
