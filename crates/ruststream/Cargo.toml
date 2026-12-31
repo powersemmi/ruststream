@@ -899,7 +899,7 @@ required-features = ["embassy", "memory", "macros", "testing", "postcard"]
 [[test]]
 name = "embedded_no_alloc_publish_layers"
 path = "tests/embedded_no_alloc_publish_layers.rs"
-required-features = ["embassy", "memory", "macros", "testing", "postcard", "log"]
+required-features = ["embassy", "memory", "macros", "testing", "postcard"]
 
 # The `Out` slots of a batch handler, on the build without `alloc`: a binary of its own, as above.
 [[test]]

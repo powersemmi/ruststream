@@ -8,7 +8,7 @@
 
 use core::error::Error as StdError;
 use core::marker::PhantomData;
-use ruststream_core::{FromFramework, MaybeSend, MaybeSendSync, MaybeSync, Places};
+use ruststream_core::{FromFramework, MaybeSend, MaybeSendSync, Places};
 
 use crate::batch::BatchDef;
 use crate::handle::{AsBodyFn, AsDeclared, BodyTag};
@@ -20,12 +20,12 @@ use crate::publish::{
     OutPipeline, Outgoing, OverPipeline, PublishIdentity, PublishLayer, PublishPipeline,
     PublishStack, SendThrough, SinkOutcome,
 };
-use crate::publish_failure::{Refusal, Returned};
+use crate::publish_failure::Returned;
 use crate::settings::{BatchSized, Declared, DefMountCodec, MountsWith, Sequential};
 use crate::subscriber_def::SubscriberDef;
 use crate::{
     BatchSubscriber, Broker, Connected, LocalSourceMessage, OutgoingFor, PayloadForm, Publisher,
-    Serialized, SourceSubscriber, SubscriptionSource,
+    SourceSubscriber, SubscriptionSource,
 };
 
 use super::builder::Router;
@@ -263,7 +263,6 @@ impl<Layer: BlanketLayer, Pipe> LayerFits<LocalPipeline<Pipe>> for Layer {}
 // A local chain's replies travel the pipeline it was built with, over the one it is mounted
 // under, the way any router's do.
 impl<Pipe: OverPipeline> OverPipeline for LocalPipeline<Pipe> {
-    type Layers = Pipe::Layers;
     type Over<Tail: PublishPipeline + Clone + MaybeSend + 'static> = Pipe::Over<Tail>;
 
     fn over<Tail: PublishPipeline + Clone + MaybeSend + 'static>(
@@ -293,23 +292,11 @@ impl<P: Publisher> SendThrough<P> for LocalPipeline<PublishIdentity> {
             .map_err(Returned::of::<P::Payload>)
             .map_err(|returned| returned.restore::<P::Payload>(out))
     }
-
-    fn send_ready<'a, 'p: 'a, Reply: Serialized + MaybeSync>(
-        &'a self,
-        send: &'a P,
-        destination: &'a str,
-        reply: &'a Reply,
-        encode: <P::Payload as PayloadForm>::Encode<'a>,
-        places: Places<'p>,
-    ) -> impl Future<Output = Result<(), Refusal<'p>>> + MaybeSend + 'a {
-        PublishPipeline::send_ready(&PublishIdentity, send, destination, reply, encode, places)
-    }
 }
 
 // The bottom of a local slot's publish path: the leaf call, lent the message as it arrives, with
 // nothing rebuilt or copied and the leaf's own error.
 impl<W> OutPipeline<W> for LocalPipeline<PublishIdentity> {
-    type Layers = PublishIdentity;
     type Error<E: StdError + Send + Sync + 'static> = E;
 
     fn from_publish_error<E: StdError + Send + Sync + 'static>(err: E) -> E {
@@ -346,24 +333,12 @@ impl<P: Publisher, H: PublishLayer, T: PublishPipeline> SendThrough<P>
     ) -> impl Future<Output = Result<(), BoxError>> + MaybeSend + 'a {
         self.0.send_through(out, send, options)
     }
-
-    fn send_ready<'a, 'p: 'a, Reply: Serialized + MaybeSync>(
-        &'a self,
-        send: &'a P,
-        destination: &'a str,
-        reply: &'a Reply,
-        encode: <P::Payload as PayloadForm>::Encode<'a>,
-        places: Places<'p>,
-    ) -> impl Future<Output = Result<(), Refusal<'p>>> + MaybeSend + 'a {
-        SendThrough::send_ready(&self.0, send, destination, reply, encode, places)
-    }
 }
 
 impl<W, H, T> OutPipeline<W> for LocalPipeline<PublishStack<H, T>>
 where
     PublishStack<H, T>: OutPipeline<W>,
 {
-    type Layers = PublishStack<H, T>;
     type Error<E: StdError + Send + Sync + 'static> =
         <PublishStack<H, T> as OutPipeline<W>>::Error<E>;
 
@@ -373,10 +348,6 @@ where
 
     fn withheld<E: StdError + Send + Sync + 'static>() -> Option<Self::Error<E>> {
         <PublishStack<H, T> as OutPipeline<W>>::withheld()
-    }
-
-    fn counts_on_headers(&self) -> Option<&'static str> {
-        <PublishStack<H, T> as OutPipeline<W>>::counts_on_headers(&self.0)
     }
 
     fn send<'p, P>(

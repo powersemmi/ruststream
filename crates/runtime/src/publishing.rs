@@ -16,7 +16,7 @@ use alloc::string::String;
 #[cfg(ruststream_alloc)]
 use alloc::vec::Vec;
 use core::{any, fmt};
-use ruststream_core::{MaybeSend, MaybeSendSync, MaybeSync, Places};
+use ruststream_core::{FromFramework, MaybeSend, MaybeSendSync, MaybeSync, Places};
 
 use crate::copied::{CopiedPayload, copy_or_empty, empty_payload, freeze, take_frozen};
 use ruststream_core::diag::warn;
@@ -25,8 +25,8 @@ use serde::Serialize;
 
 use crate::codec::ActiveCodec as Codec;
 #[cfg(feature = "testing")]
-use crate::testing::coordinator::{Origin, publishing_to};
-use crate::{PayloadForm, Publisher, Settle};
+use crate::testing::coordinator::{Origin, PipelinePublish, publishing_to};
+use crate::{OutgoingMessage, PayloadForm, Publisher, Settle};
 
 use super::context::Context;
 use super::dispatch::Workers;
@@ -39,14 +39,14 @@ use super::publish::{
     ForReply, PublishContext, PublishIdentity, PublishTransform, SendThrough, TypedPublisher,
 };
 use super::typed::{refused, unmaterialized};
+use crate::lifecycle::BoxError;
 use crate::publish_failure::{Refusal, publish_done, publish_lost};
 
 /// The reply-wiring axis: how a handler's reply value leaves the service.
 ///
 /// Selected by the wiring the include site's chain built: the encoded stack encodes the
 /// reply with its codec and runs its transforms and the scope's publish pipeline, while a bare
-/// [`Publisher`] sends the reply's bytes as-is (no codec, no transforms) through the same
-/// pipeline. One
+/// [`Publisher`] sends the reply's bytes as-is (no codec, no transforms, no pipeline). One
 /// [`PublishingHandler`] serves both, so the encoded and the byte reply forms differ only in
 /// what pairs at the include site.
 pub(crate) trait ReplySink<Reply, DeliveryCx, Pipeline>: MaybeSendSync {
@@ -56,11 +56,11 @@ pub(crate) trait ReplySink<Reply, DeliveryCx, Pipeline>: MaybeSendSync {
 
     /// Publishes `reply` to `name`. A refusal carries the message that was sent, moved into one
     /// of `places`.
-    fn deliver<'e, 'p: 'e>(
-        &'e self,
+    fn deliver<'e, 'p>(
+        &self,
         name: &'e str,
         reply: &'e Reply,
-        pipeline: &'e Pipeline,
+        pipeline: &Pipeline,
         cx: &PublishContext<'_, DeliveryCx>,
         encode: <Self::Payload as PayloadForm>::Encode<'e>,
         places: Places<'p>,
@@ -176,27 +176,26 @@ where
 }
 
 /// The byte wiring: a bare [`Publisher`] sends a [`Serialized`](super::Serialized) reply's own
-/// bytes, unencoded and untransformed, through the publish pipeline.
+/// bytes, unencoded.
 impl<Reply, DeliveryCx, Pipeline, Bare> ReplySink<Reply, DeliveryCx, Pipeline> for Bare
 where
     Reply: super::Serialized + MaybeSync,
     DeliveryCx: MaybeSync,
-    Pipeline: SendThrough<Bare>,
+    Pipeline: MaybeSendSync,
     Bare: Publisher,
 {
     type Payload = Bare::Payload;
 
-    fn deliver<'e, 'p: 'e>(
-        &'e self,
+    fn deliver<'e, 'p>(
+        &self,
         name: &'e str,
         reply: &'e Reply,
-        pipeline: &'e Pipeline,
+        _pipeline: &Pipeline,
         _cx: &PublishContext<'_, DeliveryCx>,
         encode: <Self::Payload as PayloadForm>::Encode<'e>,
         places: Places<'p>,
     ) -> impl Future<Output = Result<(), Refusal<'p>>> + MaybeSend {
-        // The pipeline's own future: a state machine here would sit in every dispatch's future.
-        pipeline.send_ready(self, name, reply, encode, places)
+        deliver_bare(self, name, reply, encode, places)
     }
 
     fn own_bytes(&self, reply: &Reply) -> CopiedPayload {
@@ -230,6 +229,37 @@ fn serialized_bytes<Reply: super::Serialized>(reply: &Reply) -> CopiedPayload {
         Ok(super::WireBytes::InBuffer) => freeze(buf),
         Ok(_) | Err(_) => empty_payload(),
     }
+}
+
+/// Sends a [`Serialized`](super::Serialized) reply's bytes through a bare publisher of either
+/// family: the body of both byte wirings, whose future is `Send` exactly where the publisher's
+/// is.
+#[allow(clippy::future_not_send)]
+async fn deliver_bare<'e, 'p, Reply, Bare>(
+    bare: &Bare,
+    name: &'e str,
+    reply: &'e Reply,
+    encode: <Bare::Payload as PayloadForm>::Encode<'e>,
+    places: Places<'p>,
+) -> Result<(), Refusal<'p>>
+where
+    Reply: super::Serialized,
+    Bare: Publisher,
+{
+    // The dispatch loop's buffer, for a reply that writes its bytes rather than holding
+    // them; a reply that already holds them leaves it untouched. Which of the two a
+    // publisher is handed follows its own declaration, as on every other publish position.
+    let payload = <Bare::Payload as PayloadForm>::serialized(reply, encode)
+        .map_err(|err| Refusal::new(BoxError::from(err)))?;
+    let msg = OutgoingMessage::with_payload(name, payload);
+    #[cfg(feature = "testing")]
+    let recorded = PipelinePublish::capture::<_, Bare::Options>(&msg, None);
+    let sent = bare.send(msg, None, FromFramework::__VALUE).await;
+    #[cfg(feature = "testing")]
+    if sent.is_ok() {
+        recorded.sent().await;
+    }
+    sent.map_err(|failed| Refusal::returned::<Bare::Payload>(failed, places))
 }
 
 /// A subscriber definition that produces a reply to publish.
@@ -413,11 +443,11 @@ where
 
     // As in `EncodeReply`: the wiring's own step is the choice of lane, and the future it
     // hands back is the publish itself.
-    fn deliver<'e, 'p: 'e>(
-        &'e self,
+    fn deliver<'e, 'p>(
+        &self,
         name: &'e str,
         reply: &'e Reply,
-        pipeline: &'e Pipeline,
+        pipeline: &Pipeline,
         cx: &PublishContext<'_, DeliveryCx>,
         encode: <Self::Payload as PayloadForm>::Encode<'e>,
         places: Places<'p>,

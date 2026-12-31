@@ -12,14 +12,18 @@ mod bare;
 mod support;
 
 use core::cell::Cell;
+use core::error::Error;
 use core::sync::atomic::{AtomicU32, Ordering};
 use core::time::Duration;
 
-use bare::{BareBroker, BarePublish, Bus, Jobs};
+use bare::{BareBroker, BarePublish, Bus, ByNamePublish, Jobs};
 use embassy_executor::Spawner;
 use ruststream::memory::local::LocalMemorySource;
-use ruststream::runtime::{EmbeddedApp, HandlerOutcome, MountSteps, Mounts};
-use ruststream::{Deserialized, subscriber};
+use ruststream::runtime::{
+    EmbeddedApp, HandlerOutcome, MountSteps, Mounts, Outgoing, PublishLayer, PublishNext,
+    PublishPipeline,
+};
+use ruststream::{Deserialized, Publisher, nonzero, subscriber};
 use static_cell::StaticCell;
 use support::{advance, passed, publish, run, settle};
 
@@ -76,15 +80,71 @@ fn default_app(bus: BareBroker) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| b.include(on_default).retry_capacity::<1>())
 }
 
+/// Writes a header on everything it wraps.
+#[derive(Clone)]
+struct Trace;
+
+impl PublishLayer for Trace {
+    async fn on_publish<'a, N: PublishPipeline, P: Publisher>(
+        &'a self,
+        out: &'a mut Outgoing<'_>,
+        next: PublishNext<'a, N, P>,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
+        out.headers_mut().insert("trace", "on");
+        next.run(out).await
+    }
+}
+
+/// Dead letters that reached their queue.
+static DEAD: AtomicU32 = AtomicU32::new(0);
+
+/// Asks for every delivery again, so the cap sends it on.
+#[subscriber(LocalMemorySource::new("bus/capped"))]
+async fn on_capped(job: &Job<'_>) -> HandlerOutcome {
+    let _ = job.0;
+    HandlerOutcome::retry()
+}
+
+#[subscriber(LocalMemorySource::new("bare.dead"))]
+async fn on_dead(job: &Job<'_>) -> HandlerOutcome {
+    let _ = job.0;
+    DEAD.fetch_add(1, Ordering::Relaxed);
+    HandlerOutcome::ack()
+}
+
+#[subscriber(LocalMemorySource::new("bare.jobs"))]
+async fn on_bare(job: &Job<'_>) -> HandlerOutcome {
+    outcome(job)
+}
+
+/// A header layer over copies and dead letters that go to names without headers.
+#[ruststream::app(runtime = embassy)]
+fn layered_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
+    EmbeddedApp::new().with_broker(bus, |b| {
+        b.publish_layer(Trace)
+            .include(on_dead)
+            .include(on_bare)
+            .out_retry(ByNamePublish)
+            .retry_capacity::<1>()
+            .include(on_capped)
+            .max_attempts(nonzero!(2u32))
+            .dead_letter("bare.dead")
+            .out_retry(ByNamePublish)
+            .retry_capacity::<1>()
+    })
+}
+
 struct Stand {
     named: Bus,
     default: Bus,
+    layered: Bus,
     done: Cell<bool>,
 }
 
 async fn check_copies(spawner: Spawner, stand: &'static Stand) {
     spawner.spawn(named_app::task(stand.named.clone()).expect("the app task is free"));
     spawner.spawn(default_app::task(BareBroker(stand.default.clone())).expect("the task is free"));
+    spawner.spawn(layered_app::task(stand.layered.clone()).expect("the app task is free"));
     settle().await;
 
     // `w` takes the one record, so `i` finds the store full and leaves without one.
@@ -94,13 +154,20 @@ async fn check_copies(spawner: Spawner, stand: &'static Stand) {
     settle().await;
     publish(&stand.default, "bus/plain", b"d").await;
     settle().await;
+    publish(&stand.layered, "bare.jobs", b"l").await;
+    settle().await;
+    publish(&stand.layered, "bus/capped", b"x").await;
+    settle().await;
     let spilled = seen(b'i');
     advance(LATER).await;
     let kept = seen(b'w');
     let by_default = seen(b'd');
+    let layered = seen(b'l');
+    let dead = DEAD.load(Ordering::Relaxed);
 
     named_app::CONTROL.stop();
     default_app::CONTROL.stop();
+    layered_app::CONTROL.stop();
     settle().await;
 
     assert_eq!(
@@ -118,6 +185,16 @@ async fn check_copies(spawner: Spawner, stand: &'static Stand) {
         "deliveries under a default publisher without headers"
     );
     passed("a copy through the default publisher leaves as the payload alone");
+    assert_eq!(
+        layered, 2,
+        "deliveries of the job whose copy a header layer wrapped"
+    );
+    passed("a retry copy leaves without the header of a publish layer");
+    assert_eq!(
+        dead, 1,
+        "dead letters that arrived from under a header layer"
+    );
+    passed("a dead letter leaves without the header of a publish layer");
 }
 
 #[embassy_executor::task]
@@ -132,6 +209,7 @@ fn main() {
     let stand: &'static Stand = STAND.init(Stand {
         named: Bus::new(),
         default: Bus::new(),
+        layered: Bus::new(),
         done: Cell::new(false),
     });
     run(

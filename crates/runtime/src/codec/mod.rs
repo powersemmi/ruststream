@@ -254,7 +254,7 @@ impl ciborium_io::Write for BufWriter<'_> {
 /// `encode` and `decode` are synchronous: a codec holds only what a constant and the bytes at
 /// hand decide. An integration that needs I/O to serialize (a schema registry, a key service)
 /// goes around the codec, on the async edges: the broker's delivery path on the way in, a
-/// [`BarePublishLayer`](https://docs.rs/ruststream/latest/ruststream/runtime/trait.BarePublishLayer.html) on the way out.
+/// [`PublishLayer`](https://docs.rs/ruststream/latest/ruststream/runtime/trait.PublishLayer.html) on the way out.
 ///
 /// # Examples
 ///

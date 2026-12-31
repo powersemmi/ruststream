@@ -39,7 +39,6 @@ mod sealed {
     impl<P, C, PL, BL> Sealed for super::Transactional<P, C, PL, BL> {}
 }
 
-mod bare;
 mod builder;
 #[cfg(ruststream_alloc)]
 mod dynamic;
@@ -58,15 +57,6 @@ mod transaction;
 mod transform;
 mod wiring;
 
-#[cfg(ruststream_alloc)]
-pub(crate) use bare::LayerNeedsHeadersError;
-pub(crate) use bare::keeps_headers;
-pub use bare::{BareOutgoing, BarePublishLayer, BarePublishNext};
-#[doc(hidden)]
-pub use bare::{
-    HeadersOptional, QueueOf, ReplyLeaf, ReplyOf, RetryCopiesAndDeadLettersOf, ServesBare, SlotOf,
-};
-pub(crate) use bare::{Publishes, refused, warn_left_out};
 pub use builder::message_of;
 #[cfg(test)]
 #[cfg(ruststream_alloc)]

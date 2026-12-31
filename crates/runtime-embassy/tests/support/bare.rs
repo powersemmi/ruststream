@@ -9,7 +9,6 @@
 use core::future::ready;
 use core::marker::PhantomData;
 use core::time::Duration;
-use std::error::Error;
 use std::io;
 
 use embassy_time::{Duration as Ticks, Timer};
@@ -19,16 +18,13 @@ use ruststream::memory::local::{
     LocalMemoryMessage, LocalMemoryPublish, LocalMemoryPublisher, LocalMemorySource,
     LocalMemorySubscriber,
 };
-use ruststream::runtime::{IntoSource, Outgoing, PublishLayer, PublishNext, PublishPipeline};
+use ruststream::runtime::IntoSource;
 use ruststream::{
     AckError, AddressedCopies, AddressesCopies, Bare, Broker, ConnectedBroker, CopyPath, Counted,
     CountedPath, CountsDeliveries, DefaultPublish, FromFramework, Headers, IncomingMessage,
     OutgoingFor, PairError, PublishMessageError, PublishOutcome, PublishPolicy, Publisher,
     RedeliveryAddress, RedeliveryAddressed, Settle, Subscriber, SubscriptionSource,
 };
-
-/// What a publish layer fails with.
-type BoxError = Box<dyn Error + Send + Sync>;
 
 /// The bus every double sits on.
 pub(crate) type Bus = LocalMemoryBroker<4>;
@@ -89,21 +85,6 @@ impl PublishPolicy<ConnectedBare> for BarePublish {
 
     async fn pair(self, connected: &ConnectedBare) -> Result<BareQueue, PairError> {
         PublishPolicy::<ConnectedBus>::pair(self, &connected.0).await
-    }
-}
-
-/// A layer that needs headers.
-#[derive(Clone)]
-pub(crate) struct Trace;
-
-impl PublishLayer for Trace {
-    async fn on_publish<'a, N: PublishPipeline, P: Publisher>(
-        &'a self,
-        out: &'a mut Outgoing<'_>,
-        next: PublishNext<'a, N, P>,
-    ) -> Result<(), BoxError> {
-        out.headers_mut().insert("trace", "on");
-        next.run(out).await
     }
 }
 

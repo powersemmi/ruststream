@@ -36,17 +36,7 @@ pub struct Outgoing<'a> {
     name: OutgoingName<'a>,
     payload: Payload<'a>,
     headers: Headers,
-    kind: Kind,
-}
-
-/// What a message on the publish path is, where a stage treats it differently.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Plain,
-    /// A retry copy or a dead letter.
-    Copy,
-    /// A reply that carries its own bytes.
-    ReadyReply,
+    copy: bool,
 }
 
 /// The owned form of a destination name: a `String` with `alloc`, a string of a fixed room
@@ -300,7 +290,7 @@ impl<'a> Outgoing<'a> {
             name: name.into(),
             payload: Payload::Owned(payload.into()),
             headers: Headers::new(),
-            kind: Kind::Plain,
+            copy: false,
         }
     }
 
@@ -317,7 +307,7 @@ impl<'a> Outgoing<'a> {
             name: name.into(),
             payload,
             headers,
-            kind: Kind::Plain,
+            copy: false,
         }
     }
 
@@ -325,28 +315,14 @@ impl<'a> Outgoing<'a> {
     /// none, whatever a publish layer wrote. Machinery.
     #[doc(hidden)]
     pub const fn mark_copy(&mut self) {
-        self.kind = Kind::Copy;
+        self.copy = true;
     }
 
     /// Whether this is a retry copy or a dead letter. Machinery.
     #[doc(hidden)]
     #[must_use]
     pub const fn is_copy(&self) -> bool {
-        matches!(self.kind, Kind::Copy)
-    }
-
-    /// Marks a reply that carries its own bytes: a publish layer that needs headers is left out
-    /// where its destination keeps none. Machinery.
-    #[doc(hidden)]
-    pub const fn mark_ready_reply(&mut self) {
-        self.kind = Kind::ReadyReply;
-    }
-
-    /// Whether this is a reply that carries its own bytes. Machinery.
-    #[doc(hidden)]
-    #[must_use]
-    pub const fn is_ready_reply(&self) -> bool {
-        matches!(self.kind, Kind::ReadyReply)
+        self.copy
     }
 
     /// The destination name.

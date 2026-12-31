@@ -12,8 +12,8 @@ pub struct Subscribing;
 #[derive(Debug, Clone, Copy)]
 pub struct RawSubscribing;
 /// A byte-reply subscriber (a `reply("out")` handler whose reply type is
-/// [`Serialized`](crate::Serialized), on any input): the reply bytes reach a bare
-/// publisher with no codec and no transform, through the publish layers.
+/// [`Serialized`](crate::Serialized), on any input): the reply bytes go out as-is
+/// through a bare publisher.
 #[derive(Debug, Clone, Copy)]
 pub struct RawReply;
 /// A reply-publishing subscriber (`#[subscriber("in", reply("out"))]`).

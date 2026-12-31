@@ -8,7 +8,6 @@ use core::fmt;
 use core::marker::PhantomData;
 use core::num::NonZeroU32;
 
-use ruststream_core::FitsLayers;
 use ruststream_core::diag::warn;
 use thiserror::Error;
 
@@ -17,7 +16,7 @@ use crate::dispatch::RETRY_COUNT_HEADER;
 use crate::{
     AddressedCopies, Bare, Broker, BrokerMoves, Connected, CopyPath, Counted, CountsDeliveries,
     DefaultPublish, EnvelopeKind, HeaderSet, Headered, NamedCopies, PayloadForm, PayloadOnly,
-    PublishPolicy, Publisher, QueueOf, RetryCopiesAndDeadLettersOf, RetryDeclaration,
+    PublishPolicy, Publisher, RetryDeclaration,
 };
 
 /// The mount site named no publisher for the copies, so they leave through the broker's default.
@@ -32,13 +31,10 @@ pub struct DefaultCopies;
 #[derive(Debug, Clone, Copy)]
 pub struct CopiesThrough<Policy>(PhantomData<fn() -> Policy>);
 
-/// The publisher the retry copies leave through, and its envelope. Machinery; never named
-/// directly.
+/// The envelope of the publisher the retry copies leave through. Machinery; never named directly.
 #[doc(hidden)]
 pub trait CopyEnvelope<B: Broker> {
-    /// That publisher.
-    type Live: Publisher;
-    /// Whether its envelope has headers.
+    /// Whether that envelope has headers.
     type Envelope: EnvelopeKind;
 }
 
@@ -48,8 +44,7 @@ where
     Connected<B>: DefaultPublish,
     <<Connected<B> as DefaultPublish>::Policy as PublishPolicy<Connected<B>>>::Live: Publisher,
 {
-    type Live = <<Connected<B> as DefaultPublish>::Policy as PublishPolicy<Connected<B>>>::Live;
-    type Envelope = <<Self::Live as Publisher>::Payload as PayloadForm>::Envelope;
+    type Envelope = <<<<Connected<B> as DefaultPublish>::Policy as PublishPolicy<Connected<B>>>::Live as Publisher>::Payload as PayloadForm>::Envelope;
 }
 
 impl<B, Policy> CopyEnvelope<B> for CopiesThrough<Policy>
@@ -58,32 +53,7 @@ where
     Policy: PublishPolicy<Connected<B>>,
     Policy::Live: Publisher,
 {
-    type Live = Policy::Live;
     type Envelope = <<Policy::Live as Publisher>::Payload as PayloadForm>::Envelope;
-}
-
-/// The retry copies of a subscription that copies its retries fit the publish layers of `Pipe`.
-/// Machinery; never named directly.
-#[doc(hidden)]
-pub trait CopiesUnder<B: Broker, Pipe, Via, Source> {}
-
-// The broker moves the delivery itself, so no copy runs a layer.
-impl<B: Broker, Pipe, Via, Source> CopiesUnder<B, Pipe, Via, Source> for BrokerMoves {}
-
-impl<B, Pipe, Via, Source> CopiesUnder<B, Pipe, Via, Source> for AddressedCopies
-where
-    B: Broker,
-    Via: CopyEnvelope<B>,
-    QueueOf<Via::Live, RetryCopiesAndDeadLettersOf<Source>>: FitsLayers<Pipe>,
-{
-}
-
-impl<B, Pipe, Via, Source> CopiesUnder<B, Pipe, Via, Source> for NamedCopies
-where
-    B: Broker,
-    Via: CopyEnvelope<B>,
-    QueueOf<Via::Live, RetryCopiesAndDeadLettersOf<Source>>: FitsLayers<Pipe>,
-{
 }
 
 /// A publisher envelope the framework's retry count can ride on. Machinery; never named directly.

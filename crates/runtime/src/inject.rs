@@ -25,8 +25,6 @@ use ruststream_core::{MaybeSend, MaybeSendSync, MaybeSync};
 use thiserror::Error;
 
 use crate::lifecycle::BoxError;
-#[cfg(ruststream_alloc)]
-use crate::publish::LayerNeedsHeadersError;
 use crate::redelivery::startup_failure;
 use crate::{Broker, Connected, PairError, Settle};
 
@@ -178,8 +176,6 @@ pub(crate) enum ResolveError {
     Pair(PairError),
     #[cfg(ruststream_alloc)]
     Slot(SlotPairError),
-    #[cfg(ruststream_alloc)]
-    NeedsHeaders(LayerNeedsHeadersError),
 }
 
 impl ResolveError {
@@ -189,8 +185,6 @@ impl ResolveError {
             Self::Pair(err) => startup_failure("injections", subscription, err),
             #[cfg(ruststream_alloc)]
             Self::Slot(err) => startup_failure("injections", subscription, err),
-            #[cfg(ruststream_alloc)]
-            Self::NeedsHeaders(err) => startup_failure("injections", subscription, err),
         }
     }
 }
@@ -201,8 +195,6 @@ impl fmt::Display for ResolveError {
             Self::Pair(err) => err.fmt(f),
             #[cfg(ruststream_alloc)]
             Self::Slot(err) => err.fmt(f),
-            #[cfg(ruststream_alloc)]
-            Self::NeedsHeaders(err) => err.fmt(f),
         }
     }
 }
@@ -221,19 +213,11 @@ impl From<SlotPairError> for ResolveError {
 }
 
 #[cfg(ruststream_alloc)]
-impl From<LayerNeedsHeadersError> for ResolveError {
-    fn from(err: LayerNeedsHeadersError) -> Self {
-        Self::NeedsHeaders(err)
-    }
-}
-
-#[cfg(ruststream_alloc)]
 impl From<ResolveError> for BoxError {
     fn from(err: ResolveError) -> Self {
         match err {
             ResolveError::Pair(err) => Self::from(err),
             ResolveError::Slot(err) => Self::from(err),
-            ResolveError::NeedsHeaders(err) => Self::from(err),
         }
     }
 }
@@ -255,13 +239,11 @@ pub(crate) trait FromStartup<B: Broker, Sub, Extra>: Sized {
     /// # Errors
     ///
     /// Returns [`ResolveError`] when the value cannot be prepared (a publish policy the broker
-    /// refuses to pair) or cannot serve its publish path; startup then fails, exactly like a
-    /// failing subscription.
+    /// refuses to pair); startup then fails, exactly like a failing subscription.
     fn resolve(
         extra: Extra,
         connected: &Connected<B>,
         subscriber: &Sub,
-        subscription: &str,
     ) -> impl Future<Output = Result<Self, ResolveError>>;
 }
 
@@ -271,7 +253,6 @@ impl<B: Broker, Sub: MaybeSync, Extra: MaybeSend> FromStartup<B, Sub, Extra> for
         _extra: Extra,
         _connected: &Connected<B>,
         _subscriber: &Sub,
-        _subscription: &str,
     ) -> impl Future<Output = Result<Self, ResolveError>> {
         ready(Ok(()))
     }
@@ -294,11 +275,10 @@ macro_rules! impl_from_startup_for_tuples {
                 extra: ($($extra,)+),
                 connected: &Connected<B>,
                 subscriber: &Sub,
-                subscription: &str,
             ) -> Result<Self, ResolveError> {
                 #[allow(non_snake_case)]
                 let ($($extra,)+) = extra;
-                Ok(($($name::resolve($extra, connected, subscriber, subscription).await?,)+))
+                Ok(($($name::resolve($extra, connected, subscriber).await?,)+))
             }
         }
     )+};

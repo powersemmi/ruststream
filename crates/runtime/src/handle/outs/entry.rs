@@ -4,8 +4,6 @@
 // The shared body serves the local contract, whose futures carry no Send.
 #![allow(clippy::future_not_send)]
 
-#[cfg(ruststream_alloc)]
-use alloc::vec::Vec;
 use core::fmt;
 use core::marker::PhantomData;
 use core::ops::Deref;
@@ -16,16 +14,12 @@ use crate::codec::ActiveCodec as Codec;
 #[cfg(ruststream_alloc)]
 use crate::inject::SlotPairError;
 use crate::inject::{FromStartup, ResolveError};
-#[cfg(ruststream_alloc)]
-use crate::metadata::OutgoingMessageMetadata;
 use crate::publish::{
     Admits, HeadersUnset, KeepsPlaces, KeptPlaces, MessageBody, MountResponseCodec, OutPipeline,
     PublishBuilder, PublishIdentity, ReadsResponses, RequestLeaf, SinkOutcome, SinkRefusal,
     SlotPending, SlotResponseCodec, TransactionScope, TypedTransaction, message_of,
 };
-#[cfg(ruststream_alloc)]
-use crate::publish::{LayerNeedsHeadersError, Publishes, keeps_headers, refused};
-use crate::slot::{ContainsMessage, OutMessages, OutSlot, PublishedThrough, SlotPublisher};
+use crate::slot::{ContainsMessage, OutSlot, PublishedThrough, SlotPublisher};
 #[cfg(feature = "testing")]
 use crate::testing::coordinator::{Anchor, Origin, paired, publishing_to};
 use crate::{
@@ -572,73 +566,6 @@ impl<M, W, E, Pipe, Body> Slot<M, W, E, Pipe, Body> {
     }
 }
 
-/// The attachment of a slot whose bound names a publishing capability, so its publisher is known
-/// to be a `Publisher`. `Shape` says how the parameter declared its message set. Machinery;
-/// written by `#[subscriber]` alone.
-#[doc(hidden)]
-#[derive(Debug)]
-pub struct PublishingSlot<Attached, Shape> {
-    attached: Attached,
-    _shape: PhantomData<Shape>,
-}
-
-impl<Attached, Shape> PublishingSlot<Attached, Shape> {
-    #[must_use]
-    pub const fn new(attached: Attached) -> Self {
-        Self {
-            attached,
-            _shape: PhantomData,
-        }
-    }
-}
-
-/// The parameter names one set, or none. Machinery.
-#[doc(hidden)]
-#[derive(Debug, Clone, Copy)]
-pub struct SetBody;
-
-/// The parameter lists its message types inline. Machinery.
-#[doc(hidden)]
-#[derive(Debug, Clone, Copy)]
-pub struct ListedBody;
-
-/// The dictionary entries of the message set a slot's parameter declared. A list is no
-/// [`OutMessages`] set of its own, hence the `Shape`. Machinery.
-#[doc(hidden)]
-pub trait DeclaredBodies<M: OutSlot, Shape> {
-    #[cfg(ruststream_alloc)]
-    #[must_use]
-    fn declared() -> Vec<OutgoingMessageMetadata>;
-}
-
-impl<M: OutSlot, Set: OutMessages<M>> DeclaredBodies<M, SetBody> for Set {
-    #[cfg(ruststream_alloc)]
-    fn declared() -> Vec<OutgoingMessageMetadata> {
-        Set::outgoing()
-    }
-}
-
-macro_rules! impl_listed_bodies {
-    ($(($($body:ident),+))+) => {$(
-        impl<M: OutSlot, $($body: OutMessages<M>),+> DeclaredBodies<M, ListedBody> for ($($body,)+) {
-            #[cfg(ruststream_alloc)]
-            fn declared() -> Vec<OutgoingMessageMetadata> {
-                let mut declared = Vec::new();
-                $(declared.extend($body::outgoing());)+
-                declared
-            }
-        }
-    )+};
-}
-
-// As many as an `Out` parameter may list inline.
-impl_listed_bodies! {
-    (A0)
-    (A0, A1)
-    (A0, A1, A2)
-    (A0, A1, A2, A3)
-}
-
 /// The injected slot: pairs the marker's attached policy against the connected broker and
 /// stores the live value under the include site's publish path (its encode codec and the
 /// pipeline the mount composed). A failing pair surfaces at startup with the slot's name; an
@@ -657,7 +584,6 @@ where
         (policy, codec, pipeline): (Policy, E, Pipe),
         connected: &Connected<B>,
         _subscriber: &Sub,
-        _subscription: &str,
     ) -> Result<Self, ResolveError> {
         let pairing = policy.pair(connected);
         #[cfg(feature = "testing")]
@@ -682,83 +608,6 @@ where
             #[cfg(feature = "testing")]
             anchor: Anchor::default(),
         })
-    }
-}
-
-// A hand-written `Handle` body names no capability to the macro, so only a `#[subscriber]` slot is
-// asked about its publish layers here: a `Bare` publisher fails the build in `OutPipeline::send`,
-// and one that picks by name answers at the publish. A `PublishDynStack` passes that build check,
-// so a list with a header layer over a `Bare` slot there is answered by the publisher.
-impl<B, Sub, Policy, E, Pipe, M, Body, Shape>
-    FromStartup<B, Sub, PublishingSlot<(Policy, E, Pipe), Shape>>
-    for Slot<M, <Policy as PublishPolicy<Connected<B>>>::Live, E, Pipe, Body>
-where
-    B: crate::Broker,
-    Sub: MaybeSync,
-    Policy: PublishPolicy<Connected<B>> + MaybeSend,
-    Policy::Live: Publisher,
-    E: MaybeSend,
-    Pipe: OutPipeline<Policy::Live> + MaybeSend,
-    M: OutSlot,
-    Body: DeclaredBodies<M, Shape>,
-{
-    async fn resolve(
-        slot: PublishingSlot<(Policy, E, Pipe), Shape>,
-        connected: &Connected<B>,
-        subscriber: &Sub,
-        subscription: &str,
-    ) -> Result<Self, ResolveError> {
-        let slot = <Self as FromStartup<B, Sub, (Policy, E, Pipe)>>::resolve(
-            slot.attached,
-            connected,
-            subscriber,
-            subscription,
-        )
-        .await?;
-        #[cfg(ruststream_alloc)]
-        slot.check_headers::<Shape>(subscription)?;
-        Ok(slot)
-    }
-}
-
-#[cfg(ruststream_alloc)]
-impl<M, W, E, Pipe, Body> Slot<M, W, E, Pipe, Body>
-where
-    M: OutSlot,
-    W: Publisher,
-    Pipe: OutPipeline<W>,
-{
-    /// Refuses a publish layer that needs headers where the slot's publisher writes none, as
-    /// far as startup knows the destinations.
-    fn check_headers<Shape>(&self, subscription: &str) -> Result<(), LayerNeedsHeadersError>
-    where
-        Body: DeclaredBodies<M, Shape>,
-    {
-        let Some(layer) = self.pipeline.counts_on_headers() else {
-            return Ok(());
-        };
-        let judge = |destination: Option<&str>| {
-            refused(
-                Some(layer),
-                || keeps_headers(self.wired.inner(), destination),
-                subscription,
-                destination,
-                Publishes::Slot(M::NAME),
-            )
-        };
-        // A transform that names the destination leaves the declared names unused.
-        let declared = (!self.pipeline.names_destination())
-            .then(<Body as DeclaredBodies<M, Shape>>::declared)
-            .unwrap_or_default();
-        // A template and a name left to the caller are not known before the publish.
-        let mut literal = declared
-            .iter()
-            .filter(|message| message.parameters.is_empty() && !message.channel.is_empty())
-            .peekable();
-        if literal.peek().is_none() {
-            return judge(None);
-        }
-        literal.try_for_each(|message| judge(Some(&message.channel)))
     }
 }
 

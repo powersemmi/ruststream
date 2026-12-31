@@ -9,7 +9,7 @@ use core::any::type_name;
 use core::future::ready;
 use core::marker::PhantomData;
 use core::mem;
-use ruststream_core::{FitsLayers, MaybeSend, MaybeSendSync, MaybeSync, Places};
+use ruststream_core::{MaybeSend, MaybeSendSync, MaybeSync, Places};
 use ruststream_core::{NameText, RedeliveryAddress};
 
 use ruststream_core::PayloadBuf;
@@ -25,8 +25,8 @@ use crate::publish::{
 use crate::publish_failure::Refusal;
 use crate::{
     AddressedCopies, Broker, BrokerMoves, Connected, CopyPath, DefaultPublish, HeaderSet,
-    NamedCopies, Outgoing, PublishPolicy, Publisher, QueueOf, Reads, RedeliveryAddressed,
-    RetryCopiesAndDeadLettersOf, Settle, SubscriptionSource,
+    NamedCopies, Outgoing, PublishPolicy, Publisher, Reads, RedeliveryAddressed, Settle,
+    SubscriptionSource,
 };
 
 /// Where a kept copy leaves: the publisher and the address that reaches the subscription
@@ -346,8 +346,6 @@ pub trait PairCopies<B: Broker, Source, Pipe> {
     ) -> impl Future<Output = Result<Option<Self::Path>, BoxError>>;
 }
 
-// A mount without a store publishes no copy, so a queue that is only consumed is not held to the
-// publish layers here.
 impl<B: Broker, Source, Pipe> PairCopies<B, Source, Pipe> for NoCopies {
     type Path = NoCopyPath;
 
@@ -457,7 +455,6 @@ where
     Source: RedeliveryAddressed<Connected<B>>,
     Connected<B>: DefaultPublish,
     DefaultLive<B>: Publisher,
-    QueueOf<DefaultLive<B>, RetryCopiesAndDeadLettersOf<Source>>: FitsLayers<Pipe>,
 {
     type Path = AddressedCopy<DefaultLive<B>, PublishTransformIdentity, Pipe>;
 
@@ -532,7 +529,6 @@ where
     <Source::Copies as CopyPath>::Path: SlotAddress<B, Source>,
     Policy: PublishPolicy<Connected<B>>,
     Policy::Live: Publisher,
-    QueueOf<Policy::Live, RetryCopiesAndDeadLettersOf<Source>>: FitsLayers<Pipe>,
     // The transforms run over each copy as it is kept, reading the delivery it copies.
     Stack: KeptTransforms<Cx, <Policy::Live as Publisher>::Options> + MaybeSync,
     Pipe: PublishPipeline,

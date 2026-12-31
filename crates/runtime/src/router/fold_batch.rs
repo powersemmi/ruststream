@@ -35,7 +35,7 @@ use crate::shared::{StateRef, SubscriptionName, borrowed};
 use crate::{BatchSubscriber, Broker, Connected, RetryDeclaration, SubscriptionSource};
 
 use super::fold::{OpenLayered, RunRoutes, RunsBatches};
-use super::fold_plan::{Dispatched, UnboundRetry, require_kept_count, require_kept_headers};
+use super::fold_plan::{Dispatched, UnboundRetry, require_kept_count};
 use super::routes::{AttemptsCounted, BatchRoute, DeclaredRoute};
 use super::routes_inject::BatchInjectRoute;
 use super::routes_publish::BatchPublishingRoute;
@@ -503,12 +503,6 @@ macro_rules! open_batch_dispatched {
                     >>::Copies,
                     _,
                 >(&route.name, &route.delivery.declaration, uncounted, path.as_ref())?;
-                require_kept_headers(
-                    &route.name,
-                    &route.delivery.declaration,
-                    pipeline.counts_on_headers(),
-                    path.as_ref(),
-                )?;
                 Ok(OpenedBatchDispatch {
                     route,
                     plan,

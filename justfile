@@ -249,7 +249,7 @@ check: && check-firmware
         --test embedded_no_alloc --test embedded_no_alloc_broker_surface -- -D warnings
     cargo clippy --no-default-features --features embassy,memory,macros,testing,postcard \
         --test embedded_no_alloc_out --test embedded_no_alloc_out_retry \
-        --test embedded_no_alloc_batch --test embedded_no_alloc_batch_input \
+        --test embedded_no_alloc_publish_layers --test embedded_no_alloc_batch --test embedded_no_alloc_batch_input \
         --test embedded_no_alloc_batch_reply --test embedded_no_alloc_batch_out \
         --test embedded_no_alloc_batch_lanes --test embedded_no_alloc_batch_carried \
         --test embedded_no_alloc_name --test embedded_no_alloc_requests --test embedded_no_alloc_stand_ins --test doc_device --test doc_device_manual \
@@ -258,8 +258,6 @@ check: && check-firmware
         --test embedded_no_alloc_typed_out -- -D warnings
     cargo clippy --no-default-features --features embassy,memory,macros,testing,log \
         --test embedded_diagnostics -- -D warnings
-    cargo clippy --no-default-features --features embassy,memory,macros,testing,log,postcard \
-        --test embedded_no_alloc_publish_layers -- -D warnings
     cargo clippy --manifest-path checks/noalloc/memory/Cargo.toml --all-targets --features testing \
         -- -D warnings
     cargo clippy --manifest-path checks/noalloc/memory/Cargo.toml --all-targets -- -D warnings
@@ -369,7 +367,7 @@ test-no-alloc:
         --test embedded_no_alloc_broker_surface
     cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_out
     cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_out_retry
-    cargo test --no-default-features --features embassy,memory,macros,testing,log,postcard \
+    cargo test --no-default-features --features embassy,memory,macros,testing,postcard \
         --test embedded_no_alloc_publish_layers
     cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_batch
     cargo test --no-default-features --features embassy,memory,macros,testing,postcard --test embedded_no_alloc_batch_input

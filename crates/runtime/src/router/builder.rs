@@ -43,7 +43,7 @@ use super::local::{LayerFits, TakesPublishLayer, TakesWorkers};
 #[cfg(ruststream_alloc)]
 use super::mount_sink::MountSink;
 use super::routes::{
-    AttemptsCounted, BatchRoute, DeclaredRoute, HandleRoute, PublishesUnder, RetriedRoute,
+    AttemptsCounted, BatchRoute, DeclaredRoute, HandleRoute, RetriedRoute,
     RetryDestinationsDeclared, RouteMetadata, RouteSubscription, SubscribeRoute,
 };
 #[cfg(ruststream_alloc)]
@@ -194,23 +194,14 @@ impl<B: Broker + 'static, RouteCodec, RouteLayers, RoutePipe>
     /// - otherwise add it to every router, mount each with its own `include_router` and every
     ///   handler through a router, and leave it off the app.
     ///
-    /// A [`PublishLayer`] follows this rule where every publisher under it writes headers.
-    /// Otherwise add it to the routers whose publishers all do, and leave it off the app.
-    ///
     /// A router merged into one that has the layer runs it twice on its replies and copies.
     ///
     /// A router with publish layers has another type, so its function returns
     /// `impl RouterDef<B>` rather than `Router<B, impl RouterDef<B>>`, and `include_router`
     /// mounts it.
     ///
-    /// A [`PublishLayer`] needs headers and does not compile over a publisher without them; over a
-    /// router merged into this one, startup refuses it instead. A layer that writes none
-    /// implements [`BarePublishLayer`](crate::BarePublishLayer) and runs over both.
-    ///
-    /// A `Serialized` reply runs the publish layers as an encoded one does, with no codec and no
-    /// reply transform. Over a destination without headers it leaves without a layer that needs
-    /// them, and the app warns of it at startup. The publishes of a transaction a handler opens
-    /// run no publish layer.
+    /// A `Serialized` reply goes to the broker as it is and runs no publish layer, neither the
+    /// app's nor a router's. The publishes of a transaction a handler opens run no publish layer.
     ///
     /// # Examples
     ///
@@ -960,17 +951,6 @@ where
     }
 }
 
-// A merged router's list was judged with its own pipeline. Its replies and copies also run the
-// layers of the router that holds it, and that pairing is asked at startup, because the merged
-// list may be an opaque `impl RouterDef`.
-impl<B, Routes, C, Layers, Pipe, Outer, OuterPipe, Via> PublishesUnder<Outer, OuterPipe, Via>
-    for Router<B, Routes, C, Layers, Pipe>
-where
-    B: Broker,
-    Outer: Broker,
-{
-}
-
 // A whole router answers when its registrations do.
 impl<B: Broker, Routes: RetryDestinationsDeclared, C, Layers, Pipe> RetryDestinationsDeclared
     for Router<B, Routes, C, Layers, Pipe>
@@ -1020,7 +1000,7 @@ impl<B, Routes, C, Layers, Pipe, State, RetryPipeline> RouterDef<B, State, Retry
     for Router<B, Routes, C, Layers, Pipe>
 where
     B: Broker + 'static,
-    Routes: RouterDef<B, State, <Pipe as OverPipeline>::Layers>,
+    Routes: RouterDef<B, State, Pipe>,
     Layers: BlanketLayer + Clone + MaybeSendSync + 'static,
     Pipe: OverPipeline,
 {
@@ -1093,7 +1073,7 @@ where
 impl<B, Routes, C, Layers, Pipe, State> MountRoute<B, State> for Router<B, Routes, C, Layers, Pipe>
 where
     B: Broker + 'static,
-    Routes: RouterDef<B, State, <Pipe as OverPipeline>::Layers>,
+    Routes: RouterDef<B, State, Pipe>,
     Layers: BlanketLayer + Clone + MaybeSendSync + 'static,
     Pipe: OverPipeline,
 {
