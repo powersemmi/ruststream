@@ -244,6 +244,7 @@ pub(crate) trait FromStartup<B: Broker, Sub, Extra>: Sized {
         extra: Extra,
         connected: &Connected<B>,
         subscriber: &Sub,
+        subscription: &str,
     ) -> impl Future<Output = Result<Self, ResolveError>>;
 }
 
@@ -253,6 +254,7 @@ impl<B: Broker, Sub: MaybeSync, Extra: MaybeSend> FromStartup<B, Sub, Extra> for
         _extra: Extra,
         _connected: &Connected<B>,
         _subscriber: &Sub,
+        _subscription: &str,
     ) -> impl Future<Output = Result<Self, ResolveError>> {
         ready(Ok(()))
     }
@@ -275,10 +277,11 @@ macro_rules! impl_from_startup_for_tuples {
                 extra: ($($extra,)+),
                 connected: &Connected<B>,
                 subscriber: &Sub,
+                subscription: &str,
             ) -> Result<Self, ResolveError> {
                 #[allow(non_snake_case)]
                 let ($($extra,)+) = extra;
-                Ok(($($name::resolve($extra, connected, subscriber).await?,)+))
+                Ok(($($name::resolve($extra, connected, subscriber, subscription).await?,)+))
             }
         }
     )+};

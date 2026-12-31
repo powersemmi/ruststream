@@ -18,12 +18,12 @@ use ruststream::runtime::{
 };
 use ruststream::testing::TestApp;
 
+use crate::bare_queue::BarePublish;
 use crate::common::{Order, Receipt};
 use crate::copied_queue::Queue;
 use crate::dispatch::error::DownPublish;
 use crate::dispatch::failed_message::ConsumingDownPublish;
 use crate::log_capture::Captured;
-use crate::retry::envelope::BarePublish;
 
 /// A reply that already holds its bytes.
 #[derive(Outgoing, Serialized)]
@@ -342,10 +342,8 @@ fn ready_bytes() -> impl RouterDef<MemoryBroker> {
         .build()
 }
 
-// A reply that holds its bytes goes to the broker as it is. The change that gives such replies
-// their layers turns this test round.
 #[tokio::test]
-async fn a_serialized_reply_runs_no_publish_layer() {
+async fn a_serialized_reply_runs_the_router_layer_before_the_app_layer() {
     let app = RustStream::new(AppInfo::new("layers-ready", "0.1.0"))
         .publish_layer(Tag("a"))
         .with_broker(MemoryBroker::new(), |b| b.include_router(ready_bytes()));
@@ -357,7 +355,10 @@ async fn a_serialized_reply_runs_no_publish_layer() {
         .broker::<MemoryBroker>()
         .published::<Order>("layers.ready.receipts")
         .assert_called_once();
-    assert_eq!(published.messages()[0].headers().get_str("x-seen"), None);
+    assert_eq!(
+        published.messages()[0].headers().get_str("x-seen"),
+        Some("ra")
+    );
 }
 
 fn outer() -> impl RouterDef<MemoryBroker> {
@@ -702,7 +703,7 @@ fn bare_copies() -> impl RouterDef<MemoryBroker> {
     Router::new().include(bare).out_retry(BarePublish).build()
 }
 
-/// The copy goes on without the header the layer wrote: refusing it would lose the message.
+/// The layer is left out of the copy, which goes on: refusing it would lose the message.
 #[tokio::test(start_paused = true)]
 async fn a_retry_copy_to_a_publisher_without_headers_leaves_without_the_header_of_a_layer() {
     let captured = Captured::default();
@@ -721,7 +722,7 @@ async fn a_retry_copy_to_a_publisher_without_headers_leaves_without_the_header_o
     assert_eq!(published.messages()[1].headers().get_str("x-seen"), None);
     let lost = captured.lines_with("publishing the message failed and is not repeated");
     assert_eq!(lost, Vec::<String>::new());
-    let lines = captured.lines_with("without the headers a publish layer left on it");
+    let lines = captured.lines_with("should be a `BarePublishLayer`");
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].contains("destination=layers.bare"), "{}", lines[0]);
 }

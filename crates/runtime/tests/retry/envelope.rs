@@ -20,11 +20,12 @@ use ruststream::runtime::{
 };
 use ruststream::testing::TestApp;
 use ruststream::{
-    AddressedCopies, Bare, Counted, CountsDeliveries, FromFramework, NamedCopies, OutgoingMessage,
+    AddressedCopies, Counted, CountsDeliveries, FromFramework, NamedCopies, OutgoingMessage,
     PairError, PublishMessageError, PublishOutcome, RedeliveryAddress, RedeliveryAddressed,
     Subscribe, SubscriptionSource, Take,
 };
 
+use crate::bare_queue::{BarePublish, NO_ROOM};
 use crate::common::Order;
 use crate::copied_queue::{Queue, ShapedSubscriber};
 use crate::log_capture::Captured;
@@ -33,53 +34,20 @@ const DELAY: Duration = Duration::from_secs(5);
 
 /// What the runtime warns when a copy is sent without the delivery's headers.
 const LEFT_BEHIND: &str = "the copy is sent without the delivery's headers";
-/// What the runtime warns when a copy is sent without what a publish layer wrote.
-const LAYER_LEFT_BEHIND: &str = "without the headers a publish layer left on it";
 /// What the warning about a copy a declared cap cannot count says.
 const UNCOUNTABLE: &str = "the retry count is lost";
 
-const NO_ROOM: &str = "the queue has no room for headers";
-
-/// A publisher whose envelope is the payload alone: a message with headers is refused.
+/// A publisher that picks the envelope by name: a `bare.` name keeps no headers. Where it has a
+/// [`Base`], every message it sends starts from a constant of its own.
 #[derive(Clone)]
-pub(crate) struct BareQueue(MemoryPublisher);
+pub(crate) struct ByName(MemoryPublisher, Base);
 
-impl Publisher for BareQueue {
-    type Payload = Bare<Take>;
-    type Error = io::Error;
-    type Options = <MemoryPublisher as Publisher>::Options;
-
-    async fn send<'msg>(
-        &self,
-        msg: OutgoingMessage<'msg, BytesMut>,
-        options: Option<&Self::Options>,
-        by: FromFramework,
-    ) -> PublishOutcome<'msg, io::Error, Bare<Take>> {
-        if !msg.headers().is_empty() {
-            return Err(PublishMessageError::new(io::Error::other(NO_ROOM)));
-        }
-        self.0
-            .send(msg, options, by)
-            .await
-            .map_err(|failed| PublishMessageError::new(io::Error::other(failed.to_string())))
-    }
+/// Whether a [`ByName`] starts its messages from a constant.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Base {
+    Named,
+    Absent,
 }
-
-#[derive(Clone, Copy, Default)]
-pub(crate) struct BarePublish;
-
-impl PublishPolicy<ConnectedMemoryBroker> for BarePublish {
-    type Live = BareQueue;
-
-    async fn pair(self, connected: &ConnectedMemoryBroker) -> Result<BareQueue, PairError> {
-        Ok(BareQueue(Publish.pair(connected).await?))
-    }
-}
-
-/// A publisher that picks the envelope by name: a `bare.` name keeps no headers. Every message
-/// it sends starts from a constant of its own.
-#[derive(Clone)]
-pub(crate) struct ByName(MemoryPublisher);
 
 impl Publisher for ByName {
     type Payload = Take;
@@ -103,7 +71,7 @@ impl Publisher for ByName {
 
     fn base_headers(&self) -> Option<&HeaderMap> {
         static BASE: OnceLock<HeaderMap> = OnceLock::new();
-        Some(BASE.get_or_init(|| once(("origin", "by-name")).collect()))
+        (self.1 == Base::Named).then(|| BASE.get_or_init(|| once(("origin", "by-name")).collect()))
     }
 
     fn carries_headers(&self, destination: &str) -> bool {
@@ -118,17 +86,30 @@ impl PublishPolicy<ConnectedMemoryBroker> for ByNamePublish {
     type Live = ByName;
 
     async fn pair(self, connected: &ConnectedMemoryBroker) -> Result<ByName, PairError> {
-        Ok(ByName(Publish.pair(connected).await?))
+        Ok(ByName(Publish.pair(connected).await?, Base::Named))
+    }
+}
+
+/// [`ByName`] with no constant: a base goes to every name with an encoded reply, and a `bare.`
+/// name refuses it, layers or none.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct UnbasedByNamePublish;
+
+impl PublishPolicy<ConnectedMemoryBroker> for UnbasedByNamePublish {
+    type Live = ByName;
+
+    async fn pair(self, connected: &ConnectedMemoryBroker) -> Result<ByName, PairError> {
+        Ok(ByName(Publish.pair(connected).await?, Base::Absent))
     }
 }
 
 /// A queue whose broker counts its deliveries: the in-memory broker counts its own requeues and
 /// delayed redeliveries.
 #[derive(Clone)]
-struct CountedQueue(&'static str);
+pub(crate) struct CountedQueue(&'static str);
 
 impl CountedQueue {
-    const fn new(name: &'static str) -> Self {
+    pub(crate) const fn new(name: &'static str) -> Self {
         Self(name)
     }
 }
@@ -500,7 +481,7 @@ async fn a_header_layer_does_not_lose_a_copy_named_per_delivery() {
         copies.messages()[0].headers().is_empty(),
         "a bare destination keeps no headers"
     );
-    let warned = log.lines_with(LAYER_LEFT_BEHIND);
+    let warned = log.lines_with("is left out of the publish");
     assert_eq!(warned.len(), 1, "{warned:?}");
     assert!(
         warned[0].contains("destination=bare.envelope.named"),

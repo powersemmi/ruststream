@@ -38,11 +38,13 @@ The instruments are named by the messaging semantic conventions:
 | `messaging.process.duration` | handler time |
 | `ruststream.messages.processed` | settlements, by `outcome`: `ack`, `nack_requeue`, `nack_drop`, `retry_after` |
 | `ruststream.messages.in_flight` | deliveries inside handlers |
-| `ruststream.message.queue_time` | time from publish to handler, from the publish-time header the publish layer stamps |
+| `ruststream.message.queue_time` | time from publish to handler, from the publish-time header the publish layer stamps, recorded for messages that have headers |
 | `ruststream.messages.decode_failures`, `ruststream.messages.panics` | payloads the codec rejected, handlers that panicked |
 | `messaging.client.sent.messages`, `messaging.client.operation.duration` | publishes and their time |
 | `ruststream.message.payload.size` | published payload sizes |
 | `ruststream.batch.size` | decoded batch sizes, recorded by batch dispatch once `start` has run |
+
+The publish layer records over publishers with headers and without, and stamps the publish time where the message has headers.
 
 The duration histograms use the buckets the conventions advise, 5 ms to 10 s; [`view`](api:ruststream::otel::export::OtelBuilder::view) changes them per instrument.
 

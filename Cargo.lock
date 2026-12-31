@@ -2255,6 +2255,8 @@ dependencies = [
  "rusty-fork",
  "serde",
  "thiserror",
+ "tracing",
+ "tracing-subscriber",
  "trybuild",
 ]
 

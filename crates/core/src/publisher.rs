@@ -424,6 +424,9 @@ impl WireForm for Take {}
 
 /// The declaration that an envelope has no headers: nothing travels beside the payload.
 ///
+/// A publish layer that writes headers is left out for a publisher that declares it. One that
+/// writes none (a `BarePublishLayer`) runs over it.
+///
 /// It has two uses. A publisher names it as its [`Publisher::Payload`], over the form the payload
 /// travels in ([`Lend`] or [`Take`]). A subscription names it as its
 /// [`SubscriptionSource::Copies`](crate::SubscriptionSource::Copies), over
@@ -1178,10 +1181,10 @@ pub trait Publisher: MaybeSendSync + Clone {
     /// What the runtime sends through this publisher starts from that base: a publish through the
     /// builder, and the encoded reply a `reply("dest")` handler returns (whose
     /// [`PublishTransform`](https://docs.rs/ruststream/latest/ruststream/runtime/trait.PublishTransform.html)
-    /// stack then writes over it, like any other call site). A [`Serialized`] reply is the
-    /// exception: it goes to the broker as it is, without the base. A publish a handler body
-    /// issues on a value it obtained outside the framework is that body's own call and reaches
-    /// nothing here.
+    /// stack then writes over it, like any other call site). A [`Serialized`] reply, with its
+    /// ready bytes, takes the base where [`carries_headers`](Self::carries_headers) answers yes
+    /// for its destination. A publish a handler body issues on a value it obtained outside the
+    /// framework is that body's own call and reaches nothing here.
     ///
     /// The map is borrowed, never rebuilt per publish, so a handle that has one keeps it in its
     /// own state.
@@ -1239,8 +1242,10 @@ pub trait Publisher: MaybeSendSync + Clone {
     /// the envelope by the destination's name declares [`Lend`] or [`Take`] and overrides this to
     /// answer per name; a policy fixed to one envelope without headers declares [`Bare`].
     /// A retry copy or a dead letter sent where this answers `false` is the payload alone.
-    /// The runtime asks when a subscription opens and for each retry copy or dead letter it
-    /// publishes, so the answer is one the publisher already holds.
+    /// The runtime asks when a subscription opens, for each reply a transform reads the answer
+    /// for, and for each retry copy or dead letter it publishes, and a publish layer may ask for
+    /// each publish, so the answer is one the publisher already holds. Where the answer is `false`,
+    /// a publish layer that writes headers is left out of the publish.
     fn carries_headers(&self, destination: &str) -> bool {
         let _ = destination;
         <<Self::Payload as PayloadForm>::Envelope as EnvelopeKind>::CARRIES_HEADERS

@@ -114,10 +114,12 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
   growing, and declare the mode counted; or name the mode in `uncounted` and bring the message back
   with the header advanced. `retry::counted` holds a crate to either.
 - What a publisher writes is its `Payload`: `Bare<Take>` or `Bare<Lend>` where the envelope has no
-  headers. Its `send` refuses a message that has headers, which `harness::lifecycle` checks.
+  headers. Its `send` refuses a message that has headers, which `harness::lifecycle` checks. A
+  service's publish layers that write headers are left out of its publishes.
   A publisher that finds the envelope by name declares `Take` or `Lend` and overrides
   `carries_headers(destination)`, with an answer it already holds: the runtime asks when a
-  subscription opens and for each retry copy and dead letter. A policy fixed to one envelope
+  subscription opens, for each retry copy and dead letter, and may ask per publish under a header
+  publish layer, which is left out where the answer is no. A policy fixed to one envelope
   declares `Bare<..>`. Where the answer is no, the copy is the payload alone, and a warning says which
   headers stayed behind: the delivery's, where it had any beyond the retry count, and those a
   publish layer wrote.
@@ -262,11 +264,15 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
   package name breaks every dependent.
 - Integrations that need async I/O around encode/decode (schema registries, wire-format envelopes)
   are middleware on the async edges: transcode on the subscription's delivery path for consuming,
-  and a core `PublishLayer` (`RustStream::publish_layer`, `Router::publish_layer`) for
-  publishing. Never a custom sync `Codec` and never hooks threaded through the publisher - handlers
-  stay on the default codec. Tell the user where the layer goes: on the app it does not reach the
-  `Out` slots of a mounted router, and on both the app and a router it wraps that router's replies
-  twice. To run a publish layer once on every publish:
+  and a core publish layer (`RustStream::publish_layer`, `Router::publish_layer`) for publishing: a
+  `BarePublishLayer` where it writes no header, so it runs over publishers with headers and without,
+  and a `PublishLayer` where it writes one. Never a custom sync `Codec` and never hooks threaded
+  through the publisher - handlers stay on the default codec. A framing layer also runs on retry
+  copies and dead letters, which carry the delivery's payload, and it is right there because the
+  delivery path undoes the frame before the handler: the delivery's `payload()` is the plain bytes,
+  so a copy is framed once. Tell the user where the layer goes: on
+  the app it does not reach the `Out` slots of a mounted router, and on both the app and a router it
+  wraps that router's replies twice. To run a publish layer once on every publish:
   - where no router has an `Out` slot, add it to the app alone;
   - otherwise add it to every router, mount each with its own `include_router` and every handler
     through a router, and leave it off the app.

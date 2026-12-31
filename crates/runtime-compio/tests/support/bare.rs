@@ -3,6 +3,7 @@
 // Each binary and snapshot includes the whole file and names only its part of it.
 #![allow(dead_code)]
 
+use std::error::Error;
 use std::future::ready;
 use std::io;
 
@@ -12,7 +13,7 @@ use ruststream::memory::local::{
     ConnectedLocalMemoryBroker, LocalMemoryBroker, LocalMemoryError, LocalMemoryMessage,
     LocalMemoryPublish, LocalMemoryPublisher, LocalMemorySource, LocalMemorySubscriber,
 };
-use ruststream::runtime::IntoSource;
+use ruststream::runtime::{IntoSource, Outgoing, PublishLayer, PublishNext, PublishPipeline};
 use ruststream::{
     AddressedCopies, Bare, FromFramework, OutgoingFor, PairError, PublishMessageError,
     PublishOutcome, PublishPolicy, Publisher, RedeliveryAddress, RedeliveryAddressed, Subscriber,
@@ -161,5 +162,20 @@ impl Subscriber for RawSubscriber {
 
     fn stream(&mut self) -> impl Stream<Item = Result<LocalMemoryMessage<8>, Self::Error>> + '_ {
         self.0.stream()
+    }
+}
+
+/// A layer that needs headers.
+#[derive(Clone)]
+pub(crate) struct Trace;
+
+impl PublishLayer for Trace {
+    async fn on_publish<'a, N: PublishPipeline, P: Publisher>(
+        &'a self,
+        out: &'a mut Outgoing<'_>,
+        next: PublishNext<'a, N, P>,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
+        out.headers_mut().insert("trace", "on");
+        next.run(out).await
     }
 }

@@ -12,6 +12,8 @@ use ruststream_core::NameText;
 use ruststream_core::{MaybeSend, MaybeSendSync};
 
 #[cfg(ruststream_alloc)]
+use crate::publish::for_mount;
+#[cfg(ruststream_alloc)]
 use crate::{BatchSubscriber, BuildContext, Settle, Subscriber};
 use crate::{Broker, Connected, SubscriptionSource};
 
@@ -581,7 +583,7 @@ where
         let mut meta = self.meta;
         let setup = setup.resolve::<<S::Copies as CopyPath>::Path>(&mut meta);
         let source = self.source;
-        let copies = pipeline.clone();
+        let copies = for_mount(pipeline);
         // Applied here, at mount: the runner's own application below is the identity.
         sink.push_mounted(
             meta,
@@ -629,7 +631,7 @@ where
         let mut meta = self.meta;
         let setup = setup.resolve::<<S::Copies as CopyPath>::Path>(&mut meta);
         let (source, handler) = (self.source, self.handler);
-        let copies = pipeline.clone();
+        let copies = for_mount(pipeline);
         sink.push_batch_mounted::<_, _, _, _, Cx, _>(
             meta,
             self.policies,

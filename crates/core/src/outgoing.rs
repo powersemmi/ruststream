@@ -37,6 +37,8 @@ pub struct Outgoing<'a> {
     payload: Payload<'a>,
     headers: Headers,
     copy: bool,
+    /// What the publisher answered for [`name`](Self::name), once a publish layer asked.
+    destination_headers: Option<bool>,
 }
 
 /// The owned form of a destination name: a `String` with `alloc`, a string of a fixed room
@@ -291,6 +293,7 @@ impl<'a> Outgoing<'a> {
             payload: Payload::Owned(payload.into()),
             headers: Headers::new(),
             copy: false,
+            destination_headers: None,
         }
     }
 
@@ -308,6 +311,7 @@ impl<'a> Outgoing<'a> {
             payload,
             headers,
             copy: false,
+            destination_headers: None,
         }
     }
 
@@ -323,6 +327,18 @@ impl<'a> Outgoing<'a> {
     #[must_use]
     pub const fn is_copy(&self) -> bool {
         self.copy
+    }
+
+    /// Whether the destination keeps headers: `ask` answers for the name once, and the answer
+    /// holds until [`set_name`](Self::set_name). Machinery.
+    #[doc(hidden)]
+    pub fn destination_keeps_headers(&mut self, ask: impl FnOnce(&str) -> bool) -> bool {
+        if let Some(answer) = self.destination_headers {
+            return answer;
+        }
+        let answer = ask(&self.name);
+        self.destination_headers = Some(answer);
+        answer
     }
 
     /// The destination name.
@@ -399,6 +415,7 @@ impl<'a> Outgoing<'a> {
     /// ```
     pub fn set_name(&mut self, name: impl Into<OutgoingName<'a>>) {
         self.name = name.into();
+        self.destination_headers = None;
     }
 
     /// The payload bytes.

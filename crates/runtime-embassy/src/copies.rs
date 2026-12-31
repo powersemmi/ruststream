@@ -963,7 +963,7 @@ mod tests {
 
     use ruststream_core::{HeaderMap, Lend, OutgoingMessage, Places, PublishMessageError};
     use ruststream_runtime::{
-        Clock, CopyPublisher, Detach, ErrorHook, Failures, KeptCopies, Reaction, Refusal,
+        Clock, CopyPublisher, Detach, ErrorHook, Failures, KeptCopies, LeftOut, Reaction, Refusal,
     };
 
     // The store on embassy's clock polls embassy's timer, whose queue lives in the executor.
@@ -1077,6 +1077,8 @@ mod tests {
             true
         }
 
+        fn warn_left_out(&self, _left: LeftOut<'_>) {}
+
         fn address(&self) -> &'static str {
             "jobs"
         }
@@ -1105,6 +1107,8 @@ mod tests {
         fn keeps_headers(&self, _destination: &str) -> bool {
             true
         }
+
+        fn warn_left_out(&self, _left: LeftOut<'_>) {}
 
         fn address(&self) -> &'static str {
             "jobs"
@@ -1242,6 +1246,8 @@ mod tests {
         fn keeps_headers(&self, _destination: &str) -> bool {
             true
         }
+
+        fn warn_left_out(&self, _left: LeftOut<'_>) {}
 
         fn address(&self) -> &'static str {
             "jobs"
@@ -1446,7 +1452,7 @@ mod fixed_tests {
     };
     use ruststream_runtime::{
         BatchFan, Clock, Continuation, CopyPublisher, Detach, ErrorHook, Failures, Gathers,
-        KeptCopies, KeptDelivery, PrepareCopy, PrepareKept, Reaction, Refusal,
+        KeptCopies, KeptDelivery, LeftOut, PrepareCopy, PrepareKept, Reaction, Refusal,
     };
 
     use super::{CopyStore, diagnostic_name};
@@ -1511,6 +1517,8 @@ mod fixed_tests {
         fn keeps_headers(&self, _destination: &str) -> bool {
             true
         }
+
+        fn warn_left_out(&self, _left: LeftOut<'_>) {}
 
         fn address(&self) -> &'static str {
             "jobs"
