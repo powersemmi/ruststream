@@ -6,8 +6,6 @@
 use std::convert::Infallible;
 use std::fmt;
 use std::future::pending;
-#[cfg(not(feature = "testing"))]
-use std::marker::PhantomData;
 use std::pin::pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -234,7 +232,7 @@ impl<Layers: Send, State: Send + Sync + 'static, Pipeline, Phase>
         layout: Layout,
         stop: Stop,
         fabric: Fabric,
-        wiring: Wiring<State>,
+        wiring: Wiring,
     ) -> Result<RunningApp, StartFailure> {
         let Self {
             info,
@@ -612,13 +610,13 @@ struct Placed<'app> {
 /// How the brokers connect and the state is made: as production does, or, under a test, in
 /// process.
 #[cfg(feature = "testing")]
-pub(super) enum Wiring<State> {
+pub(super) enum Wiring {
     Production,
-    InProcess(super::InProcessStart<State>),
+    InProcess(super::InProcessStart),
 }
 
 #[cfg(feature = "testing")]
-impl<State> Wiring<State> {
+impl Wiring {
     pub(super) const fn production() -> Self {
         Self::Production
     }
@@ -626,12 +624,12 @@ impl<State> Wiring<State> {
 
 /// How the brokers connect and the state is made.
 #[cfg(not(feature = "testing"))]
-pub(super) struct Wiring<State>(PhantomData<fn() -> State>);
+pub(super) struct Wiring;
 
 #[cfg(not(feature = "testing"))]
-impl<State> Wiring<State> {
+impl Wiring {
     pub(super) const fn production() -> Self {
-        Self(PhantomData)
+        Self
     }
 }
 
@@ -644,7 +642,7 @@ type HarnessSlot = ();
 /// Produces the state and connects the brokers the way `wiring` says.
 #[cfg(feature = "testing")]
 async fn connect_wired<State>(
-    wiring: Wiring<State>,
+    wiring: Wiring,
     state_init: StateInit<State>,
     brokers: Vec<RegisteredBroker>,
 ) -> Result<(Arc<State>, Vec<ConnectedEntry>, HarnessSlot), RustStreamError> {
@@ -664,7 +662,7 @@ async fn connect_wired<State>(
 /// Produces the state and connects the brokers.
 #[cfg(not(feature = "testing"))]
 async fn connect_wired<State>(
-    _wiring: Wiring<State>,
+    _wiring: Wiring,
     state_init: StateInit<State>,
     brokers: Vec<RegisteredBroker>,
 ) -> Result<(Arc<State>, Vec<ConnectedEntry>, HarnessSlot), RustStreamError> {

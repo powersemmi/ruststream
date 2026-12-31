@@ -34,7 +34,7 @@ mod sealed {
         #[cfg(feature = "testing")]
         fn start_in_process(
             self,
-            start: InProcessStart<Self::State>,
+            start: InProcessStart,
         ) -> impl Future<Output = Result<RunningApp, StartFailure>>;
     }
 
@@ -61,7 +61,7 @@ mod sealed {
 
         fn start_in_process(
             self,
-            start: InProcessStart<State>,
+            start: InProcessStart,
         ) -> impl Future<Output = Result<RunningApp, StartFailure>> {
             super::RustStream::start_in_process(self, start)
         }

@@ -40,7 +40,7 @@ pub use service::{RustStream, Setup, Wired};
 pub use stand_ins::StandInParts;
 #[cfg(feature = "testing")]
 #[doc(hidden)]
-pub use testing::{Harness, InProcessError, InProcessStart, StateSource};
+pub use testing::{Harness, InProcessError, InProcessStart};
 
 use std::sync::Arc;
 
