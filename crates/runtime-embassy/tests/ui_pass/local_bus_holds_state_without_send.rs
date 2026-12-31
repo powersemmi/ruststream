@@ -1,5 +1,5 @@
-// With the Tokio runner off, nothing is asked to be `Send`: a handler keeps an `Rc` across an
-// await, and the app is built around the local bus, whose state is not `Send` either.
+// With the tokio and compio runners off, nothing is asked to be `Send`: a handler keeps an `Rc`
+// across an await, and the app is built around the local bus, whose state is not `Send` either.
 use std::rc::Rc;
 
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};

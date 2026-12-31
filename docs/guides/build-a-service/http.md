@@ -17,6 +17,19 @@ A transactional outbox solves both.
 The request writes the order and its event in one transaction, and a relay publishes the stored events later.
 A broker outage only delays the events, and none is lost; a crash between a publish and its removal publishes the event again, so the shop sees each order at least once.
 
+## Dependencies
+
+`http.rs` adds to the [shop's dependencies](./index.md): the `logging` feature, two `tokio` features, `tokio-util` and `axum`.
+The `ruststream` and `tokio` lines replace the shop's, and the other two join them.
+
+```toml title="Cargo.toml"
+[dependencies]
+ruststream = { version = "0.8", features = ["macros", "memory", "json", "cbor", "asyncapi", "logging"] }
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+tokio-util = "0.7"
+axum = "0.8"
+```
+
 ## The store
 
 With a real database, the orders and the outbox are two tables written in one transaction.

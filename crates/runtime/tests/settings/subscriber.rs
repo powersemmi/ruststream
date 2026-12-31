@@ -6,6 +6,7 @@
 //! than out of state the handler recorded for the test.
 
 use crate::common;
+use crate::one_at_a_time::OneAtATime;
 
 use std::time::Duration;
 
@@ -250,7 +251,8 @@ async fn the_batch_size_reaches_a_slot_carrying_batch() {
 /// The client-side buffer composes with a start position: a batch subscription assembled out of
 /// single deliveries still opens where the mount site says. The adapter is what a broker crate
 /// gives a transport with no native batches, named here by hand to pin the composition.
-#[subscriber(Buffered::<Name>::new(Name::new("buffered-replay")).max_wait(Duration::from_millis(5)))]
+#[subscriber(Buffered::<OneAtATime<Name>>::new(OneAtATime(Name::new("buffered-replay")))
+    .max_wait(Duration::from_millis(5)))]
 async fn replay_batches(orders: &[Order]) -> HandlerOutcome {
     let _ = orders.len();
     HandlerOutcome::ack()

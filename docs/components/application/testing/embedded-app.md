@@ -1,7 +1,7 @@
 ---
 sidebar_position: 8
 title: Testing an embedded app
-description: "TestApp runs a device service's EmbeddedApp on the host: Out slot records, hooks in the test's own future, and a state the test builds."
+description: "TestApp runs a device service's EmbeddedApp on the host: Out slot records, hooks in the test's own future, and dependencies the test hands in."
 ---
 
 import Tabs from '@theme/Tabs';
@@ -44,12 +44,11 @@ A hook runs on the test's own thread, and a hook that waits on the clock finishe
 A hook on a destination the test itself publishes to runs in that publish, up to where it waits on the clock.
 A panic inside a hook, a failed assertion included, fails the publish, `settle`, `advance` or `shutdown` that ran it.
 
-### A state the test builds
+### Other dependencies
 
-`TestApp::with_state(app, build)` starts the app with the state `build` returns in place of the one the app was built with: a value read from the board's flash, a driver of its hardware.
-The app function names its state in its type, `EmbeddedApp<impl Mounts<State = Limits>>`, so the test can build one.
-The harness connects every broker first, then calls `build` with the brokers, so `brokers.broker::<B>()` returns the connected form of the app's broker of type `B`, as on [tokio](./starting-and-stopping/with-state.md).
-Everything else of startup runs as in `TestApp::start`.
+The app function takes its dependencies as a parameter, such as the `limits` of `tank(bus, limits)` in the example.
+The device hands it its own, a value read from its flash or a driver of its hardware, and a test hands it others.
+`TestApp::start` runs the same app with either, as on [tokio](./starting-and-stopping/other-dependencies.md).
 
 ### A build without a heap
 
@@ -95,18 +94,18 @@ The state of a service in this build holds no heap type either: a `static` count
 </TabItem>
 </Tabs>
 
-### A state the test builds
+### Other dependencies
 
 <Tabs groupId="api">
 <TabItem value="macros" label="Macros">
 
-```rust reference="crates/testing/tests/embedded/app.rs#with-state"
+```rust reference="crates/testing/tests/embedded/app.rs#other-dependencies"
 ```
 
 </TabItem>
 <TabItem value="manual" label="Manual">
 
-```rust reference="crates/testing/tests/embedded/manual.rs#with-state"
+```rust reference="crates/testing/tests/embedded/manual.rs#other-dependencies"
 ```
 
 </TabItem>

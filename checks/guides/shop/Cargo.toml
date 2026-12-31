@@ -1,0 +1,48 @@
+# The shop of the "Build a service" guide, built as its reader builds it: the dependencies are
+# those of docs/guides/build-a-service/index.md and of http.md beside it, with no
+# dev-dependencies and without `testing`.
+[package]
+name = "ruststream-guide-shop"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.95"
+license = "Apache-2.0"
+repository = "https://github.com/powersemmi/ruststream"
+description = "Builds the guides' shop with the dependencies the guide names."
+publish = false
+
+[[bin]]
+name = "reader_shop"
+path = "../../../crates/ruststream/examples/guide/main.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "reader_manual_shop"
+path = "../../../crates/ruststream/examples/manual/guide/main.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "reader_shop_http"
+path = "../../../crates/ruststream/examples/guide/http.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "reader_manual_shop_http"
+path = "../../../crates/ruststream/examples/manual/guide/http.rs"
+test = false
+doc = false
+
+[dependencies]
+ruststream = { path = "../../../crates/ruststream", features = ["macros", "memory", "json", "cbor", "asyncapi", "logging"] }
+serde = { version = "1", features = ["derive"] }
+schemars = "1"
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+tokio-util = "0.7"
+axum = "0.8"
+tracing = "0.1"
+
+[lints.rust]
+unsafe_code = "forbid"

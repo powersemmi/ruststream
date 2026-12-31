@@ -1,0 +1,23 @@
+error: use of deprecated struct `ruststream::testing::TestBrokers`: it is handed out only by the deprecated `TestApp::with_state`; for a publisher, bind a token with `bindable()` and `bind(policy)` before the start and call `live()` on it once the app is started
+ --> tests/ui/testing_with_state_deprecated.rs:9:36
+  |
+9 | use ruststream::testing::{TestApp, TestBrokers};
+  |                                    ^^^^^^^^^^^
+  |
+note: the lint level is defined here
+ --> tests/ui/testing_with_state_deprecated.rs:2:9
+  |
+2 | #![deny(deprecated)]
+  |         ^^^^^^^^^^
+
+error: use of deprecated struct `ruststream::testing::TestBrokers`: it is handed out only by the deprecated `TestApp::with_state`; for a publisher, bind a token with `bindable()` and `bind(policy)` before the start and call `live()` on it once the app is started
+  --> tests/ui/testing_with_state_deprecated.rs:19:26
+   |
+19 | fn own_limits(_brokers: &TestBrokers<'_>) -> Limits {
+   |                          ^^^^^^^^^^^
+
+error: use of deprecated associated function `ruststream::testing::TestApp::<State>::with_state`: give the app function its dependencies as a parameter and start it with the test's own: `TestApp::start(app(deps))`
+  --> tests/ui/testing_with_state_deprecated.rs:24:23
+   |
+24 |     let tb = TestApp::with_state(app(), own_limits).await?;
+   |                       ^^^^^^^^^^

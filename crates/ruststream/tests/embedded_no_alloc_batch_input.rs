@@ -94,22 +94,18 @@ async fn on_hot(
         .collect()
 }
 
-fn sum_app(bus: Bus) -> EmbeddedApp<impl Mounts<State = Total>> {
-    EmbeddedApp::new()
-        .with_state(Total::default())
-        .with_broker(bus, |b| {
-            b.with_codec(PostcardCodec).include(on_sum.batch::<3>())
-        })
+fn sum_app(bus: Bus, total: Total) -> EmbeddedApp<impl Mounts<State = Total>> {
+    EmbeddedApp::new().with_state(total).with_broker(bus, |b| {
+        b.with_codec(PostcardCodec).include(on_sum.batch::<3>())
+    })
 }
 
-fn hot_app(bus: Bus) -> EmbeddedApp<impl Mounts<State = Total>> {
-    EmbeddedApp::new()
-        .with_state(Total::default())
-        .with_broker(bus, |b| {
-            b.with_codec(PostcardCodec)
-                .include(on_hot.batch::<3>())
-                .retry_capacity::<3>()
-        })
+fn hot_app(bus: Bus, total: Total) -> EmbeddedApp<impl Mounts<State = Total>> {
+    EmbeddedApp::new().with_state(total).with_broker(bus, |b| {
+        b.with_codec(PostcardCodec)
+            .include(on_hot.batch::<3>())
+            .retry_capacity::<3>()
+    })
 }
 
 /// Publishes a gate to `to`, then `readings` behind it, and lets the gate open: the readings
@@ -136,7 +132,7 @@ fn a_batch_of_decoded_values_reaches_the_handler_without_allocation() -> Result<
     on_big_stack(async || {
         let total = Total::default();
         let shared = total.clone();
-        let tb = TestApp::with_state(sum_app(Bus::new(&BUS)), move |_| shared).await?;
+        let tb = TestApp::start(sum_app(Bus::new(&BUS), shared)).await?;
         publish_batch(&tb, "sum", [TEN, TWENTY, THIRTY]).await?;
 
         tb.broker::<Bus>()
@@ -154,7 +150,7 @@ fn an_element_of_a_decoded_batch_that_retries_is_kept_without_allocation()
     on_big_stack(async || {
         let total = Total::default();
         let shared = total.clone();
-        let tb = TestApp::with_state(hot_app(Bus::new(&BUS)), move |_| shared).await?;
+        let tb = TestApp::start(hot_app(Bus::new(&BUS), shared)).await?;
         publish_batch(&tb, "hot", [TEN, HOT, THIRTY]).await?;
         assert_eq!(total.0.get(), 40);
 

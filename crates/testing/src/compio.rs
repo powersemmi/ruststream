@@ -30,6 +30,8 @@ mod handle;
 mod hooks;
 mod staged;
 
+// Re-exported while `TestBrokers` stays public, until 0.9.
+#[allow(deprecated)]
 pub use brokers::TestBrokers;
 use brokers::registration_of;
 pub use handle::{BrokerHandle, InjectSink};
@@ -66,8 +68,8 @@ const MAX_ADVANCES: usize = 10_000;
 /// handled everything it set off, up to what waits on the clock.
 ///
 /// [`with`](Self::with) starts it with [stand-ins](StandIns), subscriptions of the test's own that
-/// respond in place of other services, and [`with_state`](Self::with_state) with a state the test
-/// builds.
+/// respond in place of other services. A test gives the app other dependencies through the
+/// parameter of the app function: `TestApp::start(app(deps))`.
 ///
 /// The harness holds the runner's virtual clock from `start` until it is dropped: the app's
 /// retries, batch deadlines and `ruststream::time::sleep` wait until [`advance`](Self::advance)
@@ -301,6 +303,12 @@ impl TestApp {
     /// # Panics
     ///
     /// As [`start`](Self::start).
+    // The deprecated method hands out the deprecated `TestBrokers`.
+    #[allow(deprecated)]
+    #[deprecated(
+        since = "0.8.2",
+        note = "give the app function its dependencies as a parameter and start it with the test's own: `TestApp::start(app(deps))`"
+    )]
     pub async fn with_state<A, Build>(app: A, build: Build) -> Result<Self, TestError>
     where
         A: App,

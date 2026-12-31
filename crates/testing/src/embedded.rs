@@ -31,6 +31,8 @@ mod clock;
 mod handle;
 mod stand_ins;
 
+// Re-exported while `TestBrokers` stays public, until 0.9.
+#[allow(deprecated)]
 pub use brokers::TestBrokers;
 use clock::ClockLease;
 pub use handle::{BrokerHandle, InjectSink};
@@ -66,8 +68,8 @@ type HookRun = Pin<Box<dyn Future<Output = ()>>>;
 /// thread and may wait on the clock. A panic inside a hook, a failed assertion included, is raised
 /// again from the step that ran it.
 ///
-/// [`with_state`](Self::with_state) starts the app with a state the test builds, and
-/// [`out`](Self::out) reads what went through an `Out` slot.
+/// A test gives the app other dependencies through the parameter of the app function:
+/// `TestApp::start(app(deps))`. [`out`](Self::out) reads what went through an `Out` slot.
 ///
 /// The harness is the test build's embassy-time driver: the clock starts at zero and moves only
 /// when the test moves it. A process has one driver, so the harness holds the clock from `start`
@@ -326,8 +328,7 @@ impl TestApp {
     ///
     /// `build` runs once every broker is connected, before any subscription delivers, and
     /// receives the brokers so the state can hold what it needs of them
-    /// ([`TestBrokers::broker`]). The app's own state is dropped unread: a value read from the
-    /// board's flash, a driver of its hardware, whatever the test replaces with a stand-in.
+    /// ([`TestBrokers::broker`]). The app's own state is dropped unread.
     ///
     /// The app function names its state in its type, `EmbeddedApp<impl Mounts<State = ..>>`,
     /// for the test to build one.
@@ -405,6 +406,12 @@ impl TestApp {
     /// #     embassy_futures::block_on(a_low_limit_starts_the_pump())
     /// # }
     /// ```
+    // The deprecated method hands out the deprecated `TestBrokers`.
+    #[allow(deprecated)]
+    #[deprecated(
+        since = "0.8.2",
+        note = "give the app function its dependencies as a parameter and start it with the test's own: `TestApp::start(app(deps))`"
+    )]
     pub async fn with_state<M, Build>(app: EmbeddedApp<M>, build: Build) -> Result<Self, TestError>
     where
         M: Mounts + 'static,
@@ -416,6 +423,8 @@ impl TestApp {
 
     /// Runs `app` in process, its state the one `state` makes of the app's own once every broker
     /// is connected, and lets it start.
+    // Every start goes through here, and the state closure takes `TestBrokers` until 0.9.
+    #[allow(deprecated)]
     async fn run<M, Make>(
         app: EmbeddedApp<M>,
         stand_ins: StandInList<M::State>,

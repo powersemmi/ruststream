@@ -60,7 +60,7 @@ An order with no lines stops at `accept`: nothing is charged and no customer is 
 ## A delay, without waiting for it
 
 A provider that takes one charge a second refuses the second request with `Busy`.
-[`with_state`](api:ruststream::testing::TestApp::with_state) starts the app with that provider instead of the one `on_startup` opens.
+The test hands `shop` a provider with that limit in place of the production one, and `TestApp::start` runs the shop with it.
 `test_broker` in `service.rs` returns the broker the tests build the shop on, so they name it in one place.
 The clock starts paused, and `advance(BACKOFF)` brings the refused request back.
 
@@ -81,7 +81,7 @@ The clock starts paused, and `advance(BACKOFF)` brings the refused request back.
 
 ## The dead-letter topic
 
-A provider that never answers makes every delivery fail.
+`Offline` is a provider that never answers, written in the test, so every delivery fails.
 The fifth delivery goes to `payments.dead`, as it arrived.
 
 <Tabs groupId="api">

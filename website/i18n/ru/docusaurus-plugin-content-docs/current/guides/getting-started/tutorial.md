@@ -26,6 +26,7 @@ edition = "2024"
 
 [dependencies]
 ruststream = { version = "0.8", features = ["macros", "memory", "json", "asyncapi", "logging"] }
+schemars = "1"
 serde = { version = "1", features = ["derive"] }
 tracing = "0.1"
 ```
@@ -60,8 +61,8 @@ tracing = "0.1"
 отбрасывает сообщение.
 
 `JsonSchema` добавляет схему полезной нагрузки в AsyncAPI-документ из шага 6, а doc-комментарий
-типа становится описанием сообщения. Фича `asyncapi` реэкспортирует `schemars`, поэтому отдельная
-зависимость не нужна.
+типа становится описанием сообщения. Для этого derive-макроса `schemars` должен быть в зависимостях
+сервиса.
 
 ## 3. Свяжите обработчик с приложением
 

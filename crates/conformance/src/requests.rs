@@ -14,8 +14,6 @@
 //! handlers:
 //!
 //! ```no_run
-//! # #[cfg(feature = "json")]
-//! # mod demo {
 //! use ruststream::conformance::requests::{self, Requests, Responds, SendsRequests, SuiteNames};
 //! use ruststream::memory::prelude::*;
 //!
@@ -38,7 +36,6 @@
 //! fn requests_get_their_responses_in_process() {
 //!     requests::in_process::<MemoryBroker, _, _>(app);
 //! }
-//! # }
 //! # fn main() {}
 //! ```
 

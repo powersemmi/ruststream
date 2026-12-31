@@ -9,6 +9,8 @@ mod common;
 mod copied_queue;
 #[path = "../../runtime/tests/support/log_capture.rs"]
 mod log_capture;
+#[path = "../../runtime/tests/support/one_at_a_time.rs"]
+mod one_at_a_time;
 
 mod app;
 mod buffered;

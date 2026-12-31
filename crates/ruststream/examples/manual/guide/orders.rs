@@ -3,13 +3,14 @@
 //! is a named type with an `impl Handle`.
 
 use std::future::ready;
+use std::marker::PhantomData;
 
 use ruststream::memory::prelude::*;
 use ruststream::schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::notifications::{Notice, Notices};
-use crate::payments::{INTERNAL, PaymentRequest};
+use crate::payments::{INTERNAL, PaymentProvider, PaymentRequest};
 use crate::state::Shop;
 
 // --8<-- [start:order]
@@ -85,16 +86,16 @@ pub(crate) struct RequestMeta {
 
 // --8<-- [start:audit]
 /// Writes every placed order to the audit log, with the request that placed it.
-struct Audit;
+struct Audit<G>(PhantomData<G>);
 
 // The input is the pair of headers and payload: both decode before the body runs, and the
 // document shows the header schema, as a `Headers<RequestMeta>` parameter does with the macros.
-impl Handle<Message<RequestMeta, Order>, (), (), (), Shop> for Audit {
+impl<G: PaymentProvider> Handle<Message<RequestMeta, Order>, (), (), (), Shop<G>> for Audit<G> {
     fn handle(
         &self,
         placed: &Message<RequestMeta, Order>,
         _outs: &(),
-        _ctx: &mut Context<'_, (), Shop>,
+        _ctx: &mut Context<'_, (), Shop<G>>,
     ) -> impl Future<Output = Result<(), HandlerOutcome>> {
         let (meta, order) = (&placed.headers, &placed.body);
         tracing::info!(
@@ -110,9 +111,10 @@ impl Handle<Message<RequestMeta, Order>, (), (), (), Shop> for Audit {
 
 // --8<-- [start:accept]
 /// Accepts an order: asks payments to charge it, and tells the customer it arrived.
-struct Accept;
+struct Accept<G>(PhantomData<G>);
 
-impl<Entry> Handle<Message<RequestMeta, Order>, PaymentRequest, Outs<(Entry,)>, (), Shop> for Accept
+impl<Entry, G: PaymentProvider>
+    Handle<Message<RequestMeta, Order>, PaymentRequest, Outs<(Entry,)>, (), Shop<G>> for Accept<G>
 where
     Entry: OutEntry<Notices, Wire: Publisher>,
 {
@@ -120,7 +122,7 @@ where
         &self,
         placed: &Message<RequestMeta, Order>,
         outs: &Outs<(Entry,)>,
-        _ctx: &mut Context<'_, (), Shop>,
+        _ctx: &mut Context<'_, (), Shop<G>>,
     ) -> Result<PaymentRequest, HandlerOutcome> {
         let (meta, order) = (&placed.headers, &placed.body);
         if order.lines.is_empty() {
@@ -151,17 +153,17 @@ where
 
 // --8<-- [start:routes]
 /// The orders side's subscribers, with where their messages go.
-pub(crate) fn routes() -> impl RouterDef<MemoryBroker, Shop> {
+pub(crate) fn routes<G: PaymentProvider>() -> impl RouterDef<MemoryBroker, Shop<G>> {
     Router::new()
         .include(
-            subscriber(Order::DESTINATION, Audit)
+            subscriber(Order::DESTINATION, Audit::<G>(PhantomData))
                 .describe(
                     "Writes every placed order to the audit log, with the request that placed it.",
                 )
                 .build(),
         )
         .include(
-            subscriber(Order::DESTINATION, Accept)
+            subscriber(Order::DESTINATION, Accept::<G>(PhantomData))
                 .describe(
                     "Accepts an order: asks payments to charge it, and tells the customer it \
                      arrived.",
@@ -186,6 +188,7 @@ mod tests {
 
     use super::{Line, MAX_QUANTITY, Order, RequestMeta};
     use crate::notifications::Notice;
+    use crate::payments::Gateway;
     use crate::payments::PaymentRequest;
     use crate::service::{shop, test_broker};
 
@@ -203,7 +206,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_order_past_the_bounds_is_not_charged() -> Result<(), Box<dyn Error>> {
-        let tb = TestApp::start(shop(test_broker())).await?;
+        let tb = TestApp::start(shop(test_broker(), Gateway::production())).await?;
         // A quantity past the bound, and a total that does not fit in 64 bits.
         for placed in [order(10, MAX_QUANTITY + 1, 0), order(11, 2, 1 << 63)] {
             let meta = RequestMeta {

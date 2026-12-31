@@ -105,6 +105,8 @@ impl<Inner: Subscriber> Subscriber for Yielding<Inner> {
     type Message = Inner::Message;
     type Error = Inner::Error;
 
+    const DELIVERS_BATCHES: bool = Inner::DELIVERS_BATCHES;
+
     fn stream(
         &mut self,
     ) -> impl Stream<Item = Result<Self::Message, Self::Error>> + ruststream_core::MaybeSend + '_

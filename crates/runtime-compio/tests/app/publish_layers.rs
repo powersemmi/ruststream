@@ -16,8 +16,9 @@ use ruststream::runtime::{
 };
 use ruststream::testing::compio::TestApp;
 use ruststream::{
-    AddressedCopies, Broker, Connected, DefaultPublish, FromFramework, OutSlot, Outgoing,
-    OutgoingFor, PairError, PublishOutcome, PublishPolicy, Publisher, Subscribe, subscriber,
+    AddressedCopies, Broker, Connected, DefaultPublish, FromFramework, HeaderMap, OutSlot,
+    Outgoing, OutgoingFor, PairError, PublishOutcome, PublishPolicy, Publisher, Serialized,
+    Subscribe, subscriber,
 };
 use serde::{Deserialize, Serialize};
 
@@ -54,6 +55,78 @@ impl PublishLayer for Tag {
         out.headers_mut().insert("x-seen", seen);
         next.run(out).await
     }
+}
+
+/// Refuses every publish to a destination ending in `.refused`.
+#[derive(Clone)]
+struct Refuse;
+
+impl PublishLayer for Refuse {
+    async fn on_publish<'a, Next: PublishPipeline, Sender: Publisher>(
+        &'a self,
+        out: &'a mut WireOut<'_>,
+        next: PublishNext<'a, Next, Sender>,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
+        if out.name().ends_with(".refused") {
+            return Err("refused".into());
+        }
+        next.run(out).await
+    }
+}
+
+/// The bus publisher with a header of its own on every message.
+#[derive(Clone)]
+struct Based(LocalMemoryPublisher<8>, HeaderMap);
+
+impl Publisher for Based {
+    type Payload = <LocalMemoryPublisher<8> as Publisher>::Payload;
+    type Error = <LocalMemoryPublisher<8> as Publisher>::Error;
+    type Options = <LocalMemoryPublisher<8> as Publisher>::Options;
+
+    async fn send<'msg>(
+        &self,
+        msg: OutgoingFor<'msg, Self::Payload>,
+        options: Option<&Self::Options>,
+        by: FromFramework,
+    ) -> PublishOutcome<'msg, Self::Error, Self::Payload> {
+        self.0.send(msg, options, by).await
+    }
+
+    fn base_headers(&self) -> Option<&HeaderMap> {
+        Some(&self.1)
+    }
+}
+
+struct BasedPublish;
+
+impl PublishPolicy<ConnectedLocalMemoryBroker<8>> for BasedPublish {
+    type Live = Based;
+
+    fn pair(
+        self,
+        connected: &ConnectedLocalMemoryBroker<8>,
+    ) -> impl Future<Output = Result<Self::Live, PairError>> {
+        let mut base = HeaderMap::new();
+        base.insert("x-tenant", "acme");
+        ready(Ok(Based(connected.publisher(), base)))
+    }
+}
+
+/// A reply that carries its own bytes.
+#[derive(Outgoing, Serialized)]
+struct Raw(Vec<u8>);
+
+#[subscriber(LocalMemorySource::new("layers.raw"), reply("layers.raw-receipts"))]
+async fn answer_raw(order: &Order) -> Raw {
+    Raw(order.id.to_string().into_bytes())
+}
+
+#[subscriber(
+    LocalMemorySource::new("layers.raw-refused"),
+    reply("layers.raw-receipts.refused")
+)]
+async fn answer_raw_refused(order: &Order) -> Raw {
+    Raw(order.id.to_string().into_bytes())
 }
 
 /// A bus publisher whose destinations have no headers, which only its answer by name says.
@@ -265,6 +338,131 @@ fn a_router_and_the_app_both_cover_what_the_router_publishes_except_its_slot()
         assert_eq!(seen(&tb, "layers.dead"), ["ra"]);
         // The test's own publish is the first message on the queue, the copy the second.
         assert_eq!(seen(&tb, "layers.again"), ["", "ra"]);
+        tb.shutdown().await?;
+        Ok(())
+    })
+}
+
+/// Publishes one order on `to`.
+// The harness is driven on its own thread; its future carries no `Send`.
+#[allow(clippy::future_not_send)]
+async fn order_to(tb: &TestApp, to: &str) -> Result<(), Box<dyn Error>> {
+    tb.broker::<Bus>()
+        .message(&Order { id: 1 })
+        .to(to)
+        .publish()
+        .await?;
+    Ok(())
+}
+
+/// The bytes and `header` of the one message published to `name`.
+fn reply_on(tb: &TestApp, name: &str, header: &str) -> (Vec<u8>, Option<String>) {
+    let published = tb
+        .broker::<Bus>()
+        .published::<Order>(name)
+        .assert_called_once();
+    let message = &published.messages()[0];
+    (
+        message.payload().to_vec(),
+        message.headers().get_str(header).map(str::to_owned),
+    )
+}
+
+#[test]
+fn a_raw_reply_passes_the_router_layer_and_the_app_layer() -> Result<(), Box<dyn Error>> {
+    let app = RustStream::new(AppInfo::new("raw-layers", "0.1.0"))
+        .publish_layer(Tag("a"))
+        .with_broker(Bus::new(), |b| {
+            b.include_router(
+                Router::new()
+                    .publish_layer(Tag("r"))
+                    .include(answer_raw_refused)
+                    .build(),
+            )
+            .include(answer_raw)
+        });
+
+    Runtime::new()?.block_on(async {
+        let tb = TestApp::start(app).await?;
+        order_to(&tb, "layers.raw").await?;
+        order_to(&tb, "layers.raw-refused").await?;
+
+        assert_eq!(
+            reply_on(&tb, "layers.raw-receipts", "x-seen"),
+            (b"1".to_vec(), Some("a".to_owned()))
+        );
+        assert_eq!(
+            reply_on(&tb, "layers.raw-receipts.refused", "x-seen"),
+            (b"1".to_vec(), Some("ra".to_owned()))
+        );
+        tb.shutdown().await?;
+        Ok(())
+    })
+}
+
+#[test]
+fn a_raw_reply_a_layer_refuses_is_not_published() -> Result<(), Box<dyn Error>> {
+    let app = RustStream::new(AppInfo::new("raw-refused", "0.1.0"))
+        .publish_layer(Refuse)
+        .with_broker(Bus::new(), |b| b.include(answer_raw_refused));
+
+    Runtime::new()?.block_on(async {
+        let tb = TestApp::start(app).await?;
+        order_to(&tb, "layers.raw-refused").await?;
+
+        tb.broker::<Bus>()
+            .subscriber("layers.raw-refused")
+            .assert_called_once();
+        tb.broker::<Bus>()
+            .published::<Order>("layers.raw-receipts.refused")
+            .assert_called(0);
+        tb.shutdown().await?;
+        Ok(())
+    })
+}
+
+#[test]
+fn base_headers_reach_a_raw_reply_under_a_layer() -> Result<(), Box<dyn Error>> {
+    let app = RustStream::new(AppInfo::new("raw-based", "0.1.0"))
+        .publish_layer(Tag("a"))
+        .with_broker(Bus::new(), |b| {
+            b.include(answer_raw).out(Reply, BasedPublish)
+        });
+
+    Runtime::new()?.block_on(async {
+        let tb = TestApp::start(app).await?;
+        order_to(&tb, "layers.raw").await?;
+
+        assert_eq!(
+            reply_on(&tb, "layers.raw-receipts", "x-tenant").1,
+            Some("acme".to_owned())
+        );
+        assert_eq!(
+            reply_on(&tb, "layers.raw-receipts", "x-seen").1,
+            Some("a".to_owned())
+        );
+        tb.shutdown().await?;
+        Ok(())
+    })
+}
+
+#[test]
+fn a_header_layer_is_left_out_of_a_raw_reply_to_a_destination_without_headers()
+-> Result<(), Box<dyn Error>> {
+    let app = RustStream::new(AppInfo::new("raw-unheaded", "0.1.0"))
+        .publish_layer(Tag("a"))
+        .with_broker(Bus::new(), |b| {
+            b.include(answer_raw).out(Reply, UnheadedPublish)
+        });
+
+    Runtime::new()?.block_on(async {
+        let tb = TestApp::start(app).await?;
+        order_to(&tb, "layers.raw").await?;
+
+        assert_eq!(
+            reply_on(&tb, "layers.raw-receipts", "x-seen"),
+            (b"1".to_vec(), None)
+        );
         tb.shutdown().await?;
         Ok(())
     })

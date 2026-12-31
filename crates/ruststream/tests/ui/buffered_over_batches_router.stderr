@@ -1,0 +1,30 @@
+error[E0080]: evaluation panicked: this subscription delivers batches itself: drop `Buffered` and mount the handler with `.batch(n)`
+ --> $RUST/core/src/panic.rs
+  |
+  |           $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
+  |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `<ruststream::Buffered<ruststream::Name> as ruststream::SubscriptionSource<ruststream::memory::ConnectedMemoryBroker>>::subscribe::{closure#0}::{constant#0}` failed here
+  |
+ ::: $WORKSPACE/crates/runtime-tokio/src/buffered.rs
+  |
+  | /             assert!(
+  | |                 !<S::Subscriber as Subscriber>::DELIVERS_BATCHES,
+  | |                 "this subscription delivers batches itself: drop `Buffered` and mount the handler with `.batch(n)`"
+  | |             );
+  | |_____________- in this macro invocation
+
+note: erroneous constant encountered
+ --> $WORKSPACE/crates/runtime-tokio/src/buffered.rs
+  |
+  | /         const {
+  | |             assert!(
+  | |                 !<S::Subscriber as Subscriber>::DELIVERS_BATCHES,
+  | |                 "this subscription delivers batches itself: drop `Buffered` and mount the handler with `.batch(n)`"
+  | |             );
+  | |         }
+  | |_________^
+
+note: the above error was encountered while instantiating `fn <Buffered<Name> as SubscriptionSource<ConnectedMemoryBroker>>::subscribe::{closure#0}`
+ --> $WORKSPACE/crates/runtime/src/redelivery.rs
+  |
+  |     let subscriber = source.subscribe(connected).await.map_err(BoxError::from)?;
+  |                                                  ^^^^^

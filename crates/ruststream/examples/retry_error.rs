@@ -97,7 +97,7 @@ mod error_continuation {
     }
     // --8<-- [end:error]
 
-    fn app(alerts: &Alerts) -> impl App<State = Alerts> {
+    fn app(alerts: &Alerts) -> impl App {
         let alerts = Arc::clone(alerts);
         RustStream::new(AppInfo::new("payments", "0.1.0"))
             .on_startup(async move |()| Ok::<_, Infallible>(alerts))
@@ -179,7 +179,7 @@ mod reply_error {
     }
     // --8<-- [end:reply]
 
-    fn app(notes: &Notes) -> impl App<State = Notes> {
+    fn app(notes: &Notes) -> impl App {
         let notes = Arc::clone(notes);
         RustStream::new(AppInfo::new("prices", "0.1.0"))
             .on_startup(async move |()| Ok::<_, Infallible>(notes))
@@ -242,7 +242,7 @@ mod batch_error {
     }
     // --8<-- [end:batch]
 
-    fn app(broker: MemoryBroker, lost: &Lost) -> impl App<State = Lost> {
+    fn app(broker: MemoryBroker, lost: &Lost) -> impl App {
         let lost = Arc::clone(lost);
         RustStream::new(AppInfo::new("payments", "0.1.0"))
             .on_startup(async move |()| Ok::<_, Infallible>(lost))

@@ -5,7 +5,7 @@ use ruststream::schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::notifications::{Notice, Notices};
-use crate::payments::{INTERNAL, PaymentRequest};
+use crate::payments::{INTERNAL, PaymentProvider, PaymentRequest};
 use crate::state::Shop;
 
 // --8<-- [start:order]
@@ -109,7 +109,7 @@ async fn accept(
 
 // --8<-- [start:routes]
 /// The orders side's subscribers, with where their messages go.
-pub(crate) fn routes() -> impl RouterDef<MemoryBroker, Shop> {
+pub(crate) fn routes<G: PaymentProvider>() -> impl RouterDef<MemoryBroker, Shop<G>> {
     Router::new()
         .include(audit)
         .include(accept)
@@ -130,6 +130,7 @@ mod tests {
 
     use super::{Line, MAX_QUANTITY, Order, RequestMeta};
     use crate::notifications::Notice;
+    use crate::payments::Gateway;
     use crate::payments::PaymentRequest;
     use crate::service::{shop, test_broker};
 
@@ -147,7 +148,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_order_past_the_bounds_is_not_charged() -> Result<(), Box<dyn Error>> {
-        let tb = TestApp::start(shop(test_broker())).await?;
+        let tb = TestApp::start(shop(test_broker(), Gateway::production())).await?;
         // A quantity past the bound, and a total that does not fit in 64 bits.
         for placed in [order(10, MAX_QUANTITY + 1, 0), order(11, 2, 1 << 63)] {
             let meta = RequestMeta {

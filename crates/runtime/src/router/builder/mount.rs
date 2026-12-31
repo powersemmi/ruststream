@@ -412,8 +412,9 @@ impl<B: Broker + 'static, Routes, RouteCodec, RouteLayers, RoutePipe>
     }
 
     /// The byte-reply counterpart of
-    /// [`mount_publishing_source`](Self::mount_publishing_source): the reply bytes go out as-is
-    /// through a bare publisher. The shared tail of the `RawReply` and `RawReplyOut` forms.
+    /// [`mount_publishing_source`](Self::mount_publishing_source): the reply bytes reach a bare
+    /// publisher with no codec and no transform, through the publish layers. The shared tail of
+    /// the `RawReply` and `RawReplyOut` forms.
     pub(in crate::router) fn mount_raw_reply_source<Source, Def, DecodeCodec, ReplySource, Extra>(
         self,
         source: Source,

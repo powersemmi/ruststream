@@ -8,7 +8,7 @@ use tokio::task;
 
 use crate::notifications::{Notice, Notices};
 use crate::orders::{Line, within_bounds};
-use crate::payments::{INTERNAL, Paid};
+use crate::payments::{INTERNAL, Paid, PaymentProvider};
 use crate::state::Shop;
 
 /// How many items fit into one parcel.
@@ -96,7 +96,7 @@ async fn dispatch(packed: &Packed, Out(notices): Out<impl Publisher, Notices>) -
 
 // --8<-- [start:routes]
 /// The shipping side's subscribers. Both read the shop's own topics, so both decode CBOR.
-pub(crate) fn routes() -> impl RouterDef<MemoryBroker, Shop> {
+pub(crate) fn routes<G: PaymentProvider>() -> impl RouterDef<MemoryBroker, Shop<G>> {
     Router::new()
         .with_codec(INTERNAL)
         .include(pack)
@@ -122,6 +122,7 @@ mod tests {
 
     use super::{Line, Packed, Parcel, plan};
     use crate::orders::MAX_QUANTITY;
+    use crate::payments::Gateway;
     use crate::payments::Paid;
     use crate::service::{shop, test_broker};
 
@@ -151,7 +152,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_paid_order_past_the_bounds_is_not_packed() -> Result<(), Box<dyn Error>> {
-        let tb = TestApp::start(shop(test_broker())).await?;
+        let tb = TestApp::start(shop(test_broker(), Gateway::production())).await?;
         let broker = tb.broker::<MemoryBroker>();
         let paid = Paid {
             order: 12,

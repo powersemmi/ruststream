@@ -262,9 +262,9 @@ fn a_reply_makes_no_allocation_of_the_framework() -> Result<(), Box<dyn Error>> 
 /// A bus of one-message subscriptions, whose static is this test's own.
 static TIGHT_BUS: LocalMemoryBus<1> = LocalMemoryBus::new();
 
-fn pressed_app(bus: Tight) -> EmbeddedApp<impl Mounts<State = Counter>> {
+fn pressed_app(bus: Tight, counter: Counter) -> EmbeddedApp<impl Mounts<State = Counter>> {
     EmbeddedApp::new()
-        .with_state(Counter::default())
+        .with_state(counter)
         .with_broker(bus, |b| {
             b.include(on_stuck)
                 .include(on_pressed)
@@ -283,7 +283,7 @@ fn a_refused_reply_reaches_the_error_continuation_without_allocation() -> Result
     block_on(async {
         let refused = Counter::default();
         let shared = refused.clone();
-        let tb = TestApp::with_state(pressed_app(Tight::new(&TIGHT_BUS)), move |_| shared).await?;
+        let tb = TestApp::start(pressed_app(Tight::new(&TIGHT_BUS), shared)).await?;
         // The first answer fills the one slot of the answers subscription for good.
         tb.broker::<Tight>()
             .message(&Answer(b"x"))
@@ -449,9 +449,9 @@ async fn on_readings(readings: &Job<'_>) -> HandlerOutcome {
     HandlerOutcome::ack()
 }
 
-fn roomy_app(bus: Wide) -> EmbeddedApp<impl Mounts<State = Counter>> {
+fn roomy_app(bus: Wide, counter: Counter) -> EmbeddedApp<impl Mounts<State = Counter>> {
     EmbeddedApp::new()
-        .with_state(Counter::default())
+        .with_state(counter)
         .with_broker(bus, |b| {
             b.include(on_readings)
                 .include(on_poll)
@@ -460,9 +460,9 @@ fn roomy_app(bus: Wide) -> EmbeddedApp<impl Mounts<State = Counter>> {
         })
 }
 
-fn default_app(bus: Wide) -> EmbeddedApp<impl Mounts<State = Counter>> {
+fn default_app(bus: Wide, counter: Counter) -> EmbeddedApp<impl Mounts<State = Counter>> {
     EmbeddedApp::new()
-        .with_state(Counter::default())
+        .with_state(counter)
         .with_broker(bus, |b| {
             b.include(on_readings)
                 .include(on_poll)
@@ -476,7 +476,7 @@ fn a_mount_with_room_for_four_hundred_bytes_encodes_a_reply_of_that_size()
     block_on(async {
         let lost = Counter::default();
         let shared = lost.clone();
-        let tb = TestApp::with_state(roomy_app(Wide::new(&WIDE_BUS)), move |_| shared).await?;
+        let tb = TestApp::start(roomy_app(Wide::new(&WIDE_BUS), shared)).await?;
         tb.broker::<Wide>().message(&Poll(b"?")).publish().await?;
 
         tb.broker::<Wide>()
@@ -494,7 +494,7 @@ fn a_mount_at_the_default_room_refuses_a_reply_of_four_hundred_bytes() -> Result
     block_on(async {
         let lost = Counter::default();
         let shared = lost.clone();
-        let tb = TestApp::with_state(default_app(Wide::new(&WIDE_BUS)), move |_| shared).await?;
+        let tb = TestApp::start(default_app(Wide::new(&WIDE_BUS), shared)).await?;
         tb.broker::<Wide>().message(&Poll(b"?")).publish().await?;
 
         let bus = tb.broker::<Wide>();
@@ -526,38 +526,38 @@ async fn on_slow(job: &Job<'_>, ctx: &mut Context<'_, (), Counter>) -> HandlerOu
 #[outgoing(name = "slow")]
 struct Slow(&'static [u8]);
 
-fn sequential_slow_app(bus: Bus) -> EmbeddedApp<impl Mounts<State = Counter>> {
+fn sequential_slow_app(bus: Bus, counter: Counter) -> EmbeddedApp<impl Mounts<State = Counter>> {
     EmbeddedApp::new()
-        .with_state(Counter::default())
+        .with_state(counter)
         .with_broker(bus, |b| b.include(on_slow))
 }
 
-fn sized_slow_app(bus: Bus) -> EmbeddedApp<impl Mounts<State = Counter>> {
+fn sized_slow_app(bus: Bus, counter: Counter) -> EmbeddedApp<impl Mounts<State = Counter>> {
     EmbeddedApp::new()
-        .with_state(Counter::default())
+        .with_state(counter)
         .with_broker(bus, |b| b.include(on_slow).encode_capacity::<512>())
 }
 
-fn pooled_slow_app(bus: Bus) -> EmbeddedApp<impl Mounts<State = Counter>> {
+fn pooled_slow_app(bus: Bus, counter: Counter) -> EmbeddedApp<impl Mounts<State = Counter>> {
     EmbeddedApp::new()
-        .with_state(Counter::default())
+        .with_state(counter)
         .with_broker(bus, |b| b.include(on_slow).pool::<2>())
 }
 
-fn keyed_slow_app(bus: Bus) -> EmbeddedApp<impl Mounts<State = Counter>> {
+fn keyed_slow_app(bus: Bus, counter: Counter) -> EmbeddedApp<impl Mounts<State = Counter>> {
     EmbeddedApp::new()
-        .with_state(Counter::default())
+        .with_state(counter)
         .with_broker(bus, |b| b.include(on_slow).keyed::<2>())
 }
 
 /// Publishes one job to an app whose handler leaves a five-second continuation, moves the clock
 /// past it and returns how many continuations had finished by then.
 async fn continuations_finished<Plan: Mounts<State = Counter> + 'static>(
-    make: fn(Bus) -> EmbeddedApp<Plan>,
+    make: fn(Bus, Counter) -> EmbeddedApp<Plan>,
 ) -> Result<u32, Box<dyn Error>> {
     let finished = Counter::default();
     let shared = finished.clone();
-    let tb = TestApp::with_state(make(Bus::new(&BUS)), move |_| shared).await?;
+    let tb = TestApp::start(make(Bus::new(&BUS), shared)).await?;
     tb.broker::<Bus>().message(&Slow(b"job")).publish().await?;
     tb.advance(Duration::from_secs(6)).await?;
     let count = finished.0.get();
@@ -636,9 +636,9 @@ async fn on_pressed_poll(poll: &Job<'_>, ctx: &mut Context<'_, (), Counter>) -> 
     Large
 }
 
-fn pressed_poll_app(bus: WideTight) -> EmbeddedApp<impl Mounts<State = Counter>> {
+fn pressed_poll_app(bus: WideTight, counter: Counter) -> EmbeddedApp<impl Mounts<State = Counter>> {
     EmbeddedApp::new()
-        .with_state(Counter::default())
+        .with_state(counter)
         .with_broker(bus, |b| {
             b.include(on_held)
                 .include(on_pressed_poll)
@@ -653,11 +653,7 @@ fn a_refused_reply_too_large_to_keep_reaches_the_error_continuation_without_byte
     block_on(async {
         let unreadable = Counter::default();
         let shared = unreadable.clone();
-        let tb = TestApp::with_state(
-            pressed_poll_app(WideTight::new(&WIDE_TIGHT_BUS)),
-            move |_| shared,
-        )
-        .await?;
+        let tb = TestApp::start(pressed_poll_app(WideTight::new(&WIDE_TIGHT_BUS), shared)).await?;
         tb.broker::<WideTight>()
             .message(&Reading(b"1"))
             .publish()
@@ -789,9 +785,9 @@ async fn on_then_each(
 /// An app of one batch mount, built by `mount`, with a counter in its state.
 macro_rules! batch_app_of {
     ($name:ident, $($mount:tt)+) => {
-        fn $name(bus: Bus) -> EmbeddedApp<impl Mounts<State = Counter>> {
+        fn $name(bus: Bus, counter: Counter) -> EmbeddedApp<impl Mounts<State = Counter>> {
             EmbeddedApp::new()
-                .with_state(Counter::default())
+                .with_state(counter)
                 .with_broker(bus, |b| b.$($mount)+)
         }
     };
@@ -814,9 +810,9 @@ batch_app_of!(
     include(on_then.batch::<3>()).include(on_then_each.batch::<3>())
 );
 
-fn dead_letter_app(bus: Bus) -> EmbeddedApp<impl Mounts<State = Counter>> {
+fn dead_letter_app(bus: Bus, counter: Counter) -> EmbeddedApp<impl Mounts<State = Counter>> {
     EmbeddedApp::new()
-        .with_state(Counter::default())
+        .with_state(counter)
         .with_broker(bus, |b| {
             b.include(on_dead_letter)
                 .include(on_dead_jobs.batch::<3>())
@@ -846,11 +842,11 @@ async fn publish_batch(
 
 /// Starts `app` with a counter the test keeps a handle to.
 async fn start_batch_app<Built: Mounts<State = Counter> + 'static>(
-    app: fn(Bus) -> EmbeddedApp<Built>,
+    app: fn(Bus, Counter) -> EmbeddedApp<Built>,
 ) -> Result<(TestApp, Counter), Box<dyn Error>> {
     let counter = Counter::default();
     let shared = counter.clone();
-    let tb = TestApp::with_state(app(Bus::new(&BATCH_BUS)), move |_| shared).await?;
+    let tb = TestApp::start(app(Bus::new(&BATCH_BUS), shared)).await?;
     Ok((tb, counter))
 }
 
@@ -1130,7 +1126,7 @@ fn an_outcome_in_err_settles_the_whole_batch_without_allocation() -> Result<(), 
 /// Publishes a batch with an `ok` job between two others to `to`, and expects copies of the others
 /// alone.
 async fn retries_all_but_ok<Built: Mounts<State = Counter> + 'static>(
-    app: fn(Bus) -> EmbeddedApp<Built>,
+    app: fn(Bus, Counter) -> EmbeddedApp<Built>,
     to: &'static str,
 ) -> Result<(), Box<dyn Error>> {
     let (tb, _counter) = start_batch_app(app).await?;
@@ -1224,19 +1220,17 @@ async fn on_fan(jobs: &[Job<'_>], ctx: &mut Context<'_, (), Tally>) -> HandlerOu
         })
 }
 
-fn fan_app(bus: Bus) -> EmbeddedApp<impl Mounts<State = Tally>> {
-    EmbeddedApp::new()
-        .with_state(Tally::default())
-        .with_broker(bus, |b| {
-            b.include(on_fan.batch::<3>()).retry_capacity::<3>()
-        })
+fn fan_app(bus: Bus, tally: Tally) -> EmbeddedApp<impl Mounts<State = Tally>> {
+    EmbeddedApp::new().with_state(tally).with_broker(bus, |b| {
+        b.include(on_fan.batch::<3>()).retry_capacity::<3>()
+    })
 }
 
 /// Starts the fan app with a tally the test keeps a handle to.
 async fn start_fan_app() -> Result<(TestApp, Tally), Box<dyn Error>> {
     let tally = Tally::default();
     let shared = tally.clone();
-    let tb = TestApp::with_state(fan_app(Bus::new(&BATCH_BUS)), move |_| shared).await?;
+    let tb = TestApp::start(fan_app(Bus::new(&BATCH_BUS), shared)).await?;
     Ok((tb, tally))
 }
 

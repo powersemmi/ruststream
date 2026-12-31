@@ -2,6 +2,7 @@
 //! what may leave through it with the trait impls `#[derive(OutSlot)]` would write.
 
 use std::any::type_name;
+use std::marker::PhantomData;
 use std::sync::Arc;
 use std::{error, fmt};
 
@@ -10,6 +11,7 @@ use ruststream::schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tokio::task;
 
+use crate::payments::PaymentProvider;
 use crate::state::Shop;
 
 // --8<-- [start:notice]
@@ -102,15 +104,15 @@ impl Mailer {
 
 // --8<-- [start:send]
 /// E-mails a notice to the customer.
-struct Mail;
+struct Mail<G>(PhantomData<G>);
 
 // The mailer comes from the app's state; the context names the subscription in the warning.
-impl Handle<Notice, (), (), (), Shop> for Mail {
+impl<G: PaymentProvider> Handle<Notice, (), (), (), Shop<G>> for Mail<G> {
     async fn handle(
         &self,
         notice: &Notice,
         _outs: &(),
-        ctx: &mut Context<'_, (), Shop>,
+        ctx: &mut Context<'_, (), Shop<G>>,
     ) -> Result<(), HandlerOutcome> {
         let State(mailer) = State::<Arc<Mailer>>::from_context(ctx).await?;
         if let Err(error) = mailer.send(&notice.customer, &notice.text).await {
@@ -124,9 +126,9 @@ impl Handle<Notice, (), (), (), Shop> for Mail {
 // --8<-- [end:send]
 
 /// The notifications side's subscriber.
-pub(crate) fn routes() -> impl RouterDef<MemoryBroker, Shop> {
+pub(crate) fn routes<G: PaymentProvider>() -> impl RouterDef<MemoryBroker, Shop<G>> {
     Router::new().include(
-        subscriber(Notice::DESTINATION, Mail)
+        subscriber(Notice::DESTINATION, Mail::<G>(PhantomData))
             .describe("E-mails a notice to the customer.")
             .build(),
     )
@@ -140,11 +142,12 @@ mod tests {
     use ruststream::testing::TestApp;
 
     use super::Notice;
+    use crate::payments::Gateway;
     use crate::service::{shop, test_broker};
 
     #[tokio::test]
     async fn a_notice_to_a_mailbox_that_does_not_exist_is_dropped() -> Result<(), Box<dyn Error>> {
-        let tb = TestApp::start(shop(test_broker())).await?;
+        let tb = TestApp::start(shop(test_broker(), Gateway::production())).await?;
         let notice = Notice {
             customer: "nobody".to_owned(),
             text: "We have your order 9.".to_owned(),

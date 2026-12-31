@@ -197,6 +197,8 @@ impl Subscriber for MySubscriber {
     type Message = MyDelivery;
     type Error = MyError;
 
+    const DELIVERS_BATCHES: bool = true;
+
     fn stream(&mut self) -> impl Stream<Item = Result<MyDelivery, MyError>> + Send + '_ {
         self.buffered.stream()
     }
@@ -215,9 +217,12 @@ impl BatchSubscriber for MySubscriber {
 ```
 
 `Subscribe::Subscriber` is this same type, so a `&[T]` body works on `#[subscriber("name")]` too.
-`conformance::capabilities::batches` checks the capability.
+`conformance::capabilities::batches` checks the capability and the declaration.
 
 ## Batches on a transport that batches on the wire
+
+The subscriber sets `const DELIVERS_BATCHES: bool = true;` in its `Subscriber` impl, as every
+subscriber that implements `BatchSubscriber` does.
 
 The runtime lends the stream a slot, a `Vec` of the subscriber's messages, once per worker. The
 stream pushes each message of the batch into it, up to the size, and returns; the slot hands the

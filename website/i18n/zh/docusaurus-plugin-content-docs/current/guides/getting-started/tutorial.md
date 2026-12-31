@@ -25,6 +25,7 @@ edition = "2024"
 
 [dependencies]
 ruststream = { version = "0.8", features = ["macros", "memory", "json", "asyncapi", "logging"] }
+schemars = "1"
 serde = { version = "1", features = ["derive"] }
 tracing = "0.1"
 ```
@@ -54,7 +55,7 @@ tracing = "0.1"
 ack。`Err` 里的 `HandlerOutcome` 按它指定的方式处置消息，其他错误则丢弃消息。
 
 `JsonSchema` derive 把载荷的 schema 写进第 6 步的 AsyncAPI 文档。文档里这条消息的描述取自类型的
-文档注释。这不需要额外的依赖：`asyncapi` feature 已经重导出了 `schemars`。
+文档注释。使用这个 derive 时，服务的依赖里要有 `schemars`。
 
 ## 3. 接入应用
 

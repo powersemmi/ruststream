@@ -27,6 +27,13 @@ pub trait Subscriber: MaybeSend {
     /// The error type yielded by the stream when delivery fails.
     type Error: StdError + Send + Sync + 'static;
 
+    /// Whether this subscriber delivers batches itself, so `Buffered` has nothing to add.
+    ///
+    /// Every subscriber that implements [`BatchSubscriber`](crate::BatchSubscriber) sets it to
+    /// `true`, whether its batches come from the server or from a `BufferedSubscriber` inside the
+    /// broker crate. `Buffered` over a subscriber that sets it fails to build.
+    const DELIVERS_BATCHES: bool = false;
+
     /// Returns a stream of broker deliveries.
     ///
     /// The broker defines its own reconnection policy. The stream ends when the subscription

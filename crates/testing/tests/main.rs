@@ -13,3 +13,6 @@ mod embedded;
 mod handle;
 #[cfg(all(feature = "tokio", feature = "json"))]
 mod harness;
+#[cfg(all(feature = "tokio", feature = "json"))]
+#[path = "../../runtime/tests/support/one_at_a_time.rs"]
+mod one_at_a_time;

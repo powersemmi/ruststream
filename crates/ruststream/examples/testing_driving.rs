@@ -39,7 +39,7 @@ mod broker {
     }
 
     /// Commands go through a plain broker; the archive keeps its history on a retaining one.
-    fn app() -> impl App<State = ()> {
+    fn app() -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0"))
             .with_broker(MemoryBroker::new(), |b| b.include(accept))
             .with_broker(
@@ -89,7 +89,7 @@ mod broker_named {
     }
 
     /// One broker per region, both of the same type.
-    fn app() -> impl App<State = ()> {
+    fn app() -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0"))
             .with_broker_labeled("eu", MemoryBroker::new(), |b| b.include(accept_eu))
             .with_broker_labeled("us", MemoryBroker::new(), |b| b.include(accept_us))
@@ -143,7 +143,7 @@ mod message {
         HandlerOutcome::ack()
     }
 
-    fn app() -> impl App<State = ()> {
+    fn app() -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(accept).include(issue_refund)
         })
@@ -200,7 +200,7 @@ mod publish {
         HandlerOutcome::ack()
     }
 
-    fn app() -> impl App<State = ()> {
+    fn app() -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(issue_receipt)
                 .out_reply(Publish)
@@ -254,7 +254,7 @@ mod publish_shortcuts {
         HandlerOutcome::ack()
     }
 
-    fn app() -> impl App<State = ()> {
+    fn app() -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(accept).include(accept_for_tenant)
         })
@@ -303,7 +303,7 @@ mod settle {
         HandlerOutcome::ack()
     }
 
-    fn app(broker: MemoryBroker) -> impl App<State = ()> {
+    fn app(broker: MemoryBroker) -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0"))
             .with_broker(broker, |b| b.include(accept_all.batch(nonzero!(8))))
     }
@@ -353,7 +353,7 @@ mod advance {
         HandlerOutcome::ack()
     }
 
-    fn app() -> impl App<State = ()> {
+    fn app() -> impl App {
         RustStream::new(AppInfo::new("payments", "0.1.0"))
             .with_broker(MemoryBroker::new(), |b| b.include(reconcile))
     }
@@ -416,9 +416,9 @@ mod drain {
         HandlerOutcome::ack().and_after(async move { mailer.confirm(order_id).await })
     }
 
-    fn app() -> impl App<State = Arc<Mailer>> {
+    fn app(mailer: Arc<Mailer>) -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0"))
-            .on_startup(async move |()| Ok::<_, Infallible>(Arc::new(Mailer::default())))
+            .on_startup(async move |()| Ok::<_, Infallible>(mailer))
             .with_broker(MemoryBroker::new(), |b| b.include(accept))
     }
 
@@ -426,7 +426,7 @@ mod drain {
     #[tokio::test]
     async fn the_confirmation_follows_the_ack() -> Result<(), Box<dyn Error>> {
         let mailer = Arc::new(Mailer::default());
-        let tb = TestApp::with_state(app(), |_| Arc::clone(&mailer)).await?;
+        let tb = TestApp::start(app(Arc::clone(&mailer))).await?;
         tb.message(&Order { id: 7 }).publish().await?;
         tb.drain().await;
 

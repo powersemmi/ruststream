@@ -184,6 +184,9 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
   it on your descriptor (`.max_wait(..)`) - the 10 ms default is sized for an in-process bus, and
   the shipping broker crates settle between 10 and 50 ms. Put the capability on
   `Subscribe::Subscriber` too, or a `&[T]` body on `#[subscriber("topic")]` fails to compile.
+  A subscriber that implements `BatchSubscriber` sets `const DELIVERS_BATCHES: bool = true;` in its
+  `Subscriber` impl, so `Buffered` over it does not build; `conformance::capabilities::batches`
+  checks it.
   Declining it is still right where batching breaks a guarantee the transport carries (a ZeroMQ
   `ROUTER` answers each peer at its own address, and a batch's replies share one context); say so
   in your crate's docs.

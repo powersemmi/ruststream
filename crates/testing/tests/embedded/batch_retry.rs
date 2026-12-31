@@ -111,12 +111,10 @@ fn app(bus: Bus) -> EmbeddedApp<impl Mounts> {
 }
 
 #[ruststream::app(runtime = embassy)]
-fn lossy_app(bus: Bus) -> EmbeddedApp<impl Mounts<State = Lost>> {
-    EmbeddedApp::new()
-        .with_state(Lost::default())
-        .with_broker(bus, |b| {
-            b.include(on_lossy.batch(nonzero!(3))).retry_capacity::<3>()
-        })
+fn lossy_app(bus: Bus, lost: Lost) -> EmbeddedApp<impl Mounts<State = Lost>> {
+    EmbeddedApp::new().with_state(lost).with_broker(bus, |b| {
+        b.include(on_lossy.batch(nonzero!(3))).retry_capacity::<3>()
+    })
 }
 
 /// Publishes a gate to `to`, then `jobs` behind it, and lets the gate open: the jobs arrive as one
@@ -196,7 +194,7 @@ fn an_element_that_finds_the_store_full_is_told_through_its_error_continuation()
     block_on(async {
         let lost = Lost::default();
         let shared = lost.clone();
-        let tb = TestApp::with_state(lossy_app(Bus::new()), move |_| shared).await?;
+        let tb = TestApp::start(lossy_app(Bus::new(), shared)).await?;
         publish_batch(&tb, "lossy", [b"a", b"b", b"c"]).await?;
         // The three records hold the first batch's copies; the next batch finds none free, and
         // its other element goes on.

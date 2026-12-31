@@ -9,6 +9,7 @@ use ruststream::schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tokio::task;
 
+use crate::payments::PaymentProvider;
 use crate::state::Shop;
 
 // --8<-- [start:notice]
@@ -68,9 +69,9 @@ impl Mailer {
 /// E-mails a notice to the customer.
 // The mailer comes from the app's state; the context names the subscription in the warning.
 #[subscriber("notices")]
-async fn send(
+async fn send<G: PaymentProvider>(
     notice: &Notice,
-    ctx: &mut Context<'_, (), Shop>,
+    ctx: &mut Context<'_, (), Shop<G>>,
     State(mailer): State<Arc<Mailer>>,
 ) -> HandlerOutcome {
     match mailer.send(&notice.customer, &notice.text).await {
@@ -85,8 +86,8 @@ async fn send(
 // --8<-- [end:send]
 
 /// The notifications side's subscriber.
-pub(crate) fn routes() -> impl RouterDef<MemoryBroker, Shop> {
-    Router::new().include(send)
+pub(crate) fn routes<G: PaymentProvider>() -> impl RouterDef<MemoryBroker, Shop<G>> {
+    Router::new().include(send::<G>)
 }
 
 #[cfg(test)]
@@ -97,11 +98,12 @@ mod tests {
     use ruststream::testing::TestApp;
 
     use super::Notice;
+    use crate::payments::Gateway;
     use crate::service::{shop, test_broker};
 
     #[tokio::test]
     async fn a_notice_to_a_mailbox_that_does_not_exist_is_dropped() -> Result<(), Box<dyn Error>> {
-        let tb = TestApp::start(shop(test_broker())).await?;
+        let tb = TestApp::start(shop(test_broker(), Gateway::production())).await?;
         let notice = Notice {
             customer: "nobody".to_owned(),
             text: "We have your order 9.".to_owned(),

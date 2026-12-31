@@ -52,7 +52,7 @@ mod run_result {
         }
     }
 
-    fn app() -> impl App<State = ()> {
+    fn app() -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(subscriber("orders", Fulfil).build())
         })
@@ -96,7 +96,7 @@ mod assert_running {
         }
     }
 
-    fn app() -> impl App<State = ()> {
+    fn app() -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(subscriber("orders", Accept).build())
         })
@@ -142,7 +142,7 @@ mod assert_shut_down {
         }
     }
 
-    fn app() -> impl App<State = ()> {
+    fn app() -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(subscriber("orders", Fulfil).build())
         })

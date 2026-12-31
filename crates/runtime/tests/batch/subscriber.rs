@@ -37,6 +37,8 @@ impl Subscriber for TrickleSubscriber {
     type Message = <MemorySubscriber<Retaining> as Subscriber>::Message;
     type Error = <MemorySubscriber<Retaining> as Subscriber>::Error;
 
+    const DELIVERS_BATCHES: bool = true;
+
     fn stream(&mut self) -> impl Stream<Item = Result<Self::Message, Self::Error>> + Send + '_ {
         self.0.stream()
     }

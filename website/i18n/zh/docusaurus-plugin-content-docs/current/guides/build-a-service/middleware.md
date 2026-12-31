@@ -46,7 +46,8 @@ RustStream 通过应用选定的日志器发出自己的事件，`.logger(Tracin
 [`layer`](api:ruststream::runtime::RustStream::layer) 给应用添加一个层，最先添加的层位于最外层。
 每个模块的路由器用 [`include_router`](api:ruststream::runtime::BrokerScope::include_router) 挂载，应用的层包裹其中的订阅者。
 `on_startup` 打开第 7 章的共享状态，`info()` 是第 9 章的描述。
-函数以 Broker 作为参数，因此命令行入口和第 10 章的 HTTP 宿主构建的是同一个商店。
+函数以 Broker 和支付服务商作为参数。
+因此命令行入口和第 10 章的 HTTP 宿主构建的是同一个商店，测试则交给它自己的服务商。
 
 <Tabs groupId="api">
 <TabItem value="macros" label="宏">

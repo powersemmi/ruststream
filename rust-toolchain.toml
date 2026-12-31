@@ -1,4 +1,6 @@
 [toolchain]
 channel = "stable"
-components = ["rustfmt", "clippy"]
+# rust-src: a const assertion's error quotes the standard library when its source is installed, so
+# the compile-fail snapshots need the same answer on every machine and in CI.
+components = ["rustfmt", "clippy", "rust-src"]
 profile = "minimal"

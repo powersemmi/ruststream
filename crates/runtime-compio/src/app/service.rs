@@ -274,8 +274,9 @@ impl<Layers, State, Pipeline> RustStream<Layers, State, Pipeline, Setup> {
     /// router's replies, retry copies and dead letters. The publishes of a transaction a handler
     /// opens run no publish layer.
     ///
-    /// A `Serialized` reply goes to the broker as it is and runs no publish layer, neither the
-    /// app's nor a router's.
+    /// A `Serialized` reply runs the publish layers as an encoded one does, with no codec and no
+    /// reply transform. Over a destination without headers it leaves without a layer that needs
+    /// them, and the app warns of it at startup.
     #[must_use]
     pub fn publish_layer<M>(
         self,

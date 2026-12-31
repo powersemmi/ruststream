@@ -188,6 +188,8 @@ Neither selects a wire codec - that stays the default (`json` > `cbor` > `msgpac
 JSON Schema language (as in OpenAPI), independent of how bytes are encoded on the wire; you cannot
 attach a codec to a type.
 
+The derive needs `schemars = "1"` among the service's dependencies.
+
 ```rust
 use ruststream::prelude::*;
 use ruststream::schemars::JsonSchema;

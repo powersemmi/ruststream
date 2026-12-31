@@ -55,7 +55,7 @@ mod sealed {
 /// # Examples
 ///
 /// ```
-/// # #[cfg(all(feature = "json", feature = "tokio"))]
+/// # #[cfg(feature = "json")]
 /// # mod demo {
 /// use ruststream::memory::prelude::*;
 /// use ruststream::diagnostics::TracingLogger;

@@ -8,14 +8,16 @@ use std::convert::Infallible;
 use std::future::{pending, ready};
 use std::io;
 use std::num::NonZeroUsize;
+use std::pin::pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::channel;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use event_listener::Event;
+use event_listener::{Event, Listener};
 use futures::StreamExt;
+use futures::future::select;
 use ruststream_memory::local::LocalMemoryBroker;
 use ruststream_runtime::{AppInfo, HandlerOutcome, Workers, subscriber};
 use ruststream_runtime_compio::{Cores, RustStream, RustStreamError, time, yield_now};
@@ -59,6 +61,21 @@ impl Latch {
         self.event.notify(usize::MAX);
     }
 
+    /// Blocks the thread until the point was reached once, or for `limit`; says which. For a
+    /// handler that holds its core.
+    fn holds_until_reached(&self, limit: Duration) -> bool {
+        let deadline = Instant::now() + limit;
+        loop {
+            let listener = self.event.listen();
+            if self.reached.load(Ordering::SeqCst) > 0 {
+                return true;
+            }
+            if listener.wait_deadline(deadline).is_none() {
+                return false;
+            }
+        }
+    }
+
     /// Resolves once the point was reached `times` times.
     async fn reached(&self, times: usize) {
         loop {
@@ -88,6 +105,9 @@ fn shutdown_waits_for_an_in_flight_handler_and_its_continuation() {
         Arc::clone(&began),
         Arc::clone(&shutting),
     );
+    // Reached by the hook that runs once the brokers have closed.
+    let closed = Arc::new(Latch::default());
+    let close_seen = Arc::clone(&closed);
 
     let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
         .on_shutdown(async move |_state: Arc<()>| {
@@ -98,6 +118,7 @@ fn shutdown_waits_for_an_in_flight_handler_and_its_continuation() {
             let log = log.clone();
             async move |_state: Arc<()>| {
                 log.add("after_shutdown");
+                closed.reach();
                 Ok::<_, Infallible>(())
             }
         })
@@ -110,13 +131,20 @@ fn shutdown_waits_for_an_in_flight_handler_and_its_continuation() {
                         On(move |_| {
                             let (log, gate, began) =
                                 (log.clone(), Arc::clone(&gate), Arc::clone(&began));
+                            let closed = Arc::clone(&close_seen);
                             async move {
                                 log.add("handler start");
                                 began.reach();
                                 gate.reached(1).await;
                                 log.add("handler end");
                                 Err(HandlerOutcome::ack().and_after(async move {
-                                    time::sleep(Duration::from_millis(20)).await;
+                                    // A shutdown that does not wait for this closes the brokers
+                                    // well within the limit, and their close ends the wait.
+                                    select(
+                                        pin!(closed.reached(1)),
+                                        time::sleep(Duration::from_secs(1)),
+                                    )
+                                    .await;
                                     log.add("continuation");
                                 }))
                             }
@@ -214,6 +242,16 @@ fn the_brokers_close_only_after_a_worker_on_another_core_is_gone() {
     let began = Arc::new(Latch::default());
     let handling = Arc::clone(&began);
     let after = log.clone();
+    // What the handler on a further core holds it for: the shutdown has begun, and then the
+    // brokers had their time to close under it.
+    let stopping = Arc::new(Latch::default());
+    let closed = Arc::new(Latch::default());
+    let held = Arc::new(AtomicBool::new(false));
+    let (stop_seen, close_seen, holds) = (
+        Arc::clone(&stopping),
+        Arc::clone(&closed),
+        Arc::clone(&held),
+    );
     let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
         .shutdown_timeout(Duration::from_millis(20))
         .after_startup(async move |_state: Arc<()>| {
@@ -221,8 +259,16 @@ fn the_brokers_close_only_after_a_worker_on_another_core_is_gone() {
             poster.post(2);
             Ok::<_, Infallible>(())
         })
+        .on_shutdown({
+            let stopping = Arc::clone(&stopping);
+            async move |_state: Arc<()>| {
+                stopping.reach();
+                Ok::<_, Infallible>(())
+            }
+        })
         .after_shutdown(async move |_state: Arc<()>| {
             after.add("after_shutdown");
+            closed.reach();
             Ok::<_, Infallible>(())
         })
         .with_broker(LocalMemoryBroker::<8>::new(), {
@@ -233,6 +279,11 @@ fn the_brokers_close_only_after_a_worker_on_another_core_is_gone() {
                         source,
                         On(move |_| {
                             let (log, began) = (log.clone(), Arc::clone(&began));
+                            let (stopping, closed, held) = (
+                                Arc::clone(&stop_seen),
+                                Arc::clone(&close_seen),
+                                Arc::clone(&holds),
+                            );
                             async move {
                                 let _stuck = Dropped(log, "handler dropped");
                                 began.reach();
@@ -242,7 +293,14 @@ fn the_brokers_close_only_after_a_worker_on_another_core_is_gone() {
                                     .name()
                                     .is_some_and(|name| name.starts_with("ruststream-core"))
                                 {
-                                    thread::sleep(Duration::from_millis(100));
+                                    assert!(
+                                        stopping.holds_until_reached(Duration::from_secs(10)),
+                                        "the shutdown never began while the core was held"
+                                    );
+                                    held.store(true, Ordering::SeqCst);
+                                    // Brokers that do not wait for this worker close well within
+                                    // this, and their close ends the hold.
+                                    closed.holds_until_reached(Duration::from_secs(1));
                                 }
                                 pending::<()>().await;
                                 Ok(())
@@ -265,6 +323,10 @@ fn the_brokers_close_only_after_a_worker_on_another_core_is_gone() {
     })
     .expect("the run ended in time")
     .expect("the cap ends the run cleanly");
+    assert!(
+        held.load(Ordering::SeqCst),
+        "no worker held a further core during the shutdown"
+    );
 
     let entries = log.entries();
     let closed = entries.iter().position(|entry| *entry == "after_shutdown");

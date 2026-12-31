@@ -12,9 +12,9 @@ A broker crate provides the in-process mode under its own `testing` feature: it 
 
 # Starting and stopping
 
-- [Starting and stopping](https://powersemmi.github.io/ruststream/latest/components/application/testing/starting-and-stopping/): how a test starts the production app, gives it state, and shuts it down.
+- [Starting and stopping](https://powersemmi.github.io/ruststream/latest/components/application/testing/starting-and-stopping/): how a test starts the production app, hands it dependencies, and shuts it down.
 - [start](https://powersemmi.github.io/ruststream/latest/components/application/testing/starting-and-stopping/start/): [`TestApp::start`] runs the app with every broker connected in process.
-- [with_state](https://powersemmi.github.io/ruststream/latest/components/application/testing/starting-and-stopping/with-state/): [`TestApp::with_state`] starts it with a state the test builds in place of `on_startup`.
+- [Other dependencies](https://powersemmi.github.io/ruststream/latest/components/application/testing/starting-and-stopping/other-dependencies/): [`TestApp::start`] runs the app a test built with dependencies of its own.
 - [Stand-ins](https://powersemmi.github.io/ruststream/latest/components/application/testing/stand-ins/): [`TestApp::with`] starts it beside [stand-ins](StandIns): subscribers of the test's own that respond to the app's requests and receive what it publishes.
 - [shutdown](https://powersemmi.github.io/ruststream/latest/components/application/testing/starting-and-stopping/shutdown/): [`TestApp::shutdown`] tears the service down and returns what `run` would return.
 

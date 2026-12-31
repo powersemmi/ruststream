@@ -500,6 +500,10 @@ async fn broker_by_type_panics_when_ambiguous() {
 // --- with_state: inject a mirror state whose publisher binds to the same bus. ---
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(
+    deprecated,
+    reason = "the subject is the deprecated `TestApp::with_state`"
+)]
 async fn with_state_injects_a_mirror_state() {
     let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
         .on_startup(async move |()| {

@@ -121,6 +121,8 @@ impl<Inner: Subscriber> Subscriber for RowSubscriber<Inner> {
     type Message = RowDelivery<Inner::Message>;
     type Error = Inner::Error;
 
+    const DELIVERS_BATCHES: bool = Inner::DELIVERS_BATCHES;
+
     fn stream(&mut self) -> impl Stream<Item = Result<Self::Message, Self::Error>> + '_ {
         Deliveries {
             inner: &mut self.inner,

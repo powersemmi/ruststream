@@ -33,77 +33,33 @@ use parse::SubscriberArgs;
 /// through the reply codec unless its type is `#[derive(Serialized)]`, in which case its bytes
 /// leave as they are.
 ///
-/// ```ignore
+/// The smallest service is a handler, the app that mounts it, and the `main` that
+/// `#[ruststream::app]` writes for it:
+///
+/// ```
+/// use ruststream::memory::prelude::*;
+/// use serde::Deserialize;
+///
+/// #[derive(Deserialize)]
+/// struct Order {
+///     id: u64,
+/// }
+///
 /// /// Processes incoming orders.
 /// #[subscriber("orders")]
-/// async fn handle(order: &Order) -> HandlerOutcome { HandlerOutcome::ack() }
-/// // later: broker_scope.include(handle);
+/// async fn handle(order: &Order) -> HandlerOutcome {
+///     if order.id == 0 {
+///         return HandlerOutcome::drop();
+///     }
+///     HandlerOutcome::ack()
+/// }
 ///
-/// // reply form: the return value is encoded and published through the reply publisher
-/// // attached at the include site (the broker's default without it), at the destination its
-/// // own type declares.
-/// #[derive(Serialize, Outgoing)]
-/// #[outgoing(name = "responses")]
-/// struct Response { /* ... */ }
-///
-/// #[subscriber("requests", reply)]
-/// async fn reply(req: &Request) -> Response { /* ... */ }
-///
-/// // a reply type declaring no name takes the clause's:
-/// #[subscriber("requests", reply("responses"))]
-/// async fn reply_elsewhere(req: &Request) -> Receipt { /* ... */ }
-///
-/// // reply form with explicit ack control: `Ok` publishes the reply, `Err` skips it and the
-/// // dispatcher settles by the returned HandlerOutcome.
-/// #[subscriber("requests", reply("responses"))]
-/// async fn confirm(req: &Request) -> Result<Response, HandlerOutcome> { /* ... */ }
-///
-/// // batch form: the slice parameter says the handler takes the whole decoded batch; the
-/// // subscription's subscriber must implement BatchSubscriber (natively, or through the
-/// // buffer the mount site adds).
-/// #[subscriber("orders")]
-/// async fn bill(orders: &[Order]) -> HandlerOutcome { /* settles the whole batch */ }
-///
-/// // raw form: no codec, no serde - the input type deserializes itself from the payload
-/// // bytes. `Deserialize` means the framework's codec does it; `Deserialized` means it is
-/// // already done by the user's own type.
-/// #[derive(Deserialized)]
-/// struct Frame<'a>(&'a [u8]);
-///
-/// #[subscriber("frames")]
-/// async fn on_frame(frame: &Frame<'_>) -> HandlerOutcome { /* parse it yourself */ }
-///
-/// // raw batch: the batch shape on the same lane; the views borrow the batch's own messages
-/// // for the duration of the call.
-/// #[subscriber("frames")]
-/// async fn ingest(frames: &[Frame<'_>]) -> HandlerOutcome { /* parse them yourself */ }
-///
-/// // the settings the attribute leaves out are filled in at the mount site, through the same
-/// // builder the attribute expands into:
-/// #[subscriber]
-/// async fn audit(order: &Order) -> HandlerOutcome { HandlerOutcome::ack() }
-/// // later: broker_scope.include(audit.name(subject).workers(nonzero!(4)));
-///
-/// // raw reply: the reply type carries its own bytes, so they are published as they are -
-/// // no codec on the way out. `Serialize` means the framework's codec does it; `Serialized`
-/// // means it is already done by the user's own type. The same reply clause serves both
-/// // wires, and Result<Export, HandlerOutcome> gives the usual explicit ack control.
-/// #[derive(Outgoing, Serialized)]
-/// struct Export(Vec<u8>);
-///
-/// #[subscriber("frames", reply("frames-out"))]
-/// async fn mirror(frame: &Frame<'_>) -> Export { Export(frame.0.to_vec()) }
-///
-/// // the lanes mix freely (the gateway shape): the input decodes with the scope codec, the
-/// // returned bytes still go out unencoded - and the other diagonal (a Deserialized input
-/// // with an encoded serde reply) works the same way.
-/// #[subscriber("orders", reply("orders-wire"))]
-/// async fn encode(order: &Order) -> Export { /* your wire format */ }
+/// #[ruststream::app]
+/// fn app() -> impl App {
+///     RustStream::new(AppInfo::new("orders", "0.1.0"))
+///         .with_broker(MemoryBroker::new(), |b| b.include(handle))
+/// }
 /// ```
-///
-/// A reply type derives `Outgoing`: `#[outgoing(name = "..")]` on it is the destination, and a
-/// derive without a name takes the clause's `reply("..")` as the destination instead. A declared
-/// name wins over the clause's, and startup logs a warning when the two differ.
 ///
 /// Without a `reply` clause the handler returns any accepted outcome shape (a `HandlerOutcome`,
 /// `()`, or `Result<_, E>`). In a `Result`, `Ok(())` acks and `Ok(outcome)` settles by that
@@ -111,36 +67,273 @@ use parse::SubscriberArgs;
 /// `map_err` before `?` chooses the settlement. An error of any other type drops the message, and
 /// its value is discarded. In a generic handler, an error type that names a parameter and a
 /// lifetime other than `'static` (`P::Error<'_>`) drops too, even where it is a `HandlerOutcome`.
-/// Attach a post-settle continuation with
-/// `HandlerOutcome::ack().and_after` (any outcome works), which runs after the message is
-/// settled. With one it returns the reply value to publish, or
-/// `Result<Reply, HandlerOutcome>` to control acknowledgement: `Err(outcome)` publishes nothing
-/// and settles by `outcome`. The `Result` form is
-/// detected syntactically, so spell it out in the signature (a type alias is treated as a plain
-/// reply type). A failed reply publish is logged and the delivery is acknowledged on both wires:
-/// the handler already did its work, and `ctx.after(..).error(..)` learns of the loss.
+/// Attach a post-settle continuation with `HandlerOutcome::ack().and_after` (any outcome works),
+/// which runs after the message is settled.
+///
+/// With a `reply` clause the return value is encoded and published through the reply publisher
+/// attached at the include site (the broker's default without it). A reply type derives
+/// `Outgoing`: `#[outgoing(name = "..")]` on it is the destination.
+///
+/// ```
+/// use ruststream::memory::prelude::*;
+/// use serde::{Deserialize, Serialize};
+///
+/// #[derive(Deserialize)]
+/// struct Request {
+///     id: u64,
+/// }
+///
+/// #[derive(Serialize, Outgoing)]
+/// #[outgoing(name = "responses")]
+/// struct Response {
+///     id: u64,
+/// }
+///
+/// #[subscriber("requests", reply)]
+/// async fn answer(request: &Request) -> Response {
+///     Response { id: request.id }
+/// }
+///
+/// fn app() -> impl App {
+///     RustStream::new(AppInfo::new("answers", "0.1.0"))
+///         .with_broker(MemoryBroker::new(), |b| b.include(answer))
+/// }
+/// ```
+///
+/// A derive without a name takes the clause's `reply("..")` as the destination instead. A declared
+/// name wins over the clause's, and startup logs a warning when the two differ.
+///
+/// ```
+/// use ruststream::memory::prelude::*;
+/// use serde::{Deserialize, Serialize};
+///
+/// #[derive(Deserialize)]
+/// struct Request {
+///     id: u64,
+/// }
+///
+/// #[derive(Serialize, Outgoing)]
+/// struct Receipt {
+///     id: u64,
+/// }
+///
+/// #[subscriber("requests", reply("receipts"))]
+/// async fn acknowledge(request: &Request) -> Receipt {
+///     Receipt { id: request.id }
+/// }
+///
+/// fn app() -> impl App {
+///     RustStream::new(AppInfo::new("receipts", "0.1.0"))
+///         .with_broker(MemoryBroker::new(), |b| b.include(acknowledge))
+/// }
+/// ```
+///
+/// For explicit ack control the handler returns `Result<Reply, HandlerOutcome>`: `Ok` publishes
+/// the reply, and `Err(outcome)` publishes nothing and the dispatcher settles by `outcome`. The
+/// `Result` form is detected syntactically, so spell it out in the signature (a type alias is
+/// treated as a plain reply type). A failed reply publish is logged and the delivery is
+/// acknowledged, whether the codec encoded the reply or its type carries its own bytes: the
+/// handler already did its work, and `ctx.after(..).error(..)` learns of the loss.
+///
+/// ```
+/// use ruststream::memory::prelude::*;
+/// use serde::{Deserialize, Serialize};
+///
+/// #[derive(Deserialize)]
+/// struct Request {
+///     id: u64,
+/// }
+///
+/// #[derive(Serialize, Outgoing)]
+/// #[outgoing(name = "responses")]
+/// struct Response {
+///     id: u64,
+/// }
+///
+/// #[subscriber("requests", reply)]
+/// async fn confirm(request: &Request) -> Result<Response, HandlerOutcome> {
+///     if request.id == 0 {
+///         return Err(HandlerOutcome::drop());
+///     }
+///     Ok(Response { id: request.id })
+/// }
+///
+/// fn app() -> impl App {
+///     RustStream::new(AppInfo::new("confirmations", "0.1.0"))
+///         .with_broker(MemoryBroker::new(), |b| b.include(confirm))
+/// }
+/// ```
 ///
 /// A `&[T]` message parameter makes the definition a batch one: the handler runs once per batch
-/// pulled from the subscription's `BatchSubscriber` (added by the mount site's buffer for
-/// subscriptions without native batching). It returns one outcome
-/// for the whole batch (`HandlerOutcome`, `()`, `Result<_, E>`), or a per-element
-/// `Vec<HandlerOutcome>` to settle element `i` of the slice with outcome `i`, each element
-/// carrying its own optional `and_after` continuation. In a `Result`, `Err(outcome)` settles every
-/// message by that outcome, `Err` of the per-element collection settles element by element, and an
-/// error of any other type drops the batch. A `&[Message<H, T>]`
-/// parameter pairs each element with its typed header contract: the core decodes both under the subscriber's decode policy, and the body
-/// reads `element.headers` next to `element.body` (the single-message counterpart stays the
-/// `Headers<T>` extractor parameter). A batch body may name the broker's subscription-scoped
-/// batch context (`ctx: &mut Context<'_, MemoryBatchContext>`-style) to reach handles every
-/// delivery of the subscription shares, like a seeker.
+/// pulled from the subscription's `BatchSubscriber` (native, or added by the mount site's buffer).
+/// It returns one outcome for the whole batch (`HandlerOutcome`, `()`, `Result<_, E>`), or a
+/// per-element `Vec<HandlerOutcome>` to settle element `i` of the slice with outcome `i`, each
+/// element carrying its own optional `and_after` continuation. In a `Result`, `Err(outcome)`
+/// settles every message by that outcome, `Err` of the per-element collection settles element by
+/// element, and an error of any other type drops the batch.
+///
+/// ```
+/// use ruststream::memory::prelude::*;
+/// use serde::Deserialize;
+///
+/// #[derive(Deserialize)]
+/// struct Order {
+///     total: u64,
+/// }
+///
+/// #[subscriber("orders")]
+/// async fn bill(orders: &[Order]) -> HandlerOutcome {
+///     if orders.iter().any(|order| order.total == 0) {
+///         return HandlerOutcome::drop();
+///     }
+///     HandlerOutcome::ack()
+/// }
+///
+/// fn app() -> impl App {
+///     RustStream::new(AppInfo::new("billing", "0.1.0"))
+///         .with_broker(MemoryBroker::new(), |b| b.include(bill.batch(nonzero!(16))))
+/// }
+/// ```
+///
+/// A `&[Message<H, T>]` parameter pairs each element with its typed header contract: the core
+/// decodes both under the subscriber's decode policy, and the body reads `element.headers` next to
+/// `element.body` (the single-message counterpart stays the `Headers<T>` extractor parameter). A
+/// batch body may name the broker's subscription-scoped batch context
+/// (`ctx: &mut Context<'_, MemoryBatchContext>`-style) to reach handles every delivery of the
+/// subscription shares, like a seeker.
 ///
 /// Combining a batch handler with `reply(..)` produces a batch reply definition: the handler
-/// returns `Vec<Reply>` (or
-/// `Result<Vec<Reply>, HandlerOutcome>` for explicit ack control, all-or-nothing - selective
-/// outcomes do not compose with a transaction), every reply is published to the reply name, and
-/// the whole batch is acked after. Name the reply's policy with `.out(Reply, ..)` at the mount
-/// site for independent reply publishes, and chain `.transactional()` for one transaction per
-/// batch.
+/// returns `Vec<Reply>` (or `Result<Vec<Reply>, HandlerOutcome>` for explicit ack control,
+/// all-or-nothing - selective outcomes do not compose with a transaction), every reply is
+/// published to the reply name, and the whole batch is acked after. Name the reply's policy with
+/// `.out(Reply, ..)` at the mount site for independent reply publishes, and chain
+/// `.transactional()` for one transaction per batch.
+///
+/// An input that deserializes itself from the payload bytes goes without a codec and without
+/// serde: `Deserialize` means the framework's codec does it, `Deserialized` means it is already
+/// done by the user's own type.
+///
+/// ```
+/// use ruststream::memory::prelude::*;
+///
+/// #[derive(Deserialized)]
+/// struct Frame<'a>(&'a [u8]);
+///
+/// #[subscriber("frames")]
+/// async fn on_frame(frame: &Frame<'_>) -> HandlerOutcome {
+///     if frame.0.is_empty() {
+///         return HandlerOutcome::drop();
+///     }
+///     HandlerOutcome::ack()
+/// }
+///
+/// fn app() -> impl App {
+///     RustStream::new(AppInfo::new("frames", "0.1.0"))
+///         .with_broker(MemoryBroker::new(), |b| b.include(on_frame))
+/// }
+/// ```
+///
+/// A batch of such inputs has the same shape: the views borrow the batch's own messages for the
+/// duration of the call.
+///
+/// ```
+/// use ruststream::memory::prelude::*;
+///
+/// #[derive(Deserialized)]
+/// struct Frame<'a>(&'a [u8]);
+///
+/// #[subscriber("frames")]
+/// async fn ingest(frames: &[Frame<'_>]) -> HandlerOutcome {
+///     if frames.iter().any(|frame| frame.0.is_empty()) {
+///         return HandlerOutcome::drop();
+///     }
+///     HandlerOutcome::ack()
+/// }
+///
+/// fn app() -> impl App {
+///     RustStream::new(AppInfo::new("frames", "0.1.0"))
+///         .with_broker(MemoryBroker::new(), |b| b.include(ingest.batch(nonzero!(16))))
+/// }
+/// ```
+///
+/// The settings the attribute leaves out are filled in at the mount site, through the same builder
+/// the attribute expands into:
+///
+/// ```
+/// use ruststream::memory::prelude::*;
+/// use serde::Deserialize;
+///
+/// #[derive(Deserialize)]
+/// struct Order {
+///     id: u64,
+/// }
+///
+/// #[subscriber]
+/// async fn audit(order: &Order) -> HandlerOutcome {
+///     if order.id == 0 {
+///         return HandlerOutcome::drop();
+///     }
+///     HandlerOutcome::ack()
+/// }
+///
+/// fn app(subject: String) -> impl App {
+///     RustStream::new(AppInfo::new("audit", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+///         b.include(audit.name(subject).workers(nonzero!(4)))
+///     })
+/// }
+/// ```
+///
+/// A reply type that carries its own bytes (`Serialized`) is published as it is, with no codec on
+/// the way out: `Serialize` means the framework's codec does it, `Serialized` means it is already
+/// done by the user's own type. The same reply clause serves both, and
+/// `Result<Export, HandlerOutcome>` gives the usual explicit ack control.
+///
+/// ```
+/// use ruststream::memory::prelude::*;
+///
+/// #[derive(Deserialized)]
+/// struct Frame<'a>(&'a [u8]);
+///
+/// #[derive(Outgoing, Serialized)]
+/// struct Export(Vec<u8>);
+///
+/// #[subscriber("frames", reply("frames-out"))]
+/// async fn mirror(frame: &Frame<'_>) -> Export {
+///     Export(frame.0.to_vec())
+/// }
+///
+/// fn app() -> impl App {
+///     RustStream::new(AppInfo::new("mirror", "0.1.0"))
+///         .with_broker(MemoryBroker::new(), |b| b.include(mirror))
+/// }
+/// ```
+///
+/// The two mix freely (the gateway shape): the input decodes with the scope codec and the returned
+/// bytes still go out unencoded. A `Deserialized` input with an encoded serde reply works the same
+/// way.
+///
+/// ```
+/// use ruststream::memory::prelude::*;
+/// use serde::Deserialize;
+///
+/// #[derive(Deserialize)]
+/// struct Order {
+///     id: u64,
+/// }
+///
+/// #[derive(Outgoing, Serialized)]
+/// struct Export(Vec<u8>);
+///
+/// #[subscriber("orders", reply("orders-wire"))]
+/// async fn encode(order: &Order) -> Export {
+///     Export(order.id.to_be_bytes().to_vec())
+/// }
+///
+/// fn app() -> impl App {
+///     RustStream::new(AppInfo::new("wire", "0.1.0"))
+///         .with_broker(MemoryBroker::new(), |b| b.include(encode))
+/// }
+/// ```
 ///
 /// A `workers(n)` clause processes up to `n` deliveries (or batches) of this subscriber
 /// concurrently on long-lived workers; global processing order is lost by design, and
@@ -156,11 +349,31 @@ use parse::SubscriberArgs;
 /// stays on its thread; the handler sends work to the app's runtime through the `spawn` and `run`
 /// methods of a `Ctx(main): Ctx<MainRuntime>` parameter.
 ///
-/// ```ignore
+/// ```
+/// use std::hint::black_box;
+///
+/// use ruststream::memory::prelude::*;
+/// use serde::Deserialize;
+///
+/// #[derive(Deserialize)]
+/// struct Resize {
+///     width: u32,
+/// }
+///
+/// /// Computes for as long as the image takes.
+/// fn render(job: &Resize) {
+///     black_box((0..job.width).map(u64::from).sum::<u64>());
+/// }
+///
 /// #[subscriber("images.resize", threads(8))]
 /// async fn resize(job: &Resize) -> HandlerOutcome {
 ///     render(job);
 ///     HandlerOutcome::ack()
+/// }
+///
+/// fn app() -> impl App {
+///     RustStream::new(AppInfo::new("images", "0.1.0"))
+///         .with_broker(MemoryBroker::new(), |b| b.include(resize))
 /// }
 /// ```
 ///
@@ -179,10 +392,11 @@ use parse::SubscriberArgs;
 /// other, with a byte input, with a batch handler, and with every reply form (the two `reply`
 /// spellings and the batch publishing form). An `Out` parameter's attachment is
 /// required at the include site: one `.out(marker, policy)` per slot, next to the reply's own
-/// optional `.out(Reply, policy)`, and a `.build()` to commit. Repositioning a
-/// subscription from inside the body is not a parameter but a broker context field: the broker
-/// publishes its position and seek-handle keys, and the handler reads them with the `Ctx`
-/// extractor like any other broker field.
+/// optional `.out(Reply, policy)`. A `with_broker` closure returns the chain as it is; a function
+/// that returns a `Router` ends it with `.build()`. Repositioning a subscription from inside the
+/// body is not a parameter but a broker context field: the broker publishes its position and
+/// seek-handle keys, and the handler reads them with the `Ctx` extractor like any other broker
+/// field.
 ///
 /// A `start_at(<position>)` clause opens the subscription at that position instead of the
 /// broker's default, seeking before the first delivery ("start from the latest on deploy",
@@ -193,11 +407,30 @@ use parse::SubscriberArgs;
 /// subscription simply opens at the broker's default, and conditional defaults stay on the
 /// broker's own subscription descriptor.
 ///
-/// ```ignore
+/// ```
+/// use ruststream::memory::prelude::*;
+/// use serde::Deserialize;
+///
+/// #[derive(Deserialize)]
+/// struct Entry {
+///     id: u64,
+/// }
+///
 /// // Opens at the start of the log: entries published before the service started are
 /// // replayed into the fresh subscription.
 /// #[subscriber("audit", start_at(MemoryPosition::start()))]
-/// async fn record(entry: &Entry) -> HandlerOutcome { /* ... */ }
+/// async fn record(entry: &Entry) -> HandlerOutcome {
+///     if entry.id == 0 {
+///         return HandlerOutcome::drop();
+///     }
+///     HandlerOutcome::ack()
+/// }
+///
+/// fn app() -> impl App {
+///     // Only a broker that keeps a log can be sought.
+///     let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(64)));
+///     RustStream::new(AppInfo::new("audit", "0.1.0")).with_broker(broker, |b| b.include(record))
+/// }
 /// ```
 ///
 /// In both forms the handler may declare an optional second parameter, the per-delivery
@@ -208,10 +441,45 @@ use parse::SubscriberArgs;
 /// as arguments. A failed extraction settles the delivery by the rejection's `HandlerOutcome`
 /// without running the body.
 ///
-/// ```ignore
+/// ```
+/// use std::convert::Infallible;
+///
+/// use ruststream::memory::prelude::*;
+/// use serde::Deserialize;
+///
+/// #[derive(Deserialize)]
+/// struct Order {
+///     id: u64,
+/// }
+///
+/// #[derive(Clone)]
+/// struct Db;
+///
+/// impl Db {
+///     async fn save(&self, id: u64) -> bool {
+///         id != 0
+///     }
+/// }
+///
+/// #[derive(FromRef)]
+/// struct AppState {
+///     db: Db,
+/// }
+///
 /// // `State<Db>` is resolved from the application state before the body runs.
 /// #[subscriber("orders")]
-/// async fn handle(order: &Order, State(db): State<Db>) -> HandlerOutcome { /* ... */ }
+/// async fn handle(order: &Order, State(db): State<Db>) -> HandlerOutcome {
+///     if db.save(order.id).await {
+///         return HandlerOutcome::ack();
+///     }
+///     HandlerOutcome::drop()
+/// }
+///
+/// fn app() -> impl App {
+///     RustStream::new(AppInfo::new("orders", "0.1.0"))
+///         .on_startup(async move |()| Ok::<_, Infallible>(AppState { db: Db }))
+///         .with_broker(MemoryBroker::new(), |b| b.include(handle))
+/// }
 /// ```
 ///
 /// The handler may have type and const parameters of its own, with bounds and a `where` clause,
@@ -224,13 +492,48 @@ use parse::SubscriberArgs;
 /// mount site both name as a value. The mount site names the handler's own parameters,
 /// `split::<P>`, and the slots and the state are inferred.
 ///
-/// ```ignore
+/// ```
+/// use std::convert::Infallible;
+/// use std::future::{Future, ready};
+///
+/// use ruststream::memory::prelude::*;
+/// use serde::Deserialize;
+///
+/// trait Storage: Clone + Send + Sync + 'static {
+///     fn put(&self, key: &str) -> impl Future<Output = bool> + Send;
+/// }
+///
+/// trait Ports: 'static {
+///     type Storage: Storage;
+/// }
+///
+/// #[derive(Deserialize)]
+/// struct Key {
+///     key: String,
+/// }
+///
+/// struct AppState<P: Ports> {
+///     storage: P::Storage,
+/// }
+///
+/// struct Split<P: Ports> {
+///     storage: P::Storage,
+/// }
+///
+/// impl<P: Ports> FromRef<AppState<P>> for Split<P> {
+///     fn from_ref(state: &AppState<P>) -> Self {
+///         Split {
+///             storage: state.storage.clone(),
+///         }
+///     }
+/// }
+///
 /// #[subscriber("requests")]
 /// async fn split<P: Ports>(key: &Key, State(service): State<Split<P>>) -> HandlerOutcome {
-///     match service.storage.put(&key.key).await {
-///         Ok(_) => HandlerOutcome::ack(),
-///         Err(_) => HandlerOutcome::drop(),
+///     if service.storage.put(&key.key).await {
+///         return HandlerOutcome::ack();
 ///     }
+///     HandlerOutcome::drop()
 /// }
 ///
 /// fn app<P: Ports>(state: AppState<P>) -> impl App {
@@ -238,6 +541,19 @@ use parse::SubscriberArgs;
 ///         .on_startup(async move |()| Ok::<_, Infallible>(state))
 ///         .with_broker(MemoryBroker::new(), |b| b.include(split::<P>.workers(nonzero!(2))))
 /// }
+///
+/// # #[derive(Clone)]
+/// # struct Disk;
+/// # impl Storage for Disk {
+/// #     fn put(&self, key: &str) -> impl Future<Output = bool> + Send {
+/// #         ready(!key.is_empty())
+/// #     }
+/// # }
+/// # struct Production;
+/// # impl Ports for Production {
+/// #     type Storage = Disk;
+/// # }
+/// # let _ = app::<Production>(AppState { storage: Disk });
 /// ```
 ///
 /// The attribute expands into the definition and then the settings builder over it, so the
@@ -247,45 +563,13 @@ use parse::SubscriberArgs;
 ///
 /// # On the embassy runtime
 ///
-/// With the facade's `embassy` feature and the Tokio runner off, the attribute emits the same
-/// body, and `Out<impl Publisher>` asks for the `Publisher` of the board's broker. Nothing is
-/// asked to be `Send` there: the body's future is polled on the app's one task, so it may hold
-/// values that are not `Send` across an `.await`. A handler with an `Out` parameter, one message or a
-/// batch, does not reply.
-///
-/// ```ignore
-/// use std::rc::Rc;
-///
-/// use ruststream::memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemorySource};
-/// use ruststream::prelude::*;
-/// use ruststream::runtime::{EmbeddedApp, Mounts};
-///
-/// #[derive(Deserialized)]
-/// struct Level<'a>(&'a [u8]);
-///
-/// #[derive(Outgoing, Serialized)]
-/// #[outgoing(name = "alerts")]
-/// struct Alert(Vec<u8>);
-///
-/// #[derive(OutSlot)]
-/// #[publishes(Alert)]
-/// struct Alerts;
-///
-/// #[subscriber(LocalMemorySource::new("levels"))]
-/// async fn on_level(level: &Level<'_>, Out(alerts): Out<impl Publisher, Alerts>) -> HandlerOutcome {
-///     // Held across the publish: the future is not `Send`, and on this runtime it need not be.
-///     let seen = Rc::new(level.0.to_vec());
-///     match alerts.message(&Alert(seen.to_vec())).publish().await {
-///         Ok(()) => HandlerOutcome::ack(),
-///         Err(_) => HandlerOutcome::retry(),
-///     }
-/// }
-///
-/// #[ruststream::app]
-/// fn app(bus: LocalMemoryBroker<8>) -> EmbeddedApp<impl Mounts> {
-///     EmbeddedApp::new().with_broker(bus, |b| b.include(on_level).out(Alerts, LocalMemoryPublish))
-/// }
-/// ```
+/// With the facade's `embassy` feature, an app built with `#[ruststream::app(runtime = embassy)]`
+/// mounts the same handlers, and `Out<impl Publisher>` asks for the `Publisher` of the board's
+/// broker. While the `tokio` and `compio` features are both off, nothing is asked to be `Send`: the
+/// body's future is polled on the app's one task, so it may hold values that are not `Send` across
+/// an `.await`. A handler with an `Out` parameter, one message or a batch, does not reply. The
+/// examples of [`EmbeddedApp`](../ruststream/runtime/struct.EmbeddedApp.html#examples) show such a
+/// service.
 #[proc_macro_attribute]
 pub fn subscriber(attr: TokenStream, item: TokenStream) -> TokenStream {
     let args = parse_macro_input!(attr as SubscriberArgs);
@@ -301,7 +585,9 @@ pub fn subscriber(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// `ruststream::runtime::cli::run_main`, producing a binary that understands the `run`,
 /// `asyncapi gen` and `help` commands with no hand-written runtime boilerplate.
 ///
-/// ```ignore
+/// ```
+/// use ruststream::memory::prelude::*;
+///
 /// #[ruststream::app]
 /// fn app() -> impl App {
 ///     RustStream::new(AppInfo::new("svc", "0.1.0")).register_broker(MemoryBroker::new())
@@ -313,7 +599,9 @@ pub fn subscriber(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// multi-threaded one (`flavor = "multi_thread"` names the default). A service whose CPU-bound
 /// subscriptions run on dedicated threads (`threads(n)`) sizes the runtime for its I/O alone.
 ///
-/// ```ignore
+/// ```
+/// use ruststream::memory::prelude::*;
+///
 /// #[ruststream::app(flavor = "current_thread")]
 /// fn app() -> impl App {
 ///     RustStream::new(AppInfo::new("svc", "0.1.0")).register_broker(MemoryBroker::new())
@@ -322,27 +610,41 @@ pub fn subscriber(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// # On the embassy runtime
 ///
-/// With the facade's `embassy` feature the builder takes what the board hands the app (its
-/// brokers, a radio) and returns `EmbeddedApp<impl Mounts>`. The attribute keeps the function
-/// and adds, beside it, a module of the same name: `task`, the one `#[embassy_executor::task]`
-/// that runs the app, taking the builder's arguments, and `CONTROL`, the app's `static Control`.
-/// The device's crate depends on `embassy-executor`. A run that ends on an error leaves the
-/// health at `Failed` and reports the error to the build's diagnostics (`tracing` with `alloc`, `log` or `defmt` without). The attribute takes no arguments on
-/// this runtime, and the builder is not generic: the task is one concrete embassy task.
+/// `#[ruststream::app(runtime = embassy)]` runs the app on embassy, with the facade's `embassy`
+/// feature. The builder takes what the board hands the app (its brokers, a radio) and returns
+/// `EmbeddedApp<impl Mounts>`. The attribute keeps the function and adds, beside it, a module of
+/// the same name: `task`, the one `#[embassy_executor::task]` that runs the app, taking the
+/// builder's arguments, and `CONTROL`, the app's `static Control`. The device's crate depends on
+/// `embassy-executor`. A run that ends on an error leaves the health at `Failed` and reports the
+/// error to the build's diagnostics (`tracing` with `alloc`, `log` or `defmt` without). The
+/// attribute takes no other argument on this runtime, and the builder is not generic: the task is
+/// one concrete embassy task.
 ///
-/// ```ignore
+/// ```no_run
 /// use embassy_executor::Spawner;
-/// use ruststream::memory::local::LocalMemoryBroker;
+/// use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};
+/// use ruststream::prelude::*;
 /// use ruststream::runtime::{EmbeddedApp, Health, Mounts};
 ///
-/// #[ruststream::app]
+/// #[derive(Deserialized)]
+/// struct Level<'a>(&'a [u8]);
+///
+/// #[subscriber(LocalMemorySource::new("levels"))]
+/// async fn on_level(level: &Level<'_>) -> HandlerOutcome {
+///     if level.0.is_empty() {
+///         return HandlerOutcome::drop();
+///     }
+///     HandlerOutcome::ack()
+/// }
+///
+/// #[ruststream::app(runtime = embassy)]
 /// fn app(bus: LocalMemoryBroker<8>) -> EmbeddedApp<impl Mounts> {
-///     EmbeddedApp::new().with_broker(bus, |b| b.include(on_level).out(Alerts, LocalMemoryPublish))
+///     EmbeddedApp::new().with_broker(bus, |b| b.include(on_level))
 /// }
 ///
 /// #[embassy_executor::main]
 /// async fn main(spawner: Spawner) {
-///     spawner.spawn(app::task(LocalMemoryBroker::new()).unwrap());
+///     spawner.spawn(app::task(LocalMemoryBroker::new()).expect("the app task is free"));
 ///     // Later, from any task: read the health, or stop the app.
 ///     if app::CONTROL.health() == Health::Running {
 ///         app::CONTROL.stop();
@@ -354,12 +656,15 @@ pub fn subscriber(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// `runtime = compio` runs the app on one single-threaded runtime per core, and
 /// `cores = n` sizes it (omitted, every available core). The builder has the same shape as on
-/// tokio, and the expansion hands it to `ruststream::runtime::compio::run_main`, so the binary
-/// understands the same `run`, `asyncapi gen` and `help` commands. `cores` takes a number of at least
-/// one; `flavor` and `worker_threads` belong to tokio and are refused here, as `cores` is on
-/// tokio.
+/// tokio, over the `App`, `AppInfo` and `RustStream` of `ruststream::runtime::compio`, and the
+/// expansion hands it to `ruststream::runtime::compio::run_main`, so the binary understands the
+/// same `run`, `asyncapi gen` and `help` commands. `cores` takes a number of at least one;
+/// `flavor` and `worker_threads` belong to tokio and are refused here, as `cores` is on tokio.
 ///
-/// ```ignore
+/// ```
+/// use ruststream::memory::MemoryBroker;
+/// use ruststream::runtime::compio::{App, AppInfo, RustStream};
+///
 /// #[ruststream::app(runtime = compio, cores = 4)]
 /// fn app() -> impl App {
 ///     RustStream::new(AppInfo::new("svc", "0.1.0")).register_broker(MemoryBroker::new())
@@ -438,20 +743,71 @@ pub fn derive_message(item: TokenStream) -> TokenStream {
 /// Do not combine with `#[derive(MessageInfo)]` on the same type: this derive already provides the
 /// message metadata, and the two produce conflicting impls.
 ///
-/// ```ignore
+/// ```
+/// use ruststream::memory::prelude::*;
+/// use serde::{Deserialize, Serialize};
+///
+/// #[derive(Deserialize)]
+/// struct Order {
+///     id: u64,
+/// }
+///
+/// #[derive(Serialize)]
+/// struct OrderMeta {
+///     source: String,
+/// }
+///
 /// /// A finished order.
 /// #[derive(Outgoing, Serialize)]
 /// #[outgoing(name = "orders.done", headers = OrderMeta)]
-/// struct OrderDone { id: u64 }
+/// struct OrderDone {
+///     id: u64,
+/// }
 ///
 /// #[derive(Outgoing, Serialize)]
 /// #[outgoing(name = "orders.{tenant}.{region}.v1")]
-/// struct OrderPlaced { id: u64 }
-/// // out.message(&placed).to().tenant("acme").region("eu").publish().await?;
+/// struct OrderPlaced {
+///     id: u64,
+/// }
 ///
 /// #[derive(Outgoing, Serialize)]
-/// struct OrderArchived { id: u64 }
-/// // out.message(&archived).to("orders.archived").publish().await?;
+/// struct OrderArchived {
+///     id: u64,
+/// }
+///
+/// #[derive(OutSlot)]
+/// #[publishes(OrderDone, OrderPlaced, OrderArchived)]
+/// struct Orders;
+///
+/// #[subscriber("orders")]
+/// async fn announce(order: &Order, Out(out): Out<impl Publisher, Orders>) -> HandlerOutcome {
+///     let meta = OrderMeta {
+///         source: "checkout".to_owned(),
+///     };
+///     let done = OrderDone { id: order.id };
+///     let placed = OrderPlaced { id: order.id };
+///     let archived = OrderArchived { id: order.id };
+///     if out.message(&done).with_headers(&meta).publish().await.is_err()
+///         || out
+///             .message(&placed)
+///             .to()
+///             .tenant("acme")
+///             .region("eu")
+///             .publish()
+///             .await
+///             .is_err()
+///         || out.message(&archived).to("orders.archived").publish().await.is_err()
+///     {
+///         return HandlerOutcome::retry();
+///     }
+///     HandlerOutcome::ack()
+/// }
+///
+/// fn app() -> impl App {
+///     RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+///         b.include(announce).out(Orders, Publish)
+///     })
+/// }
 /// ```
 #[proc_macro_derive(Outgoing, attributes(outgoing))]
 pub fn derive_outgoing(item: TokenStream) -> TokenStream {
@@ -471,12 +827,53 @@ pub fn derive_outgoing(item: TokenStream) -> TokenStream {
 /// should not be injectable, opts out with `#[from_ref(skip)]`; two fields may not share a type
 /// (injection by type would be ambiguous).
 ///
-/// ```ignore
+/// ```
+/// use std::convert::Infallible;
+///
+/// use ruststream::memory::prelude::*;
+/// use serde::Deserialize;
+///
+/// #[derive(Clone)]
+/// struct OrderService;
+///
+/// impl OrderService {
+///     async fn accept(&self, id: u64) -> bool {
+///         id != 0
+///     }
+/// }
+///
+/// #[derive(Clone)]
+/// struct Config;
+///
 /// #[derive(FromRef)]
 /// struct AppState {
 ///     orders: OrderService, // handlers can now take `State<OrderService>`
 ///     #[from_ref(skip)]
 ///     config: Config,
+/// }
+///
+/// #[derive(Deserialize)]
+/// struct Order {
+///     id: u64,
+/// }
+///
+/// #[subscriber("orders")]
+/// async fn handle(order: &Order, State(orders): State<OrderService>) -> HandlerOutcome {
+///     if orders.accept(order.id).await {
+///         return HandlerOutcome::ack();
+///     }
+///     HandlerOutcome::drop()
+/// }
+///
+/// fn app() -> impl App {
+///     RustStream::new(AppInfo::new("orders", "0.1.0"))
+///         .on_startup(async move |()| {
+///             Ok::<_, Infallible>(AppState {
+///                 orders: OrderService,
+///                 config: Config,
+///             })
+///         })
+///         .with_broker(MemoryBroker::new(), |b| b.include(handle))
 /// }
 /// ```
 #[proc_macro_derive(FromRef, attributes(from_ref))]
@@ -575,7 +972,31 @@ pub fn derive_out_slot(item: TokenStream) -> TokenStream {
 /// Do not combine with `#[derive(Outgoing)]` on the same enum: a type is a message or a set,
 /// and the two derives produce conflicting impls.
 ///
-/// ```ignore
+/// ```
+/// use ruststream::memory::prelude::*;
+/// use serde::{Deserialize, Serialize};
+///
+/// #[derive(Deserialize)]
+/// struct Chunk {
+///     bytes: u64,
+/// }
+///
+/// #[derive(Outgoing, Serialize)]
+/// #[outgoing(name = "chunks.progress")]
+/// struct Progress {
+///     percent: u8,
+/// }
+///
+/// #[derive(Outgoing, Serialize)]
+/// #[outgoing(name = "chunks.done")]
+/// struct ChunkDone {
+///     bytes: u64,
+/// }
+///
+/// #[derive(OutSlot)]
+/// #[publishes(Progress, ChunkDone)]
+/// struct Events;
+///
 /// #[derive(OutMessages)]
 /// enum ConvertSends {
 ///     Progress(Progress),
@@ -586,7 +1007,20 @@ pub fn derive_out_slot(item: TokenStream) -> TokenStream {
 /// async fn convert(
 ///     chunk: &Chunk,
 ///     Out(out): Out<impl Publisher, Events, ConvertSends>,
-/// ) -> HandlerOutcome { /* out.message(&Progress { .. }).publish() */ }
+/// ) -> HandlerOutcome {
+///     if out.message(&Progress { percent: 50 }).publish().await.is_err()
+///         || out.message(&ChunkDone { bytes: chunk.bytes }).publish().await.is_err()
+///     {
+///         return HandlerOutcome::retry();
+///     }
+///     HandlerOutcome::ack()
+/// }
+///
+/// fn app() -> impl App {
+///     RustStream::new(AppInfo::new("converter", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+///         b.include(convert).out(Events, Publish)
+///     })
+/// }
 /// ```
 #[proc_macro_derive(OutMessages)]
 pub fn derive_out_messages(item: TokenStream) -> TokenStream {
@@ -626,7 +1060,22 @@ pub fn derive_out_messages(item: TokenStream) -> TokenStream {
 /// once, the enum takes no generic parameters, and the enum derives no `MessageInfo` of its
 /// own: a set is not a message.
 ///
-/// ```ignore
+/// The header names the model:
+///
+/// ```
+/// use ruststream::memory::prelude::*;
+/// use serde::Deserialize;
+///
+/// #[derive(Deserialize, MessageInfo)]
+/// struct OrderCreated {
+///     id: u64,
+/// }
+///
+/// #[derive(Deserialize, MessageInfo)]
+/// struct OrderCancelled {
+///     id: u64,
+/// }
+///
 /// #[derive(InMessages)]
 /// #[in_messages(header = "event")]
 /// enum OrderEvent {
@@ -638,14 +1087,39 @@ pub fn derive_out_messages(item: TokenStream) -> TokenStream {
 ///
 /// #[subscriber("orders")]
 /// async fn on_event(event: &OrderEvent) -> HandlerOutcome {
-///     match event {
-///         OrderEvent::Created(created) => { /* .. */ }
-///         OrderEvent::Cancelled(cancelled) => { /* .. */ }
+///     let id = match event {
+///         OrderEvent::Created(created) => created.id,
+///         OrderEvent::Cancelled(cancelled) => cancelled.id,
+///     };
+///     if id == 0 {
+///         return HandlerOutcome::drop();
 ///     }
 ///     HandlerOutcome::ack()
 /// }
 ///
-/// // The rule as a function, for what an attribute cannot state (a schema id, a payload field).
+/// fn app() -> impl App {
+///     RustStream::new(AppInfo::new("orders", "0.1.0"))
+///         .with_broker(MemoryBroker::new(), |b| b.include(on_event))
+/// }
+/// ```
+///
+/// The rule as a function, for what an attribute cannot state (a schema id, a payload field):
+///
+/// ```
+/// use ruststream::IncomingMessage;
+/// use ruststream::memory::prelude::*;
+/// use serde::Deserialize;
+///
+/// #[derive(Deserialize, MessageInfo)]
+/// struct OrderCreated {
+///     id: u64,
+/// }
+///
+/// #[derive(Deserialize, MessageInfo)]
+/// struct OrderCancelled {
+///     id: u64,
+/// }
+///
 /// #[derive(InMessages)]
 /// #[in_messages(discriminate = by_event_header)]
 /// enum OrderUpdate {
@@ -661,7 +1135,44 @@ pub fn derive_out_messages(item: TokenStream) -> TokenStream {
 ///     }
 /// }
 ///
-/// // The rule asks the decode codec: a registry codec knows which record a schema id stands for.
+/// #[subscriber("orders.updates")]
+/// async fn on_update(update: &OrderUpdate) -> HandlerOutcome {
+///     let id = match update {
+///         OrderUpdate::Created(created) => created.id,
+///         OrderUpdate::Cancelled(cancelled) => cancelled.id,
+///     };
+///     if id == 0 {
+///         return HandlerOutcome::drop();
+///     }
+///     HandlerOutcome::ack()
+/// }
+///
+/// fn app() -> impl App {
+///     RustStream::new(AppInfo::new("orders", "0.1.0"))
+///         .with_broker(MemoryBroker::new(), |b| b.include(on_update))
+/// }
+/// ```
+///
+/// The rule asks the decode codec: a registry codec knows which record a schema id stands for.
+/// The codec the set mounts under names the records with `FrameNames`, over a frame that holds
+/// the record name.
+///
+/// ```
+/// use ruststream::codec::{Codec, CodecError, FrameNames, JsonCodec};
+/// use ruststream::memory::prelude::*;
+/// use serde::de::DeserializeOwned;
+/// use serde::{Deserialize, Serialize};
+///
+/// #[derive(Deserialize, MessageInfo)]
+/// struct OrderCreated {
+///     id: u64,
+/// }
+///
+/// #[derive(Deserialize, MessageInfo)]
+/// struct OrderPlaced {
+///     id: u64,
+/// }
+///
 /// #[derive(InMessages)]
 /// #[in_messages(by_codec)]
 /// enum OrderRecord {
@@ -669,8 +1180,56 @@ pub fn derive_out_messages(item: TokenStream) -> TokenStream {
 ///     Placed(OrderPlaced),
 /// }
 ///
-/// // The codec the set mounts under names the records: `impl<Model: MessageInfo>
-/// // FrameNames<Model> for Registry`, over a `Frame` that holds the record name.
+/// /// The record a payload's first byte, its schema id, stands for.
+/// struct Record(Option<&'static str>);
+///
+/// /// JSON behind a schema id.
+/// #[derive(Clone, Copy)]
+/// struct Registry;
+///
+/// impl Codec for Registry {
+///     type Frame<'a> = Record;
+///
+///     fn frame<'a>(&'a self, payload: &'a [u8]) -> Result<Record, CodecError> {
+///         Ok(Record(match payload.first() {
+///             Some(1) => Some("OrderCreated"),
+///             Some(2) => Some("OrderPlaced"),
+///             _ => None,
+///         }))
+///     }
+///
+///     fn decode<T: DeserializeOwned>(&self, bytes: &[u8]) -> Result<T, CodecError> {
+///         JsonCodec.decode(bytes.get(1..).unwrap_or_default())
+///     }
+/// #
+/// #     fn encode<T: Serialize>(&self, _value: &T) -> Result<BytesMut, CodecError> {
+/// #         Err(CodecError::Encode("the registry codec reads records only".into()))
+/// #     }
+/// }
+///
+/// impl<Model: MessageInfo> FrameNames<Model> for Registry {
+///     fn names(frame: &Record) -> bool {
+///         frame.0 == Some(Model::NAME)
+///     }
+/// }
+///
+/// #[subscriber("orders.records")]
+/// async fn on_record(record: &OrderRecord) -> HandlerOutcome {
+///     let id = match record {
+///         OrderRecord::Created(created) => created.id,
+///         OrderRecord::Placed(placed) => placed.id,
+///     };
+///     if id == 0 {
+///         return HandlerOutcome::drop();
+///     }
+///     HandlerOutcome::ack()
+/// }
+///
+/// fn app() -> impl App {
+///     RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
+///         b.include_router(Router::new().with_codec(Registry).include(on_record))
+///     })
+/// }
 /// ```
 #[proc_macro_derive(InMessages, attributes(in_messages))]
 pub fn derive_in_messages(item: TokenStream) -> TokenStream {
@@ -695,17 +1254,40 @@ pub fn derive_in_messages(item: TokenStream) -> TokenStream {
 /// nothing here depends on the format's crate. `#[wire(prost)]` is the shorthand for
 /// `prost::Message::decode`.
 ///
-/// ```ignore
+/// ```
+/// use ruststream::memory::prelude::*;
+///
 /// #[derive(Deserialized)]
 /// struct Frame<'a>(&'a [u8]);
 ///
 /// #[subscriber("frames")]
-/// async fn inspect(frame: &Frame<'_>) -> HandlerOutcome { /* parse it yourself */ }
+/// async fn inspect(frame: &Frame<'_>) -> HandlerOutcome {
+///     if frame.0.is_empty() {
+///         return HandlerOutcome::drop();
+///     }
+///     HandlerOutcome::ack()
+/// }
 ///
 /// // What a generator's config puts on every message it emits.
 /// #[derive(Clone, PartialEq, prost::Message, Deserialized)]
 /// #[wire(prost)]
-/// struct Order { #[prost(uint64, tag = "1")] id: u64 }
+/// struct Order {
+///     #[prost(uint64, tag = "1")]
+///     id: u64,
+/// }
+///
+/// #[subscriber("orders")]
+/// async fn accept(order: &Order) -> HandlerOutcome {
+///     if order.id == 0 {
+///         return HandlerOutcome::drop();
+///     }
+///     HandlerOutcome::ack()
+/// }
+///
+/// fn app() -> impl App {
+///     RustStream::new(AppInfo::new("frames", "0.1.0"))
+///         .with_broker(MemoryBroker::new(), |b| b.include(inspect).include(accept))
+/// }
 /// ```
 #[proc_macro_derive(Deserialized, attributes(wire))]
 pub fn derive_deserialized(item: TokenStream) -> TokenStream {
@@ -731,17 +1313,40 @@ pub fn derive_deserialized(item: TokenStream) -> TokenStream {
 /// into the buffer that leaves. Nothing here depends on the format's crate. `#[wire(prost)]` is
 /// the shorthand for `prost::Message::encode`.
 ///
-/// ```ignore
-/// #[derive(Serialized)]
+/// ```
+/// use ruststream::memory::prelude::*;
+/// use serde::Deserialize;
+///
+/// #[derive(Deserialize)]
+/// struct Order {
+///     id: u64,
+/// }
+///
+/// #[derive(Outgoing, Serialized)]
 /// struct Export(Vec<u8>);
 ///
 /// #[subscriber("orders", reply("orders-wire"))]
-/// async fn encode(order: &Order) -> Export { /* your wire format */ }
+/// async fn encode(order: &Order) -> Export {
+///     Export(order.id.to_be_bytes().to_vec())
+/// }
 ///
 /// // What a generator's config puts on every message it emits.
-/// #[derive(Clone, PartialEq, prost::Message, Serialized)]
+/// #[derive(Clone, PartialEq, prost::Message, Outgoing, Serialized)]
 /// #[wire(prost)]
-/// struct OrderDone { #[prost(uint64, tag = "1")] id: u64 }
+/// struct OrderDone {
+///     #[prost(uint64, tag = "1")]
+///     id: u64,
+/// }
+///
+/// #[subscriber("orders.accepted", reply("orders.done"))]
+/// async fn finish(order: &Order) -> OrderDone {
+///     OrderDone { id: order.id }
+/// }
+///
+/// fn app() -> impl App {
+///     RustStream::new(AppInfo::new("wire", "0.1.0"))
+///         .with_broker(MemoryBroker::new(), |b| b.include(encode).include(finish))
+/// }
 /// ```
 #[proc_macro_derive(Serialized, attributes(wire))]
 pub fn derive_serialized(item: TokenStream) -> TokenStream {

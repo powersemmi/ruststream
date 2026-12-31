@@ -26,6 +26,11 @@ env:
   # The embedded runner's own tests link embassy-time's mock driver and the embedded harness is a
   # time driver of its own, so one binary cannot hold both: its legs run alone.
   EMBASSY_TESTS_EXCLUDE: --exclude ruststream-runtime-embassy
+  # The published crates that are also linted and doc-tested one at a time: `each_crate` of the
+  # justfile. The embassy runtime runs beside them, with a feature set of its own.
+  EACH_CRATE: >-
+    ruststream-core ruststream-macros ruststream-runtime ruststream-memory ruststream-runtime-tokio ruststream-runtime-compio
+    ruststream-asyncapi ruststream-observability ruststream-testing ruststream-conformance ruststream-cli ruststream
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -199,7 +204,7 @@ jobs:
         # The check crates are workspaces of their own, which `--all` does not reach.
         run: |
           cargo fmt --all -- --check
-          for manifest in checks/{embedded-broker,firmware-noalloc,no-std-probe,noalloc}/Cargo.toml; do
+          for manifest in checks/{embedded-broker,firmware-noalloc,guides,no-std-probe,noalloc}/Cargo.toml; do
             cargo fmt --manifest-path "$manifest" --all -- --check
           done
 
@@ -216,10 +221,22 @@ jobs:
         run: |
           cargo clippy --locked --workspace $EMBASSY_TESTS_EXCLUDE --lib --bins --tests --examples \
             --all-features -- -D warnings
+          # The builds of the doc examples of each crate alone.
+          for crate in $EACH_CRATE; do
+            cargo clippy --locked -p "$crate" --all-features --lib --tests -- -D warnings
+          done
+          cargo clippy --locked -p ruststream-runtime-embassy --features alloc --lib --tests \
+            -- -D warnings
+          # `--lib` alone: with `testing` on, the runner's own tests mount a broker that has no
+          # in-process mode.
+          cargo clippy --locked -p ruststream-runtime-embassy --all-features --lib -- -D warnings
           cargo clippy --locked --benches --no-default-features \
             --features memory,macros,json,tokio -- -D warnings
           cargo clippy --locked --bench consume_compio --no-default-features \
             --features compio,memory,macros,json -- -D warnings
+          # The guides' code as their reader builds it, with the dependencies the pages name.
+          cargo clippy --locked --manifest-path checks/guides/tutorial/Cargo.toml -- -D warnings
+          cargo clippy --locked --manifest-path checks/guides/shop/Cargo.toml -- -D warnings
           cargo clippy --locked --workspace --no-default-features -- -D warnings
           cargo clippy --locked -p ruststream-runtime-embassy --no-default-features -- -D warnings
           cargo clippy --locked -p ruststream-runtime-embassy --features alloc -- -D warnings
@@ -951,6 +968,22 @@ jobs:
           cargo test --locked --workspace $EMBASSY_TESTS_EXCLUDE --doc --all-features
           cargo test --locked -p ruststream --doc
           cargo test --locked -p ruststream --doc --no-default-features
+
+      # A workspace run turns on for every crate the features its neighbours name, which hides an
+      # example its own crate cannot build. The recipe `test-doc-each` of the justfile runs the
+      # same commands.
+      - name: cargo test --doc (each crate alone)
+        env:
+          CARGO_BUILD_WARNINGS: deny
+        run: |
+          for crate in $EACH_CRATE; do
+            cargo test --locked -p "$crate" --all-features --no-fail-fast --doc
+          done
+          cargo test --locked -p ruststream-runtime-embassy --features alloc --no-fail-fast --doc
+          # The harness examples mount the in-memory broker, whose in-process mode is a feature of
+          # its own.
+          cargo test --locked -p ruststream-runtime-embassy --all-features \
+            --features ruststream-memory/testing --no-fail-fast --doc
 
       # The crate-root missing_docs deny covers item docs; this gate catches what rustc
       # cannot: broken intra-doc links and redundant targets only rustdoc resolves.

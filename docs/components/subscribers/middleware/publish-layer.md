@@ -24,8 +24,9 @@ An error returned without the call refuses the publish.
 A layer that returns `Ok(())` without the call drops the message, and the publish reports success.
 [`RustStream::publish_layer`](api:ruststream::runtime::RustStream::publish_layer) adds a layer of either kind to the app, before the first `with_broker`; the layer is `Clone`.
 It wraps replies, batch replies, retry copies, dead letters and the `Out` slots of handlers included in a broker scope.
-A `Serialized` reply goes to the broker as it is and runs no publish layer, neither the app's nor a router's.
-Publishes inside a transaction a handler opens run no publish layer either.
+A `Serialized` reply, with its ready bytes, is wrapped as an encoded one is.
+Its bytes meet no codec and no transform.
+Publishes inside a transaction a handler opens run no publish layer.
 [`Router::publish_layer`](api:ruststream::runtime::Router::publish_layer) adds a layer to [one router](#a-layer-of-one-router).
 A message passes its position's [transforms](../publishing/transforms/publish-transform.md) first, then the router's publish layers, then the app's, then the send.
 The last publish layer added runs outermost, the reverse of the order of handler [layers](./layer.md).
@@ -91,11 +92,15 @@ The layer names the service on every message it publishes that names none.
 ## Publishers without headers
 
 The messages of some publishers are the payload alone; they declare [`Bare`](api:ruststream::Bare).
-A `PublishLayer` over such a publisher does not compile, at every position:
+A `PublishLayer` over such a publisher does not compile at these positions:
 
 - replies and batch replies;
 - `Out` slots;
 - retry copies and dead letters, so a queue that is only consumed counts too.
+
+A `Serialized` reply is the one position where a header layer is skipped, not refused.
+Over a destination without headers the reply leaves without that layer, and the app warns of it at startup.
+The layers that write no header still run.
 
 Startup refuses what the types do not show, naming the layer, the subscription and the destination:
 

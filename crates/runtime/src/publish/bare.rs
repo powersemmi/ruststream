@@ -5,6 +5,7 @@ use core::marker::PhantomData;
 
 #[cfg(not(ruststream_alloc))]
 use ruststream_core::BufferFull;
+use ruststream_core::diag::warn;
 use ruststream_core::{
     EnvelopeKind, FitsLayers, MaybeSend, MaybeSendSync, PayloadForm, PayloadQueue, Publisher,
 };
@@ -372,6 +373,32 @@ pub(crate) fn refused(
             publishes,
         }),
         _ => Ok(()),
+    }
+}
+
+/// Warns at startup that the replies with ready bytes leave without `layers` (the layer of a
+/// pipeline that needs headers), where `destination` keeps none: `keeps_headers` is asked only
+/// where such a layer is there. The app starts, as such a reply reached the destination before
+/// the layers ran over it.
+pub(crate) fn warn_left_out(
+    layers: Option<&'static str>,
+    keeps_headers: impl FnOnce() -> bool,
+    subscription: &str,
+    reply_type: &str,
+    destination: &str,
+) {
+    if let Some(layer) = layers
+        && !keeps_headers()
+    {
+        warn!(
+            target: "ruststream::lifecycle",
+            subscription = %subscription,
+            reply_type,
+            destination = %destination,
+            layer = short_name(layer),
+            "the publish layer needs headers and this destination keeps none: the ready-bytes \
+             replies leave without the layer, so without the headers it writes",
+        );
     }
 }
 

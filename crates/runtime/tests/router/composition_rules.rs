@@ -8,6 +8,7 @@
 //! before the injections resolve.
 
 use crate::common;
+use crate::one_at_a_time::OneAtATime;
 
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -88,7 +89,7 @@ async fn transactional_replies_compose_with_a_batch_pool() {
 /// Client-side batching under a pool: the batch size or the adapter's deadline (not the pool)
 /// closes a batch. The adapter is broker-author machinery, spelled here by hand to pin the
 /// composition; the size stays the mount site's.
-#[subscriber(Buffered::<Name>::new(Name::new("buf-in"))
+#[subscriber(Buffered::<OneAtATime<Name>>::new(OneAtATime(Name::new("buf-in")))
     .max_wait(Duration::from_millis(10)), workers(2))]
 async fn buffered_drain(orders: &[Order]) -> HandlerOutcome {
     let _ = orders;

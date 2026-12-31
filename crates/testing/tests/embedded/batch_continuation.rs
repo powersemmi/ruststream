@@ -79,20 +79,18 @@ async fn on_each(jobs: &[Job<'_>], ctx: &mut Context<'_, (), Ran>) -> Vec<Handle
 }
 
 #[ruststream::app(runtime = embassy)]
-fn app(bus: Bus) -> EmbeddedApp<impl Mounts<State = Ran>> {
-    EmbeddedApp::new()
-        .with_state(Ran::default())
-        .with_broker(bus, |b| {
-            b.include(on_whole.batch(nonzero!(3)))
-                .include(on_each.batch(nonzero!(3)))
-        })
+fn app(bus: Bus, ran: Ran) -> EmbeddedApp<impl Mounts<State = Ran>> {
+    EmbeddedApp::new().with_state(ran).with_broker(bus, |b| {
+        b.include(on_whole.batch(nonzero!(3)))
+            .include(on_each.batch(nonzero!(3)))
+    })
 }
 
 /// Starts the app with a record the test keeps a handle to.
 async fn start() -> Result<(TestApp, Ran), Box<dyn Error>> {
     let ran = Ran::default();
     let held = Arc::clone(&ran);
-    let tb = TestApp::with_state(app(Bus::new()), move |_| held).await?;
+    let tb = TestApp::start(app(Bus::new(), held)).await?;
     Ok((tb, ran))
 }
 

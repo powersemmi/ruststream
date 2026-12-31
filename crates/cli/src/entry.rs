@@ -202,6 +202,7 @@ mod tests {
     use std::env;
     #[cfg(feature = "asyncapi")]
     use std::fs;
+    use std::future::ready;
     use std::io;
     #[cfg(feature = "asyncapi")]
     use std::process;
@@ -209,8 +210,11 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use ruststream::memory::MemoryBroker;
-    use ruststream_runtime_tokio::{App, AppInfo, RustStream, RustStreamError};
+    use ruststream::PairError;
+    use ruststream::memory::prelude::*;
+    use ruststream::memory::{ConnectedMemoryBroker, MemoryPublish};
+    use ruststream_runtime_tokio::RustStreamError;
+    use serde::Deserialize;
 
     use super::execute;
     use crate::{CliError, report};
@@ -283,6 +287,53 @@ mod tests {
         assert!(
             matches!(err, CliError::Run(RustStreamError::Startup(_))),
             "got: {err:?}",
+        );
+    }
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("the broker refuses the publisher")]
+    struct Refused;
+
+    /// A publisher policy the broker refuses to pair.
+    struct Refusing;
+
+    impl PublishPolicy<ConnectedMemoryBroker> for Refusing {
+        type Live = <MemoryPublish as PublishPolicy<ConnectedMemoryBroker>>::Live;
+
+        fn pair(
+            self,
+            _connected: &ConnectedMemoryBroker,
+        ) -> impl Future<Output = Result<Self::Live, PairError>> {
+            ready(Err(PairError::new(Refused)))
+        }
+    }
+
+    #[derive(OutSlot)]
+    struct Audit;
+
+    #[derive(Deserialize)]
+    struct Order;
+
+    #[subscriber("orders")]
+    async fn audited(_order: &Order, Out(_audit): Out<impl Publisher, Audit>) -> HandlerOutcome {
+        HandlerOutcome::ack()
+    }
+
+    /// `report` prints `ruststream: {err}` and nothing of the source chain, so the error's own
+    /// text is all a service started by the CLI says about why it stopped.
+    #[test]
+    fn a_refused_slot_is_named_with_its_cause_in_the_printed_line() {
+        let build = || {
+            RustStream::new(AppInfo::new("cli-refused", "0.1.0"))
+                .with_broker(MemoryBroker::new(), |b| {
+                    b.include(audited).out(Audit, Refusing)
+                })
+        };
+        let err = execute_default(&args(&["run"]), build).expect_err("the slot cannot pair");
+        assert_eq!(
+            format!("ruststream: {err}"),
+            "ruststream: subscription failed: pairing the publisher for the `Audit` slot failed: \
+             pairing a publisher failed: the broker refuses the publisher",
         );
     }
 

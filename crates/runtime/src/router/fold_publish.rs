@@ -19,7 +19,7 @@ use crate::lifecycle::BoxError;
 use crate::publish::{
     BatchPublishTransform, BatchTransformIdentity, Direct, ForReply, NamesDestination,
     PublishCodec, PublishPipeline, PublishTransform, Publishes, RawReplyWiring, ReplyWiring,
-    SendThrough, TypedPublisher, keeps_headers, refused,
+    SendThrough, TypedPublisher, keeps_headers, refused, warn_left_out,
 };
 use crate::publishing::{EncodeReply, PublishingCall, PublishingHandler, warn_ignored_reply_name};
 use crate::redelivery::{ScopeDelivery, Undeclared, open_local_subscription, startup_failure};
@@ -165,7 +165,7 @@ where
     Def::Context: BuildContext<M> + MaybeSendSync + 'static,
     Policy: PublishPolicy<Connected<B>>,
     Policy::Live: Publisher,
-    Pipe: Clone + MaybeSendSync + 'static,
+    Pipe: PublishPipeline + Clone + 'static,
     LocalPipeline<Pipe>: SendThrough<Policy::Live>,
 {
     type Source = Source;
@@ -206,6 +206,14 @@ where
             .pair_local(connected)
             .await
             .map_err(|err| startup_failure("reply publisher", &name, err))?;
+        // Asked once the subscription is open, as for an encoded reply.
+        warn_left_out(
+            pipeline.counts_on_headers(),
+            || keeps_headers(&publisher, Some(def.reply_name())),
+            &name,
+            type_name::<Def::Reply>(),
+            def.reply_name(),
+        );
         let injections = Def::Injections::resolve(extra, connected, &subscriber, &name)
             .await
             .map_err(|err| err.startup_failure(&name))?;

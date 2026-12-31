@@ -8,10 +8,10 @@
 // A test drives the app on its own task; the app's cold path carries no Send.
 #![allow(clippy::future_not_send)]
 
+use ruststream::OutMessages;
 use ruststream::codec::JsonCodec;
 use ruststream::memory::prelude::*;
 use ruststream::testing::{Outcome, TestApp};
-use ruststream::{Buffered, OutMessages};
 use serde::{Deserialize, Serialize};
 
 /// The payload view the byte-level body below takes, next to its typed header contract. Its
@@ -450,17 +450,12 @@ async fn publish_chunk(tb: &TestApp<()>, name: &str, seq: u64) {
         .expect("publish");
 }
 
-// The client-side buffer, so a batch closes on the mount's size rather than on delivery timing
-// and the per-element alignment is actually exercised across more than one element. The wait
-// bound stays at its 10 ms default: a longer one would only make the suite wait for the tail
-// batch.
-#[subscriber(Buffered::<Name>::new(Name::new("chunks.bulk")))]
+#[subscriber("chunks.bulk")]
 async fn bulk(chunks: &[Message<ChunkMeta, Chunk>]) -> HandlerOutcome {
     aligned(chunks)
 }
 
-// Paused time keeps the buffer's deadline from closing a batch between two publishes.
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_batch_handler_reads_one_header_contract_per_element() {
     let app = RustStream::new(AppInfo::new("typed-headers-batch", "1.0"))
         .with_broker(MemoryBroker::new(), |b| b.include(bulk.batch(nonzero!(2))));
@@ -468,7 +463,7 @@ async fn a_batch_handler_reads_one_header_contract_per_element() {
 
     // The second delivery carries no contract at all, so it is the one the decode policy drops
     // from inside an otherwise good batch.
-    // Published together, so the buffer holds two at once and closes on its size.
+    // Published together, so the subscription holds two at once and closes on its size.
     let bare = async {
         tb.broker::<MemoryBroker>()
             .message(&Chunk { seq: 2 })

@@ -195,45 +195,39 @@ fn board_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     })
 }
 
-fn lossy_app(bus: Bus) -> EmbeddedApp<impl Mounts<State = Lost>> {
-    EmbeddedApp::new()
-        .with_state(Lost::default())
-        .with_broker(bus, |b| {
-            b.include(on_answers_stuck)
-                .with_codec(PostcardCodec)
-                .include(on_lossy.batch::<3>())
-                .out_reply(LocalMemoryPublish)
-                .codec(PostcardCodec)
-        })
+fn lossy_app(bus: Bus, lost: Lost) -> EmbeddedApp<impl Mounts<State = Lost>> {
+    EmbeddedApp::new().with_state(lost).with_broker(bus, |b| {
+        b.include(on_answers_stuck)
+            .with_codec(PostcardCodec)
+            .include(on_lossy.batch::<3>())
+            .out_reply(LocalMemoryPublish)
+            .codec(PostcardCodec)
+    })
 }
 
 /// A bus whose messages carry up to 512 bytes, so a reply past the default encode room still fits
 /// the bus.
 type Wide = LocalMemoryBroker<4, 512>;
 
-fn reports_app(bus: Wide) -> EmbeddedApp<impl Mounts<State = Lost>> {
-    EmbeddedApp::new()
-        .with_state(Lost::default())
-        .with_broker(bus, |b| {
-            b.include(on_long_reports)
-                .with_codec(PostcardCodec)
-                .include(on_reports.batch::<3>())
-                .out_reply(LocalMemoryPublish)
-                .codec(PostcardCodec)
-        })
+fn reports_app(bus: Wide, lost: Lost) -> EmbeddedApp<impl Mounts<State = Lost>> {
+    EmbeddedApp::new().with_state(lost).with_broker(bus, |b| {
+        b.include(on_long_reports)
+            .with_codec(PostcardCodec)
+            .include(on_reports.batch::<3>())
+            .out_reply(LocalMemoryPublish)
+            .codec(PostcardCodec)
+    })
 }
 
-fn roomy_reports_app(bus: Wide) -> EmbeddedApp<impl Mounts<State = Lost>> {
-    EmbeddedApp::new()
-        .with_state(Lost::default())
-        .with_broker(bus, |b| {
-            b.include(on_long_reports)
-                .with_codec(PostcardCodec)
-                .include(on_reports.batch::<3>())
-                .out_reply(LocalMemoryPublish)
-                .codec(PostcardCodec)
-                .encode_capacity::<512>()
-        })
+fn roomy_reports_app(bus: Wide, lost: Lost) -> EmbeddedApp<impl Mounts<State = Lost>> {
+    EmbeddedApp::new().with_state(lost).with_broker(bus, |b| {
+        b.include(on_long_reports)
+            .with_codec(PostcardCodec)
+            .include(on_reports.batch::<3>())
+            .out_reply(LocalMemoryPublish)
+            .codec(PostcardCodec)
+            .encode_capacity::<512>()
+    })
 }
 
 /// Publishes the gate to `to`, then `asks` behind it, and lets the gate open: the asks arrive as
@@ -283,7 +277,7 @@ fn replies_the_bus_refuses_reach_the_error_continuation_without_allocation()
     on_big_stack(async || {
         let lost = Lost::default();
         let shared = lost.clone();
-        let tb = TestApp::with_state(lossy_app(Bus::new(&LOSSY_BUS)), move |_| shared).await?;
+        let tb = TestApp::start(lossy_app(Bus::new(&LOSSY_BUS), shared)).await?;
         // The stuck consumer holds the first of these, so the answers subscription has room for
         // two of the next four replies: the gate's and the batch's first.
         for body in [&[7][..], &[8]] {
@@ -323,7 +317,7 @@ fn replies_past_the_default_encode_room_are_refused_and_told_to_the_error_contin
     on_big_stack(async || {
         let lost = Lost::default();
         let shared = lost.clone();
-        let tb = TestApp::with_state(reports_app(Wide::new(&SHORT_BUS)), move |_| shared).await?;
+        let tb = TestApp::start(reports_app(Wide::new(&SHORT_BUS), shared)).await?;
         publish_batch::<Wide>(&tb, "reports", [&[1], &[2], &[3]]).await?;
 
         assert_eq!(
@@ -348,8 +342,7 @@ fn a_batch_mount_with_encode_capacity_encodes_replies_past_the_default_room()
     on_big_stack(async || {
         let lost = Lost::default();
         let shared = lost.clone();
-        let tb =
-            TestApp::with_state(roomy_reports_app(Wide::new(&ROOMY_BUS)), move |_| shared).await?;
+        let tb = TestApp::start(roomy_reports_app(Wide::new(&ROOMY_BUS), shared)).await?;
         publish_batch::<Wide>(&tb, "reports", [&[1], &[2], &[3]]).await?;
 
         assert_eq!(lost.0.get(), 0, "every reply fit");

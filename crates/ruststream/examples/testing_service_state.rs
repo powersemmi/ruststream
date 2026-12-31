@@ -32,7 +32,7 @@ mod run_result {
         HandlerOutcome::ack()
     }
 
-    fn app() -> impl App<State = ()> {
+    fn app() -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0"))
             .with_broker(MemoryBroker::new(), |b| b.include(fulfil))
     }
@@ -66,7 +66,7 @@ mod assert_running {
         HandlerOutcome::ack()
     }
 
-    fn app() -> impl App<State = ()> {
+    fn app() -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0"))
             .with_broker(MemoryBroker::new(), |b| b.include(accept))
     }
@@ -102,7 +102,7 @@ mod assert_shut_down {
         HandlerOutcome::ack()
     }
 
-    fn app() -> impl App<State = ()> {
+    fn app() -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0"))
             .with_broker(MemoryBroker::new(), |b| b.include(fulfil))
     }

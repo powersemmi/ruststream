@@ -415,11 +415,12 @@ pub mod conformance;
 #[cfg(feature = "asyncapi")]
 pub mod asyncapi;
 
-/// Re-export of [`schemars`] so message types can derive `JsonSchema` without a direct dependency.
+/// Re-export of [`schemars`], whose `JsonSchema` gives a message type its payload schema in the
+/// generated [`AsyncAPI`](asyncapi) document.
 ///
-/// Derive it on a message type (`#[derive(ruststream::schemars::JsonSchema)]`) and its payload
-/// schema is emitted into the generated [`AsyncAPI`](asyncapi) document. Available with the
-/// `asyncapi` feature.
+/// Through this path a service names the trait and writes a `JsonSchema` impl by hand. The derive
+/// writes paths to a crate named `schemars`, so a service that derives the trait adds
+/// `schemars = "1"` to its dependencies. Available with the `asyncapi` feature.
 #[cfg(feature = "asyncapi")]
 pub use schemars;
 

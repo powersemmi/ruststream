@@ -237,6 +237,8 @@ impl<Log: LogMode> Subscriber for RowSubscriber<Log> {
     type Message = RowDelivery<Log>;
     type Error = Infallible;
 
+    const DELIVERS_BATCHES: bool = true;
+
     fn stream(&mut self) -> impl Stream<Item = Result<RowDelivery<Log>, Self::Error>> + Send + '_ {
         let fault = self.fault;
         let first = &mut self.first;
