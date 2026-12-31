@@ -65,11 +65,18 @@ fn a_cap_nothing_counts_is_refused_at_startup() -> Result<(), Box<dyn Error>> {
         .block_on(TestApp::start(capped_by_name()))
         .expect_err("nothing counts the attempts");
 
-    let text = error.to_string();
-    let why = "`max_attempts(3)` cannot be applied: nothing counts the attempts. The broker's \
-               count: this subscription does not declare that the broker counts its deliveries. \
-               The retry header: a retry copy to `bare.later` is sent without headers. Name a \
-               publisher that writes headers with `.out_retry(policy)` after the declaration";
-    assert!(text.contains(why), "{text}");
+    assert_eq!(
+        error.to_string(),
+        "subscription failed: subscription `jobs`: `max_attempts(3)` cannot be applied: nothing \
+         counts the attempts. The broker's count: this subscription does not declare that the \
+         broker counts its deliveries. The retry header: a retry copy to `bare.later` is sent \
+         without headers. Name a publisher that writes headers with `.out_retry(policy)` after \
+         the declaration, or remove the `.out_retry(..)` that names one without them. Or \
+         subscribe in a mode in which the broker counts the deliveries itself, if the \
+         subscription has one. Or, where the subscription reads the payload alone, read it in a \
+         format with headers, if the broker offers one; no publisher named with `.out_retry(..)` \
+         helps there. Or remove `.max_attempts(..)` and `.dead_letter(..)`: a dead letter needs \
+         the count as a cap does"
+    );
     Ok(())
 }

@@ -71,9 +71,11 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
   (`supports_nack_after`), because a copy the runtime publishes is counted from one.
   `BrokerMoves` takes neither refinement, and `Counted<..>` goes outside `Bare<..>`.
 - A `Counted` descriptor under a cap or a dead letter implements `CountsDeliveries<Connected>`
-  beside `SubscriptionSource`. `uncounted` is required: `None` where this value counts, and the
-  mode with the reason where it does not, in words an operator reads in the startup error. A
-  descriptor that wraps another asks the one inside. The bare `Name` counts by itself where
+  beside `SubscriptionSource`. `uncounted` is required: `None` where this value counts, and
+  otherwise what the startup error prints in place of the general advice: the mode, why it keeps no
+  count, and the way out (under `Bare<..>` an envelope with headers, which producers write too, or a
+  counted mode; over a publisher without headers, `.out_retry(policy)`). Whole sentences,
+  capitalized, no final period. A descriptor that wraps another asks the one inside. The bare `Name` counts by itself where
   `Subscribe::Copies` is `Counted`.
   The runtime does not override a delay your broker offers, so in a mode `uncounted` names either
   `supports_nack_after` answers `false` and the runtime publishes the delayed copy, or the delivery

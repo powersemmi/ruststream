@@ -33,7 +33,8 @@ That takes a publisher that writes the header and a subscription that reads it.
 The size of the cap does not matter: `max_attempts(1)` and a lone `dead_letter(..)` follow the same rule.
 A broker that moves a spent delivery itself needs neither.
 
-Where nothing counts, one of these fixes it:
+Where nothing counts, one of these fixes it.
+A subscription mode that says why it keeps no count names its own way out, and the startup error prints that in place of this list.
 
 - Name a publisher that writes headers with `.out_retry(policy)` after the declaration, or remove the `.out_retry(..)` that names one without them.
 - Subscribe in a mode in which the broker counts the deliveries itself, if the subscription has one.

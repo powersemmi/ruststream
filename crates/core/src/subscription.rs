@@ -602,7 +602,10 @@ pub trait RedeliveryAddressed<C: ConnectedBroker>:
 ///     fn uncounted(&self) -> Option<&'static str> {
 ///         match self.mode {
 ///             ReadMode::Pending => None,
-///             ReadMode::Fresh => Some("the `fresh` read mode hands an entry out once"),
+///             ReadMode::Fresh => Some(
+///                 "The `fresh` read mode hands an entry out once. Read in the `pending` mode, or \
+///                  name a publisher that writes headers with `.out_retry(policy)`",
+///             ),
 ///         }
 ///     }
 /// }
@@ -624,9 +627,15 @@ pub trait CountsDeliveries<C: ConnectedBroker>: SubscriptionSource<C, Copies: Co
     /// Why this value of the descriptor keeps no count of its deliveries, although
     /// [`Copies`](SubscriptionSource::Copies) is [`Counted`]; `None` where this value counts.
     ///
-    /// The text names the mode and why, in words an operator reads in a startup error. For such a
-    /// value a retry header is the only source of the count left, and under
-    /// [`Bare`](crate::Bare) there is none.
+    /// The startup error of a cap or a dead letter that nothing counts prints this text after
+    /// `nothing counts the attempts.`, in place of the runtime's own advice about publishers and
+    /// modes. So the text names the mode, why it keeps no count, and the way out. Where the
+    /// subscription reads the payload alone ([`Bare`](crate::Bare)), no publisher helps: the way
+    /// out is a mode the broker counts, or an envelope with headers, which the producers write
+    /// too. Where the subscription reads headers and the copies leave through a publisher without
+    /// them, it is a publisher that writes them, named with `.out_retry(policy)`. Write whole
+    /// sentences, capitalized, without the final period. For such a value a retry header is the
+    /// only source of the count left, and under `Bare` there is none.
     ///
     /// The runtime does not override a delay the broker offers. So in a mode this method names,
     /// either [`supports_nack_after`](crate::Settle::supports_nack_after) answers `false`, and the

@@ -32,11 +32,14 @@ pub(crate) type Bus = LocalMemoryBroker<4>;
 type ConnectedBus = ConnectedLocalMemoryBroker<4>;
 type Form = <LocalMemoryPublisher<4> as Publisher>::Payload;
 
-/// Why the restarting mode of [`Moded`] keeps no count.
-pub(crate) const RESTARTS: &str = "the `restarting` mode starts the count over with each copy";
+/// Why the restarting mode of [`Moded`] keeps no count, and the way out.
+pub(crate) const RESTARTS: &str = "The `restarting` mode starts the count over with each copy. \
+                                   Subscribe in the counting mode";
 
-/// Why the fresh mode of [`Moded`] keeps no count.
-pub(crate) const FRESH: &str = "the `fresh` mode hands an entry out once";
+/// Why the fresh mode of [`Moded`] keeps no count, and the way out.
+pub(crate) const FRESH: &str = "The `fresh` mode hands an entry out once. Subscribe in the \
+                                counting mode, or publish the copies through a publisher that \
+                                writes headers";
 
 /// Refuses a message with headers, the way a queue whose envelope has none does.
 fn refused() -> io::Error {
