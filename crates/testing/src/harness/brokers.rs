@@ -1,19 +1,14 @@
-//! The app's brokers as the harness holds them, the view of them a state builder borrows, and
-//! the transport they were connected to.
+//! The app's brokers as the harness holds them, and the transport they were connected to.
 
-use std::any::{TypeId, type_name};
-use std::fmt;
+use std::any::TypeId;
 use std::time::Duration;
 
-use ruststream_core::Broker;
 use ruststream_runtime::ConnectedLifecycle;
 use ruststream_runtime_tokio::Quiescence;
 
 use ruststream_runtime::testing::{Coordinator, LiveSubscription};
 use ruststream_runtime::testing::{TestError, TestableBroker, TestableRegistration};
 
-#[cfg(doc)]
-use super::TestApp;
 use super::busy::until_idle;
 
 /// One broker of the app under test: its label, its erased connected handle (for type/label
@@ -55,55 +50,6 @@ fn same_names(destination: &str, subscriptions: &[&str]) -> Vec<usize> {
 /// itself.
 pub(super) fn registration_of(broker: TypeId) -> Option<&'static TestableRegistration> {
     TestableRegistration::lookup(broker)
-}
-
-/// Borrowed view of the app's brokers handed to a [`TestApp::with_state`] builder, so it can wire a
-/// mirror state's publishers onto the same bus the assertions read.
-#[deprecated(
-    since = "0.8.2",
-    note = "it is handed out only by the deprecated `TestApp::with_state`; for a publisher, bind a token with `bindable()` and `bind(policy)` before the start and call `live()` on it once the app is started"
-)]
-pub struct TestBrokers<'a> {
-    pub(super) entries: &'a [BrokerEntry],
-}
-
-// The deprecated `TestBrokers` keeps its methods until 0.9.
-#[allow(deprecated)]
-impl fmt::Debug for TestBrokers<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("TestBrokers")
-            .field("brokers", &self.entries.len())
-            .finish_non_exhaustive()
-    }
-}
-
-// The deprecated `TestBrokers` keeps its methods until 0.9.
-#[allow(deprecated)]
-impl TestBrokers<'_> {
-    /// Returns the connected form of the unique registered broker of type `B`, for building a
-    /// mirror state's publishers (`tb.broker::<MemoryBroker>().publisher()`).
-    ///
-    /// # Panics
-    ///
-    /// Panics if no broker of type `B` is registered, or more than one is (disambiguate the app, or
-    /// address by label is not supported when building state).
-    #[must_use]
-    pub fn broker<B: Broker + 'static>(&self) -> &B::Connected {
-        let mut found = self
-            .entries
-            .iter()
-            .filter(|e| e.lifecycle.broker_type() == TypeId::of::<B>())
-            .filter_map(|e| e.lifecycle.as_any().downcast_ref::<B::Connected>());
-        let first = found
-            .next()
-            .unwrap_or_else(|| panic!("no registered broker of type {}", type_name::<B>()));
-        assert!(
-            found.next().is_none(),
-            "more than one broker of type {} is registered",
-            type_name::<B>(),
-        );
-        first
-    }
 }
 
 /// Which transport the harness connected the app's brokers to.

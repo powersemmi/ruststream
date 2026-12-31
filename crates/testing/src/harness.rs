@@ -30,9 +30,6 @@ mod busy;
 mod drive;
 mod staged;
 
-// Re-exported while `TestBrokers` stays public, until 0.9.
-#[allow(deprecated)]
-pub use brokers::TestBrokers;
 use brokers::registration_of;
 pub(crate) use brokers::{BrokerEntry, Mode};
 use busy::until_idle;
@@ -477,57 +474,6 @@ impl<State: Send + Sync + 'static> TestApp<State> {
             coordinator,
             entries,
             mode,
-            starters,
-            after_startup,
-            on_shutdown,
-            after_shutdown,
-            continuations,
-            shutdown_timeout,
-            subscription_end,
-            state: Arc::new(state),
-        })
-        .await
-    }
-
-    /// Starts the harness with the state `build` returns, in place of the one the app's
-    /// `on_startup` produces. Each broker connects in process first, and `build` receives the
-    /// brokers, so the state's publishers pair against connected ones.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`TestError::NoTransport`] if a broker of the app has no in-process mode,
-    /// [`TestError::Connect`] if a broker fails to connect in process, or
-    /// [`TestError::Subscribe`] if a subscription fails to open.
-    // The deprecated method hands out the deprecated `TestBrokers`.
-    #[allow(deprecated)]
-    #[deprecated(
-        since = "0.8.2",
-        note = "give the app function its dependencies as a parameter and start it with the test's own: `TestApp::start(app(deps))`"
-    )]
-    pub async fn with_state<A, F>(app: A, build: F) -> Result<Self, TestError>
-    where
-        A: App<State = State>,
-        F: FnOnce(&TestBrokers<'_>) -> State,
-    {
-        let (coordinator, parts) = Self::prepare(app);
-        let TestParts {
-            brokers,
-            starters,
-            after_startup,
-            on_shutdown,
-            after_shutdown,
-            shutdown_timeout,
-            subscription_end,
-            continuations,
-            ..
-        } = parts;
-        let registered = registrations(brokers)?;
-        let entries = connect_in_process(registered, &coordinator).await?;
-        let state = build(&TestBrokers { entries: &entries });
-        Self::spawn(SpawnArgs {
-            coordinator,
-            entries,
-            mode: Mode::InProcess,
             starters,
             after_startup,
             on_shutdown,
