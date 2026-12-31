@@ -139,9 +139,6 @@ pub use crate::{
     NameTemplate, NoHeaders, OutSlot, OutgoingDestination, OwnedTransactions, PayloadBuf,
     PublishPolicy, Publisher, Requester, TransactionalPublisher, Unnamed, WithHeaders,
 };
-// The deprecated trait stays in scope for the services that still bound a slot with it.
-#[allow(deprecated)]
-pub use crate::RequestReply;
 // The byte buffer and the string only the heap variant has.
 #[cfg(any(ruststream_alloc, feature = "testing"))]
 pub use crate::{BytesMut, Str};

@@ -65,8 +65,8 @@ type SubscriberMessage<S> = <S as Subscriber>::Message;
 
 mod batches;
 mod carries;
-mod request_reply;
 mod requester;
+mod round_trips;
 mod seeking;
 mod seeking_backlog;
 mod slots;
@@ -76,7 +76,6 @@ pub use batches::{batch_seeking, batches};
 #[doc(hidden)]
 pub use carries::CopyPathCheck;
 pub use carries::{carries, carries_batch};
-pub use request_reply::request_reply;
 pub use requester::requester;
 pub use seeking::{seeking, seeking_unknown_position};
 pub use seeking_backlog::seeking_with_backlog;

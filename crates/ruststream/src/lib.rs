@@ -208,6 +208,7 @@ pub use ruststream_core::__alloc::bytes::Bytes;
 #[cfg(any(ruststream_alloc, feature = "testing"))]
 pub use ruststream_core::__alloc::bytes_utils::Str;
 
+pub use ruststream_core::FromFramework;
 #[cfg(ruststream_alloc)]
 pub use ruststream_core::HeaderMap;
 #[cfg(any(ruststream_alloc, feature = "testing"))]
@@ -230,10 +231,6 @@ pub use ruststream_core::{
     Mounted, NoResponse, OwnedTransactions, Partitioned, PendingResponse, Positioned, Requester,
     Seekable, Seeker, Subscribe, Transaction, TransactionalPublisher,
 };
-// The deprecated trait stays reachable for the services and crates written before `Requester`.
-pub use ruststream_core::FromFramework;
-#[allow(deprecated)]
-pub use ruststream_core::RequestReply;
 pub use ruststream_core::{Broker, Connected, ConnectedBroker};
 pub use ruststream_core::{BufferFull, EncodeBuf, Headers, PayloadBuf};
 pub use ruststream_core::{FixedBuf, FixedBufOf, FixedBufView};

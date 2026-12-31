@@ -195,7 +195,6 @@ pub(super) fn publishes(out: &OutParam<'_>) -> bool {
                 "TransactionalPublisher",
                 "OwnedTransactions",
                 "Requester",
-                "RequestReply",
             ],
         )
     })

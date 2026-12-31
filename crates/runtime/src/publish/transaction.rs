@@ -133,7 +133,7 @@ where
     ///
     /// # Cancel safety
     ///
-    /// As with [`Publisher::publish`](crate::Publisher::publish), cancel safety is broker-defined: dropping the future
+    /// As with [`Publisher::send`](crate::Publisher::send), cancel safety is broker-defined: dropping the future
     /// mid-flight may leave the message in an indeterminate state inside the transaction.
     pub async fn publish<T: Serialize + MaybeSync>(
         &mut self,
@@ -307,7 +307,7 @@ where
     ///
     /// # Cancel safety
     ///
-    /// As with [`Transaction::publish`], cancel safety is implementation-defined: dropping the
+    /// As with [`Transaction::send`], cancel safety is implementation-defined: dropping the
     /// future mid-flight may leave the message in an indeterminate state inside the
     /// transaction.
     pub async fn publish<T>(
