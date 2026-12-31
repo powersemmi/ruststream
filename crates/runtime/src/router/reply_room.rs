@@ -77,7 +77,7 @@ where
     type Room = <<Policy::Live as Publisher>::Payload as PayloadForm>::Room;
 }
 
-impl<B: Broker, Route: ReplyRoom<B>, Dead> ReplyRoom<B> for DeclaredRoute<Route, Dead> {
+impl<B: Broker, Route: ReplyRoom<B>, Cap> ReplyRoom<B> for DeclaredRoute<Route, Cap> {
     type Room = <Route as ReplyRoom<B>>::Room;
 }
 

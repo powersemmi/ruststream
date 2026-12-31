@@ -25,7 +25,7 @@ use ruststream::{
 
 /// What a broker records when a registration mounted by a bare name declares its retries: the
 /// subscription, and both halves of the declaration.
-type Declared = Arc<Mutex<Vec<(String, RetryDeclaration)>>>;
+pub(super) type Declared = Arc<Mutex<Vec<(String, RetryDeclaration)>>>;
 
 /// A broker that moves a spent delivery itself and maps no declaration made over a bare
 /// subscription name: its `Subscribe` keeps the default.
@@ -45,14 +45,14 @@ struct Unaddressed;
 /// A broker over the in-memory bus whose `Subscribe` answers differently about retries: the
 /// deliveries are the bus's, and `Answer` is the only difference between one of these and the
 /// next.
-struct Bus<Answer> {
+pub(super) struct Bus<Answer> {
     inner: MemoryBroker,
     declared: Declared,
     _answer: PhantomData<fn() -> Answer>,
 }
 
 impl<Answer> Bus<Answer> {
-    fn new(declared: &Declared) -> Self {
+    pub(super) fn new(declared: &Declared) -> Self {
         Self {
             inner: MemoryBroker::new(),
             declared: Arc::clone(declared),
@@ -62,8 +62,8 @@ impl<Answer> Bus<Answer> {
 }
 
 /// The connected form of [`Bus`]: the live bus, and what the broker was told about retries.
-struct ConnectedBus<Answer> {
-    inner: Connected<MemoryBroker>,
+pub(super) struct ConnectedBus<Answer> {
+    pub(super) inner: Connected<MemoryBroker>,
     declared: Declared,
     _answer: PhantomData<fn() -> Answer>,
 }
@@ -120,7 +120,7 @@ register_testable_broker!(Bus<Unaddressed>);
 
 /// The bus's own publisher, paired through the broker wrapped around it.
 #[derive(Debug, Default, Clone, Copy)]
-struct BusPublish;
+pub(super) struct BusPublish;
 
 impl<Answer: Send + Sync + 'static> PublishPolicy<ConnectedBus<Answer>> for BusPublish {
     type Live = <MemoryPublish as PublishPolicy<Connected<MemoryBroker>>>::Live;

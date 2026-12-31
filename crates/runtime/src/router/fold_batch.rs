@@ -336,7 +336,7 @@ where
 }
 
 // A declared registration opens as the one it wraps, with the declaration its mount chain made.
-impl<B, State, Pipe, Route, Dead> OpenBatchRoute<B, State, Pipe> for DeclaredRoute<Route, Dead>
+impl<B, State, Pipe, Route, Cap> OpenBatchRoute<B, State, Pipe> for DeclaredRoute<Route, Cap>
 where
     B: Broker,
     Route: OpenBatchRoute<B, State, Pipe, Declaration = Undeclared>,
@@ -438,15 +438,15 @@ macro_rules! open_batch_plain {
 
 open_batch_plain!(
     [Source, Handler, Cx, Size] BatchRoute<Source, Handler, Cx, Size>,
-    [Source, Handler, Cx, Size, Dead] DeclaredRoute<BatchRoute<Source, Handler, Cx, Size>, Dead>,
+    [Source, Handler, Cx, Size, Cap] DeclaredRoute<BatchRoute<Source, Handler, Cx, Size>, Cap>,
     [Source, Def, DecodeCodec, Wiring, Extra, Size]
         BatchPublishingRoute<Source, Def, DecodeCodec, Wiring, Extra, Size>,
-    [Source, Def, DecodeCodec, Wiring, Extra, Size, Dead]
-        DeclaredRoute<BatchPublishingRoute<Source, Def, DecodeCodec, Wiring, Extra, Size>, Dead>,
+    [Source, Def, DecodeCodec, Wiring, Extra, Size, Cap]
+        DeclaredRoute<BatchPublishingRoute<Source, Def, DecodeCodec, Wiring, Extra, Size>, Cap>,
     [Source, Def, DecodeCodec, Extra, Size]
         BatchInjectRoute<Source, Def, DecodeCodec, Extra, Size>,
-    [Source, Def, DecodeCodec, Extra, Size, Dead]
-        DeclaredRoute<BatchInjectRoute<Source, Def, DecodeCodec, Extra, Size>, Dead>,
+    [Source, Def, DecodeCodec, Extra, Size, Cap]
+        DeclaredRoute<BatchInjectRoute<Source, Def, DecodeCodec, Extra, Size>, Cap>,
 );
 
 // One impl per route type, as for single registrations.
@@ -501,6 +501,7 @@ macro_rules! open_batch_dispatched {
                     <<$route as OpenBatchRoute<B, State, Pipe>>::Source as SubscriptionSource<
                         Connected<B>,
                     >>::Copies,
+                    <$route as OpenBatchRoute<B, State, Pipe>>::Sub,
                     _,
                 >(&route.name, &route.delivery.declaration, uncounted, path.as_ref())?;
                 Ok(OpenedBatchDispatch {
@@ -515,13 +516,13 @@ macro_rules! open_batch_dispatched {
 
 open_batch_dispatched!(
     [Source, Handler, Cx, Size] BatchRoute<Source, Handler, Cx, Size>,
-    [Source, Handler, Cx, Size, Dead] DeclaredRoute<BatchRoute<Source, Handler, Cx, Size>, Dead>,
+    [Source, Handler, Cx, Size, Cap] DeclaredRoute<BatchRoute<Source, Handler, Cx, Size>, Cap>,
     [Source, Def, DecodeCodec, Wiring, Extra, Size]
         BatchPublishingRoute<Source, Def, DecodeCodec, Wiring, Extra, Size>,
-    [Source, Def, DecodeCodec, Wiring, Extra, Size, Dead]
-        DeclaredRoute<BatchPublishingRoute<Source, Def, DecodeCodec, Wiring, Extra, Size>, Dead>,
+    [Source, Def, DecodeCodec, Wiring, Extra, Size, Cap]
+        DeclaredRoute<BatchPublishingRoute<Source, Def, DecodeCodec, Wiring, Extra, Size>, Cap>,
     [Source, Def, DecodeCodec, Extra, Size]
         BatchInjectRoute<Source, Def, DecodeCodec, Extra, Size>,
-    [Source, Def, DecodeCodec, Extra, Size, Dead]
-        DeclaredRoute<BatchInjectRoute<Source, Def, DecodeCodec, Extra, Size>, Dead>,
+    [Source, Def, DecodeCodec, Extra, Size, Cap]
+        DeclaredRoute<BatchInjectRoute<Source, Def, DecodeCodec, Extra, Size>, Cap>,
 );

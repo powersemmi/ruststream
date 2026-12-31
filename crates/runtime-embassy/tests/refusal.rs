@@ -16,7 +16,9 @@ use core::cell::Cell;
 use core::sync::atomic::{AtomicU32, Ordering};
 use core::time::Duration;
 
-use bare::{BarePublish, Bus, ByNameBroker, ByNamePublish, FRESH, Jobs, Mode, Moded, Uncounted};
+use bare::{
+    BarePublish, Bus, ByNameBroker, ByNamePublish, FRESH, Jobs, Mode, Moded, Raw, Uncounted,
+};
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either, select};
 use ruststream::memory::local::{LocalMemoryPublish, LocalMemorySource};
@@ -40,6 +42,11 @@ static RESTARTED_DEAD: AtomicU32 = AtomicU32::new(0);
 /// Messages published to the queues of [`header_counts`], one counter each: the first one and the
 /// copies, which a requeue of the bus's own is not.
 static PUBLISHED: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
+
+/// Deliveries of the payload-only queues, under each declaration of one attempt, and the dead
+/// letters their publishers took.
+static ONCE: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
+static ONCE_DEAD: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Deserialized)]
 struct Job<'a>(&'a [u8]);
@@ -234,7 +241,75 @@ fn counted(bus: Bus) -> EmbeddedApp<impl Mounts> {
     })
 }
 
+#[subscriber(Raw::new("bus/once-cap"))]
+async fn on_once_cap(job: &Job<'_>) -> HandlerOutcome {
+    let _ = job.0;
+    ONCE[0].fetch_add(1, Ordering::Relaxed);
+    HandlerOutcome::retry()
+}
+
+#[subscriber(Raw::new("bus/once-dead"))]
+async fn on_once_dead(job: &Job<'_>) -> HandlerOutcome {
+    let _ = job.0;
+    ONCE[1].fetch_add(1, Ordering::Relaxed);
+    HandlerOutcome::retry()
+}
+
+#[subscriber(Raw::new("bus/once-both"))]
+async fn on_once_both(job: &Job<'_>) -> HandlerOutcome {
+    let _ = job.0;
+    ONCE[2].fetch_add(1, Ordering::Relaxed);
+    HandlerOutcome::retry()
+}
+
+#[subscriber(LocalMemorySource::new("bare.once.dead"))]
+async fn see_once_dead(job: &Job<'_>) -> HandlerOutcome {
+    let _ = job.0;
+    ONCE_DEAD.fetch_add(1, Ordering::Relaxed);
+    HandlerOutcome::ack()
+}
+
+/// Every declaration that allows one attempt, on queues that read the payload alone. The lone dead
+/// letter goes through a publisher type without headers.
+fn once(bus: Bus) -> EmbeddedApp<impl Mounts> {
+    EmbeddedApp::new().with_broker(bus, |b| {
+        b.include(on_once_cap)
+            .max_attempts(nonzero!(1u32))
+            .out_retry(ByNamePublish)
+            .to("bare.once.dead")
+            .retry_capacity::<1>()
+            .include(on_once_dead)
+            .dead_letter("bare.once.dead")
+            .out_retry(BarePublish)
+            .retry_capacity::<1>()
+            .include(on_once_both)
+            .max_attempts(nonzero!(1u32))
+            .dead_letter("bare.once.dead")
+            .out_retry(ByNamePublish)
+            .to("bare.once.dead")
+            .retry_capacity::<1>()
+            .include(see_once_dead)
+    })
+}
+
+#[subscriber(Raw::new("bus/twice"))]
+async fn on_twice(job: &Job<'_>) -> HandlerOutcome {
+    later(job)
+}
+
+fn twice(bus: Bus) -> EmbeddedApp<impl Mounts> {
+    EmbeddedApp::new().with_broker(bus, |b| {
+        b.include(on_twice)
+            .max_attempts(nonzero!(2u32))
+            .out_retry(LocalMemoryPublish)
+            .retry_capacity::<1>()
+    })
+}
+
 struct Stand {
+    once: Control,
+    once_bus: Bus,
+    twice: Control,
     refused: [Control; 6],
     counted: Control,
     counted_bus: Bus,
@@ -262,32 +337,39 @@ enum Why<'a> {
     Publisher(&'a str),
     /// The source gives its reason.
     Told(&'a str),
+    /// The source says nothing, and its subscription reads the payload alone.
+    PayloadAlone,
 }
 
-/// Holds a refusal of `subscription` to its whole text. Without `alloc` the text goes to the log,
-/// and the error carries the name of the step that refused.
-fn assert_refused(outcome: Option<&str>, subscription: &str, why: Why<'_>) {
+/// Holds a refusal of a cap on `subscription` to its whole text. Without `alloc` the text goes to
+/// the log, and the error carries the name of the step that refused.
+fn assert_refused(outcome: Option<&str>, subscription: &str, cap: u32, why: Why<'_>) {
+    const UNEXPLAINED: &str = "The broker's count: this subscription does not declare that the \
+                               broker counts its deliveries. The retry header: ";
     let text = outcome.expect("the app is refused at startup");
     if cfg!(feature = "alloc") {
         let why = match why {
             Why::Publisher(destination) => format!(
-                "The broker's count: this subscription does not declare that the broker counts \
-                 its deliveries. The retry header: a retry copy to `{destination}` is sent \
-                 without headers. Name a publisher that writes headers with `.out_retry(policy)` \
-                 after the declaration, or remove the `.out_retry(..)` that names one without \
-                 them. Or subscribe in a mode in which the broker counts the deliveries itself, \
-                 if the subscription has one. Or, where the subscription reads the payload alone, \
-                 read it in a format with headers, if the broker offers one; no publisher named \
-                 with `.out_retry(..)` helps there. "
+                "{UNEXPLAINED}a retry copy to `{destination}` is sent without headers. Name a \
+                 publisher that writes headers with `.out_retry(policy)` after the declaration, \
+                 remove the `.out_retry(..)` that names one without them, or subscribe in a mode \
+                 in which the broker counts the deliveries itself, if the subscription has one. "
+            ),
+            Why::PayloadAlone => format!(
+                "{UNEXPLAINED}this subscription reads the payload alone, so a count on a copy \
+                 never comes back to it. Subscribe in a mode in which the broker counts the \
+                 deliveries itself, if the subscription has one, or read it in a format with \
+                 headers, if the broker offers one; no publisher named with `.out_retry(..)` \
+                 helps here. "
             ),
             Why::Told(reason) => format!("{reason}. "),
         };
         assert_eq!(
             text,
             format!(
-                "subscription `{subscription}`: `max_attempts(3)` cannot be applied: nothing \
-                 counts the attempts. {why}Or remove `.max_attempts(..)` and `.dead_letter(..)`: \
-                 a dead letter needs the count as a cap does"
+                "subscription `{subscription}`: `max_attempts({cap})` cannot be applied: nothing \
+                 counts the attempts. {why}Or declare `max_attempts(1)`, which ends a message at \
+                 its first failure and needs no count, or remove `.max_attempts(..)`"
             ),
             "the refusal of `{subscription}`"
         );
@@ -296,40 +378,85 @@ fn assert_refused(outcome: Option<&str>, subscription: &str, why: Why<'_>) {
     }
 }
 
+/// One attempt needs no count: each declaration starts and ends the message at its first failure.
+async fn check_one_attempt(stand: &'static Stand) {
+    let drive = async {
+        settle().await;
+        for queue in ["bus/once-cap", "bus/once-dead", "bus/once-both"] {
+            publish(&stand.once_bus, queue, b"a").await;
+        }
+        for _ in 0..8 {
+            settle().await;
+        }
+    };
+    match select(
+        Box::pin(once(stand.once_bus.clone()).run(&stand.once)),
+        drive,
+    )
+    .await
+    {
+        Either::First(outcome) => panic!("the app stopped with {outcome:?}"),
+        Either::Second(()) => {}
+    }
+    assert_eq!(
+        ONCE.each_ref().map(|seen| seen.load(Ordering::Relaxed)),
+        [1; 3],
+        "each message once"
+    );
+    assert_eq!(ONCE_DEAD.load(Ordering::Relaxed), 2, "dead letters");
+    passed("one attempt needs no count");
+}
+
 async fn check_refusals(stand: &'static Stand) {
     let [first, second, third, fourth, fifth, sixth] = &stand.refused;
 
     let outcome = refusal(by_default(Bus::new()), first).await;
-    assert_refused(outcome.as_deref(), "bare.jobs", Why::Publisher("bare.jobs"));
+    assert_refused(
+        outcome.as_deref(),
+        "bare.jobs",
+        3,
+        Why::Publisher("bare.jobs"),
+    );
     passed("a default publisher that drops headers by name is refused");
 
     let outcome = refusal(batch_by_default(Bus::new()), second).await;
     assert_refused(
         outcome.as_deref(),
         "bare.batches",
+        3,
         Why::Publisher("bare.batches"),
     );
     passed("a batch registration is refused as a single one is");
 
     let outcome = refusal(named(Bus::new()), third).await;
-    assert_refused(outcome.as_deref(), "bus/jobs", Why::Publisher("bare.later"));
+    assert_refused(
+        outcome.as_deref(),
+        "bus/jobs",
+        3,
+        Why::Publisher("bare.later"),
+    );
     passed("a publisher named for the copies is asked about the name it sends to");
 
     let outcome = refusal(named_batch(Bus::new()), fourth).await;
     assert_refused(
         outcome.as_deref(),
         "bus/batches",
+        3,
         Why::Publisher("bare.later"),
     );
     passed("a batch registration with a named publisher is refused");
 
     let outcome = refusal(fresh(Bus::new()), fifth).await;
-    assert_refused(outcome.as_deref(), "bus/fresh", Why::Told(FRESH));
+    assert_refused(outcome.as_deref(), "bus/fresh", 3, Why::Told(FRESH));
     passed("a mode that keeps no count is refused with its reason");
 
     let outcome = refusal(bare_fresh(Bus::new()), sixth).await;
-    assert_refused(outcome.as_deref(), "bus/bare-fresh", Why::Told(FRESH));
+    assert_refused(outcome.as_deref(), "bus/bare-fresh", 3, Why::Told(FRESH));
     passed("headers on a copy do not count where the subscription never reads them");
+
+    let outcome = refusal(twice(Bus::new()), &stand.twice).await;
+    assert_refused(outcome.as_deref(), "bus/twice", 2, Why::PayloadAlone);
+    passed("a second attempt is refused where the subscription reads the payload alone");
 }
 
 /// The mode the broker counts starts under a publisher without headers, and the cap holds.
@@ -424,6 +551,7 @@ async fn drive(stand: &'static Stand) {
     check_restarting(stand).await;
     check_header_counts(stand).await;
     check_refusals(stand).await;
+    check_one_attempt(stand).await;
     stand.done.set(true);
 }
 
@@ -431,6 +559,9 @@ fn main() {
     static STAND: StaticCell<Stand> = StaticCell::new();
 
     let stand: &'static Stand = STAND.init(Stand {
+        once: Control::new(),
+        once_bus: Bus::new(),
+        twice: Control::new(),
         refused: [const { Control::new() }; 6],
         counted: Control::new(),
         counted_bus: Bus::new(),

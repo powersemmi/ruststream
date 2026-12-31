@@ -362,6 +362,8 @@ mod tests {
         type Message = Sub::Message;
         type Error = Sub::Error;
 
+        const READS_HEADERS: bool = Sub::READS_HEADERS;
+
         fn stream(
             &mut self,
         ) -> impl Stream<Item = Result<Self::Message, Self::Error>> + MaybeSend + '_ {
@@ -444,6 +446,8 @@ mod tests {
     impl<Sub: Subscriber> Subscriber for PollDrivenSubscriber<Sub> {
         type Message = Sub::Message;
         type Error = Sub::Error;
+
+        const READS_HEADERS: bool = Sub::READS_HEADERS;
 
         fn stream(
             &mut self,
@@ -596,6 +600,8 @@ mod tests {
         type Message = Sub::Message;
         type Error = Sub::Error;
 
+        const READS_HEADERS: bool = Sub::READS_HEADERS;
+
         fn stream(
             &mut self,
         ) -> impl Stream<Item = Result<Self::Message, Self::Error>> + MaybeSend + '_ {
@@ -679,6 +685,8 @@ mod tests {
     impl<Sub: Subscriber> Subscriber for SpinningSubscriber<Sub> {
         type Message = Sub::Message;
         type Error = Sub::Error;
+
+        const READS_HEADERS: bool = Sub::READS_HEADERS;
 
         fn stream(
             &mut self,
@@ -785,6 +793,8 @@ mod tests {
     impl<Sub: Subscriber> Subscriber for DeafSubscriber<Sub> {
         type Message = Sub::Message;
         type Error = Sub::Error;
+
+        const READS_HEADERS: bool = Sub::READS_HEADERS;
 
         fn stream(
             &mut self,

@@ -39,6 +39,7 @@ impl<Sub: Subscriber> Subscriber for Cooperative<Sub> {
     type Error = Sub::Error;
 
     const DELIVERS_BATCHES: bool = Sub::DELIVERS_BATCHES;
+    const READS_HEADERS: bool = Sub::READS_HEADERS;
 
     fn stream(&mut self) -> impl Stream<Item = Result<Self::Message, Self::Error>> + '_ {
         let probe = self.0.ready_hint();
@@ -278,6 +279,30 @@ mod tests {
         ) -> impl Future<Output = Result<(), ruststream_core::AckError>> {
             ready(Ok(()))
         }
+    }
+
+    /// A subscription that reads the payload alone.
+    struct PayloadAlone;
+
+    impl Subscriber for PayloadAlone {
+        type Message = Waiting;
+        type Error = Infallible;
+
+        const READS_HEADERS: bool = false;
+
+        fn stream(&mut self) -> impl Stream<Item = Result<Waiting, Infallible>> + '_ {
+            stream::empty()
+        }
+    }
+
+    // Startup asks the subscriber the source opened and wraps it later, so no service reaches the
+    // wrapper's answer.
+    #[test]
+    fn the_cooperative_bound_reads_what_the_subscriber_it_wraps_reads() {
+        assert_eq!(
+            <Cooperative<PayloadAlone> as Subscriber>::READS_HEADERS,
+            PayloadAlone::READS_HEADERS
+        );
     }
 
     #[test]

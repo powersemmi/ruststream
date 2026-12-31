@@ -19,8 +19,8 @@ use super::{RedeliveryAddressed, SubscriptionSource};
 /// [`Counted`] over any of these four where the broker also counts the deliveries, and
 /// [`BrokerMoves`] where the server or the client library moves the delivery itself. A count
 /// written on a copy is never read back through [`Bare`], so no publisher, the one
-/// `.out_retry(policy)` names included, gives such a subscription a count: `max_attempts(..)` and
-/// `dead_letter(..)` need [`Counted`] there.
+/// `.out_retry(policy)` names included, gives such a subscription a count: `max_attempts(..)` needs
+/// [`Counted`] there. A lone `dead_letter(..)` allows one attempt and needs no count.
 /// It decides three things at the mount site - whether `.out_retry(policy)` has a publisher to
 /// customise, whether the runtime pairs one of its own, and whether the registration owes a
 /// destination.

@@ -131,6 +131,8 @@ impl Subscriber for FrameSubscriber {
     type Error = Infallible;
 
     const DELIVERS_BATCHES: bool = true;
+    // A frame is its payload.
+    const READS_HEADERS: bool = false;
 
     fn stream(&mut self) -> impl Stream<Item = Result<FrameDelivery, Infallible>> + '_ {
         Deliveries { subscriber: self }

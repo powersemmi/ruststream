@@ -669,8 +669,10 @@ impl<B, Head, Tail, RouteCodec, RouteLayers, RoutePipe>
     /// the call for a registration that was a finished route the moment `include` returned. It
     /// opens a mount chain, so `.dead_letter(..)`, `.out_retry(..)` and `.build()` follow it.
     ///
-    /// A registration whose types rule out any count of its attempts does not compile. One where
-    /// only a value rules it out is refused at startup.
+    /// Over a subscription or a publisher whose type keeps no count ([`Bare`](crate::Bare)) a cap
+    /// does not compile, `max_attempts(1)` included, while a lone
+    /// [`dead_letter`](Self::dead_letter) does. Where only a value rules the count out, a cap
+    /// above one is refused at startup.
     #[allow(clippy::type_complexity)] // the chain's own state; an alias would hide the position
     pub fn max_attempts(
         self,
@@ -686,8 +688,10 @@ impl<B, Head, Tail, RouteCodec, RouteLayers, RoutePipe>
     ///
     /// See [`RouterWith::dead_letter`].
     ///
-    /// A registration whose types rule out any count of its attempts does not compile. One where
-    /// only a value rules it out is refused at startup.
+    /// A dead letter alone allows one attempt, so it compiles and starts where nothing counts,
+    /// over [`Bare`](crate::Bare) included, while [`max_attempts`](Self::max_attempts) does not
+    /// compile there. A `retry_after` on a broker that holds a delay itself still goes back to the
+    /// broker, not to the destination.
     #[allow(clippy::type_complexity)] // the chain's own state; an alias would hide the position
     pub fn dead_letter(
         self,
@@ -909,7 +913,7 @@ where
 /// gains the declaration itself, which the runtime hands the subscription descriptor at startup.
 /// Machinery; never named directly.
 #[doc(hidden)]
-pub trait AttachDeclaration<Dead>: Sized {
+pub trait AttachDeclaration<Cap>: Sized {
     /// The router with that registration's declaration wired.
     type Out;
 
@@ -917,12 +921,12 @@ pub trait AttachDeclaration<Dead>: Sized {
     fn attach_declaration(self, declaration: RetryDeclaration) -> Self::Out;
 }
 
-impl<B, Head, Tail, C, Layers, Pipe, Dead> AttachDeclaration<Dead>
+impl<B, Head, Tail, C, Layers, Pipe, Cap> AttachDeclaration<Cap>
     for Router<B, (Head, Tail), C, Layers, Pipe>
 where
     Head: RetryOpen + RouteMetadata,
 {
-    type Out = Router<B, (DeclaredRoute<Head, Dead>, Tail), C, Layers, Pipe>;
+    type Out = Router<B, (DeclaredRoute<Head, Cap>, Tail), C, Layers, Pipe>;
 
     fn attach_declaration(self, declaration: RetryDeclaration) -> Self::Out {
         #[cfg_attr(not(ruststream_alloc), allow(unused_mut))]

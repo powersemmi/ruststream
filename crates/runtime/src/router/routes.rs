@@ -38,9 +38,9 @@ use crate::redelivery::open_subscription;
 use crate::redelivery::{
     BoundRetry, CopyPathAddress, CopyPathPairing, RetrySetup, RetrySlot, ScopeDelivery,
 };
-use crate::redelivery::{CopiesThrough, CountSource, RetryParts};
+use crate::redelivery::{CopiesThrough, CountSource, RetryParts, SourceAnswer};
 use crate::retry::RetryOpen;
-use crate::retry::{Absent, DestinationDeclared};
+use crate::retry::{Absent, DestinationDeclared, Present};
 use crate::{CopyPath, RetryDeclaration};
 
 #[cfg(ruststream_alloc)]
@@ -208,9 +208,13 @@ impl_plain_route!(
     [S, H] HandleRoute<S, H>,
 );
 
-impl<Route, Dead> RetryDestinationsDeclared for DeclaredRoute<Route, Dead> {}
+impl<Route, Cap> RetryDestinationsDeclared for DeclaredRoute<Route, Cap> {}
 
-impl<Route, Dead, B, Via> AttemptsCounted<B, Via> for DeclaredRoute<Route, Dead>
+// The presence of a cap is in the type and its number is not, so the two forms are judged apart.
+// With a cap the copy path must count. A dead letter alone allows one attempt: no copy goes back to
+// the subscription, so nothing asks for a count, and neither a subscription nor a publisher is
+// ruled out by its type.
+impl<Route, B, Via> AttemptsCounted<B, Via> for DeclaredRoute<Route, Present>
 where
     B: Broker,
     Route: AttemptsCounted<B, Via> + RouteSubscription<B>,
@@ -218,6 +222,17 @@ where
 {
     fn uncounted(&self) -> Option<&'static str> {
         <Route::Copies as CountSource<B, Via, Route::Source>>::uncounted(self.route.descriptor())
+    }
+}
+
+impl<Route, B, Via> AttemptsCounted<B, Via> for DeclaredRoute<Route, Absent>
+where
+    B: Broker,
+    Route: AttemptsCounted<B, Via> + RouteSubscription<B>,
+    Route::Copies: SourceAnswer<B, Route::Source>,
+{
+    fn uncounted(&self) -> Option<&'static str> {
+        <Route::Copies as SourceAnswer<B, Route::Source>>::uncounted(self.route.descriptor())
     }
 }
 
@@ -304,39 +319,39 @@ impl<Route, B: Broker, Cx, Parts, Settled> RetriedRoute<Route, B, Cx, Parts, Set
 /// out of every route type: a route that declares nothing carries nothing.
 #[doc(hidden)]
 #[derive(Debug)]
-pub struct DeclaredRoute<Route, Dead = Absent> {
+pub struct DeclaredRoute<Route, Cap = Absent> {
     pub(super) route: Route,
     pub(super) declaration: RetryDeclaration,
-    _dead_letter: PhantomData<fn() -> Dead>,
+    _cap: PhantomData<fn() -> Cap>,
 }
 
-impl<Route, Dead> DeclaredRoute<Route, Dead> {
+impl<Route, Cap> DeclaredRoute<Route, Cap> {
     pub(super) fn new(route: Route, declaration: RetryDeclaration) -> Self {
         Self {
             route,
             declaration,
-            _dead_letter: PhantomData,
+            _cap: PhantomData,
         }
     }
 }
 
 #[cfg(ruststream_alloc)]
-impl<Route: RouteMeta, Dead> RouteMeta for DeclaredRoute<Route, Dead> {
+impl<Route: RouteMeta, Cap> RouteMeta for DeclaredRoute<Route, Cap> {
     fn collect(&self, out: &mut Vec<HandlerMetadata>) {
         self.route.collect(out);
     }
 }
 
-impl<Route: RouteMetadata, Dead> RouteMetadata for DeclaredRoute<Route, Dead> {
+impl<Route: RouteMetadata, Cap> RouteMetadata for DeclaredRoute<Route, Cap> {
     fn metadata_mut(&mut self) -> &mut Meta {
         self.route.metadata_mut()
     }
 }
 
-impl<Route: RetryOpen, Dead> RetryOpen for DeclaredRoute<Route, Dead> {}
+impl<Route: RetryOpen, Cap> RetryOpen for DeclaredRoute<Route, Cap> {}
 
-impl<B: Broker, Route: RouteSubscription<B>, Dead> RouteSubscription<B>
-    for DeclaredRoute<Route, Dead>
+impl<B: Broker, Route: RouteSubscription<B>, Cap> RouteSubscription<B>
+    for DeclaredRoute<Route, Cap>
 {
     type Source = Route::Source;
     type Copies = Route::Copies;
@@ -350,7 +365,7 @@ impl<B: Broker, Route: RouteSubscription<B>, Dead> RouteSubscription<B>
 #[cfg(ruststream_alloc)]
 // The wrapped route mounts as it always does, with the declaration the mount site made: this is
 // the one place a declaration reaches the sink.
-impl<B, Route, State, Dead> MountRoute<B, State> for DeclaredRoute<Route, Dead>
+impl<B, Route, State, Cap> MountRoute<B, State> for DeclaredRoute<Route, Cap>
 where
     B: Broker + 'static,
     Route: MountRoute<B, State>,

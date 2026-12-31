@@ -8,6 +8,7 @@ mod declaration;
 mod declaration_bare_name;
 pub(crate) mod envelope;
 mod generic;
+mod one_attempt;
 mod redelivery;
 mod refusal;
 mod semantics;

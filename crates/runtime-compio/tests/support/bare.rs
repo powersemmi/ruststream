@@ -3,14 +3,20 @@
 // Each binary and snapshot includes the whole file and names only its part of it.
 #![allow(dead_code)]
 
+use std::future::ready;
 use std::io;
 
+use futures::Stream;
+
 use ruststream::memory::local::{
-    ConnectedLocalMemoryBroker, LocalMemoryBroker, LocalMemoryPublish, LocalMemoryPublisher,
+    ConnectedLocalMemoryBroker, LocalMemoryBroker, LocalMemoryError, LocalMemoryMessage,
+    LocalMemoryPublish, LocalMemoryPublisher, LocalMemorySource, LocalMemorySubscriber,
 };
+use ruststream::runtime::IntoSource;
 use ruststream::{
-    Bare, FromFramework, OutgoingFor, PairError, PublishMessageError, PublishOutcome,
-    PublishPolicy, Publisher,
+    AddressedCopies, Bare, FromFramework, OutgoingFor, PairError, PublishMessageError,
+    PublishOutcome, PublishPolicy, Publisher, RedeliveryAddress, RedeliveryAddressed, Subscriber,
+    SubscriptionSource,
 };
 
 /// The bus every double sits on.
@@ -99,5 +105,61 @@ impl PublishPolicy<ConnectedBus> for ByNamePublish {
 
     async fn pair(self, connected: &ConnectedBus) -> Result<ByNameQueue, PairError> {
         Ok(ByNameQueue(LocalMemoryPublish.pair(connected).await?))
+    }
+}
+
+/// A queue whose entries are the payload alone.
+#[derive(Clone)]
+pub(crate) struct Raw(&'static str);
+
+impl Raw {
+    pub(crate) const fn new(name: &'static str) -> Self {
+        Self(name)
+    }
+}
+
+impl IntoSource for Raw {
+    type Source = Self;
+
+    fn into_source(self) -> Self {
+        self
+    }
+}
+
+impl SubscriptionSource<ConnectedBus> for Raw {
+    type Subscriber = RawSubscriber;
+    type Copies = AddressedCopies;
+
+    fn name(&self) -> &str {
+        self.0
+    }
+
+    async fn subscribe(self, connected: &ConnectedBus) -> Result<RawSubscriber, LocalMemoryError> {
+        LocalMemorySource::new(self.0)
+            .subscribe(connected)
+            .await
+            .map(RawSubscriber)
+    }
+}
+
+impl RedeliveryAddressed<ConnectedBus> for Raw {
+    fn redelivery_address(
+        &self,
+        _connected: &ConnectedBus,
+    ) -> impl Future<Output = Result<RedeliveryAddress, LocalMemoryError>> {
+        ready(Ok(RedeliveryAddress::new(self.0)))
+    }
+}
+
+pub(crate) struct RawSubscriber(LocalMemorySubscriber<8>);
+
+impl Subscriber for RawSubscriber {
+    type Message = LocalMemoryMessage<8>;
+    type Error = <LocalMemorySubscriber<8> as Subscriber>::Error;
+
+    const READS_HEADERS: bool = false;
+
+    fn stream(&mut self) -> impl Stream<Item = Result<LocalMemoryMessage<8>, Self::Error>> + '_ {
+        self.0.stream()
     }
 }

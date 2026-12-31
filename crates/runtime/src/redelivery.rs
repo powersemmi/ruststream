@@ -70,7 +70,7 @@ pub(crate) use counted::counted_by_broker;
 pub(crate) use counted::headers_of_copy;
 pub(crate) use counted::require_count;
 pub use counted::{
-    CopiesThrough, CopyEnvelope, CountSource, DefaultCopies, KeepsCount, ReadsCount,
+    CopiesThrough, CopyEnvelope, CountSource, DefaultCopies, KeepsCount, ReadsCount, SourceAnswer,
 };
 pub use kept::{
     AddressedCopy, AppliesDeclaration, CopyPublisher, DeclaredOn, KeepCopies, KeptAddress,
@@ -1014,7 +1014,7 @@ where
     // subscribing.
     if let Some(route) = &retry {
         let destination = route.destination.as_deref().filter(|_| !named_per_delivery);
-        require_count::<Source::Copies>(
+        require_count::<Source::Copies, Source::Subscriber>(
             subscription,
             &declaration,
             uncounted,

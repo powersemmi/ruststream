@@ -248,7 +248,7 @@ impl<Source, Def, DecodeCodec, Extra, Size> BatchWidth
     type Size = Size;
 }
 
-impl<Route: BatchWidth, Dead> BatchWidth for DeclaredRoute<Route, Dead> {
+impl<Route: BatchWidth, Cap> BatchWidth for DeclaredRoute<Route, Cap> {
     type Size = Route::Size;
 }
 
@@ -293,8 +293,8 @@ impl_planless!(
 impl<Route: RetryDestinationsDeclared, Plan> RetryDestinationsDeclared for Dispatched<Route, Plan> {}
 
 // A declaration rides the registration, so a step after it plans the registration it wraps.
-impl<Route: OneTaskPlanned, Dead> OneTaskPlanned for DeclaredRoute<Route, Dead> {
-    type Route = DeclaredRoute<Route::Route, Dead>;
+impl<Route: OneTaskPlanned, Cap> OneTaskPlanned for DeclaredRoute<Route, Cap> {
+    type Route = DeclaredRoute<Route::Route, Cap>;
     type Plan = Route::Plan;
 
     fn into_planned(self) -> (Self::Route, Self::Plan) {
@@ -417,7 +417,7 @@ impl<Source, Def, DecodeCodec, Extra, Size> UnboundRetry
     for BatchInjectRoute<Source, Def, DecodeCodec, Extra, Size>
 {
 }
-impl<Route: UnboundRetry, Dead> UnboundRetry for DeclaredRoute<Route, Dead> {}
+impl<Route: UnboundRetry, Cap> UnboundRetry for DeclaredRoute<Route, Cap> {}
 
 /// Implements the plain opening of every [`OpenOneTaskRoute`] registration: no plan, the router's
 /// layer stack beside the handler.
@@ -466,17 +466,17 @@ open_plain!(
     [Source, Def, DecodeCodec, Wiring, Extra] PublishingRoute<Source, Def, DecodeCodec, Wiring, Extra>,
     [Source, Def, DecodeCodec, Wiring, Extra] RawReplyRoute<Source, Def, DecodeCodec, Wiring, Extra>,
     [Source, Def, DecodeCodec, Extra] InjectRoute<Source, Def, DecodeCodec, Extra>,
-    [S, H, Cx, Dead] DeclaredRoute<SubscribeRoute<S, H, Cx>, Dead>,
-    [Source, Def, DecodeCodec, Wiring, Extra, Dead]
-        DeclaredRoute<PublishingRoute<Source, Def, DecodeCodec, Wiring, Extra>, Dead>,
-    [Source, Def, DecodeCodec, Wiring, Extra, Dead]
-        DeclaredRoute<RawReplyRoute<Source, Def, DecodeCodec, Wiring, Extra>, Dead>,
-    [Source, Def, DecodeCodec, Extra, Dead]
-        DeclaredRoute<InjectRoute<Source, Def, DecodeCodec, Extra>, Dead>,
+    [S, H, Cx, Cap] DeclaredRoute<SubscribeRoute<S, H, Cx>, Cap>,
+    [Source, Def, DecodeCodec, Wiring, Extra, Cap]
+        DeclaredRoute<PublishingRoute<Source, Def, DecodeCodec, Wiring, Extra>, Cap>,
+    [Source, Def, DecodeCodec, Wiring, Extra, Cap]
+        DeclaredRoute<RawReplyRoute<Source, Def, DecodeCodec, Wiring, Extra>, Cap>,
+    [Source, Def, DecodeCodec, Extra, Cap]
+        DeclaredRoute<InjectRoute<Source, Def, DecodeCodec, Extra>, Cap>,
 );
 
 // A declared registration opens as the one it wraps, with the declaration its mount chain made.
-impl<B, State, Pipe, Route, Dead> OpenOneTaskRoute<B, State, Pipe> for DeclaredRoute<Route, Dead>
+impl<B, State, Pipe, Route, Cap> OpenOneTaskRoute<B, State, Pipe> for DeclaredRoute<Route, Cap>
 where
     B: Broker,
     Route: OpenOneTaskRoute<B, State, Pipe, Declaration = Undeclared>,
@@ -547,14 +547,14 @@ where
     }
 }
 
-/// Refuses a registration that declared a cap or a dead letter which nothing counts, where its
-/// copies wait in the mount's store. Asked once the subscription is open: a broker may learn the
+/// Refuses a registration that allows a second attempt which nothing counts, where its copies wait
+/// in the mount's store. Asked once the subscription is open: a broker may learn the
 /// envelope of a name by subscribing.
 ///
 /// # Errors
 ///
 /// Neither the broker nor a header on the copy counts the deliveries.
-pub(super) fn require_kept_count<Copies: CopyPath, Path: CopyPublisher>(
+pub(super) fn require_kept_count<Copies: CopyPath, Sub: Subscriber, Path: CopyPublisher>(
     subscription: &str,
     declaration: &RetryDeclaration,
     uncounted: Option<&'static str>,
@@ -564,7 +564,7 @@ pub(super) fn require_kept_count<Copies: CopyPath, Path: CopyPublisher>(
         return Ok(());
     };
     let destination = path.address();
-    require_count::<Copies>(
+    require_count::<Copies, Sub>(
         subscription,
         declaration,
         uncounted,
@@ -632,6 +632,7 @@ macro_rules! open_dispatched {
                     <<$route as OpenOneTaskRoute<B, State, Pipe>>::Source as SubscriptionSource<
                         Connected<B>,
                     >>::Copies,
+                    <$route as OpenOneTaskRoute<B, State, Pipe>>::Sub,
                     _,
                 >(&route.name, &route.delivery.declaration, uncounted, path.as_ref())?;
                 Ok(OpenedDispatch {
@@ -650,13 +651,13 @@ open_dispatched!(
     [Source, Def, DecodeCodec, Wiring, Extra] PublishingRoute<Source, Def, DecodeCodec, Wiring, Extra>,
     [Source, Def, DecodeCodec, Wiring, Extra] RawReplyRoute<Source, Def, DecodeCodec, Wiring, Extra>,
     [Source, Def, DecodeCodec, Extra] InjectRoute<Source, Def, DecodeCodec, Extra>,
-    [S, H, Cx, Dead] DeclaredRoute<SubscribeRoute<S, H, Cx>, Dead>,
-    [Source, Def, DecodeCodec, Wiring, Extra, Dead]
-        DeclaredRoute<PublishingRoute<Source, Def, DecodeCodec, Wiring, Extra>, Dead>,
-    [Source, Def, DecodeCodec, Wiring, Extra, Dead]
-        DeclaredRoute<RawReplyRoute<Source, Def, DecodeCodec, Wiring, Extra>, Dead>,
-    [Source, Def, DecodeCodec, Extra, Dead]
-        DeclaredRoute<InjectRoute<Source, Def, DecodeCodec, Extra>, Dead>,
+    [S, H, Cx, Cap] DeclaredRoute<SubscribeRoute<S, H, Cx>, Cap>,
+    [Source, Def, DecodeCodec, Wiring, Extra, Cap]
+        DeclaredRoute<PublishingRoute<Source, Def, DecodeCodec, Wiring, Extra>, Cap>,
+    [Source, Def, DecodeCodec, Wiring, Extra, Cap]
+        DeclaredRoute<RawReplyRoute<Source, Def, DecodeCodec, Wiring, Extra>, Cap>,
+    [Source, Def, DecodeCodec, Extra, Cap]
+        DeclaredRoute<InjectRoute<Source, Def, DecodeCodec, Extra>, Cap>,
 );
 
 impl<State, Sub, Body, Cx, Layers, Plan, Path> RunRoutes<State>
