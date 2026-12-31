@@ -1,6 +1,6 @@
 //! The edges of the [`TestApp`](ruststream::testing::TestApp) harness that the happy-path suite in
 //! `harness/basics.rs` never reaches: an app carrying a broker with no in-process mode,
-//! addressing a broker that is not there (or is there twice), the post-settle drain, a shutdown
+//! addressing a broker that is not there, the post-settle drain, a shutdown
 //! timeout that is never reached, and the report of a service that tore itself down.
 //!
 //! The mistakes a test author makes while addressing brokers are panics, not errors, so the cases
@@ -14,7 +14,7 @@ use std::time::Duration;
 use ruststream::memory::{MemoryBroker, Retaining};
 use ruststream::runtime::{AppInfo, HandlerOutcome, RustStream};
 use ruststream::testing::{TestApp, TestError};
-use ruststream::{Broker, ConnectedBroker, Deserialized, subscriber};
+use ruststream::{Broker, ConnectedBroker, subscriber};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -23,10 +23,6 @@ use tokio::time::Instant;
 struct Order {
     id: u64,
 }
-
-/// The payload view of the second subscription an app with two brokers mounts.
-#[derive(Deserialized)]
-struct Frame<'a>(&'a [u8]);
 
 #[subscriber("orders")]
 async fn handle_orders(order: &Order) -> HandlerOutcome {
@@ -39,12 +35,6 @@ async fn handle_orders(order: &Order) -> HandlerOutcome {
 #[subscriber("boom")]
 async fn always_panics(order: &Order) -> HandlerOutcome {
     assert!(order.id != 0, "boom on id 0");
-    HandlerOutcome::ack()
-}
-
-#[subscriber("frames")]
-async fn ingest(frame: &Frame<'_>) -> HandlerOutcome {
-    let _ = frame.0.len();
     HandlerOutcome::ack()
 }
 
@@ -113,43 +103,6 @@ async fn addressing_an_unregistered_broker_type_names_it() {
     let tb = TestApp::start(app).await.expect("start");
 
     let _ = tb.broker::<MemoryBroker<Retaining>>();
-}
-
-/// The same mistake while building a mirror state: the builder's broker view reports it the same
-/// way, because that is where a wrong publisher would otherwise be wired.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[should_panic(expected = "no registered broker of type")]
-#[allow(
-    deprecated,
-    reason = "the subject is the view `TestApp::with_state` hands out"
-)]
-async fn a_mirror_state_addressing_an_unregistered_broker_type_names_it() {
-    let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
-        .with_broker(MemoryBroker::new(), |b| b.include(handle_orders));
-
-    let _ = TestApp::with_state(app, |brokers| {
-        let _ = brokers.broker::<MemoryBroker<Retaining>>();
-    })
-    .await;
-}
-
-/// Two brokers of one type give the mirror state's builder no single answer either, and the panic
-/// says which type was ambiguous.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[should_panic(expected = "more than one broker of type")]
-#[allow(
-    deprecated,
-    reason = "the subject is the view `TestApp::with_state` hands out"
-)]
-async fn a_mirror_state_addressing_a_duplicated_broker_type_names_it() {
-    let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
-        .with_broker_labeled("a", MemoryBroker::new(), |b| b.include(handle_orders))
-        .with_broker_labeled("b", MemoryBroker::new(), |b| b.include(ingest));
-
-    let _ = TestApp::with_state(app, |brokers| {
-        let _ = brokers.broker::<MemoryBroker>();
-    })
-    .await;
 }
 
 // --- The post-settle drain. ---

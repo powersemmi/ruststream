@@ -5,11 +5,9 @@
 // The app and its handlers are not `Send`: the harness polls them inside the test's future.
 #![allow(clippy::future_not_send)]
 
-use std::cell::OnceCell;
 use std::convert::Infallible;
 use std::error::Error;
 use std::fmt;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -19,8 +17,8 @@ use ruststream::memory::local::prelude::{
 };
 use ruststream::runtime::{
     Context, Deserialized, EmbeddedApp, Handle, HandlerOutcome, Input, MessageWire, Mounts,
-    OutEntry, OutSlot, Outs, PublishExt, PublishedThrough, Reads, Serialized, SerializedWire,
-    SoloDeserialized, WireBytes, subscriber,
+    OutEntry, OutSlot, Outs, PublishedThrough, Reads, Serialized, SerializedWire, SoloDeserialized,
+    WireBytes, subscriber,
 };
 use ruststream::testing::embedded::TestApp;
 use ruststream::{
@@ -185,35 +183,16 @@ fn a_hook_checks_each_alarm_as_it_goes_out() -> Result<(), Box<dyn Error>> {
 }
 // --8<-- [end:on-publish]
 
-// The deprecated `with_state` still replaces the state until it is removed.
-#[allow(
-    deprecated,
-    reason = "the subject is the deprecated `TestApp::with_state`"
-)]
 #[test]
-fn with_state_replaces_the_apps_state() -> Result<(), Box<dyn Error>> {
+#[should_panic(expected = "the app has more than one broker of type")]
+fn addressing_a_duplicated_broker_type_names_it() {
     block_on(async {
-        let sensor = Rc::new(OnceCell::new());
-        let taken = Rc::clone(&sensor);
-        let app = tank(Bus::new(), Limits { alarm: 200 });
-        let tb = TestApp::with_state(app, move |brokers| {
-            let _ = taken.set(brokers.broker::<Bus>().publisher());
-            Limits { alarm: 50 }
-        })
-        .await?;
-        let sensor = sensor
-            .get()
-            .ok_or("the closure was not asked for the bus")?;
-        sensor
-            .message(&Sent(b"\x64"))
-            .to("tank/level")
-            .publish()
-            .await?;
-        tb.settle().await?;
-        tb.out::<Alerts>().assert_called_once();
-        tb.shutdown().await?;
-        Ok(())
-    })
+        let app = EmbeddedApp::new()
+            .with_broker(Bus::new(), |b| b)
+            .with_broker(Bus::new(), |b| b);
+        let tb = TestApp::start(app).await.expect("start");
+        let _ = tb.broker::<Bus>();
+    });
 }
 
 // --8<-- [start:other-dependencies]

@@ -497,43 +497,6 @@ async fn broker_by_type_panics_when_ambiguous() {
     let _ = tb.broker::<MemoryBroker>();
 }
 
-// --- with_state: inject a mirror state whose publisher binds to the same bus. ---
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[allow(
-    deprecated,
-    reason = "the subject is the deprecated `TestApp::with_state`"
-)]
-async fn with_state_injects_a_mirror_state() {
-    let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
-        .on_startup(async move |()| {
-            // The real startup would build a publisher; the harness replaces it below.
-            Ok::<_, Infallible>(Egress {
-                egress: MemoryBroker::new().publisher(),
-            })
-        })
-        .with_broker(MemoryBroker::new(), |b| {
-            b.include(forward).include(on_event)
-        });
-    let tb = TestApp::with_state(app, |brokers| Egress {
-        egress: brokers.broker::<MemoryBroker>().publisher(),
-    })
-    .await
-    .unwrap();
-
-    tb.broker::<MemoryBroker>()
-        .message(&Order { id: 9 })
-        .to("ingress")
-        .publish()
-        .await
-        .unwrap();
-
-    tb.broker::<MemoryBroker>()
-        .subscriber("events")
-        .assert_called_once()
-        .with(&Event { id: 9 });
-}
-
 // --- Raw inspection and the empty channel. ---
 
 #[subscriber("echo", reply("out"))]
