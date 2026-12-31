@@ -19,7 +19,7 @@ A stand-in is a subscription like any other: its [record](./records/subscriber.m
 - [`receive`](api:ruststream::testing::BrokerStandIns::receive) settles a message as its closure says.
 - [`include`](api:ruststream::testing::BrokerStandIns::include) mounts an ordinary handler or a whole chain. It is for a delay, a transform, a publish of its own, another codec or a view that borrows from the payload.
 
-The closures of `respond` and `receive` are not `async`: they take the decoded message, an [`InMessages` enum](../../subscribers/message-sets.md) included.
+The closures of `respond` and `receive` are not `async`: they take the decoded message, an [`InMessages` enum](../../subscribers/message-sets/index.md) included.
 A descriptor of the broker can take the place of a name.
 
 A stand-in is open before the `after_startup` hooks run.
