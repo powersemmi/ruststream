@@ -1174,12 +1174,13 @@ pub trait Publisher: MaybeSendSync + Clone {
     /// it as a field of [`Options`](Self::Options) that the policy defaults and the call site
     /// adjusts.
     ///
-    /// Every message the runtime sends through this publisher starts from that base: a publish
-    /// through the builder, and the reply a `reply("dest")` handler returns (whose
+    /// What the runtime sends through this publisher starts from that base: a publish through the
+    /// builder, and the encoded reply a `reply("dest")` handler returns (whose
     /// [`PublishTransform`](https://docs.rs/ruststream/latest/ruststream/runtime/trait.PublishTransform.html)
-    /// stack then writes over it, like any other call site). A publish a handler body issues on
-    /// a value it obtained outside the framework is that body's own call and reaches nothing
-    /// here.
+    /// stack then writes over it, like any other call site). A [`Serialized`] reply is the
+    /// exception: it goes to the broker as it is, without the base. A publish a handler body
+    /// issues on a value it obtained outside the framework is that body's own call and reaches
+    /// nothing here.
     ///
     /// The map is borrowed, never rebuilt per publish, so a handle that has one keeps it in its
     /// own state.
