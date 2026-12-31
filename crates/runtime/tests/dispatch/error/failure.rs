@@ -249,7 +249,7 @@ async fn a_failed_copy_without_a_continuation_is_logged_and_lost() {
     tb.broker::<MemoryBroker>()
         .subscriber("unwatched")
         .assert_called_once();
-    let lines = captured.lines_with("publishing the message failed; message lost");
+    let lines = captured.lines_with("publishing the message failed and is not repeated; the message is lost unless the broker took it");
     assert_eq!(lines.len(), 1, "{lines:?}");
     for needle in [
         "subscription=unwatched",

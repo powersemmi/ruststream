@@ -180,7 +180,10 @@ fn assert_lost_answer(lines: &[String]) {
         warnings[0].starts_with("WARN ruststream::dispatch:"),
         "{lines:?}"
     );
-    assert!(warnings[0].contains("message lost"), "{lines:?}");
+    assert!(
+        warnings[0].contains("the message is lost unless the broker took it"),
+        "{lines:?}"
+    );
     assert!(warnings[0].contains("subscription=ask"), "{lines:?}");
     assert!(warnings[0].contains("compio_logger::Verdict"), "{lines:?}");
 }

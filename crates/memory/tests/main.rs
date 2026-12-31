@@ -6,4 +6,5 @@ mod one_at_a_time;
 mod broker;
 mod local_conformance;
 mod pattern;
+mod shutdown;
 mod sources;

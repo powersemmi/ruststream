@@ -285,11 +285,13 @@ impl<const ELEMENTS: usize> ReplyLoss for crate::BatchSize<ELEMENTS> {
 /// The `BatchHandler` built from a [`BatchPublishingDef`]: decode the batch, run the handler,
 /// publish the replies through the [`ReplyPublisher`], then ack the batch.
 ///
-/// Elements that fail to decode are nacked individually and never reach the handler. A reply the
-/// publisher refuses does not retry the batch: the handler already did its work, so the batch is
-/// acknowledged, and the replies from the refused one on are lost and told to the `.error`
-/// closure the context registered (with none, a warning names them). With a plain publisher
-/// the earlier replies stay published; a `.transactional()` wiring never leaves them half-visible.
+/// Elements that fail to decode are nacked individually and never reach the handler. A reply whose
+/// publish fails does not retry the batch: the handler already did its work, so the batch is
+/// acknowledged. With a plain publisher the failed reply is not repeated and those after it are
+/// not sent, while the earlier ones stay published. A `.transactional()` wiring stops at the first
+/// failure and repeats none of the batch, and never leaves it half-visible. The `.error` closure
+/// the context registered receives the failed reply and those after it, or every reply under a
+/// transaction; with none, a warning is logged.
 #[doc(hidden)]
 pub struct BatchPublishingHandler<D: BatchPublishingDef, C, R, PP = PublishIdentity, Size = ()> {
     pub(crate) def: D,
@@ -317,10 +319,12 @@ impl<D: BatchPublishingDef, C, R, PP, Size> fmt::Debug
 /// Publishes the replies one batch's body returned and settles the batch by how that went.
 ///
 /// The batch is acknowledged either way: the body already did its work, and a requeue would run
-/// it again for the same elements. A refused publish loses the replies from the refused one on;
-/// the `.error` closure the context registered is told of them (into `lost` where the build has
-/// no `alloc`, for [`ReplyLoss::react`] to run once the batch is settled), and with none a
-/// warning names them. Every batch form that answers runs through here.
+/// it again for the same elements. A reply whose publish fails is not repeated: a plain publisher
+/// sends none of the replies after it, and a transaction repeats none of the batch, whether it
+/// failed to begin, to publish or to commit. The `.error` closure the context registered is told
+/// of the failed reply and those after it, or of every reply of a transaction (into `lost` where
+/// the build has no `alloc`, for [`ReplyLoss::react`] to run once the batch is settled), and with
+/// none a warning is logged. Every batch form that answers runs through here.
 #[allow(clippy::too_many_arguments)] // the parts of one answering mount, named once here
 pub(crate) async fn answer_batch<Reply, Publisher, Pipeline, Size, C, S>(
     publisher: &Publisher,
@@ -386,7 +390,7 @@ where
                     reply = %name,
                     reply_type = any::type_name::<Reply>(),
                     error = %err,
-                    "batch reply publish failed; replies lost",
+                    "batch reply publish failed and is not repeated; the replies are lost unless the broker took them",
                 );
                 None
             }

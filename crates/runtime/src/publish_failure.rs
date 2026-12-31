@@ -84,7 +84,7 @@ pub(crate) type DestinationName = SentName;
 ///
 /// fn record(order: u64, lost: &FailedMessage) {
 ///     let bytes = lost.payload().map_or(0, |payload| payload.len());
-///     tracing::error!(order, destination = lost.destination(), bytes, "retry lost");
+///     tracing::error!(order, destination = lost.destination(), bytes, "retry publish failed");
 /// }
 ///
 /// #[subscriber("orders")]
@@ -529,7 +529,7 @@ impl From<BoxError> for Refusal<'_> {
 ///                 error = %failed.error(),
 ///                 destination = failed.message().destination(),
 ///                 bytes = failed.message().payload().map_or(0, |payload| payload.len()),
-///                 "the retry was lost",
+///                 "the retry publish failed",
 ///             );
 ///         }
 ///     })

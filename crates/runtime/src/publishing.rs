@@ -439,7 +439,7 @@ where
 /// definition's reply name. A handler returning `Err(result)`
 /// skips the publish; a failed reply publish is logged and the incoming message is acknowledged,
 /// because the handler already did its work: the `.error` continuation the context registered
-/// learns of the loss.
+/// learns of the failure.
 pub struct PublishingHandler<Def: PublishingDef, DecodeCodec, Wiring, Pipeline = PublishIdentity> {
     pub(crate) def: Def,
     pub(crate) codec: DecodeCodec,
@@ -546,7 +546,7 @@ where
             // The reply is published after the handler's work is done, so a failure never asks
             // the broker for the delivery again: the handler would repeat its side effects. It
             // settles by ack, and the `.error` continuation the context registered for that ack
-            // is told; without one the failure is logged and the reply is lost.
+            // is told; without one the failure is logged and the reply is not published again.
             // The message comes back as it was sent. Bytes a lending publisher was shown sit in
             // the encode buffer, which is moved out whole, or are the reply's own.
             let (err, failed) = refusal.into_message(name, |addr, len| {

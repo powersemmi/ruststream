@@ -1182,7 +1182,7 @@ impl<'ctx, 'a, C, S> After<'ctx, 'a, C, S> {
     /// handler never runs again because of the failure. The first one registered for the kind
     /// wins; an outcome that carries its own `.error` takes precedence over it. Without any, the
     /// failure is logged with the subscription, the destination, the message type and the error,
-    /// and the message is lost.
+    /// and the publish is not repeated: the message is lost unless the broker took it.
     ///
     /// A [`then`](AfterError::then) chained after it becomes the success half: it runs once the
     /// publish succeeded, and never when it failed, where `.error` runs on a failure only.

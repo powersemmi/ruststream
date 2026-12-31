@@ -166,8 +166,10 @@ async fn price(order: &Order, Out(pricing): Out<impl Requester, Pricing>) -> Han
     // `.response()` waits, so the handler may work in between
     match pricing.message(&QuoteRequest { id: order.id }).request().response().await {
         Ok(quote) => ..,
-        Err(RequestError::NotSent(_) | RequestError::TimedOut) => HandlerOutcome::retry(),
-        Err(_) => HandlerOutcome::drop(),
+        // only a response that does not decode is dropped: the next one would be the same
+        Err(RequestError::Decode(_)) => HandlerOutcome::drop(),
+        // after `Failed` or `TimedOut` the other service may already have the request
+        Err(_) => HandlerOutcome::retry(),
     }
 }
 

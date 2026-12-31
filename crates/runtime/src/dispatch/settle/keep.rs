@@ -27,9 +27,9 @@ use crate::{AckError, HeaderSet, Settle};
 /// A copy that would wait for its delay in a store with every record taken is a failed publish
 /// with its own error, "no free record". A copy that never waits (a dead letter, a zero delay)
 /// takes no record then, and is prepared in a buffer of its own, which allocates. The original
-/// is dropped before the copy leaves, as on the published path; a copy that fails is lost, and
-/// the handler's `error` continuation, when the outcome carried one, is given the failure and
-/// runs beside the delivery.
+/// is dropped before the copy leaves, as on the published path; a copy that fails is not
+/// published again, and the handler's `error` continuation, when the outcome carried one, is
+/// given the failure and runs beside the delivery.
 ///
 /// # Errors
 ///
@@ -151,8 +151,8 @@ where
             build_cx,
         },
     );
-    // The original is dropped before the copy leaves, so a copy that fails is lost and the
-    // delivery never runs again because of it.
+    // The original is dropped before the copy leaves, so a copy that fails is not sent
+    // again, and the delivery never runs again because of it.
     drop_original(slot).await?;
     if let Some(follow) = kept
         .send_spilled(spilled, destination, reaction.take())

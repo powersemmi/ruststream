@@ -84,9 +84,9 @@ mod error_continuation {
                 let transient = cause
                     .downcast_ref::<io::Error>()
                     .is_some_and(|err| err.kind() == io::ErrorKind::ConnectionRefused);
-                // The dead-letter copy never left: record where it was going and why.
+                // The dead-letter publish failed: record where it was going and why.
                 let destination = failed.message().destination();
-                tracing::error!(id, %cause, destination, "dead letter lost");
+                tracing::error!(id, %cause, destination, "the dead-letter publish failed");
                 alerts.lock().expect("alerts").push(Alert {
                     destination: destination.to_owned(),
                     cause: cause.to_string(),
@@ -233,7 +233,7 @@ mod batch_error {
                 // Each element's `.error` receives the failure of that element's copy.
                 HandlerOutcome::retry_after(RECHECK).error(async move |failures: Failures| {
                     for failed in failures {
-                        tracing::error!(id, error = %failed.error(), "the copy is lost");
+                        tracing::error!(id, error = %failed.error(), "the retry publish failed");
                         lost.lock().expect("lost").push(id);
                     }
                 })

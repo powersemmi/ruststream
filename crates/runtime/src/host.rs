@@ -531,8 +531,8 @@ impl<Host: Detach, Kept: KeptCopies> HostDetach for Keeping<'_, Host, Kept> {
 /// The body fills a record before it settles the delivery the record copies. A copy that would
 /// wait for its delay in a store with every record taken is a failed publish like any other
 /// ([`NoFreeRecordError`](crate::NoFreeRecordError)): the handler's `.error` continuation gets
-/// it, and without one the copy is lost with a warning. A record reuses its buffer from one copy
-/// to the next. Machinery; never named directly.
+/// it, and without one a warning is logged and the copy, which was never sent, is lost. A record
+/// reuses its buffer from one copy to the next. Machinery; never named directly.
 #[doc(hidden)]
 pub trait KeptCopies {
     /// A copy that leaves without a record: the mount's answer to a full store. It holds what
@@ -559,9 +559,10 @@ pub trait KeptCopies {
     /// Publishes a copy that took no record, now, to `destination` or, without one, to the
     /// subscription.
     ///
-    /// A publish that fails loses the copy and hands the error to the handler's `.error`
-    /// continuation in `reaction`, or warns without one; one that succeeds hands on the `.then`
-    /// registered beside it. What follows comes back for the caller to run beside the delivery.
+    /// A publish that fails is not repeated: the error goes to the handler's `.error`
+    /// continuation in `reaction`, or into a warning without one. One that succeeds hands on the
+    /// `.then` registered beside it. What follows comes back for the caller to run beside the
+    /// delivery.
     fn send_spilled(
         &self,
         spilled: Self::Spilled,

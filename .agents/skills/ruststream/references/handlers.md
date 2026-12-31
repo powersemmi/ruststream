@@ -142,7 +142,7 @@ there. The handler never runs again
 because of it, and a failed reply is acknowledged. A `.then` chained beside it
 (`and_after(..).error(..)` on the outcome, `.then(..).error(..)` or `.error(..).then(..)` on the
 context) runs only when the publish succeeded. Without `.error` the failure is logged with the
-subscription, the destination, the message type and the error, and the copy is lost. The closure is
+subscription, the destination, the message type and the error, and the copy is not published again. The closure is
 one-shot. A single `HandlerOutcome` for a batch runs it once, with every failed element in
 `failures`; its `and_after` runs once when at least one copy was published.
 
@@ -154,7 +154,7 @@ async fn reconcile(payment: &Payment) -> HandlerOutcome {
     let id = payment.id;
     HandlerOutcome::retry_after(std::time::Duration::from_secs(5)).error(async move |failures: Failures| {
         for failed in failures {
-            tracing::error!(id, error = %failed.error(), destination = failed.message().destination(), "the retry is lost");
+            tracing::error!(id, error = %failed.error(), destination = failed.message().destination(), "the retry publish failed");
         }
     })
 }

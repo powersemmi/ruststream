@@ -309,7 +309,7 @@ pub fn publish_done(reaction: Option<Reaction>) -> Option<Continuation> {
 
 /// What happens to a copy or reply whose publish failed: the handler's `.error` closure reads the
 /// failure from `slot`, which the worker awaits with [`FailureSlot::react`], or, with none, a
-/// warning says the message is lost.
+/// warning says the publish is not repeated.
 ///
 /// `message` builds the failed message, and is called only when there is a closure to hand it to.
 #[doc(hidden)]
@@ -331,7 +331,7 @@ pub fn publish_lost<const ELEMENTS: usize>(
             destination = %destination,
             message_type = %input,
             error = %error,
-            "publishing the message failed; message lost",
+            "publishing the message failed and is not repeated; the message is lost unless the broker took it",
         );
         return;
     };

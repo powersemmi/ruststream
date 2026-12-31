@@ -26,6 +26,7 @@ The framework settles the response.
 The policy says how long a request waits, and [`.timeout(..)`](api:ruststream::runtime::PublishBuilder::timeout) before `.request()` changes it for one request.
 The time counts from the sending.
 [`RequestError`](api:ruststream::runtime::RequestError) says which step failed: `NotSent`, `TimedOut`, `Failed` when the broker failed before the response came, or `Decode`.
+After `Failed` and `TimedOut` the request may have reached the other service, so a retry may ask it twice.
 
 The response is read by the rules of a handler's [input](../../index.md): a `serde` type, a type that reads its own bytes, or a [message set](../../message-sets.md) where there are several responses.
 
