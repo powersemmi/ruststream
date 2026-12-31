@@ -52,8 +52,8 @@ const RETRIES: [Retry; 3] = [Retry::Immediate, Retry::Delayed, Retry::Immediate]
 /// carries the header advanced by one. Where the subscription reads headers
 /// ([`CopyPath::READS_HEADERS`] and
 /// [`Subscriber::READS_HEADERS`]) and offers a delay, the check asks for it twice and expects `1`,
-/// then `2`. A subscription that reads the payload alone is refused under a cap, so nothing is
-/// checked there.
+/// then `2`. A subscription that reads the payload alone is refused under a cap above
+/// one, so nothing is checked there.
 ///
 /// A mode that keeps no count and offers no delay of its own gives the check nothing to hold: a
 /// green run says nothing about it.

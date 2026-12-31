@@ -931,7 +931,7 @@ pub(crate) fn startup_failure(
 ///
 /// Returns the broker's error when the address lookup or the subscription fails,
 /// [`RetryPairError`] when the bound retry policy fails to pair, and [`UncountedRetryError`](counted::UncountedRetryError)
-/// when the registration declared a cap or a dead letter that nothing counts.
+/// when the registration declared a cap above one attempt that nothing counts.
 pub(crate) async fn open_subscription<B, Source, Cx, Pairing, Pipe>(
     source: Source,
     connected: &Connected<B>,

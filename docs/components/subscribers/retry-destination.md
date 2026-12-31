@@ -23,7 +23,7 @@ One that declares [`NamedCopies`](api:ruststream::NamedCopies) reads many destin
 On it the mount site names the destination with `.to(name)`, or a transform names one per delivery.
 Without either, a router chain does not compile, and a mount in a broker scope refuses to start.
 A naming transform names the copies that go back to the subscription; a dead letter keeps the name `dead_letter(..)` declared.
-Under a [cap or a dead letter](./retry-cap.md) on a broker that keeps no count, such a transform has to choose names that take headers: a copy sent to any other name leaves without its count, and only a warning says so.
+Under a [cap above one attempt](./retry-cap.md) on a broker that keeps no count, such a transform has to choose names that take headers: a copy sent to any other name leaves without its count, and only a warning says so.
 A name given with `.to(name)` is a channel the registration sends to, and the generated document reports it.
 A broker that moves a spent delivery itself declares `BrokerMoves`, and `.out_retry(..)` does not compile there.
 

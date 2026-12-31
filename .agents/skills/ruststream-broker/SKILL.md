@@ -113,16 +113,17 @@ the delivery itself (a dead-letter exchange, a redrive policy). `declare_retry` 
 descriptor the registration's `max_attempts` and `dead_letter` before it subscribes; apply them
 where the server has a mechanism for both.
 
-### A cap needs a source of the count
+### A cap above one needs a source of the count
 
-A service's `max_attempts(..)` and `dead_letter(..)` rest on the broker's own count or on a header
-the subscription reads back. Say which your crate gives:
+A service's `max_attempts(n)` above one rests on the broker's own count or on a header the
+subscription reads back. Say which your crate gives:
 
 - A publisher without headers declares `type Payload = Bare<Take>` or `Bare<Lend>`. One that picks
   the envelope by the destination's name declares `Take` or `Lend` and answers
   `carries_headers(destination)`.
 - A subscription that reads the payload alone declares `Copies = Bare<AddressedCopies>` or
-  `Bare<NamedCopies>`.
+  `Bare<NamedCopies>`; where its format is chosen per instance, its `Subscriber` declares
+  `READS_HEADERS`.
 - A subscription whose deliveries your broker counts, through `nack(true)` and through a delay of
   its own, declares `Counted<..>` over any of those four, and its descriptor implements
   `CountsDeliveries`. `uncounted` names a mode that keeps no count, and a wrapper forwards it.

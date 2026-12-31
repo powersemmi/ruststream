@@ -65,6 +65,11 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
 - `Bare<AddressedCopies>` or `Bare<NamedCopies>`: the deliveries of the subscription arrive without
   headers, because it reads the payload alone. A count written on a copy is never read back there,
   whatever publisher the mount site names. Everything but the count works as with the path inside.
+- `const READS_HEADERS: bool = false` on a `Subscriber` whose format has no headers, by a constant
+  of that format, where the descriptor's `Copies` does not already say so with `Bare<..>`. Its
+  cap above one then needs the broker's count, and the startup refuses it otherwise. A wrapper over
+  a subscriber passes the wrapped one's answer on. `harness::lifecycle` holds the subscription to
+  it; call it once per format, with the source of that format.
 - `Counted<..>`, over `AddressedCopies`, `NamedCopies` or either under `Bare`: your broker counts
   the deliveries of the subscription and reports the number in `redelivery_count()`. Declare it
   only where the number grows through `nack(true)` and through a `nack_after` of the broker's own
@@ -89,7 +94,7 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
   `harness::redelivery_address` holds an addressed descriptor, and the bare `Name` where
   `Subscribe::Copies` is `AddressedCopies`, to its answer; `retry::broker_moves` holds a
   `BrokerMoves` descriptor to the cap and dead-letter destination it declares; and
-  `harness::lifecycle` covers the rest of the ladder.
+  `harness::lifecycle` covers the rest of the ladder, headers included.
 - `declare_retry` hands the descriptor the registration's `max_attempts(..)` and `dead_letter(..)`
   before it subscribes. Apply them to your own topology where the broker has a mechanism for them,
   and only when both are declared; keep the default otherwise and the runtime applies them.
@@ -115,10 +120,12 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
   declares `Bare<..>`. Where the answer is no, the copy is the payload alone, and a warning says which
   headers stayed behind: the delivery's, where it had any beyond the retry count, and those a
   publish layer wrote.
-- What refuses a cap or a dead letter that nothing counts, on any subscription but `Counted` and
-  `BrokerMoves`: the compiler where the subscription is `Bare<..>`, or where the publisher of the
-  copies (`.out_retry(policy)`, else the `DefaultPublish` policy) is `Bare<..>`; the startup where
-  `carries_headers` answers no for the destination of the copies. A `Counted` descriptor with
+- What refuses a cap that nothing counts, on any subscription but `Counted` and `BrokerMoves`:
+  the compiler refuses `max_attempts(..)`, at any number, where the subscription is `Bare<..>` or
+  the publisher of the copies (`.out_retry(policy)`, else the `DefaultPublish` policy) is
+  `Bare<..>`; the startup refuses a cap above one where `carries_headers` answers no for the
+  destination of the copies, or the opened subscriber's `READS_HEADERS` is `false`. One attempt
+  (`max_attempts(1)`, a lone `dead_letter(..)`) asks for no count. A `Counted` descriptor with
   `CountsDeliveries` compiles whatever its mode. Its value is judged at startup: `uncounted` answers `Some`, and the copies have no
   header the subscription reads.
 - The compiler also refuses `RedeliveryAddressed` over `NamedCopies` or `BrokerMoves`,
