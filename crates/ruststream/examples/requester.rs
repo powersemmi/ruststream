@@ -207,9 +207,9 @@ fn main() {}
 mod tests {
     use std::{convert::Infallible, error::Error, sync::Arc};
 
+    use ruststream::ConnectedBroker;
     use ruststream::memory::prelude::*;
     use ruststream::testing::TestApp;
-    use ruststream::{ConnectedBroker, nonzero};
     use tokio::sync::Notify;
 
     use super::{Order, Priced, Pricing, QuoteRequest, Waiting, app, price};
@@ -296,8 +296,6 @@ mod tests {
             .on_startup(async move |()| Ok::<_, Infallible>(state))
             .with_broker(bus.clone(), |b| {
                 b.include(price)
-                    // The shut-down bus redelivers the retry at once: one attempt ends the test.
-                    .max_attempts(nonzero!(1u32))
                     .out(Pricing, Request)
                     .include(silent_quotes)
             });

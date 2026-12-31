@@ -63,7 +63,7 @@ async fn a_failed_reply_publish_acks_and_names_the_reply_channel() {
         .subscriber("requests")
         .assert_called_once()
         .settled(HandlerOutcome::ack());
-    let lines = captured.lines_with("publishing the message failed; message lost");
+    let lines = captured.lines_with("publishing the message failed and is not repeated; the message is lost unless the broker took it");
     assert_eq!(lines.len(), 1, "{lines:?}");
     for needle in [
         "subscription=requests",

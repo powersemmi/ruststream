@@ -73,6 +73,10 @@ use tokio::sync::{Notify, mpsc};
 
 #[cfg(feature = "std")]
 type Sender = mpsc::UnboundedSender<MemoryDelivery>;
+/// The way back into a subscription's queue, for everything but the bus registry: the registry
+/// holds the only lasting [`Sender`], so dropping the registrations closes the queue.
+#[cfg(feature = "std")]
+type WeakSender = mpsc::WeakUnboundedSender<MemoryDelivery>;
 
 /// The message a refused publish did not send, with the error that refused it.
 #[cfg(feature = "std")]
@@ -389,13 +393,16 @@ impl MemoryState {
     // Request inboxes are single-use; dropping the whole entry keeps the subscriber map from
     // accumulating one dead sender per completed request. A shut-down bus has nothing to drop.
     fn unregister(&self, name: &str) {
-        if let Bus::Live(registry) = &mut *self
+        let removed = match &mut *self
             .subscribers
             .lock()
             .expect("memory broker mutex poisoned")
         {
-            registry.names.remove(name);
-        }
+            Bus::Live(registry) => registry.names.remove(name),
+            Bus::ShutDown(_) => None,
+        };
+        // Outside the bus lock: dropping a last sender wakes its reader.
+        drop(removed);
         // What was recorded under the name goes with the registration. A request inbox is used
         // once and never subscribed again, so its reply would otherwise sit in the log, under a
         // name nothing can reach, for the life of the process.

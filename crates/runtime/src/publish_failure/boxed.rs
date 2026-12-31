@@ -416,7 +416,7 @@ pub fn publish_done(reaction: Option<Reaction>) -> Option<Continuation> {
 }
 
 /// What happens to a copy or reply whose publish failed: the handler's `.error` continuation,
-/// returned for the caller to run, or, with none, a warning and the message lost.
+/// returned for the caller to run, or, with none, a warning.
 ///
 /// `message` builds the failed message, and is called only when there is a continuation to hand
 /// it to.
@@ -438,7 +438,7 @@ pub fn publish_lost(
         destination = %destination,
         message_type = %input,
         error = %error,
-        "publishing the message failed; message lost",
+        "publishing the message failed and is not repeated; the message is lost unless the broker took it",
     );
     None
 }

@@ -58,7 +58,7 @@ async fn a_publisher_that_attaches_after_shutdown_fails_the_local_ladder() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-#[should_panic(expected = "local_lifecycle requeue after shutdown: stream timed out")]
+#[should_panic(expected = "local_lifecycle requeue after shutdown: stream ended")]
 async fn a_requeue_claimed_after_shutdown_fails_the_local_ladder() {
     local_ladder_on(Fault::ClaimsAfterShutdown).await;
 }

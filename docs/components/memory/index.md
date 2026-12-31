@@ -27,6 +27,10 @@ A [`retry_after`](../subscribers/messages/retry-after.md) delivery comes back to
 Every delivery reports how many times the broker has handed it to that subscriber, so a registration's [attempt cap](../subscribers/retry-cap.md) counts these redeliveries.
 `MemoryBroker` is a shared handle: its clones work on one bus.
 After shutdown, a publish, a commit or a request through a handle taken earlier returns an error.
+Shutdown also ends every open subscription of the bus: each hands out what is queued, and then its stream ends.
+A retry asked for after shutdown returns an error, and a delayed redelivery that comes due later is dropped.
+A new connection does not revive such a subscription.
+Services that share a bus share its shutdown: stopping one ends the subscriptions of the others, and under [`SubscriptionEnd::FailFast`](../application/running/health.md#a-subscription-that-stops) it stops them.
 
 ## Example
 

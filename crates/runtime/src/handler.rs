@@ -438,12 +438,12 @@ impl HandlerOutcome {
     /// per element instead.
     ///
     /// Without `.error` a failed copy is logged with the subscription, the destination, the
-    /// message type and the error, and is lost. On a mount whose broker retries and dead-letters
-    /// natively the runtime publishes nothing, so the continuation never runs; a warning names the
-    /// subscription each time such an outcome is returned. The same holds for a mount of the
-    /// embedded runner that names no `retry_capacity`: it keeps no copy, so nothing is published.
-    /// With the Tokio runner on, the closure and its future are `Send`; on the embedded runtime
-    /// alone they carry no `Send`.
+    /// message type and the error, and is not published again: it is lost unless the broker
+    /// took it. On a mount whose broker retries and dead-letters natively the runtime publishes
+    /// nothing, so the continuation never runs; a warning names the subscription each time such
+    /// an outcome is returned. The same holds for a mount of the embedded runner that names no
+    /// `retry_capacity`: it keeps no copy, so nothing is published. With the Tokio runner on, the
+    /// closure and its future are `Send`; on the embedded runtime alone they carry no `Send`.
     ///
     /// Beside an [`and_after`](Self::and_after), the `and_after` runs once the copy was published
     /// and never when it failed; `.error` runs when it failed. An outcome that carries the closure
@@ -457,8 +457,7 @@ impl HandlerOutcome {
     ///
     /// # Examples
     ///
-    /// A retry copy that cannot be published is logged with the bytes it carried instead of
-    /// being lost silently:
+    /// The handler reports a retry copy that cannot be published in a log line of its own:
     ///
     /// ```
     /// # #[cfg(feature = "json")]
@@ -483,7 +482,7 @@ impl HandlerOutcome {
     ///             tracing::error!(
     ///                 error = %failed.error(),
     ///                 destination = failed.message().destination(),
-    ///                 "the retry is lost",
+    ///                 "the retry publish failed",
     ///             );
     ///         }
     ///     })
@@ -492,8 +491,8 @@ impl HandlerOutcome {
     /// # fn main() {}
     /// ```
     ///
-    /// A lost copy goes to a dead-letter destination through an `Out` publisher the handler clones
-    /// into the closure (`Out<impl Publisher>`), as it was, with its headers:
+    /// A copy whose publish failed goes to a dead-letter destination through an `Out` publisher
+    /// the handler clones into the closure (`Out<impl Publisher>`), as it was, with its headers:
     ///
     /// ```
     /// # #[cfg(feature = "json")]

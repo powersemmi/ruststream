@@ -29,7 +29,7 @@ Without `alloc` the refused message waits in a place of the subscription's, and 
 The continuation runs once, after the delivery is settled.
 The handler never runs again because a runtime publish failed.
 
-Without `.error`, the failure is logged with the subscription, the destination, the message type and the error, the delivery stays acknowledged, and the message is lost.
+Without `.error`, the failure is logged with the subscription, the destination, the message type and the error, the delivery stays acknowledged, and the publish is not repeated: the message is lost unless the broker took it.
 
 On a subscription whose broker moves deliveries itself ([`BrokerMoves`](api:ruststream::BrokerMoves)), the runtime publishes no retry or dead-letter copy, so no copy's failure reaches the continuation.
 A reply is still published there, and a failed reply reaches `.error` as on any other subscription.

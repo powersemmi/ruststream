@@ -133,7 +133,7 @@ use parse::SubscriberArgs;
 /// `Result` form is detected syntactically, so spell it out in the signature (a type alias is
 /// treated as a plain reply type). A failed reply publish is logged and the delivery is
 /// acknowledged, whether the codec encoded the reply or its type carries its own bytes: the
-/// handler already did its work, and `ctx.after(..).error(..)` learns of the loss.
+/// handler already did its work, and `ctx.after(..).error(..)` learns of the failure.
 ///
 /// ```
 /// use ruststream::memory::prelude::*;

@@ -15,7 +15,7 @@ use futures::task::AtomicWaker;
 
 use crate::log::NameLog;
 use crate::{
-    Bus, LogMode, MemoryDelivery, MemoryError, MemoryMessage, MemorySubscriber, Retaining,
+    Bus, LogMode, MemoryDelivery, MemoryError, MemoryMessage, MemorySubscriber, Retaining, Sender,
     SubscriptionShared, log,
 };
 #[cfg(doc)]
@@ -262,7 +262,8 @@ impl Seeker for MemorySeeker {
             .subscribers
             .lock()
             .expect("memory broker mutex poisoned");
-        if !matches!(&*bus, Bus::Live(_)) {
+        // A subscription of a former life of the bus is shut down too, though the bus is live.
+        if !matches!(&*bus, Bus::Live(_)) || self.subscription.requeue.strong_count() == 0 {
             return ready(Err(MemoryError::ShutDown));
         }
         let log = self
@@ -355,10 +356,16 @@ impl<Log: LogMode> MemorySubscriber<Log> {
             .subscribers
             .lock()
             .expect("memory broker mutex poisoned");
-        // A seek that raced shutdown: the subscription is dead, replay nothing.
+        // A seek that raced shutdown: the subscription is dead, so nothing is counted, drained or
+        // replayed, even where a new connection has revived the bus. Both checks are needed:
+        // `shutdown` drops the registrations after it releases the bus lock, so for a moment an
+        // upgrade still succeeds on a bus that is shut down.
         if !matches!(&*bus, Bus::Live(_)) {
             return;
         }
+        let Some(requeue) = self.subscription.requeue.upgrade() else {
+            return;
+        };
         let log = self
             .subscription
             .state
@@ -387,8 +394,9 @@ impl<Log: LogMode> MemorySubscriber<Log> {
         }
 
         if let Some(retained) = retained {
-            self.subscription.requeue_replay(retained, target);
+            requeue_replay(&requeue, retained, target);
         }
+        drop(requeue);
         drop(log);
         drop(bus);
         #[cfg(feature = "testing")]
@@ -396,23 +404,20 @@ impl<Log: LogMode> MemorySubscriber<Log> {
     }
 }
 
-impl SubscriptionShared {
-    /// Enqueues the retained messages from `target` on to this subscription, each as a fresh
-    /// delivery.
-    fn requeue_replay(&self, retained: &NameLog, target: usize) {
-        for (seq, entry) in retained.replay_from(target) {
-            let delivery = MemoryDelivery {
-                // The block the fanout built, name and payload and headers together: a
-                // replayed delivery is one reference count, not a rebuilt message.
-                shared: entry.shared(),
-                seq,
-                // A replay is a fresh delivery of what the log holds, not a redelivery of
-                // the copy a handler saw, so its count starts where a fanout's does.
-                deliveries: NonZeroU64::MIN,
-            };
-            // The send cannot fail: this subscriber holds both ends of its own channel.
-            let _ = self.requeue.send(delivery);
-        }
+/// Enqueues the retained messages from `target` on into `queue`, each as a fresh delivery.
+fn requeue_replay(queue: &Sender, retained: &NameLog, target: usize) {
+    for (seq, entry) in retained.replay_from(target) {
+        let delivery = MemoryDelivery {
+            // The block the fanout built, name and payload and headers together: a replayed
+            // delivery is one reference count, not a rebuilt message.
+            shared: entry.shared(),
+            seq,
+            // A replay is a fresh delivery of what the log holds, not a redelivery of the copy a
+            // handler saw, so its count starts where a fanout's does.
+            deliveries: NonZeroU64::MIN,
+        };
+        // The send cannot fail: the replaying subscriber holds the receiver.
+        let _ = queue.send(delivery);
     }
 }
 
@@ -432,8 +437,10 @@ impl Drop for SeekToken {
 
 #[cfg(test)]
 mod tests {
+    use futures::FutureExt;
     use ruststream_core::Settle;
     use std::future;
+    use std::mem;
     use std::time::Duration;
 
     use futures::{Stream, StreamExt};
@@ -442,7 +449,7 @@ mod tests {
 
     use super::*;
     use crate::capability::tests::{filled, replaying};
-    use crate::{MemoryBroker, MemorySource, Retention};
+    use crate::{MemoryBroker, MemorySource, Retention, Routing};
     #[cfg(feature = "testing")]
     use ruststream_core::Subscribe;
     use ruststream_core::{
@@ -872,6 +879,79 @@ mod tests {
         // Every enqueue across publish, drain, replay, requeue, and filter is balanced, so
         // the harness's quiescence wait resolves instead of hanging.
         coordinator.drive().await.unwrap();
+    }
+
+    /// A seek still pending when the bus is shut down and connected again replays nothing and
+    /// counts nothing: the old subscription hands out what it held, and ends.
+    #[cfg(feature = "testing")]
+    #[tokio::test]
+    async fn a_seek_pending_across_a_new_connect_leaves_the_queue_and_the_count() {
+        let broker = replaying();
+        let connected = broker.clone().connect().await.unwrap();
+        let coordinator = Coordinator::new(64);
+        connected.install_coordinator(coordinator.clone());
+
+        let mut sub = connected.subscribe("seek.former").await.unwrap();
+        let seeker = sub.seeker();
+        let publisher = connected.publisher();
+        for payload in [b"a", b"b"] {
+            publisher
+                .send(
+                    OutgoingMessage::new("seek.former", payload),
+                    None,
+                    FromFramework::__VALUE,
+                )
+                .await
+                .unwrap();
+        }
+        let mut stream = std::pin::pin!(sub.stream());
+        stream.next().await.unwrap().unwrap().ack().await.unwrap();
+
+        seeker.seek(MemoryPosition::start()).await.unwrap();
+        connected.shutdown().await.unwrap();
+        broker.connect().await.unwrap();
+
+        let queued = stream.next().await.unwrap().unwrap();
+        assert_eq!(queued.payload(), b"b");
+        queued.ack().await.unwrap();
+        assert!(matches!(stream.next().now_or_never(), Some(None)));
+        assert!(
+            coordinator.drive().now_or_never().is_some(),
+            "something stays counted in flight, so `settle()` would never return"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_seek_applied_while_the_bus_is_shutting_down_replays_nothing() {
+        let broker = replaying();
+        let mut sub = broker.subscribe("seek.closing");
+        let seeker = sub.seeker();
+        let publisher = broker.publisher();
+        for payload in [b"a", b"b"] {
+            publisher
+                .send(
+                    OutgoingMessage::new("seek.closing", payload),
+                    None,
+                    FromFramework::__VALUE,
+                )
+                .await
+                .unwrap();
+        }
+        let mut stream = std::pin::pin!(sub.stream());
+        stream.next().await.unwrap().unwrap().ack().await.unwrap();
+        seeker.seek(MemoryPosition::start()).await.unwrap();
+
+        // `shutdown` drops the registrations after it releases the bus lock: for that moment the
+        // bus is shut down and its senders are still there.
+        let registry = mem::replace(
+            &mut *broker.state.subscribers.lock().expect("bus lock"),
+            Bus::ShutDown(Routing::default()),
+        );
+        let queued = stream.next().await.unwrap().unwrap();
+        assert_eq!(queued.payload(), b"b");
+        queued.ack().await.unwrap();
+        drop(registry);
+        assert!(matches!(stream.next().now_or_never(), Some(None)));
     }
 
     #[tokio::test]

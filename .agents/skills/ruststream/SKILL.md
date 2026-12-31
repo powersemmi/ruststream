@@ -187,7 +187,7 @@ broker refused, so a handler can send it through another `Out`. A publisher that
 (`Take`) may consume it, and then `unsent()` is `None`. The publishes the runtime makes for
 a delivery (the `out_reply` reply, a `retry_after` copy, a dead-letter copy) report their failure to
 `.error(async move |failures: Failures| ..)` on the returned outcome; a failed reply is acknowledged,
-never retried, and without `.error` the loss is logged.
+never retried, and without `.error` the failure is logged.
 
 ### Where a message goes belongs to its type
 
