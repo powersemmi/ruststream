@@ -56,6 +56,8 @@ This site holds the entry pages. How each topic is done lives in the module over
 - [By function](https://powersemmi.github.io/ruststream/latest/components/subscribers/message-sets/by-function/): a function of your own reads the delivery and names the model
 - [By codec](https://powersemmi.github.io/ruststream/latest/components/subscribers/message-sets/by-codec/): the decode codec names the model through its frame, as a schema-registry codec does
 - [By order](https://powersemmi.github.io/ruststream/latest/components/subscribers/message-sets/by-order/): a set with no rule tries its variants in order, and the first that decodes wins
+- [Attempts](https://powersemmi.github.io/ruststream/latest/components/subscribers/retry-cap/): `max_attempts(n)` and `dead_letter(name)` end a message that keeps coming back
+- [Source of the count](https://powersemmi.github.io/ruststream/latest/components/subscribers/retry-cap/count-source/): a cap above one attempt reads its count from the broker, or from a header on the retry copy
 - [Messages](https://powersemmi.github.io/ruststream/latest/components/subscribers/messages/): what a handler returns: ack, retry, drop, `retry_after`, `and_after`, post-settle hooks and `.error` for a failed runtime publish
 - [error](https://powersemmi.github.io/ruststream/latest/components/subscribers/messages/error/): `.error(async move |failures: Failures| ..)` on an outcome or `ctx.after(..)`, for a retry copy, a dead-letter copy or a reply the runtime failed to publish; the cause tells a transient failure from a permanent one
 - [Context and extractors](https://powersemmi.github.io/ruststream/latest/components/subscribers/context/): the per-delivery `Context`, `Ctx<K>` and custom extractors

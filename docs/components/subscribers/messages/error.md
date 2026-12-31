@@ -11,7 +11,7 @@ import TabItem from '@theme/TabItem';
 
 [`error`](api:ruststream::runtime::HandlerOutcome::error) tells the handler when a publish the runtime makes on its behalf fails.
 
-Three publishes are the runtime's: a [`retry_after`](./retry-after.md) copy, a [dead-letter](../retry-cap.md) copy and an [`out_reply`](../publishing/replies.md) reply.
+Three publishes are the runtime's: a [`retry_after`](./retry-after.md) copy, a [dead-letter](../retry-cap/index.md) copy and an [`out_reply`](../publishing/replies.md) reply.
 The continuation receives [`Failures`](api:ruststream::runtime::Failures), one [`Failed`](api:ruststream::runtime::Failed) per message that did not go out.
 
 ## Example

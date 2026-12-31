@@ -14,7 +14,7 @@ import TabItem from '@theme/TabItem';
 [`ack`](api:ruststream::runtime::HandlerOutcome::ack) 完成它，[`drop`](api:ruststream::runtime::HandlerOutcome::drop) 丢弃它，[`retry`](api:ruststream::runtime::HandlerOutcome::retry) 请求 Broker 再投递一次。
 [`retry_after`](../../components/subscribers/messages/retry-after.md) 在一段延迟之后再投递一次，不会阻塞排在它后面的投递。
 一直不成功的重试会无休止地回来，因此挂载点限定尝试次数。
-超过[上限](../../components/subscribers/retry-cap.md)后，投递进入死信主题，运维人员或其他服务可以在那里查看它。
+超过[上限](../../components/subscribers/retry-cap/index.md)后，投递进入死信主题，运维人员或其他服务可以在那里查看它。
 
 ## 订阅者
 

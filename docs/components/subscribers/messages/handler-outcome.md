@@ -22,7 +22,7 @@ In both, an outcome returned in `Err` settles by that outcome, so `map_err` befo
 An error of any other type drops the delivery, and its value is discarded, so log it in the body when it matters.
 A batch body answers the same way, with one `HandlerOutcome` for the whole slice or a `Vec<HandlerOutcome>` with one per element.
 A manual body always returns `Result<(), HandlerOutcome>`: `Ok(())` acks, and `Err(outcome)` settles by that outcome.
-A `retry()` with no cap declared comes back for as long as the body keeps asking; the [attempt cap](../retry-cap.md) ends that.
+A `retry()` with no cap declared comes back for as long as the body keeps asking; the [attempt cap](../retry-cap/index.md) ends that.
 Any outcome can carry work for after the settlement with [`and_after`](./and-after.md).
 A panic or a payload that does not decode is settled by the [failure policy](../failure-policy.md) instead.
 A test reads the settlements with [`outcomes`](../../application/testing/subscriber-assertions/outcomes.md).

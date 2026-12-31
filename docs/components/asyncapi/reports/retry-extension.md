@@ -12,7 +12,7 @@ import TabItem from '@theme/TabItem';
 
 The attempt cap and the dead-letter destination of a registration appear on its `receive` operation as the `x-ruststream-retry` extension.
 
-[`max_attempts(n)`](../../subscribers/retry-cap.md) is `maxAttempts`, and `dead_letter(name)` is `deadLetter`.
+[`max_attempts(n)`](../../subscribers/retry-cap/index.md) is `maxAttempts`, and `dead_letter(name)` is `deadLetter`.
 AsyncAPI has a field for neither: a binding models a dead-letter queue only for SQS and SNS, and nothing models an attempt cap.
 So the document carries them as an [extension](api:ruststream::asyncapi::RetryExtension) of the operation.
 The dead-letter destination is a channel of its own, with a `send` operation, since the registration publishes there.

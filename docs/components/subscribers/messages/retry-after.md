@@ -36,6 +36,9 @@ A zero delay redelivers at once, so write `retry()` when no delay is meant.
 A broker with native delayed redelivery holds the delivery and returns it after the delay.
 The in-memory broker is one: the delivery comes back to the same subscriber, and nothing is published.
 
+Under a [dead letter](../retry-cap/index.md#one-attempt) alone, a `retry_after` still goes back to the broker.
+`max_attempts(1)` beside it sends that delivery to the dead letter.
+
 ## A broker where the runtime publishes a copy
 
 The runtime drops the delivery and publishes a copy back to the subscription after the delay, through the [`Retry`](../retry-destination.md) slot.
@@ -52,14 +55,14 @@ A copy that fails to publish reaches the handler's [`.error`](./error.md).
 Where the broker moves the deliveries itself and cannot delay them, the delivery comes back at once.
 A warning in the log names the subscription and says that the delay is dropped.
 
-A failure that lasts then comes back over and over, and only the broker can apply a [cap](../retry-cap.md) there, so declare one where it does.
+A failure that lasts then comes back over and over, and only the broker can apply a [cap](../retry-cap/index.md) there, so declare one where it does.
 
 ## Counting the retries
 
 Each copy the runtime publishes carries the [`RETRY_COUNT_HEADER`](api:ruststream::runtime::RETRY_COUNT_HEADER) (`x-ruststream-retry-count`), one higher every time.
 Where the publisher writes no headers at the destination, the copy is the payload alone.
 
-How many times a delivery may come back is the registration's [`max_attempts`](../retry-cap.md).
+How many times a delivery may come back is the registration's [`max_attempts`](../retry-cap/index.md).
 
 ## In a test and on a device
 

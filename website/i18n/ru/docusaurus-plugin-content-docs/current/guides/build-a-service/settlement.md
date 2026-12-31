@@ -14,7 +14,7 @@ import TabItem from '@theme/TabItem';
 [`ack`](api:ruststream::runtime::HandlerOutcome::ack) завершает её, [`drop`](api:ruststream::runtime::HandlerOutcome::drop) отбрасывает, а [`retry`](api:ruststream::runtime::HandlerOutcome::retry) просит брокер доставить сообщение повторно.
 [`retry_after`](../../components/subscribers/messages/retry-after.md) доставляет его повторно после задержки и не задерживает доставки, идущие следом.
 Переобработка, которая никогда не завершается успехом, повторялась бы бесконечно, поэтому точка монтирования ограничивает число попыток.
-Когда попытки [исчерпаны](../../components/subscribers/retry-cap.md), доставка уходит в тему для недоставленных сообщений (dead letter), где её может изучить оператор или другой сервис.
+Когда попытки [исчерпаны](../../components/subscribers/retry-cap/index.md), доставка уходит в тему для недоставленных сообщений (dead letter), где её может изучить оператор или другой сервис.
 
 ## Подписчик
 
