@@ -704,6 +704,38 @@ async fn a_publish_in_a_transaction_scope_takes_the_constants_only_where_headers
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_value_published_by_name_in_a_transaction_takes_the_constants_where_headers_are_kept() {
+    let broker = MemoryBroker::new();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let publisher = Tenanted {
+        inner: broker.publisher(),
+        base: Some(tenant()),
+        asked: Arc::clone(&asked),
+    };
+    let app = RustStream::new(info()).with_broker(broker, |b| b.include(single_kept));
+    let tb = started(app).await;
+    let order = Order { id: 1 };
+
+    let mut scope = publisher.begin().await.expect("begin");
+    for name in ["bare.base.scope.value", "base.scope.value"] {
+        scope.publish(name, &order).await.expect("delivered");
+    }
+    scope.commit().await.expect("commit");
+    let mut owned = publisher.owned_transaction().await.expect("begin");
+    for name in ["bare.base.owned.value", "base.owned.value"] {
+        owned.publish(name, &order).await.expect("delivered");
+    }
+    owned.commit().await.expect("commit");
+    tb.settle().await.expect("settle failed");
+
+    assert_eq!(tenant_at(&tb, "bare.base.scope.value"), None);
+    assert_eq!(tenant_at(&tb, "base.scope.value").as_deref(), Some("acme"));
+    assert_eq!(tenant_at(&tb, "bare.base.owned.value"), None);
+    assert_eq!(tenant_at(&tb, "base.owned.value").as_deref(), Some("acme"));
+    assert_eq!(asked.load(Ordering::SeqCst), 4, "asked about destinations");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_bare_publisher_takes_the_constants_only_where_headers_are_kept() {
     let broker = MemoryBroker::new();
     let asked = Arc::new(AtomicUsize::new(0));
