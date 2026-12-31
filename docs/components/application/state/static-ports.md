@@ -11,31 +11,7 @@ import TabItem from '@theme/TabItem';
 
 A handler generic over the service's adapters is compiled for each set of them, and nothing is dispatched through `dyn`.
 
-Static ports keep the adapters of a service behind one type parameter.
-One trait groups them as associated types, and each implementation of it is a set.
-The app is a generic function, so production and a test build it with different sets.
-
-A handler takes the parameter as any generic function does: `async fn accept<P: Ports>(..)`, with bounds and a `where` clause.
-It reads its adapters as `State<Checkout<P>>`.
-`#[derive(FromRef)]` does not take a generic state, so the [`FromRef`](api:ruststream::runtime::FromRef) impl is written by hand.
-By hand, the handler is a type generic over the set that implements [`Handle`](api:ruststream::runtime::Handle).
-
-With the macro, the mount site names the handler's own parameters: `accept::<P>`.
-The slots and the state are inferred.
-
-With the macro, a type or const parameter may stand in these places:
-
-- `State<Checkout<P>>`, [`Ctx`](api:ruststream::runtime::Ctx) and an extractor of your own;
-- the bounds of an `Out`;
-- the state that the `&mut Context` parameter names;
-- the return type of a handler without `reply`;
-- the body, a const parameter included;
-- `workers(N)` and `reply(P::DEST)` in the attribute.
-
-With the macro, a parameter is refused in these places:
-
-- the message input, the typed headers, the reply type and the message set of an `Out`: the [AsyncAPI](../../asyncapi/index.md) document reads these schemas where the handler is declared, and a parameter has none there;
-- the slot marker of an `Out`: the marker is a unit type the handler and the mount site both name as a value, so it takes no parameter.
+One trait groups the adapters as associated types, and each implementation of it is a set.
 
 ## Example
 
@@ -53,3 +29,24 @@ With the macro, a parameter is refused in these places:
 
 </TabItem>
 </Tabs>
+
+The app is a generic function, so production and a test build it with different sets.
+The mount site names the handler's parameters, `accept::<P>`, and the slots and the state are inferred.
+
+The handler reads its adapters as `State<Checkout<P>>`.
+`#[derive(FromRef)]` does not take a generic state, so write the [`FromRef`](api:ruststream::runtime::FromRef) impl by hand.
+Without the macro, the handler is a type generic over the set that implements [`Handle`](api:ruststream::runtime::Handle).
+
+With the macro, a type or const parameter may stand in:
+
+- `State<Checkout<P>>`, [`Ctx`](api:ruststream::runtime::Ctx) and an extractor of your own;
+- the bounds of an `Out`;
+- the state that `&mut Context` names;
+- the return type of a handler without `reply`;
+- the body;
+- `workers(N)` and `reply(P::DEST)` in the attribute.
+
+It may not stand in:
+
+- the message input, the typed headers, the reply type or the message set of an `Out`, whose schemas the [AsyncAPI](../../asyncapi/index.md) document reads where the handler is declared;
+- the slot marker of an `Out`, a unit type both sides name as a value.

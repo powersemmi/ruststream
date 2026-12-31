@@ -65,8 +65,9 @@ type HookRun = Pin<Box<dyn Future<Output = ()>>>;
 /// ([`on_call`](ruststream_runtime::testing::SubscriberAssertions::on_call),
 /// [`on_publish`](PublishedAssertions::on_publish)) run in the same steps: the dispatch that
 /// recorded the event waits for them, and the step polls them beside the app, so a hook needs no
-/// thread and may wait on the clock. A panic inside a hook, a failed assertion included, is raised
-/// again from the step that ran it.
+/// thread and may wait on the clock. A hook on a destination the test itself publishes to runs in
+/// that publish, up to where it waits on the clock. A panic inside a hook, a failed assertion
+/// included, is raised again from the step that ran it.
 ///
 /// A test gives the app other dependencies through the parameter of the app function:
 /// `TestApp::start(app(deps))`. [`out`](Self::out) reads what went through an `Out` slot.

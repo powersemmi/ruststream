@@ -12,6 +12,9 @@
 //! broker runs it. The mount site is where a policy is named, and that is where this glob
 //! belongs; a file holding both is served by this one alone.
 //!
+//! [`Partitioned`](crate::Partitioned) stays outside the glob: in scope it makes
+//! `msg.partition_key()` ambiguous, so a service that reads partition keys imports it.
+//!
 //! # Examples
 //!
 //! ```
