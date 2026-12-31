@@ -193,8 +193,9 @@ pub use failure::DispatchFailure;
 pub use failure::{FailurePolicies, FailurePolicy};
 #[doc(hidden)]
 pub use handle::{
-    AnyOutPos, MaybeSendSink, PublishingEntry, RequestingEntry, SelectEntry, SlotAdmit, SlotEntry,
-    SlotPublish, SlotResponsesIn, SlotTransactions,
+    AnyOutPos, DeclaredBodies, ListedBody, MaybeSendSink, PublishingEntry, PublishingSlot,
+    RequestingEntry, SelectEntry, SetBody, SlotAdmit, SlotEntry, SlotPublish, SlotResponsesIn,
+    SlotTransactions,
 };
 #[doc(hidden)]
 pub use handle::{AsBodyFn, BodyCall, BodyTag, DeclareBody, FnBody, FnDecl};
@@ -322,30 +323,33 @@ pub use publish::ToRequester;
 pub use publish::{
     AddBatchReplyTransform, AddReplyTransform, Admits, AnyDeclared, BatchRefusal, CarriedCodec,
     CodecSlotOpen, DestinationSettled, DestinationUse, Direct, Either, FitsOffer, FitsTaken,
-    InTransaction, LowerOutTransforms, MapReplyPolicy, NameReplyCodec, NamedDestinationSend,
-    NamesDestination, NamingOffered, NamingUntaken, NarrowToUse, Patience, PayloadError,
-    PublishingDirectly, RawReplyWiring, ReplyPublisher, ReplyWiring, ResponseLane, SendOnlyPolicy,
-    SinkOutcome, SinkRefusal, SlotPending, SlotStackUse, SlotTransforms, Transactional,
-    TransactionalReply, TypedPublisher, WaitsForNothing, WireBytes, WirePayload, Within,
+    InTransaction, LowerOutTransforms, MapReplyPolicy, MountPath, NameReplyCodec,
+    NamedDestinationSend, NamesDestination, NamingOffered, NamingUntaken, NarrowToUse, Patience,
+    PayloadError, PublishingDirectly, RawReplyWiring, ReplyPublisher, ReplyWiring, ResponseLane,
+    SendOnlyPolicy, SinkOutcome, SinkRefusal, SlotPending, SlotStackUse, SlotTransforms,
+    Transactional, TransactionalReply, TypedPublisher, WaitsForNothing, WireBytes, WirePayload,
+    Within,
 };
 pub use publish::{
-    BatchPublishTransform, BatchPublishTransformStack, BatchTransformIdentity, BoundSegment,
-    CallCodec, ContextKind, DecodedResponse, EncodedWire, ForBatch, ForReply, ForSlot,
-    HeaderSource, HeadersUnset, MapHeaders, MessageBody, MessageResponse, MessageWire,
-    MissingSegment, Names, OutPipeline, Outgoing, OutgoingName, OverPipeline, PipelinePublishError,
-    PublishAt, PublishBuilder, PublishCodec, PublishContext, PublishError, PublishExt,
-    PublishHeaders, PublishIdentity, PublishLayer, PublishNext, PublishPipeline, PublishSink,
-    PublishStack, PublishTransform, PublishTransformIdentity, PublishTransformStack, Reads,
-    ReadsResponses, Request, RequestAt, RequestError, RequestSink, ResolvedName, ResponseModel,
-    SatisfiesContract, SentRequest, SerializedWire, SlotContext, SuppliedName, TemplateAddress,
-    TransactionPublishError, TransactionScope, TypedHeaders, TypedTransaction, UnnamedCodec,
-    WithPlaces, for_batch,
+    BareOutgoing, BarePublishLayer, BarePublishNext, BatchPublishTransform,
+    BatchPublishTransformStack, BatchTransformIdentity, BoundSegment, CallCodec, ContextKind,
+    DecodedResponse, EncodedWire, ForBatch, ForReply, ForSlot, HeaderSource, HeadersUnset,
+    MapHeaders, MessageBody, MessageResponse, MessageWire, MissingSegment, Names, OutPipeline,
+    Outgoing, OutgoingName, OverPipeline, PipelinePublishError, PublishAt, PublishBuilder,
+    PublishCodec, PublishContext, PublishError, PublishExt, PublishHeaders, PublishIdentity,
+    PublishLayer, PublishNext, PublishPipeline, PublishSink, PublishStack, PublishTransform,
+    PublishTransformIdentity, PublishTransformStack, Reads, ReadsResponses, Request, RequestAt,
+    RequestError, RequestSink, ResolvedName, ResponseModel, SatisfiesContract, SentRequest,
+    SerializedWire, SlotContext, SuppliedName, TemplateAddress, TransactionPublishError,
+    TransactionScope, TypedHeaders, TypedTransaction, UnnamedCodec, WithPlaces, for_batch,
 };
 #[doc(hidden)]
 pub use publish::{
     KeepsPlaces, KeptPlaces, MountResponseCodec, RequestWithCodec, ResponsesReadBy, SharedPlaces,
     SlotResponseCodec,
 };
+#[doc(hidden)]
+pub use publish::{LeftOut, Publishes, ReplyLeaf, Told};
 #[cfg(ruststream_alloc)]
 pub use publish::{PublishDynLayer, PublishDynNext, PublishDynStack};
 // The builder's entry point, for the surfaces outside `runtime` that offer one: the test harness

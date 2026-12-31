@@ -18,6 +18,7 @@ use super::{RetryDestinationError, headers_of_copy, startup_failure};
 use crate::copied::{KeptName, NoRoom, diagnostic_name, form_of, lay_over};
 use crate::host::KeptDelivery;
 use crate::lifecycle::BoxError;
+use crate::publish::LeftOut;
 use crate::publish::{
     ForReply, PublishContext, PublishIdentity, PublishPipeline, PublishTransform,
     PublishTransformIdentity, PublishTransformStack,
@@ -42,6 +43,9 @@ pub trait CopyPublisher: MaybeSync {
 
     /// Whether a copy sent to `destination` keeps its headers.
     fn keeps_headers(&self, destination: &str) -> bool;
+
+    /// Warns of the publish layers the copies `left` names leave without.
+    fn warn_left_out(&self, left: LeftOut<'_>);
 
     /// Publishes one copy to `destination`, as [`PrepareCopy::prepare`] left it. A refused copy
     /// moves into one of `places`.
@@ -103,6 +107,10 @@ where
 
     fn keeps_headers(&self, destination: &str) -> bool {
         self.live.carries_headers(destination)
+    }
+
+    fn warn_left_out(&self, left: LeftOut<'_>) {
+        self.pipe.warn_left_out(&self.live, left);
     }
 
     async fn publish_copy<'p>(
@@ -246,6 +254,10 @@ impl CopyPublisher for NoCopyPath {
     }
 
     fn keeps_headers(&self, _destination: &str) -> bool {
+        match *self {}
+    }
+
+    fn warn_left_out(&self, _left: LeftOut<'_>) {
         match *self {}
     }
 

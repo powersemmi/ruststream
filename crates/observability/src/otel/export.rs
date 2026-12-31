@@ -203,7 +203,10 @@ impl OtelBuilder {
     }
 
     /// Whether [`Otel::publish_layer`] stamps [`PUBLISH_TIME_HEADER`] onto outgoing messages
-    /// (default `true`), which is what feeds the consume side's queue-time histogram.
+    /// (default `true`), which is what feeds the consume side's queue-time histogram. A message
+    /// for a destination that keeps no headers
+    /// ([`Publisher::carries_headers`](ruststream_core::Publisher::carries_headers)) leaves
+    /// without it.
     pub const fn stamp_publish_time(mut self, enabled: bool) -> Self {
         self.stamp_publish_time = enabled;
         self
@@ -620,6 +623,9 @@ impl Otel {
     /// with [`Router::publish_layer`](ruststream_runtime::Router::publish_layer) to a router
     /// whose `Out` slots it must see. It
     /// records once the integration has started and stamps the header from the first publish.
+    ///
+    /// It serves queues with headers and without: every publish is recorded, and the header goes
+    /// only where the destination keeps headers.
     #[must_use]
     pub fn publish_layer(&self) -> OtelPublishLayer {
         publish_layer(&self.shared, self.config.stamp_publish_time)

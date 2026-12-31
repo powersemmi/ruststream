@@ -16,6 +16,7 @@ use crate::lifecycle::BoxError;
 use crate::metadata::OutgoingKind;
 use crate::middleware::BlanketLayer;
 use crate::publish::PublishPipeline;
+use crate::publish::for_mount;
 use crate::redelivery::{
     AppliesDeclaration, CopiesThrough, LocalRetrySlot, NoCopies, PairSlot, PublishesCopiesHere,
     ScopeDelivery,
@@ -36,7 +37,7 @@ use super::fold_batch::{
 };
 use super::fold_plan::{
     BatchWidth, Dispatched, OneTaskDispatch, OneTaskPlanned, OpenOneTaskRoute, OpenedDispatch,
-    SequentialPlan, require_kept_count,
+    SequentialPlan, require_kept_count, tell_kept_left_out,
 };
 use super::local::LocalPipeline;
 use super::routes::{AttemptsCounted, BatchRoute, SubscribeRoute};
@@ -488,7 +489,7 @@ where
             slot,
             route.source(),
             connected,
-            pipeline.clone(),
+            for_mount(pipeline),
         )
         .await?;
     let uncounted = <Route as AttemptsCounted<B, CopiesThrough<Policy>>>::uncounted(&route);
@@ -502,6 +503,7 @@ where
         uncounted,
         path.as_ref(),
     )?;
+    tell_kept_left_out(&route.name, &route.delivery.declaration, path.as_ref());
     Ok(OpenedDispatch {
         route,
         layers: layers.clone(),
@@ -550,7 +552,7 @@ where
             slot,
             route.source(),
             connected,
-            pipeline.clone(),
+            for_mount(pipeline),
         )
         .await?;
     let uncounted = <Route as AttemptsCounted<B, CopiesThrough<Policy>>>::uncounted(&route);
@@ -564,5 +566,6 @@ where
         uncounted,
         path.as_ref(),
     )?;
+    tell_kept_left_out(&route.name, &route.delivery.declaration, path.as_ref());
     Ok(OpenedBatchDispatch { route, plan, path })
 }

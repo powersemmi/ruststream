@@ -23,14 +23,15 @@
 // The shared body serves the local contract, whose futures carry no Send.
 #![allow(clippy::future_not_send)]
 
+use super::left_out::LeftOut;
 use core::error::Error as StdError;
 
 use thiserror::Error;
 
 use super::{
-    DestinationUse, ForSlot, Names, PublishIdentity, PublishLayer, PublishPipeline, PublishStack,
-    PublishTransform, PublishTransformIdentity, PublishTransformStack, Reads, SinkOutcome,
-    SinkRefusal, SlotContext, Withheld,
+    DestinationUse, ForSlot, MountPath, Names, NamesDestination, PublishIdentity, PublishLayer,
+    PublishPipeline, PublishStack, PublishTransform, PublishTransformIdentity,
+    PublishTransformStack, Reads, SinkOutcome, SinkRefusal, SlotContext, Withheld,
 };
 #[cfg(feature = "asyncapi")]
 use crate::bindings::Bindings;
@@ -72,18 +73,22 @@ pub trait LowerOutTransforms<Pipeline> {
     fn lower(self, slot: &'static str, pipeline: Pipeline) -> Self::Out;
 }
 
-impl<Pipeline> LowerOutTransforms<Pipeline> for PublishTransformIdentity {
+impl<Pipeline: MountPath> LowerOutTransforms<Pipeline> for PublishTransformIdentity {
     type Out = Pipeline;
 
-    fn lower(self, _slot: &'static str, pipeline: Pipeline) -> Pipeline {
+    fn lower(self, _slot: &'static str, mut pipeline: Pipeline) -> Pipeline {
+        pipeline.take_own_told();
         pipeline
     }
 }
 
-impl<Pipeline, Inner, Outer> LowerOutTransforms<Pipeline> for PublishTransformStack<Inner, Outer> {
+impl<Pipeline: MountPath, Inner, Outer> LowerOutTransforms<Pipeline>
+    for PublishTransformStack<Inner, Outer>
+{
     type Out = SlotTransforms<Self, Pipeline>;
 
-    fn lower(self, slot: &'static str, pipeline: Pipeline) -> Self::Out {
+    fn lower(self, slot: &'static str, mut pipeline: Pipeline) -> Self::Out {
+        pipeline.take_own_told();
         SlotTransforms {
             slot,
             stack: self,
@@ -257,6 +262,20 @@ pub trait OutPipeline<W>: MaybeSendSync + Clone {
     /// request round trip) in the entry's error type.
     fn from_publish_error<E: StdError + Send + Sync + 'static>(err: E) -> Self::Error<E>;
 
+    /// Warns of the publish layers on this path that `leaf` and the destination leave out of
+    /// what `left` names.
+    #[doc(hidden)]
+    fn warn_slot_left_out<P: Publisher>(&self, leaf: &P, left: LeftOut<'_>) {
+        let _ = (leaf, left);
+    }
+
+    /// Whether a transform on this path names the destination itself.
+    #[doc(hidden)]
+    #[must_use]
+    fn names_destination(&self) -> bool {
+        false
+    }
+
     /// The error of a request this path took and did not pass on to its leaf, or `None` for a
     /// path that always reaches it.
     #[doc(hidden)]
@@ -328,6 +347,10 @@ impl<W, Head: PublishLayer + Clone, Tail: PublishPipeline + Clone> OutPipeline<W
         Some(PipelinePublishError(BoxError::from(Withheld)))
     }
 
+    fn warn_slot_left_out<P: Publisher>(&self, leaf: &P, left: LeftOut<'_>) {
+        self.warn_left_out(leaf, left);
+    }
+
     async fn send<'p, P>(
         &self,
         leaf: &P,
@@ -368,6 +391,14 @@ where
 
     fn withheld<E: StdError + Send + Sync + 'static>() -> Option<Self::Error<E>> {
         Pipeline::withheld()
+    }
+
+    fn warn_slot_left_out<P: Publisher>(&self, leaf: &P, left: LeftOut<'_>) {
+        self.pipeline.warn_slot_left_out(leaf, left);
+    }
+
+    fn names_destination(&self) -> bool {
+        <<Stack as PublishTransform<ForSlot, W::Options>>::Destination as NamesDestination>::NAMES
     }
 
     async fn send<'p, P>(

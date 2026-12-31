@@ -4,6 +4,10 @@
 // The shared body serves the local contract, whose futures carry no Send.
 #![allow(clippy::future_not_send)]
 
+#[cfg(ruststream_alloc)]
+use alloc::collections::BTreeSet;
+#[cfg(ruststream_alloc)]
+use alloc::vec::Vec;
 use core::fmt;
 use core::marker::PhantomData;
 use core::ops::Deref;
@@ -14,12 +18,15 @@ use crate::codec::ActiveCodec as Codec;
 #[cfg(ruststream_alloc)]
 use crate::inject::SlotPairError;
 use crate::inject::{FromStartup, ResolveError};
+#[cfg(ruststream_alloc)]
+use crate::metadata::OutgoingMessageMetadata;
 use crate::publish::{
-    Admits, HeadersUnset, KeepsPlaces, KeptPlaces, MessageBody, MountResponseCodec, OutPipeline,
-    PublishBuilder, PublishIdentity, ReadsResponses, RequestLeaf, SinkOutcome, SinkRefusal,
-    SlotPending, SlotResponseCodec, TransactionScope, TypedTransaction, message_of,
+    Admits, HeadersUnset, KeepsPlaces, KeptPlaces, LeftOut, MessageBody, MountResponseCodec,
+    OutPipeline, PublishBuilder, PublishIdentity, Publishes, ReadsResponses, RequestLeaf,
+    SinkOutcome, SinkRefusal, SlotPending, SlotResponseCodec, TransactionScope, TypedTransaction,
+    message_of,
 };
-use crate::slot::{ContainsMessage, OutSlot, PublishedThrough, SlotPublisher};
+use crate::slot::{ContainsMessage, OutMessages, OutSlot, PublishedThrough, SlotPublisher};
 #[cfg(feature = "testing")]
 use crate::testing::coordinator::{Anchor, Origin, paired, publishing_to};
 use crate::{
@@ -566,6 +573,86 @@ impl<M, W, E, Pipe, Body> Slot<M, W, E, Pipe, Body> {
     }
 }
 
+/// The attachment of a slot whose bound names a publishing capability, so its publisher is known
+/// to be a `Publisher`. `Shape` says how the parameter declared its message set. Machinery;
+/// written by `#[subscriber]` alone.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct PublishingSlot<Attached, Shape> {
+    attached: Attached,
+    _shape: PhantomData<Shape>,
+}
+
+impl<Attached, Shape> PublishingSlot<Attached, Shape> {
+    #[must_use]
+    pub const fn new(attached: Attached) -> Self {
+        Self {
+            attached,
+            _shape: PhantomData,
+        }
+    }
+}
+
+/// The parameter names one set, or none. Machinery.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy)]
+pub struct SetBody;
+
+/// The parameter lists its message types inline. Machinery.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy)]
+pub struct ListedBody;
+
+/// The dictionary entries of the message set a slot's parameter declared. A list is no
+/// [`OutMessages`] set of its own, hence the `Shape`. Machinery.
+#[doc(hidden)]
+pub trait DeclaredBodies<M: OutSlot, Shape> {
+    #[cfg(ruststream_alloc)]
+    #[must_use]
+    fn declared() -> Vec<OutgoingMessageMetadata>;
+
+    #[cfg(not(ruststream_alloc))]
+    fn declared_names(tell: &mut impl FnMut(&'static str));
+}
+
+impl<M: OutSlot, Set: OutMessages<M>> DeclaredBodies<M, SetBody> for Set {
+    #[cfg(ruststream_alloc)]
+    fn declared() -> Vec<OutgoingMessageMetadata> {
+        Set::outgoing()
+    }
+
+    #[cfg(not(ruststream_alloc))]
+    fn declared_names(tell: &mut impl FnMut(&'static str)) {
+        Set::declared_names(tell);
+    }
+}
+
+macro_rules! impl_listed_bodies {
+    ($(($($body:ident),+))+) => {$(
+        impl<M: OutSlot, $($body: OutMessages<M>),+> DeclaredBodies<M, ListedBody> for ($($body,)+) {
+            #[cfg(ruststream_alloc)]
+            fn declared() -> Vec<OutgoingMessageMetadata> {
+                let mut declared = Vec::new();
+                $(declared.extend($body::outgoing());)+
+                declared
+            }
+
+            #[cfg(not(ruststream_alloc))]
+            fn declared_names(tell: &mut impl FnMut(&'static str)) {
+                $($body::declared_names(tell);)+
+            }
+        }
+    )+};
+}
+
+// As many as an `Out` parameter may list inline.
+impl_listed_bodies! {
+    (A0)
+    (A0, A1)
+    (A0, A1, A2)
+    (A0, A1, A2, A3)
+}
+
 /// The injected slot: pairs the marker's attached policy against the connected broker and
 /// stores the live value under the include site's publish path (its encode codec and the
 /// pipeline the mount composed). A failing pair surfaces at startup with the slot's name; an
@@ -584,6 +671,7 @@ where
         (policy, codec, pipeline): (Policy, E, Pipe),
         connected: &Connected<B>,
         _subscriber: &Sub,
+        _subscription: &str,
     ) -> Result<Self, ResolveError> {
         let pairing = policy.pair(connected);
         #[cfg(feature = "testing")]
@@ -608,6 +696,100 @@ where
             #[cfg(feature = "testing")]
             anchor: Anchor::default(),
         })
+    }
+}
+
+// A hand-written `Handle` body names no capability to the macro, so only a `#[subscriber]` slot is
+// told of its publish layers at startup; the first publish tells of the others, over a publisher
+// without headers too.
+impl<B, Sub, Policy, E, Pipe, M, Body, Shape>
+    FromStartup<B, Sub, PublishingSlot<(Policy, E, Pipe), Shape>>
+    for Slot<M, <Policy as PublishPolicy<Connected<B>>>::Live, E, Pipe, Body>
+where
+    B: crate::Broker,
+    Sub: MaybeSync,
+    Policy: PublishPolicy<Connected<B>> + MaybeSend,
+    Policy::Live: Publisher,
+    E: MaybeSend,
+    Pipe: OutPipeline<Policy::Live> + MaybeSend,
+    M: OutSlot,
+    Body: DeclaredBodies<M, Shape>,
+{
+    async fn resolve(
+        slot: PublishingSlot<(Policy, E, Pipe), Shape>,
+        connected: &Connected<B>,
+        subscriber: &Sub,
+        subscription: &str,
+    ) -> Result<Self, ResolveError> {
+        let slot = <Self as FromStartup<B, Sub, (Policy, E, Pipe)>>::resolve(
+            slot.attached,
+            connected,
+            subscriber,
+            subscription,
+        )
+        .await?;
+        slot.tell_left_out::<Shape>(subscription);
+        Ok(slot)
+    }
+}
+
+impl<M, W, E, Pipe, Body> Slot<M, W, E, Pipe, Body>
+where
+    M: OutSlot,
+    W: Publisher,
+    Pipe: OutPipeline<W>,
+{
+    /// Warns of the publish layers left out of what the slot publishes: one line for each
+    /// destination startup knows, or one without a destination.
+    fn tell_left_out<Shape>(&self, subscription: &str)
+    where
+        Body: DeclaredBodies<M, Shape>,
+    {
+        let tell = |destination: Option<&str>| {
+            let left = LeftOut::new(subscription, Publishes::Slot(M::NAME), destination);
+            self.pipeline.warn_slot_left_out(self.wired.inner(), left);
+        };
+        // A transform that names the destination leaves the declared names unused, and a template
+        // or a name left to the caller is not known before the publish.
+        #[cfg(ruststream_alloc)]
+        {
+            let declared = (!self.pipeline.names_destination())
+                .then(<Body as DeclaredBodies<M, Shape>>::declared)
+                .unwrap_or_default();
+            let literal: BTreeSet<&str> = declared
+                .iter()
+                .filter(|message| message.parameters.is_empty() && !message.channel.is_empty())
+                .map(|message| message.channel.as_ref())
+                .collect();
+            if !literal.is_empty() {
+                for name in literal {
+                    tell(Some(name));
+                }
+                return;
+            }
+        }
+        #[cfg(not(ruststream_alloc))]
+        if !self.pipeline.names_destination() {
+            // No set to collect them in: a fixed array keeps a name two types share to one
+            // line, for as many names as it holds.
+            let mut told = [""; 8];
+            let mut count = 0;
+            <Body as DeclaredBodies<M, Shape>>::declared_names(&mut |name| {
+                if told[..count].contains(&name) {
+                    return;
+                }
+                if let Some(place) = told.get_mut(count) {
+                    *place = name;
+                    count += 1;
+                }
+                tell(Some(name));
+            });
+            // `count` stays zero only where no name is fixed.
+            if count != 0 {
+                return;
+            }
+        }
+        tell(None);
     }
 }
 

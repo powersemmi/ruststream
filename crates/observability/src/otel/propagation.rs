@@ -205,7 +205,8 @@ impl OpenTelemetry {
     /// The publish-side [`PublishTransform`]: copies the delivery's `traceparent` onto every
     /// reply. Compose it onto a reply's wiring with the mount site's `.transform(..)` step (or,
     /// on a batch reply, `.batch_transform(for_batch(..))` - see
-    /// [`for_batch`](ruststream_runtime::for_batch)).
+    /// [`for_batch`](ruststream_runtime::for_batch)). A reply whose destination keeps no headers
+    /// leaves without it.
     ///
     /// # Examples
     ///
@@ -351,11 +352,19 @@ where
 ///
 /// Copies the originating delivery's `traceparent` (and `tracestate`) onto the reply, so the trace
 /// continues across the publish. Generic over the handler context, so it mounts on any publisher.
+///
+/// A reply whose destination keeps no headers
+/// ([`Publisher::carries_headers`](ruststream_core::Publisher::carries_headers)) leaves as it is.
+/// The answer is taken for the reply's declared name.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TracePropagation;
 
 impl<C, Options> PublishTransform<ForReply<C>, Options> for TracePropagation {
     type Destination = Reads;
+
+    fn reads_envelope(&self) -> bool {
+        true
+    }
 
     fn apply(
         &self,
@@ -363,7 +372,9 @@ impl<C, Options> PublishTransform<ForReply<C>, Options> for TracePropagation {
         _options: &mut Option<Options>,
         cx: &PublishContext<'_, C>,
     ) {
-        if let Some(traceparent) = cx.headers().get_str(TRACEPARENT) {
+        if cx.carries_headers()
+            && let Some(traceparent) = cx.headers().get_str(TRACEPARENT)
+        {
             out.headers_mut().insert(
                 Str::from_static(TRACEPARENT),
                 traceparent.as_bytes().to_vec(),

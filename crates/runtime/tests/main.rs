@@ -1,6 +1,8 @@
 //! The runtime's integration suite, one test binary: each directory is named for the module of
 //! the crate it covers.
 
+#[path = "support/bare_queue.rs"]
+mod bare_queue;
 #[path = "support/carrying.rs"]
 mod carrying;
 #[path = "support/common.rs"]

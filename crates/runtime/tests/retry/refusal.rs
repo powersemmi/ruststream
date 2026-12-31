@@ -26,8 +26,9 @@ use ruststream::{
     Take,
 };
 
+use crate::bare_queue::BarePublish;
 use crate::common::Order;
-use crate::retry::envelope::{BarePublish, ByNamePublish, ManyQueues, ToBare};
+use crate::retry::envelope::{ByNamePublish, ManyQueues, ToBare};
 
 const DELAY: Duration = Duration::from_secs(5);
 

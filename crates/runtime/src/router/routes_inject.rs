@@ -17,6 +17,8 @@ use core::num::NonZeroUsize;
 use ruststream_core::{MaybeSend, MaybeSendSync};
 
 #[cfg(ruststream_alloc)]
+use crate::publish::for_mount;
+#[cfg(ruststream_alloc)]
 use crate::{BatchSubscriber, BuildBatchContext, BuildContext, Settle};
 use crate::{Broker, Connected, SubscriptionSource};
 
@@ -240,7 +242,7 @@ where
         // spawns the loop.
         let global = global.clone();
         let setup = setup.resolve::<<Source::Copies as CopyPath>::Path>(&mut meta);
-        let copies = pipeline.clone();
+        let copies = for_mount(pipeline);
         sink.push_workers(
             meta,
             policies,
@@ -256,9 +258,10 @@ where
                     copies,
                 )
                 .await?;
-                let injections = Def::Injections::resolve(extra, connected.as_ref(), &subscriber)
-                    .await
-                    .map_err(BoxError::from)?;
+                let injections =
+                    Def::Injections::resolve(extra, connected.as_ref(), &subscriber, &name)
+                        .await
+                        .map_err(BoxError::from)?;
                 let handler = InjectHandler {
                     def,
                     codec,
@@ -319,7 +322,7 @@ where
             ..
         } = self;
         let setup = setup.resolve::<<Source::Copies as CopyPath>::Path>(&mut meta);
-        let copies = pipeline.clone();
+        let copies = for_mount(pipeline);
         sink.push_batch::<_, _, _, _, Def::Context, _>(
             meta,
             policies,
@@ -335,9 +338,10 @@ where
                     copies,
                 )
                 .await?;
-                let injections = Def::Injections::resolve(extra, connected.as_ref(), &subscriber)
-                    .await
-                    .map_err(BoxError::from)?;
+                let injections =
+                    Def::Injections::resolve(extra, connected.as_ref(), &subscriber, &name)
+                        .await
+                        .map_err(BoxError::from)?;
                 let handler = <Def::Input as BatchLane<DecodeCodec>>::injecting::<
                     Def,
                     SourceMessage<B, Source>,

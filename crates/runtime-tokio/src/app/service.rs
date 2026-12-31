@@ -384,6 +384,11 @@ impl<Layers, State, Pipeline> RustStream<Layers, State, Pipeline, Setup> {
     /// available before the first [`with_broker`](Self::with_broker): a layer added later could
     /// not wrap the publishers already handed out, so that ordering does not compile.
     ///
+    /// A layer that writes headers runs where the messages of a publisher have them, and is left
+    /// out where they have none: it does not run there, the other layers do, and the app warns of
+    /// it. The choice is made for each publisher. A layer that writes no header implements
+    /// [`BarePublishLayer`](crate::BarePublishLayer) and runs over every publisher.
+    ///
     /// The `Out` slots of a router mounted with
     /// [`include_router`](BrokerScope::include_router) run that router's layers alone, so a layer
     /// those publishes need goes on the router with
@@ -391,8 +396,9 @@ impl<Layers, State, Pipeline> RustStream<Layers, State, Pipeline, Setup> {
     /// router's replies, retry copies and dead letters. The publishes of a transaction a handler
     /// opens run no publish layer.
     ///
-    /// A `Serialized` reply goes to the broker as it is and runs no publish layer, neither the
-    /// app's nor a router's.
+    /// A `Serialized` reply runs the publish layers as an encoded one does, with no codec and no
+    /// reply transform. It takes the publisher's
+    /// [`base_headers`](crate::Publisher::base_headers) where its destination keeps headers.
     #[must_use]
     pub fn publish_layer<M>(
         self,

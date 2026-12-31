@@ -27,6 +27,7 @@ use crate::input::InputKind;
 use crate::lifecycle::BoxError;
 use crate::middleware::BlanketLayer;
 use crate::publish::PublishPipeline;
+use crate::publish::for_mount;
 use crate::redelivery::{
     AppliesDeclaration, DeclaredOn, DefaultCopies, NoCopies, PairCopies, PrepareCopy,
     ScopeDelivery, Undeclared, open_local_subscription,
@@ -35,7 +36,7 @@ use crate::shared::{StateRef, SubscriptionName, borrowed};
 use crate::{BatchSubscriber, Broker, Connected, RetryDeclaration, SubscriptionSource};
 
 use super::fold::{OpenLayered, RunRoutes, RunsBatches};
-use super::fold_plan::{Dispatched, UnboundRetry, require_kept_count};
+use super::fold_plan::{Dispatched, UnboundRetry, require_kept_count, tell_kept_left_out};
 use super::routes::{AttemptsCounted, BatchRoute, DeclaredRoute};
 use super::routes_inject::BatchInjectRoute;
 use super::routes_publish::BatchPublishingRoute;
@@ -490,7 +491,7 @@ macro_rules! open_batch_dispatched {
                     B,
                     <$route as OpenBatchRoute<B, State, Pipe>>::Source,
                     Pipe,
-                >>::pair(route.source(), connected, pipeline.clone())
+                >>::pair(route.source(), connected, for_mount(pipeline))
                 .await?;
                 let uncounted = <$route as AttemptsCounted<B, DefaultCopies>>::uncounted(&route);
                 let mut route = route
@@ -503,6 +504,7 @@ macro_rules! open_batch_dispatched {
                     >>::Copies,
                     _,
                 >(&route.name, &route.delivery.declaration, uncounted, path.as_ref())?;
+                tell_kept_left_out(&route.name, &route.delivery.declaration, path.as_ref());
                 Ok(OpenedBatchDispatch {
                     route,
                     plan,

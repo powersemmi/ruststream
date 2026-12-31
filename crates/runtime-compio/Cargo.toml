@@ -47,6 +47,10 @@ rusty-fork = "0.3.1"
 # The brokers the builder and the run tests mount handlers on: the tokio one to describe an app, the
 # local one, which needs no reactor, to run one.
 ruststream-memory = { workspace = true, features = ["std", "embassy", "alloc"] }
+# The log capture of the runtime's suites, which the tests of the startup warnings read.
+ruststream-core = { workspace = true, features = ["std", "tracing"] }
+tracing = { workspace = true, features = ["std"] }
+tracing-subscriber = { version = "0.3.22", default-features = false, features = ["fmt", "std", "registry"] }
 # Counts the allocations of the thread a closure runs on, so a test reads what a sleep or a delivery
 # costs.
 allocation-counter = "0.8.1"

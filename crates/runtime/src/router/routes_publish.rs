@@ -25,11 +25,13 @@ use serde::Serialize;
 #[cfg(ruststream_alloc)]
 use crate::codec::ActiveCodec as Codec;
 #[cfg(ruststream_alloc)]
+use crate::publish::for_mount;
+#[cfg(ruststream_alloc)]
 use crate::{BatchSubscriber, BuildBatchContext, BuildContext, PublishPolicy, Publisher, Settle};
 use crate::{Broker, Connected, SubscriptionSource};
-
 #[cfg(ruststream_alloc)]
-use crate::CopyPath;
+use crate::{CopyPath, ReplyLeaf};
+
 use crate::Meta;
 #[cfg(ruststream_alloc)]
 use crate::batch::AnswersBatches;
@@ -50,9 +52,10 @@ use crate::metadata::HandlerMetadata;
 use crate::metadata::PublishDescription;
 #[cfg(ruststream_alloc)]
 use crate::middleware::BlanketLayer;
+use crate::publish::{ForReply, PublishTransform};
 #[cfg(ruststream_alloc)]
 use crate::publish::{
-    ForReply, NamesDestination, PublishPipeline, PublishTransform, ReplyPublisher, TypedPublisher,
+    LeftOut, NamesDestination, PublishPipeline, Publishes, ReplyPublisher, TypedPublisher,
 };
 use crate::publishing::PublishingDef;
 #[cfg(ruststream_alloc)]
@@ -80,8 +83,7 @@ use crate::Serialized;
 /// What the reply position's transform stack does to the destination, projected against the
 /// publisher it runs over: [`Names`](crate::Names) where a transform decides where each
 /// reply goes, [`Reads`](crate::Reads) otherwise.
-#[cfg(ruststream_alloc)]
-type ReplyUse<Transforms, Cx, Options> =
+pub(super) type ReplyUse<Transforms, Cx, Options> =
     <Transforms as PublishTransform<ForReply<Cx>, Options>>::Destination;
 
 /// One reply-publishing registration whose reply travels the encoded wiring: the stack naming
@@ -313,7 +315,7 @@ where
         // The wrapped handler's type borrows the layer it was applied through, so it cannot leave
         // the startup factory: the runner applies `global` where it spawns the loop.
         let global = global.clone();
-        let pipeline = pipeline.clone();
+        let pipeline = for_mount(pipeline);
         // The reply's own description: the mount chain fixed the codec and the transforms, so
         // what the document says about the reply channel is settled here, once.
         #[cfg(ruststream_alloc)]
@@ -350,12 +352,21 @@ where
                     &scope,
                     &name,
                     setup,
-                    pipeline.clone(),
+                    for_mount(&pipeline),
                 )
                 .await?;
-                let injections = Def::Injections::resolve(extra, connected.as_ref(), &subscriber)
-                    .await
-                    .map_err(BoxError::from)?;
+                // Asked once the subscription is open: a broker may learn the envelope of a name
+                // by subscribing.
+                let named = <ReplyUse<Transforms, Def::Context, Leaf::Options>>::NAMES;
+                let destination = (!named).then(|| def.reply_name());
+                pipeline.warn_left_out(
+                    publisher.leaf(),
+                    LeftOut::new(&name, Publishes::Replies, destination),
+                );
+                let injections =
+                    Def::Injections::resolve(extra, connected.as_ref(), &subscriber, &name)
+                        .await
+                        .map_err(BoxError::from)?;
                 let handler = PublishingHandler {
                     def,
                     codec,
@@ -421,10 +432,9 @@ where
             policies,
             workers,
         } = self;
-        // See the encoded route for why the runner applies `global`. The pipeline travels along
-        // for shape, though a byte-for-byte reply never runs it.
+        // See the encoded route for why the runner applies `global`.
         let global = global.clone();
-        let pipeline = pipeline.clone();
+        let pipeline = for_mount(pipeline);
         // A byte-for-byte reply carries its own wire format and no transform stack, so the
         // position names no media type and settles no destination of its own.
         #[cfg(ruststream_alloc)]
@@ -456,12 +466,18 @@ where
                     &scope,
                     &name,
                     setup,
-                    pipeline.clone(),
+                    for_mount(&pipeline),
                 )
                 .await?;
-                let injections = Def::Injections::resolve(extra, connected.as_ref(), &subscriber)
-                    .await
-                    .map_err(BoxError::from)?;
+                // Asked once the subscription is open, as for an encoded reply.
+                pipeline.warn_left_out(
+                    &publisher,
+                    LeftOut::new(&name, Publishes::Replies, Some(def.reply_name())),
+                );
+                let injections =
+                    Def::Injections::resolve(extra, connected.as_ref(), &subscriber, &name)
+                        .await
+                        .map_err(BoxError::from)?;
                 let handler = PublishingHandler {
                     def,
                     codec,
@@ -521,7 +537,7 @@ where
         // Batch handlers are not wrapped by the per-message global stack, but they do pick up the
         // app's publish pipeline for their replies, so this whole mount is shared with the scope
         // rather than split per surface.
-        let pipeline = pipeline.clone();
+        let pipeline = for_mount(pipeline);
         let Self {
             source,
             def,
@@ -559,7 +575,7 @@ where
                     &scope,
                     &name,
                     setup,
-                    pipeline.clone(),
+                    for_mount(&pipeline),
                 )
                 .await?;
                 warn_ignored_reply_name(
@@ -574,9 +590,15 @@ where
                 #[cfg(not(feature = "testing"))]
                 let publisher = pairing.await;
                 let publisher = publisher.map_err(BoxError::from)?;
-                let injections = Def::Injections::resolve(extra, connected.as_ref(), &subscriber)
-                    .await
-                    .map_err(BoxError::from)?;
+                let destination = Some(def.reply_name());
+                pipeline.warn_left_out(
+                    publisher.leaf(),
+                    LeftOut::new(&name, Publishes::Replies, destination),
+                );
+                let injections =
+                    Def::Injections::resolve(extra, connected.as_ref(), &subscriber, &name)
+                        .await
+                        .map_err(BoxError::from)?;
                 let handler: BatchPublishingHandler<_, _, _, PP, Size> = BatchPublishingHandler {
                     def,
                     codec,
