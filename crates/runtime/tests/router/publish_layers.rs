@@ -32,7 +32,7 @@ struct Ready(Vec<u8>);
 
 /// Appends its letter to `x-seen`, so a message shows every layer it passed, in order.
 #[derive(Clone)]
-struct Tag(&'static str);
+pub(crate) struct Tag(pub(crate) &'static str);
 
 impl PublishLayer for Tag {
     async fn on_publish<'a, N: PublishPipeline, P: Publisher>(
@@ -142,7 +142,7 @@ fn covered(tag: &'static str) -> impl RouterDef<MemoryBroker> {
         .build()
 }
 
-async fn drive(tb: &TestApp<()>, names: &[&str]) {
+pub(crate) async fn drive<State: Send + Sync + 'static>(tb: &TestApp<State>, names: &[&str]) {
     for to in names {
         tb.message(&Order { id: 1 })
             .to(*to)
@@ -719,7 +719,7 @@ async fn a_retry_copy_to_a_publisher_without_headers_leaves_without_the_header_o
     broker.subscriber("layers.bare").assert_called(2);
     let published = broker.published::<Order>("layers.bare").assert_called(2);
     assert_eq!(published.messages()[1].headers().get_str("x-seen"), None);
-    let lost = captured.lines_with("publishing the message failed; message lost");
+    let lost = captured.lines_with("publishing the message failed and is not repeated");
     assert_eq!(lost, Vec::<String>::new());
     let lines = captured.lines_with("without the headers a publish layer left on it");
     assert_eq!(lines.len(), 1, "{lines:?}");

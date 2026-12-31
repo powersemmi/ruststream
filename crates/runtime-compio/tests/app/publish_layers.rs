@@ -13,8 +13,10 @@ use ruststream::runtime::{
     PublishPipeline, Router, RouterDef,
 };
 use ruststream::testing::compio::TestApp;
-use ruststream::{OutSlot, Outgoing, Publisher, subscriber};
+use ruststream::{OutSlot, Outgoing, Publisher, nonzero, subscriber};
 use serde::{Deserialize, Serialize};
+
+use super::bare::ByNamePublish;
 
 type Bus = LocalMemoryBroker<8>;
 
@@ -85,6 +87,17 @@ async fn again(_order: &Order, ctx: &mut Context<'_>) -> HandlerOutcome {
 
 #[subscriber(LocalMemorySource::new("layers.spent"))]
 async fn spent(_order: &Order) -> HandlerOutcome {
+    HandlerOutcome::retry()
+}
+
+/// Asks for a later copy every time; its copies go to its own name, which keeps no headers.
+#[subscriber(LocalMemorySource::new("bare.layers.again"))]
+async fn bare_again(_order: &Order) -> HandlerOutcome {
+    HandlerOutcome::retry_after(LATER)
+}
+
+#[subscriber(LocalMemorySource::new("layers.capped"))]
+async fn capped(_order: &Order) -> HandlerOutcome {
     HandlerOutcome::retry()
 }
 
@@ -186,6 +199,39 @@ fn the_scope_chain_runs_the_app_layer_once_on_a_slot_and_a_retry_copy() -> Resul
 
         assert_eq!(seen(&tb, "layers.sent"), ["a"]);
         assert_eq!(seen(&tb, "layers.again"), ["", "a"]);
+        tb.shutdown().await?;
+        Ok(())
+    })
+}
+
+#[test]
+fn a_retry_copy_and_a_dead_letter_leave_without_the_header_of_the_app_layer()
+-> Result<(), Box<dyn Error>> {
+    let app = RustStream::new(AppInfo::new("layers-headerless", "0.1.0"))
+        .publish_layer(Tag("a"))
+        .with_broker(Bus::new(), |b| {
+            b.include(bare_again)
+                .out_retry(ByNamePublish)
+                .include(capped)
+                .max_attempts(nonzero!(2u32))
+                .dead_letter("bare.layers.dead")
+                .out_retry(ByNamePublish)
+        });
+
+    Runtime::new()?.block_on(async {
+        let tb = TestApp::start(app).await?;
+        for to in ["bare.layers.again", "layers.capped"] {
+            tb.broker::<Bus>()
+                .message(&Order { id: 1 })
+                .to(to)
+                .publish()
+                .await?;
+        }
+        tb.advance(LATER).await?;
+
+        // The test's own publish is the first message on the queue, the copy the second.
+        assert_eq!(seen(&tb, "bare.layers.again"), ["", ""]);
+        assert_eq!(seen(&tb, "bare.layers.dead"), [""]);
         tb.shutdown().await?;
         Ok(())
     })

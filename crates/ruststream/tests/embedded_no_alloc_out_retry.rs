@@ -23,7 +23,8 @@ use ruststream::memory::local::{
     LocalMemoryPublisher, LocalMemorySource,
 };
 use ruststream::runtime::{
-    EmbeddedApp, HandlerOutcome, MountSteps, Mounts, Out, RETRY_COUNT_HEADER,
+    BoxError, EmbeddedApp, HandlerOutcome, MountSteps, Mounts, Out, Outgoing as WireOut,
+    PublishLayer, PublishNext, PublishPipeline, RETRY_COUNT_HEADER,
 };
 use ruststream::testing::Outcome;
 use ruststream::testing::embedded::TestApp;
@@ -160,7 +161,7 @@ impl PublishPolicy<ConnectedLocalMemoryBroker<4>> for BarePublish {
     }
 }
 
-/// A publisher that picks the envelope by name, and picks the one without headers.
+/// A publisher that picks the envelope by name: a `bare.` name keeps no headers, and refuses them.
 #[derive(Clone)]
 struct ByNameQueue(LocalMemoryPublisher<4>);
 
@@ -169,8 +170,8 @@ impl Publisher for ByNameQueue {
     type Error = io::Error;
     type Options = ();
 
-    fn carries_headers(&self, _destination: &str) -> bool {
-        false
+    fn carries_headers(&self, destination: &str) -> bool {
+        !destination.starts_with("bare.")
     }
 
     async fn send<'msg>(
@@ -179,6 +180,9 @@ impl Publisher for ByNameQueue {
         options: Option<&()>,
         by: FromFramework,
     ) -> PublishOutcome<'msg, io::Error, Form> {
+        if !self.carries_headers(msg.name()) && !msg.headers().is_empty() {
+            return Err(PublishMessageError::new(io::ErrorKind::Unsupported.into()));
+        }
         self.0
             .send(msg, options, by)
             .await
@@ -240,7 +244,7 @@ fn headed_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     })
 }
 
-#[subscriber(LocalMemorySource::new("uncounted"))]
+#[subscriber(LocalMemorySource::new("bare.uncounted"))]
 async fn on_uncounted(ask: &Ask) -> HandlerOutcome {
     let _ = ask.id;
     HandlerOutcome::retry_after(LATER)
@@ -254,6 +258,94 @@ fn uncounted_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
             .max_attempts(nonzero!(3u32))
             .out_retry(ByNamePublish)
             .retry_capacity::<1>()
+    })
+}
+
+/// Writes a header on everything it wraps.
+#[derive(Clone)]
+struct Trace;
+
+impl PublishLayer for Trace {
+    async fn on_publish<'a, N: PublishPipeline, P: Publisher>(
+        &'a self,
+        out: &'a mut WireOut<'_>,
+        next: PublishNext<'a, N, P>,
+    ) -> Result<(), BoxError> {
+        out.headers_mut().insert("trace", "on")?;
+        next.run(out).await
+    }
+}
+
+/// The bus of the layered scenario.
+static LAYERED_BUS: LocalMemoryBus<4> = LocalMemoryBus::new();
+
+/// Deliveries of the queue whose copies a layer wraps, and the dead letters that arrived.
+static LAYERED_SEEN: AtomicU32 = AtomicU32::new(0);
+static LAYERED_DEAD: AtomicU32 = AtomicU32::new(0);
+
+#[subscriber(LocalMemorySource::new("bare.layered"))]
+async fn on_layered(ask: &Ask) -> HandlerOutcome {
+    let _ = ask.id;
+    first_later(&LAYERED_SEEN)
+}
+
+/// Asks for every delivery again, so the cap sends it on.
+#[subscriber(LocalMemorySource::new("layered.capped"))]
+async fn on_layered_capped(ask: &Ask) -> HandlerOutcome {
+    let _ = ask.id;
+    HandlerOutcome::retry()
+}
+
+#[subscriber(LocalMemorySource::new("bare.layered.dead"))]
+async fn on_layered_dead(ask: &Ask) -> HandlerOutcome {
+    let _ = ask.id;
+    LAYERED_DEAD.fetch_add(1, Ordering::Relaxed);
+    HandlerOutcome::ack()
+}
+
+/// A header layer over copies and dead letters that go to names without headers.
+#[ruststream::app(runtime = embassy)]
+fn layered_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
+    EmbeddedApp::new().with_broker(bus, |b| {
+        b.with_codec(PostcardCodec)
+            .publish_layer(Trace)
+            .include(on_layered_dead)
+            .include(on_layered)
+            .out_retry(ByNamePublish)
+            .retry_capacity::<1>()
+            .include(on_layered_capped)
+            .max_attempts(nonzero!(2u32))
+            .dead_letter("bare.layered.dead")
+            .out_retry(ByNamePublish)
+            .retry_capacity::<1>()
+    })
+}
+
+#[test]
+fn a_retry_copy_and_a_dead_letter_leave_without_the_header_of_a_publish_layer()
+-> Result<(), Box<dyn Error>> {
+    block_on(async {
+        let tb = TestApp::start(layered_app(Bus::new(&LAYERED_BUS))).await?;
+        for to in ["bare.layered", "layered.capped"] {
+            tb.broker::<Bus>()
+                .message(&Sent(&[1]))
+                .to(to)
+                .publish()
+                .await?;
+        }
+        tb.advance(LATER).await?;
+        assert_eq!(
+            LAYERED_SEEN.load(Ordering::Relaxed),
+            2,
+            "the copy came back"
+        );
+        assert_eq!(
+            LAYERED_DEAD.load(Ordering::Relaxed),
+            1,
+            "the dead letter arrived"
+        );
+        tb.shutdown().await?;
+        Ok(())
     })
 }
 
