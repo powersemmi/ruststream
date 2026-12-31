@@ -35,8 +35,8 @@ below shows its attribute form and its manual form ([`subscriber`], [`Handle`]) 
   [`FailurePolicy`].
 - [Attempts](https://powersemmi.github.io/ruststream/latest/components/subscribers/retry-cap/):
   `max_attempts(n)` and `dead_letter(name)` end a message that keeps coming back. A cap above one
-  needs the broker's count or a retry header the subscription reads back, unless the broker moves
-  a spent delivery itself; one attempt needs no count.
+  needs something that counts the attempts:
+  [source of the count](https://powersemmi.github.io/ruststream/latest/components/subscribers/retry-cap/count-source/).
 - [Retry](https://powersemmi.github.io/ruststream/latest/components/subscribers/retry-destination/):
   the [`Retry`] slot a `retry_after` copy leaves through, and where it goes
   ([`RedeliveryAddressed`](crate::RedeliveryAddressed), [`NamedCopies`](crate::NamedCopies)).

@@ -46,7 +46,7 @@ stops the service and leaves the delivery unsettled, so a broker that redelivers
 the restart.
 
 An immediate [`retry()`](../components/subscribers/messages/handler-outcome.md) with no [attempt
-cap](../components/subscribers/retry-cap.md) and no dead letter declared is the broker's own
+cap](../components/subscribers/retry-cap/index.md) and no dead letter declared is the broker's own
 requeue. Under a declaration, a broker that counts its redeliveries still requeues, and the count is
 the broker's. On a broker that counts nothing, the runtime publishes a copy to the subscription's
 [retry address](../components/subscribers/retry-destination.md) instead and drops the original. The
@@ -62,7 +62,7 @@ copied there, and one without is rejected. A broker that moves a spent delivery 
 declaration at startup and applies it on its own.
 
 Elsewhere a cap above one attempt needs [a source of the
-count](../components/subscribers/retry-cap.md#a-source-of-the-count): the broker's own, or a header
+count](../components/subscribers/retry-cap/count-source.md): the broker's own, or a header
 on the copy that the subscription reads back. A registration with neither does not compile, or the
 service refuses to start. A copy sent where no headers are written is the payload alone.
 

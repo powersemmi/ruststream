@@ -260,6 +260,11 @@ impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
     /// has to name destinations that take headers, because a copy sent to any other name leaves
     /// without its count and is only logged as a warning.
     ///
+    /// A function generic over its descriptor that declares a cap or a dead letter also states in
+    /// its bounds how the descriptor sends retry copies, as
+    /// `S: SubscriptionSource<C, Copies = AddressedCopies>` with the connected type of the broker
+    /// for `C`.
+    ///
     /// # Examples
     ///
     /// ```

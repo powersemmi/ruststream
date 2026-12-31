@@ -44,7 +44,7 @@ Every subscription of a name receives every message.
 Nothing is kept for a later one, unless the broker is built with [`retaining`](./retention.md).
 
 A retry, or a delivery left without a settlement, comes back to the same subscriber.
-So does a [`retry_after`](../subscribers/messages/retry-after.md) delivery after its delay, and the [attempt cap](../subscribers/retry-cap.md) counts these redeliveries.
+So does a [`retry_after`](../subscribers/messages/retry-after.md) delivery after its delay, and the [attempt cap](../subscribers/retry-cap/index.md) counts these redeliveries.
 
 Clones of `MemoryBroker` share one bus and one shutdown.
 

@@ -65,7 +65,7 @@ The manual form takes a [`FailurePolicies`](api:ruststream::runtime::FailurePoli
 
 The panic policy settles the whole batch, with one outcome for every message.
 
-With `retry`, declare a [cap](./retry-cap.md) or use [`retry_after`](./messages/retry-after.md) instead.
+With `retry`, declare a [cap](./retry-cap/index.md) or use [`retry_after`](./messages/retry-after.md) instead.
 Otherwise a batch that panics every time comes back at once.
 The cap counts the panic for each message, and a message that reaches it goes to the dead letter.
 

@@ -14,7 +14,7 @@ Every delivery ends in one [outcome](../../components/subscribers/messages/handl
 [`ack`](api:ruststream::runtime::HandlerOutcome::ack) finishes it, [`drop`](api:ruststream::runtime::HandlerOutcome::drop) discards it, and [`retry`](api:ruststream::runtime::HandlerOutcome::retry) asks the broker to deliver it again.
 [`retry_after`](../../components/subscribers/messages/retry-after.md) delivers it again after a delay, without holding up the deliveries behind it.
 A retry that never succeeds would come back forever, so the mount site caps the attempts.
-Past the [cap](../../components/subscribers/retry-cap.md), the delivery goes to a dead-letter topic, where an operator or another service can look at it.
+Past the [cap](../../components/subscribers/retry-cap/index.md), the delivery goes to a dead-letter topic, where an operator or another service can look at it.
 
 ## The subscriber
 
