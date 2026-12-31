@@ -323,6 +323,11 @@ router's replies and copies. To run a publish layer once on every publish:
 
 A router merged into one that has the layer runs it twice on its replies and copies.
 
+A publish layer sets a header only where the message has none, so that a retry copy or a dead
+letter keeps the one it came with. A publisher that writes no headers at the destination refuses
+a message a layer gave one, so a layer that writes headers goes on the routers whose publishers
+take them. A retry copy or a dead letter leaves there as the payload alone, with a warning.
+
 Every impl of `PublishTransform<K, Options>` declares three things. What it **reads** is the
 position's kind: `ForReply<C>` hands it `PublishContext<'_, C>` (the delivery being answered - its
 channel, the incoming headers, the broker's typed per-delivery fields), `ForSlot` hands it

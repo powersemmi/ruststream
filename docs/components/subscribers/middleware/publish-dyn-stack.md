@@ -22,7 +22,7 @@ The layer has no macro form: the same impl serves both forms, and only the handl
 
 ## Example
 
-The layer writes one header on every message.
+The layer writes one header on every message that has none of that name.
 
 {/* single-form: a PublishDynLayer impl has no macro form; the same code serves the macro and the manual service */}
 ```rust reference="crates/ruststream/examples/publish_dyn_stack.rs#layer"

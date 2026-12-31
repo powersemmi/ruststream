@@ -110,8 +110,9 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
   A publisher that finds the envelope by name declares `Take` or `Lend` and overrides
   `carries_headers(destination)`, with an answer it already holds: the runtime asks when a
   subscription opens and for each retry copy and dead letter. A policy fixed to one envelope
-  declares `Bare<..>`. Where the answer is no, the copy is the payload alone, and a warning says the
-  delivery's headers stayed behind, where it had any beyond the retry count.
+  declares `Bare<..>`. Where the answer is no, the copy is the payload alone, and a warning says which
+  headers stayed behind: the delivery's, where it had any beyond the retry count, and those a
+  publish layer wrote.
 - What refuses a cap or a dead letter that nothing counts, on any subscription but `Counted` and
   `BrokerMoves`: the compiler where the subscription is `Bare<..>`, or where the publisher of the
   copies (`.out_retry(policy)`, else the `DefaultPublish` policy) is `Bare<..>`; the startup where

@@ -25,9 +25,13 @@ The chain is one type, with no dynamic call.
 A layer has no macro form: the same impl serves both forms, and only the handler differs.
 A chain chosen when the app starts goes into a [`PublishDynStack`](./publish-dyn-stack.md).
 
+Set a header only where the message has none, so that a retry copy or a dead letter keeps the one it came with.
+A publisher that writes no headers at the destination refuses a message a layer gave one, so put a layer that writes headers on the routers whose publishers take them.
+A [retry copy or a dead letter](../retry-destination.md) leaves for such a destination as the payload alone, with a warning.
+
 ## Example
 
-The layer names the service on every message it publishes.
+The layer names the service on every message that names none.
 
 {/* single-form: a PublishLayer impl has no macro form; the same code serves the macro and the manual service */}
 ```rust reference="crates/ruststream/examples/publish_layer.rs#layer"
