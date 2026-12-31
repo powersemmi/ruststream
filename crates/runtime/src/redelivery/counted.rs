@@ -276,20 +276,22 @@ pub(crate) fn require_count<Path: CopyPath>(
 
 /// Fits the headers of one copy to the envelope it leaves in. Where `publisher` keeps no headers
 /// at `destination` the copy is the payload alone: sent with them it would be refused, after the
-/// original was already dropped. The retry count going is expected; anything else is warned about.
+/// original was already dropped. The retry count and the publisher's own constants going is
+/// expected; anything else is warned about. Returns whether the destination keeps headers.
 pub(crate) fn headers_of_copy<Live: Publisher>(
     publisher: &Live,
     headers: &mut HeaderSet,
     subscription: &str,
     destination: &str,
-) {
+) -> bool {
     if publisher.carries_headers(destination) {
-        return;
+        return true;
     }
-    if headers
-        .iter()
-        .any(|(name, _)| !name.eq_ignore_ascii_case(RETRY_COUNT_HEADER))
-    {
+    let base = publisher.base_headers();
+    if headers.iter().any(|(name, value)| {
+        !name.eq_ignore_ascii_case(RETRY_COUNT_HEADER)
+            && base.and_then(|base| base.get(name)) != Some(value)
+    }) {
         warn!(
             target: "ruststream::dispatch",
             subscription = %subscription,
@@ -298,4 +300,5 @@ pub(crate) fn headers_of_copy<Live: Publisher>(
         );
     }
     *headers = HeaderSet::new();
+    false
 }

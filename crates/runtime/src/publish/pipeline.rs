@@ -111,6 +111,10 @@ pub trait PublishPipeline: MaybeSendSync {
             let mut out =
                 <P::Payload as PayloadForm>::rebuilt(destination.into(), payload, headers);
             out.mark_copy();
+            // The copy was kept with the constants its name takes; a layer may still rename it.
+            let (_, laid) =
+                base_for::<P::Payload>(send.base_headers(), || send.carries_headers(destination));
+            out.seed_base(laid);
             let sent = self.run(&mut out, send, options).await;
             sent.map_err(|error| {
                 let refused = Refusal::of(Self::copy_error(error), &mut out, places);
@@ -569,6 +573,8 @@ mod tests {
         use core::future::ready;
         use core::sync::atomic::{AtomicUsize, Ordering};
 
+        use std::sync::Mutex;
+
         use alloc::sync::Arc;
         use ruststream_core::{MaybeSend, Places};
         use thiserror::Error;
@@ -641,6 +647,71 @@ mod tests {
                 .await;
             assert!(sent.is_ok());
             assert_eq!(publisher.0.load(Ordering::Relaxed), 1);
+        }
+
+        /// [`ByName`] with a constant, keeping the last headers it sent.
+        #[derive(Clone)]
+        struct Based(HeaderSet, Arc<Mutex<HeaderSet>>);
+
+        impl Publisher for Based {
+            type Payload = Lend;
+            type Error = NoRoom;
+            type Options = ();
+
+            fn send<'msg>(
+                &self,
+                msg: OutgoingFor<'msg, Lend>,
+                _options: Option<&()>,
+                _by: FromFramework,
+            ) -> impl Future<Output = PublishOutcome<'msg, NoRoom, Lend>> + MaybeSend {
+                *self.1.lock().expect("not poisoned") = msg.headers().clone();
+                ready(Ok(()))
+            }
+
+            fn base_headers(&self) -> Option<&HeaderSet> {
+                Some(&self.0)
+            }
+
+            fn carries_headers(&self, destination: &str) -> bool {
+                !destination.starts_with("bare.")
+            }
+        }
+
+        /// Sends the message to a name with headers.
+        struct ToKept;
+
+        impl PublishLayer for ToKept {
+            const COUNTS_ON_HEADERS: bool = false;
+
+            async fn on_publish<'a, N: PublishPipeline, P: Publisher>(
+                &'a self,
+                out: &'a mut Outgoing<'_>,
+                next: PublishNext<'a, N, P>,
+            ) -> Result<(), BoxError> {
+                out.set_name("jobs");
+                next.run(out).await
+            }
+        }
+
+        #[tokio::test]
+        async fn a_kept_copy_a_layer_moves_from_a_bare_name_takes_the_constants() {
+            let mut base = HeaderSet::new();
+            base.insert("tenant", "acme");
+            let publisher = Based(base, Arc::default());
+            let pipeline = PublishStack::new(ToKept, PublishIdentity);
+            let sent = pipeline
+                .send_copy(
+                    &publisher,
+                    "bare.jobs",
+                    b"job",
+                    HeaderSet::new(),
+                    None,
+                    Places::none(),
+                )
+                .await;
+            assert!(sent.is_ok());
+            let headers = publisher.1.lock().expect("not poisoned");
+            assert_eq!(headers.get_str("tenant"), Some("acme"));
         }
 
         #[tokio::test]
