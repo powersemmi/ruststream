@@ -129,6 +129,9 @@ below shows its attribute form and its manual form ([`subscriber`], [`Handle`]) 
 - [Requester](https://powersemmi.github.io/ruststream/latest/components/subscribers/publishing/publishers/request-reply/):
   [`Requester`](crate::Requester), a request sent with [`PublishBuilder::request`] and its
   response, [`SentRequest::response`], read with the codec [`RouterWith::response_codec`] names.
+  Pages of their own cover the
+  [response codec](https://powersemmi.github.io/ruststream/latest/components/subscribers/publishing/publishers/request-reply/response-codec/)
+  and [several responses](https://powersemmi.github.io/ruststream/latest/components/subscribers/publishing/publishers/request-reply/several-responses/).
 
 ## Transforms
 

@@ -11,7 +11,7 @@ import TabItem from '@theme/TabItem';
 
 [`ToRequester`](api:ruststream::runtime::ToRequester) sends a reply to the address the request names, with the request's correlation id, so a responding handler only returns the response.
 
-A [`Requester`](../publishers/request-reply.md) sends its request with two headers: `reply-to`, the address of the response, and `correlation-id`, where its broker matches responses by it.
+A [`Requester`](../publishers/request-reply/index.md) sends its request with two headers: `reply-to`, the address of the response, and `correlation-id`, where its broker matches responses by it.
 The transform reads both off the delivery and copies neither.
 It is a [naming transform](./naming-transform.md), so the reply type leaves its destination open: it derives `Outgoing` without a `name`.
 The reply to a message that names no address goes to the name of the mount site, which is also what the generated document reports.

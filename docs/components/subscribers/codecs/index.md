@@ -33,8 +33,7 @@ A reply takes the default codec unless `.out_reply(policy).codec(codec)` names a
 An `Out` slot takes `.out(marker, policy).codec(codec)`; without it a slot encodes with the codec of the router or scope it is mounted in, not the default codec a reply falls back to.
 A single publish takes `.with_codec(codec)` on the builder.
 
-The responses to the requests a slot sends through a [`Requester`](../publishing/publishers/request-reply.md) are read with the codec that encoded the request.
-`.response_codec(codec)` on the slot names another for them, and `.request().codec(codec)` names one for a single response.
+The responses to a [`Requester`](../publishing/publishers/request-reply/index.md) slot are read with the codec that encoded the request, unless the service names a [response codec](../publishing/publishers/request-reply/response-codec.md).
 
 A payload that does not decode never reaches the body.
 The subscriber's `on_failure(decode = ..)` [policy](../failure-policy.md) settles it, a drop by default.
