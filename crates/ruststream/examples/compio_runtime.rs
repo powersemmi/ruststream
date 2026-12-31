@@ -16,6 +16,7 @@ use ruststream::runtime::HandlerOutcome;
 use ruststream::runtime::compio::{App, AppInfo, Core, RustStream};
 use ruststream::{Outgoing, subscriber};
 
+// --8<-- [start:placement]
 /// Up to four orders are confirmed at once, on the cores the app places the workers on.
 #[subscriber(LocalMemorySource::new("orders"), workers(4), reply)]
 async fn confirm(order: &Order, Ctx(core): Ctx<Core>) -> Confirmation {
@@ -31,6 +32,7 @@ async fn audit(order: &Order) -> HandlerOutcome {
     tracing::info!(order.id, "audited");
     HandlerOutcome::ack()
 }
+// --8<-- [end:placement]
 
 #[ruststream::app(runtime = compio, cores = 4)]
 fn app() -> impl App {
