@@ -69,7 +69,8 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
   of that format, where the descriptor's `Copies` does not already say so with `Bare<..>`. Its
   cap above one then needs the broker's count, and the startup refuses it otherwise. A wrapper over
   a subscriber passes the wrapped one's answer on. `harness::lifecycle` holds the subscription to
-  it; call it once per format, with the source of that format.
+  it; call it once per format, with the source of that format. Where the subscription reads
+  headers, give the check a publisher that writes them: it fails over one that does not.
 - `Counted<..>`, over `AddressedCopies`, `NamedCopies` or either under `Bare`: your broker counts
   the deliveries of the subscription and reports the number in `redelivery_count()`. Declare it
   only where the number grows through `nack(true)` and through a `nack_after` of the broker's own

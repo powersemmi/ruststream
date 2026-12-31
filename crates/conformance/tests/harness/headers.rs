@@ -9,12 +9,16 @@ use futures::{Stream, StreamExt};
 use ruststream::conformance::{harness, retry};
 use ruststream::memory::{ConnectedMemoryBroker, MemoryBroker, MemorySource, MemorySubscriber};
 use ruststream::{
-    AckError, AddressedCopies, ConnectedBroker, Counted, CountsDeliveries, Headers,
-    IncomingMessage, RedeliveryAddress, RedeliveryAddressed, Settle, Subscriber,
-    SubscriptionSource,
+    AckError, AddressedCopies, Bare, BytesMut, ConnectedBroker, Counted, CountsDeliveries,
+    FromFramework, Headers, IncomingMessage, OutgoingMessage, PublishOutcome, Publisher,
+    RedeliveryAddress, RedeliveryAddressed, Settle, Subscriber, SubscriptionSource, Take,
 };
 use ruststream_core::MaybeSend;
-use ruststream_memory::local::{ConnectedLocalMemoryBroker, LocalMemoryBroker, LocalMemorySource};
+use ruststream_memory::local::{
+    ConnectedLocalMemoryBroker, LocalMemoryBroker, LocalMemoryError, LocalMemoryPublisher,
+    LocalMemorySource,
+};
+use ruststream_memory::{MemoryError, MemoryPublisher};
 
 /// A subscription's format: what it says of headers, and whether its deliveries carry them.
 trait Format: 'static {
@@ -179,6 +183,88 @@ impl<F: Format> CountsDeliveries<ConnectedMemoryBroker> for Uncounted<F> {
     }
 }
 
+/// A publisher of an envelope without headers: it refuses a message that has them.
+#[derive(Clone)]
+struct Unwritten<P>(P);
+
+/// The same, told by the type of the publisher.
+#[derive(Clone)]
+struct BareOnly(MemoryPublisher);
+
+macro_rules! unwritten {
+    ($inner:ty, $error:ty) => {
+        impl Publisher for Unwritten<$inner> {
+            type Payload = Take;
+            type Error = $error;
+            type Options = ();
+
+            async fn send<'msg>(
+                &self,
+                msg: OutgoingMessage<'msg, BytesMut>,
+                options: Option<&()>,
+                by: FromFramework,
+            ) -> PublishOutcome<'msg, $error, Take> {
+                if msg.headers().iter().next().is_some() {
+                    return Err(<$error>::ShutDown.into());
+                }
+                self.0.send(msg, options, by).await
+            }
+
+            fn carries_headers(&self, _destination: &str) -> bool {
+                false
+            }
+        }
+    };
+}
+
+unwritten!(MemoryPublisher, MemoryError);
+unwritten!(LocalMemoryPublisher<16>, LocalMemoryError);
+
+impl Publisher for BareOnly {
+    type Payload = Bare<Take>;
+    type Error = MemoryError;
+    type Options = ();
+
+    async fn send<'msg>(
+        &self,
+        msg: OutgoingMessage<'msg, BytesMut>,
+        options: Option<&()>,
+        by: FromFramework,
+    ) -> PublishOutcome<'msg, MemoryError, Bare<Take>> {
+        if msg.headers().iter().next().is_some() {
+            return Err(MemoryError::ShutDown.into());
+        }
+        let (name, payload, _) = msg.into_parts();
+        self.0
+            .send(OutgoingMessage::produced(name, payload), options, by)
+            .await
+    }
+}
+
+async fn ladder_over<F: Format, Pub: Publisher + 'static>(
+    publisher: fn(&ConnectedMemoryBroker) -> Pub,
+) {
+    Box::pin(harness::lifecycle(
+        MemoryBroker::new,
+        |name| Formatted::<F, _>::new(MemorySource::new(name)),
+        publisher,
+    ))
+    .await;
+}
+
+fn unwritten(connected: &ConnectedMemoryBroker) -> Unwritten<MemoryPublisher> {
+    Unwritten(connected.publisher())
+}
+
+async fn local_ladder_over_unwritten<F: Format>() {
+    harness::local_lifecycle(
+        LocalMemoryBroker::<16>::new,
+        |name| Formatted::<F, _>::new(LocalMemorySource::new(name)),
+        |connected: &ConnectedLocalMemoryBroker<16>| Unwritten(connected.publisher()),
+    )
+    .await;
+}
+
 async fn ladder_in<F: Format>() {
     Box::pin(harness::lifecycle(
         MemoryBroker::new,
@@ -231,6 +317,40 @@ async fn a_local_subscription_that_drops_the_headers_it_says_it_reads_fails() {
 #[should_panic(expected = "says it reads no headers, and the delivery carries")]
 async fn a_local_subscription_that_hands_out_headers_it_says_it_does_not_read_fails() {
     local_ladder_in::<Leaking>().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_headerless_format_passes_the_ladder_over_a_publisher_that_writes_no_headers() {
+    ladder_over::<Plain, _>(unwritten).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[should_panic(expected = "the publisher the check was given writes none")]
+async fn a_subscription_that_forgot_it_reads_no_headers_fails() {
+    ladder_over::<Dropping, _>(unwritten).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[should_panic(expected = "the publisher the check was given writes none")]
+async fn a_publisher_of_a_type_without_headers_cannot_check_a_subscription_that_reads_them() {
+    ladder_over::<Dropping, _>(|connected| BareOnly(connected.publisher())).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[should_panic(expected = "the publisher the check was given writes none")]
+async fn a_headed_format_is_not_checked_over_a_publisher_that_writes_no_headers() {
+    ladder_over::<Headed, _>(unwritten).await;
+}
+
+#[tokio::test]
+async fn a_local_headerless_format_passes_over_a_publisher_that_writes_no_headers() {
+    local_ladder_over_unwritten::<Plain>().await;
+}
+
+#[tokio::test]
+#[should_panic(expected = "the publisher the check was given writes none")]
+async fn a_local_subscription_that_forgot_it_reads_no_headers_fails() {
+    local_ladder_over_unwritten::<Dropping>().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
