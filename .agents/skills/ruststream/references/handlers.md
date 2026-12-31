@@ -65,7 +65,8 @@ included. Either the broker counts the deliveries of the subscription and the su
 it, or the retry copy carries the count in a header that the subscription reads back. A broker that
 moves a spent delivery itself needs neither. Where the types at the mount site say that nothing
 counts, the registration does not compile. Where only a destination name or a subscription mode
-says so, the service refuses to start, and the error names the remedy. The remedies:
+says so, the service refuses to start, and the error names the remedy: the broker crate's own
+where its mode says why it keeps no count, one of these otherwise. The remedies:
 
 - name a publisher that writes headers with `.out_retry(policy)` after the declaration, or remove
   the `.out_retry(..)` that names one without them;

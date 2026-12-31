@@ -254,86 +254,81 @@ async fn refusal(app: EmbeddedApp<impl Mounts>, control: &Control) -> Option<Str
     }
 }
 
-/// Which side of a registration has no headers.
+/// What the refusal says after `nothing counts the attempts.`, before its last way out.
 #[derive(Clone, Copy)]
-enum NoHeaders<'a> {
-    /// The publisher of the copies, at this destination.
+enum Why<'a> {
+    /// The source says nothing, and the publisher of the copies writes no headers at this
+    /// destination.
     Publisher(&'a str),
-    /// The subscription, which reads the payload alone.
-    Subscription,
+    /// The source gives its reason.
+    Told(&'a str),
 }
 
-/// Holds a refusal to the text that names the registration's problem. Without `alloc` the text
-/// goes to the log, and the error carries the name of the step that refused.
-fn assert_refused(outcome: Option<&str>, side: NoHeaders<'_>, broker: &str) {
+/// Holds a refusal of `subscription` to its whole text. Without `alloc` the text goes to the log,
+/// and the error carries the name of the step that refused.
+fn assert_refused(outcome: Option<&str>, subscription: &str, why: Why<'_>) {
     let text = outcome.expect("the app is refused at startup");
     if cfg!(feature = "alloc") {
-        let (header, remedy) = match side {
-            NoHeaders::Publisher(destination) => (
-                format!("a retry copy to `{destination}` is sent without headers"),
-                "Name a publisher that writes headers with `.out_retry(policy)`",
+        let why = match why {
+            Why::Publisher(destination) => format!(
+                "The broker's count: this subscription does not declare that the broker counts \
+                 its deliveries. The retry header: a retry copy to `{destination}` is sent \
+                 without headers. Name a publisher that writes headers with `.out_retry(policy)` \
+                 after the declaration, or remove the `.out_retry(..)` that names one without \
+                 them. Or subscribe in a mode in which the broker counts the deliveries itself, \
+                 if the subscription has one. Or, where the subscription reads the payload alone, \
+                 read it in a format with headers, if the broker offers one; no publisher named \
+                 with `.out_retry(..)` helps there. "
             ),
-            NoHeaders::Subscription => (
-                "this subscription reads the payload alone, so a count in a header never comes \
-                 back to it"
-                    .to_owned(),
-                "no publisher named with `.out_retry(..)` helps here",
-            ),
+            Why::Told(reason) => format!("{reason}. "),
         };
-        let why = format!(
-            "`max_attempts(3)` cannot be applied: nothing counts the attempts. The broker's \
-             count: {broker}. The retry header: {header}. "
+        assert_eq!(
+            text,
+            format!(
+                "subscription `{subscription}`: `max_attempts(3)` cannot be applied: nothing \
+                 counts the attempts. {why}Or remove `.max_attempts(..)` and `.dead_letter(..)`: \
+                 a dead letter needs the count as a cap does"
+            ),
+            "the refusal of `{subscription}`"
         );
-        assert!(text.contains(&why), "{text}");
-        assert!(text.contains(remedy), "{text}");
     } else {
         assert!(text.contains("retry count"), "{text}");
     }
 }
 
-const UNCOUNTED: &str = "this subscription does not declare that the broker counts its deliveries";
-
 async fn check_refusals(stand: &'static Stand) {
     let [first, second, third, fourth, fifth, sixth] = &stand.refused;
 
     let outcome = refusal(by_default(Bus::new()), first).await;
-    assert_refused(
-        outcome.as_deref(),
-        NoHeaders::Publisher("bare.jobs"),
-        UNCOUNTED,
-    );
+    assert_refused(outcome.as_deref(), "bare.jobs", Why::Publisher("bare.jobs"));
     passed("a default publisher that drops headers by name is refused");
 
     let outcome = refusal(batch_by_default(Bus::new()), second).await;
     assert_refused(
         outcome.as_deref(),
-        NoHeaders::Publisher("bare.batches"),
-        UNCOUNTED,
+        "bare.batches",
+        Why::Publisher("bare.batches"),
     );
     passed("a batch registration is refused as a single one is");
 
     let outcome = refusal(named(Bus::new()), third).await;
-    assert_refused(
-        outcome.as_deref(),
-        NoHeaders::Publisher("bare.later"),
-        UNCOUNTED,
-    );
+    assert_refused(outcome.as_deref(), "bus/jobs", Why::Publisher("bare.later"));
     passed("a publisher named for the copies is asked about the name it sends to");
 
     let outcome = refusal(named_batch(Bus::new()), fourth).await;
     assert_refused(
         outcome.as_deref(),
-        NoHeaders::Publisher("bare.later"),
-        UNCOUNTED,
+        "bus/batches",
+        Why::Publisher("bare.later"),
     );
     passed("a batch registration with a named publisher is refused");
 
     let outcome = refusal(fresh(Bus::new()), fifth).await;
-    assert_refused(outcome.as_deref(), NoHeaders::Publisher("bus/fresh"), FRESH);
+    assert_refused(outcome.as_deref(), "bus/fresh", Why::Told(FRESH));
     passed("a mode that keeps no count is refused with its reason");
 
     let outcome = refusal(bare_fresh(Bus::new()), sixth).await;
-    assert_refused(outcome.as_deref(), NoHeaders::Subscription, FRESH);
+    assert_refused(outcome.as_deref(), "bus/bare-fresh", Why::Told(FRESH));
     passed("headers on a copy do not count where the subscription never reads them");
 }
 

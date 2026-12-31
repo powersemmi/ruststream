@@ -189,37 +189,31 @@ impl fmt::Display for CopiesTo {
     }
 }
 
-/// Why no header counts the deliveries: which side of the registration has no headers.
+/// What a refusal says of its registration before the way out every one of them has.
 #[derive(Debug)]
-enum HeaderFault {
-    /// The publisher of the retry copies writes none at this destination.
+enum Why {
+    /// The source's own reason, which names its way out: the general advice could contradict it.
+    Told(&'static str),
+    /// No reason, and the publisher of the retry copies writes no headers at this destination.
     Publisher(CopiesTo),
-    /// The subscription reads the payload alone, whichever publisher sends the copies.
-    Subscription,
 }
 
-impl fmt::Display for HeaderFault {
+impl fmt::Display for Why {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("The retry header: ")?;
         match self {
+            Self::Told(reason) => write!(f, "{reason}. "),
             Self::Publisher(destination) => write!(
                 f,
-                "a retry copy to {destination} is sent without headers. Name a publisher that \
-                 writes headers with `.out_retry(policy)` after the declaration, or remove the \
-                 `.out_retry(..)` that names one without them. Or subscribe in a mode in which \
-                 the broker counts the deliveries itself, if the subscription has one. "
-            )?,
-            Self::Subscription => f.write_str(
-                "this subscription reads the payload alone, so a count in a header never comes \
-                 back to it. Subscribe in a mode in which the broker counts the deliveries \
-                 itself, if the subscription has one. Or read it in a format with headers, if \
-                 the broker offers one; no publisher named with `.out_retry(..)` helps here. ",
-            )?,
+                "The broker's count: this subscription does not declare that the broker counts \
+                 its deliveries. The retry header: a retry copy to {destination} is sent without \
+                 headers. Name a publisher that writes headers with `.out_retry(policy)` after \
+                 the declaration, or remove the `.out_retry(..)` that names one without them. Or \
+                 subscribe in a mode in which the broker counts the deliveries itself, if the \
+                 subscription has one. Or, where the subscription reads the payload alone, read \
+                 it in a format with headers, if the broker offers one; no publisher named with \
+                 `.out_retry(..)` helps there. "
+            ),
         }
-        f.write_str(
-            "Or remove `.max_attempts(..)` and `.dead_letter(..)`: a dead letter needs the count \
-             as a cap does",
-        )
     }
 }
 
@@ -230,14 +224,13 @@ impl fmt::Display for HeaderFault {
 #[derive(Debug, Error)]
 #[error(
     "subscription `{subscription}`: {declared} cannot be applied: nothing counts the attempts. \
-     The broker's count: {broker}. {header}"
+     {why}Or remove `.max_attempts(..)` and `.dead_letter(..)`: a dead letter needs the count as \
+     a cap does"
 )]
 pub(crate) struct UncountedRetryError {
     subscription: CopiedName,
     declared: Declared,
-    /// Why the broker's own count does not stand in.
-    broker: &'static str,
-    header: HeaderFault,
+    why: Why,
 }
 
 /// Whether the broker's count is one a cap reads: the copy path promises it and the descriptor's
@@ -272,14 +265,12 @@ pub(crate) fn require_count<Path: CopyPath>(
             max_attempts: declaration.max_attempts(),
             dead_letter: declaration.dead_letter().is_some(),
         },
-        broker: uncounted
-            .filter(|_| Path::COUNTS)
-            .unwrap_or("this subscription does not declare that the broker counts its deliveries"),
-        header: if Path::READS_HEADERS {
-            HeaderFault::Publisher(CopiesTo(destination.map(diagnostic_name)))
-        } else {
-            HeaderFault::Subscription
-        },
+        // Without a reason only the publisher can be at fault: a `Bare` path that is not
+        // `Counted` does not compile under a declaration.
+        why: uncounted.filter(|_| Path::COUNTS).map_or_else(
+            || Why::Publisher(CopiesTo(destination.map(diagnostic_name))),
+            Why::Told,
+        ),
     })
 }
 

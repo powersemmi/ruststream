@@ -31,25 +31,43 @@ use crate::retry::envelope::{BarePublish, ByNamePublish, ManyQueues, ToBare};
 
 const DELAY: Duration = Duration::from_secs(5);
 
-/// Why the fresh mode of [`Moded`] keeps no count.
-const FRESH: &str = "the `fresh` mode hands an entry out once";
+/// Why the fresh mode of [`Moded`] keeps no count, and the way out.
+const FRESH: &str = "The `fresh` mode hands an entry out once. Subscribe in the counting mode, or \
+                     publish the copies through a publisher that writes headers";
 
-/// Why the restarting mode of [`Moded`] keeps no count.
-const RESTARTS: &str = "the `restarting` mode starts the count over with each copy";
+/// Why the restarting mode of [`Moded`] keeps no count, and the way out.
+const RESTARTS: &str = "The `restarting` mode starts the count over with each copy. Subscribe in \
+                        the counting mode";
 
-/// What every refusal ends with: the ways out.
+/// What the list mode of [`Moded`] says, as the Redis crate does of a list read through `NoOp`.
+const LIST: &str = "Redis keeps no count of how often a list element was delivered, and this \
+                    subscription reads the payload alone (an envelope without headers, such as \
+                    `NoOp`). Give it an envelope with headers, which its producers write too";
+
+/// The way out every refusal ends with.
+const REMOVE: &str = "Or remove `.max_attempts(..)` and `.dead_letter(..)`: a dead letter needs \
+                      the count as a cap does";
+
+/// What a refusal says where the source gives no reason, before the header's side.
+const UNEXPLAINED: &str = "The broker's count: this subscription does not declare that the broker \
+                           counts its deliveries. The retry header: ";
+
+/// The general advice where the publisher of the copies writes no headers.
 const PUBLISHER_WAYS: &str = "Name a publisher that writes headers with `.out_retry(policy)` \
                               after the declaration, or remove the `.out_retry(..)` that names \
                               one without them. Or subscribe in a mode in which the broker \
-                              counts the deliveries itself, if the subscription has one. Or \
-                              remove `.max_attempts(..)` and `.dead_letter(..)`: a dead letter \
-                              needs the count as a cap does";
+                              counts the deliveries itself, if the subscription has one. Or, \
+                              where the subscription reads the payload alone, read it in a format \
+                              with headers, if the broker offers one; no publisher named with \
+                              `.out_retry(..)` helps there. ";
 
-const SUBSCRIPTION_WAYS: &str = "Subscribe in a mode in which the broker counts the deliveries \
-                                 itself, if the subscription has one. Or read it in a format with \
-                                 headers, if the broker offers one; no publisher named with \
-                                 `.out_retry(..)` helps here. Or remove `.max_attempts(..)` and \
-                                 `.dead_letter(..)`: a dead letter needs the count as a cap does";
+/// The whole text of a refusal of `declared` on `subscription`, which says `why`.
+fn refused(subscription: &str, declared: &str, why: &str) -> String {
+    format!(
+        "subscription failed: subscription `{subscription}`: {declared} cannot be applied: \
+         nothing counts the attempts. {why}{REMOVE}"
+    )
+}
 
 /// Whether the broker counts the deliveries of a [`Moded`] subscription.
 #[derive(Debug, Clone, Copy)]
@@ -61,6 +79,8 @@ enum Mode {
     /// Every delivery reports itself as the first one, as where the broker's count belongs to the
     /// copy it reads; the broker holds none back for a delay.
     Restarting,
+    /// A list element: no count, and no delay held by the broker.
+    List,
 }
 
 /// A counted descriptor with a mode that keeps no count, on the copy path `Path`.
@@ -120,6 +140,7 @@ impl<Path: CountedPath + 'static> CountsDeliveries<ConnectedMemoryBroker> for Mo
             Mode::Counting => None,
             Mode::Fresh => Some(FRESH),
             Mode::Restarting => Some(RESTARTS),
+            Mode::List => Some(LIST),
         }
     }
 }
@@ -167,7 +188,7 @@ impl IncomingMessage for ModedMessage {
     fn redelivery_count(&self) -> Option<u64> {
         match self.mode {
             Mode::Counting => self.inner.redelivery_count(),
-            Mode::Fresh => None,
+            Mode::Fresh | Mode::List => None,
             Mode::Restarting => Some(1),
         }
     }
@@ -189,7 +210,7 @@ impl Settle for ModedMessage {
     async fn nack_after(self, delay: Duration) -> Result<(), AckError> {
         match self.mode {
             Mode::Counting => self.inner.nack_after(delay).await,
-            Mode::Fresh | Mode::Restarting => Err(AckError::Unsupported),
+            Mode::Fresh | Mode::Restarting | Mode::List => Err(AckError::Unsupported),
         }
     }
 }
@@ -215,6 +236,11 @@ async fn fresh_alone(_order: &Order) -> HandlerOutcome {
 
 #[subscriber(ManyNamed::new("refusal.many", Mode::Fresh))]
 async fn fresh_many(_order: &Order) -> HandlerOutcome {
+    HandlerOutcome::ack()
+}
+
+#[subscriber(AloneAddressed::new("jobs", Mode::List))]
+async fn list_alone(_order: &Order) -> HandlerOutcome {
     HandlerOutcome::ack()
 }
 
@@ -295,12 +321,13 @@ async fn a_cap_is_refused_where_the_publisher_keeps_no_headers_at_the_destinatio
 
     assert_eq!(
         error,
-        format!(
-            "subscription failed: subscription `bare.refusal`: `max_attempts(3)` and \
-             `dead_letter(..)` cannot be applied: nothing counts the attempts. The broker's \
-             count: this subscription does not declare that the broker counts its deliveries. \
-             The retry header: a retry copy to `bare.refusal` is sent without headers. \
-             {PUBLISHER_WAYS}"
+        refused(
+            "bare.refusal",
+            "`max_attempts(3)` and `dead_letter(..)`",
+            &format!(
+                "{UNEXPLAINED}a retry copy to `bare.refusal` is sent without headers. \
+                 {PUBLISHER_WAYS}"
+            ),
         )
     );
 }
@@ -316,9 +343,16 @@ async fn a_lone_dead_letter_is_refused_as_a_cap_is() {
     )
     .await;
 
-    assert!(
-        error.contains("subscription `bare.refusal`: `dead_letter(..)` cannot be applied"),
-        "{error}"
+    assert_eq!(
+        error,
+        refused(
+            "bare.refusal",
+            "`dead_letter(..)`",
+            &format!(
+                "{UNEXPLAINED}a retry copy to `bare.refusal` is sent without headers. \
+                 {PUBLISHER_WAYS}"
+            ),
+        )
     );
 }
 
@@ -350,12 +384,9 @@ async fn a_counted_descriptor_in_a_mode_that_keeps_no_count_is_refused_with_its_
     )
     .await;
 
-    assert!(
-        error.contains(&format!(
-            "The broker's count: {FRESH}. The retry header: a retry copy to `refusal.fresh` \
-             is sent without headers. {PUBLISHER_WAYS}"
-        )),
-        "{error}"
+    assert_eq!(
+        error,
+        refused("refusal.fresh", "`max_attempts(3)`", &format!("{FRESH}. "))
     );
 }
 
@@ -370,13 +401,29 @@ async fn a_subscription_that_reads_the_payload_alone_is_refused_whatever_publish
     )
     .await;
 
-    assert!(
-        error.contains(&format!(
-            "cannot be applied: nothing counts the attempts. The broker's count: {FRESH}. The \
-             retry header: this subscription reads the payload alone, so a count in a header \
-             never comes back to it. {SUBSCRIPTION_WAYS}"
-        )),
-        "{error}"
+    assert_eq!(
+        error,
+        refused("refusal.alone", "`max_attempts(3)`", &format!("{FRESH}. "))
+    );
+}
+
+#[tokio::test]
+async fn a_reason_is_printed_with_no_general_advice_after_it() {
+    let error = refusal(
+        RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
+            b.include(list_alone).max_attempts(nonzero!(3u32))
+        }),
+    )
+    .await;
+
+    assert_eq!(
+        error,
+        "subscription failed: subscription `jobs`: `max_attempts(3)` cannot be applied: \
+         nothing counts the attempts. Redis keeps no count of how often a list element was \
+         delivered, and this subscription reads the payload alone (an envelope without headers, \
+         such as `NoOp`). Give it an envelope with headers, which its producers write too. Or \
+         remove `.max_attempts(..)` and `.dead_letter(..)`: a dead letter needs the count as a \
+         cap does"
     );
 }
 
@@ -420,9 +467,9 @@ async fn a_destination_a_transform_names_is_judged_by_the_payload_form() {
         }),
     )
     .await;
-    assert!(
-        error.contains("a retry copy to a destination named per delivery is sent without headers"),
-        "{error}"
+    assert_eq!(
+        error,
+        refused("refusal.many", "`max_attempts(3)`", &format!("{FRESH}. "))
     );
 }
 

@@ -391,7 +391,10 @@ impl CountsDeliveries<ConnectedMyBroker> for MyStream {
     fn uncounted(&self) -> Option<&'static str> {
         match self.mode {
             ReadMode::Pending => None,
-            ReadMode::Fresh => Some("the `fresh` read mode hands an entry out once"),
+            ReadMode::Fresh => Some(
+                "The `fresh` read mode hands an entry out once. Read in the `pending` mode, or \
+                 name a publisher that writes headers with `.out_retry(policy)`",
+            ),
         }
     }
 }
