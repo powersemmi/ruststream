@@ -11,7 +11,7 @@ import TabItem from '@theme/TabItem';
 
 A test sees both sides of a request: the handler that sends it, the subscriber that responds, and what happens when nobody does.
 
-A request a handler sends through a [`Requester`](../../subscribers/publishing/publishers/request-reply.md) slot goes to the subscriber mounted on its name, like any message, and the response comes back to the waiting handler.
+A request a handler sends through a [`Requester`](../../subscribers/publishing/publishers/request-reply/index.md) slot goes to the subscriber mounted on its name, like any message, and the response comes back to the waiting handler.
 Both run in one [`TestApp`](api:ruststream::testing::TestApp), on the production app and the in-process form of its broker.
 The request is in the [record](./records/subscriber.md) of that subscriber, and in the record of the [slot](./records/out.md) it left through.
 A request is also a message a test may publish: the responding handler then replies to the name of its mount site, because a published request names no address.

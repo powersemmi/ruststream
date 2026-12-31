@@ -12,7 +12,7 @@ import TabItem from '@theme/TabItem';
 
 The response to a request is the `reply` of the `send` operation it leaves through: the document lists every message that may come back.
 
-A type with `#[outgoing(response = ..)]` in a slot's `#[publishes(..)]` list is a request, sent through a [`Requester`](../../subscribers/publishing/publishers/request-reply.md).
+A type with `#[outgoing(response = ..)]` in a slot's `#[publishes(..)]` list is a request, sent through a [`Requester`](../../subscribers/publishing/publishers/request-reply/index.md).
 Its `send` operation carries a [`reply`](api:ruststream::asyncapi::OperationReply) object with the messages of the response: one, or every variant of a [message set](./message-sets.md).
 The responses have a channel of their own, named after the request's with `.response` behind it.
 Its address is `null`, because the broker opens one with each request.

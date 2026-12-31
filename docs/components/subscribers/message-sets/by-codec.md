@@ -23,4 +23,4 @@ A frame that names no model is a decode failure, settled by the [failure policy]
 A set mounted under a codec without these impls, JSON for one, does not compile.
 A broker crate may ship the codec for its own registry.
 
-The responses to a request can be such a set too: the [`Requester`](../publishing/publishers/request-reply.md) page shows how the handler names the codec.
+The responses to a request can be such a set too: see how a [`Requester`](../publishing/publishers/request-reply/several-responses.md) handler names the codec.
