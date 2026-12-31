@@ -564,6 +564,10 @@ pub struct Bare<Wire>(PhantomData<fn() -> Wire>);
 ///     fn base_headers(&self) -> Option<&Headers> {
 ///         Some(&self.1)
 ///     }
+///
+///     fn carries_headers(&self, destination: &str) -> bool {
+///         self.0.carries_headers(destination)
+///     }
 /// }
 /// ```
 pub type OutgoingFor<'a, Form> = OutgoingMessage<'a, <Form as PayloadForm>::Form<'a>>;
@@ -1152,6 +1156,10 @@ pub trait Publisher: MaybeSendSync + Clone {
     ///
     ///     fn base_headers(&self) -> Option<&Headers> {
     ///         Some(&self.1)
+    ///     }
+    ///
+    ///     fn carries_headers(&self, destination: &str) -> bool {
+    ///         self.0.carries_headers(destination)
     ///     }
     /// }
     ///

@@ -41,6 +41,10 @@
 ///     fn base_headers(&self) -> Option<&Headers> {
 ///         self.0.base_headers()
 ///     }
+///
+///     fn carries_headers(&self, destination: &str) -> bool {
+///         self.0.carries_headers(destination)
+///     }
 /// }
 /// ```
 ///
