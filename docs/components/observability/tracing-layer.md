@@ -19,7 +19,7 @@ A nack is logged at `WARN` with `requeue=true` or `requeue=false`, and a delayed
 The events go under the `ruststream::dispatch` target, so `RUST_LOG=ruststream::dispatch=debug` shows them alone.
 The handler runs inside a `TRACE` span; [`TracingLayer::with_target`](api:ruststream::runtime::layers::TracingLayer::with_target) records a name on that span.
 The layer never changes the outcome it logs.
-The events need a `tracing` subscriber to show, such as the one [Logging](./logging.md) installs.
+The events need a `tracing` subscriber to show, such as the one [Console](./logging/console.md) installs.
 [Batch handlers](../subscribers/batches.md) are not wrapped by app layers, so their deliveries are not logged here.
 
 ## Example

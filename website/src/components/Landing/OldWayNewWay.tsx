@@ -213,7 +213,7 @@ export default function OldWayNewWay(): ReactNode {
                     kafka_quickstart
                   </CodeLink>
                 ),
-                feature: <CodeLink to="/components/observability/logging/">logging</CodeLink>,
+                feature: <CodeLink to="/components/observability/logging/console/">logging</CodeLink>,
               }}>
               {
                 'A real run of the {example} example against a local Kafka, with the {feature} feature on.'

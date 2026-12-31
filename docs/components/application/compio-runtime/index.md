@@ -68,6 +68,6 @@ Off Linux the runtimes use the completion or polling driver of the platform.
 
 ## Logging and testing
 
-The framework reports nothing until the app selects a [logger](../../observability/logging.md), as `.logger(TracingLogger)` does above; the `compio` feature includes `TracingLogger`.
+The framework reports nothing until the app selects a [logger](../../observability/logging/index.md), as `.logger(TracingLogger)` does above; the `compio` feature includes `TracingLogger`.
 
 [Testing a compio app](../testing/compio-app.md) runs the app on the test's own compio runtime.
