@@ -10,7 +10,7 @@ import TabItem from '@theme/TabItem';
 [`max_attempts(n)`](api:ruststream::runtime::RouterWith::max_attempts) ends a message that keeps coming back, and [`dead_letter(name)`](api:ruststream::runtime::RouterWith::dead_letter) is where it goes then.
 
 `max_attempts(n)` counts the deliveries one message gets, the first one included.
-The delivery that reaches the cap goes to the `dead_letter` destination with its payload and headers.
+A delivery that reaches the cap and asks for a retry goes to the `dead_letter` destination instead, with its payload and headers.
 A destination that takes no headers gets the payload alone.
 A cap without a destination rejects that delivery, and a warning names the subscription.
 

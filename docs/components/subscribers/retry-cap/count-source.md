@@ -10,10 +10,13 @@ A cap above one attempt reads its count from the broker, or from a header on the
 
 Read this before a cap goes on a broker that may not count, or when the startup refuses one.
 
-The broker counts the deliveries itself where the subscription declares that; the in-memory broker does.
+The broker counts the deliveries itself where the subscription declares that.
 Otherwise the count travels in the header [`RETRY_COUNT_HEADER`](api:ruststream::runtime::RETRY_COUNT_HEADER) (`x-ruststream-retry-count`) of the copy a retry publishes.
 The publisher has to write headers and the subscription has to read them.
 A broker that moves a spent delivery itself needs neither.
+
+The in-memory broker reports a count with each delivery, and the cap reads it.
+Its subscriptions do not declare that, so a cap above one there still needs a publisher that writes headers, as the default one does.
 
 ## Example
 
