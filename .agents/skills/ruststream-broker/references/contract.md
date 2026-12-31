@@ -26,7 +26,7 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
 - A task the broker starts on its own behalf (a delayed-redelivery timer, a reply dispatcher, a
   commit window) runs on the runtime `connect` ran on: keep `Handle::current()` from `connect` in
   the connected form and spawn through it, never `tokio::spawn` from a publish, settle or request
-  path. `harness::lifecycle` and the `request_reply`, `batches`, `transactions`,
+  path. `harness::lifecycle` and the `requester`, `batches`, `transactions`,
   `owned_transactions` and `seeking` suites call from a runtime that stops.
 - What stays a runtime rule is aliasing: publishers handed out earlier and clones of a shareable
   broker must surface an error when used after shutdown, never a silent success against a dead
@@ -141,9 +141,7 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
   directly clones the handle or wraps it in an `Arc`.
 - Implement `Publisher::send` and `Transaction::send`. Their last argument is a `FromFramework`,
   which only the framework makes: ignore it, and in a layer over another publisher pass on the one
-  you were given. `publish` on both traits is deprecated; it and `send` call each other by default,
-  and a publisher with neither does not build. A service publishes with
-  `.message(&value).publish()` and never calls these.
+  you were given. A service publishes with `.message(&value).publish()` and never calls these.
 - `Publisher::send` returns `PublishOutcome<'msg, Self::Error, Self::Payload>`: a refused
   publish hands the unsent message back, with `PublishMessageError::with_message(error, msg)`, or
   converts the bare error with `.into()` or `?` where the client consumed the buffer. The returned
@@ -203,7 +201,7 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
   of the policy with the call's over it. Put the address of the response in the `reply-to` header
   and, where you match responses by it, the identity in `correlation-id`: the core's `ToRequester` reads both. Run
   `capabilities::requester`, and `requests::in_process` / `requests::live`, which drive two
-  handlers of one app through `TestApp`. `RequestReply` is deprecated.
+  handlers of one app through `TestApp`.
 - A delivery that already holds a decoded value (a row a database driver read) implements
   `Carries<T>`, answering `None` where the value is gone so the runtime settles it by the decode
   policy; a batch that keeps its values in one buffer implements `CarriesBatch<T>`, value `i`

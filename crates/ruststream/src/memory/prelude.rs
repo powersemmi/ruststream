@@ -60,6 +60,3 @@ pub use super::{
 pub use crate::{
     OwnedTransactions, Positioned, Requester, Seeker, Transaction, TransactionalPublisher,
 };
-// The deprecated trait stays in scope for the services that still bound a slot with it.
-#[allow(deprecated)]
-pub use crate::RequestReply;

@@ -1,0 +1,7 @@
+error[E0046]: not all trait items implemented, missing: `send`
+ --> tests/ui/transaction_without_send.rs:7:1
+  |
+7 | impl Transaction for Silent {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ missing `send` in implementation
+  |
+  = help: implement the missing item: `fn send(&mut self, _: OutgoingMessage<'msg, <<Self as Transaction>::Payload as PayloadForm>::Form<'msg>>, _: Option<&<Self as Transaction>::Options>, _: FromFramework) -> impl Future<Output = Result<(), PublishMessageError<<Self as Transaction>::Error, OutgoingMessage<'msg, <<Self as Transaction>::Payload as PayloadForm>::Form<'msg>>>>> + ruststream_core::send::MaybeSend { todo!() }`

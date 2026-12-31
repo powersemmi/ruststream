@@ -6,7 +6,7 @@ use std::time::Duration;
 use futures::Stream;
 use tokio::time::{Instant, sleep, timeout};
 
-use super::request_reply::{RoundTrip, respond, round_trips, settle_reply};
+use super::round_trips::{respond, round_trips, send, settle_reply};
 use super::{
     AFTER_SHUTDOWN_LIMIT, DEFAULT_TIMEOUT, MISS_TIMEOUT, ack_or_unsupported, promptly, within,
 };
@@ -14,8 +14,8 @@ use crate::harness::expect_next;
 use crate::helpers::unique_subject;
 use crate::lifecycle::shutdown_within;
 use ruststream_core::{
-    Connected, FromFramework, IncomingMessage, NoResponse, OutgoingMessage, PendingResponse,
-    Publisher, Requester, SendBroker, Settle, Subscriber, SubscriptionSource,
+    Connected, IncomingMessage, NoResponse, PendingResponse, Publisher, Requester, SendBroker,
+    Settle, Subscriber, SubscriptionSource,
 };
 
 /// The time of the request whose wait starts late.
@@ -24,48 +24,20 @@ const LATE_WAIT: Duration = Duration::from_secs(1);
 /// to end, so only the shutdown can end it.
 const LONG_WAIT: Duration = Duration::from_secs(60);
 
-/// A request sent and waited for in one go.
-struct InTwoSteps<Req>(Req);
-
-impl<Req: Requester> RoundTrip for InTwoSteps<Req> {
-    type Reply = <Req::Pending as PendingResponse>::Response;
-
-    async fn round_trip(
-        &self,
-        subject: &str,
-        payload: &[u8],
-        wait: Duration,
-    ) -> Result<Self::Reply, String> {
-        let pending = send(&self.0, subject, payload, Some(wait))
-            .await
-            .map_err(|err| err.to_string())?;
-        pending.wait().await.map_err(|err| err.to_string())
-    }
-}
-
-/// Sends `payload` as a request to `subject`.
-async fn send<Req: Requester>(
-    requester: &Req,
-    subject: &str,
-    payload: &[u8],
-    timeout: Option<Duration>,
-) -> Result<Req::Pending, Req::Error> {
-    requester
-        .send_request(
-            OutgoingMessage::new(subject, payload),
-            None,
-            timeout,
-            FromFramework::__VALUE,
-        )
-        .await
-}
-
 /// Verifies the [`Requester`] contract.
 ///
-/// Everything [`request_reply`](super::request_reply) checks holds for a request that is sent and
-/// waited for: the response reaches the request it belongs to, with two in flight at once and after
-/// one that timed out, whatever runtime sent it, and a request after the shutdown is refused at
-/// once. On top of it:
+/// A request reaches a responder with a usable `reply-to` header, and the response sent there
+/// resolves it. Two requests in flight at once each resolve with their own response, a response
+/// that arrives after its request timed out resolves no later request, and a request after the
+/// broker shut down returns an error at once.
+///
+/// The first request comes from a current-thread runtime on a thread of its own, which stops once
+/// the response arrives, and a second request from the suite's runtime must still resolve: what the
+/// requester starts on the first request (a reply dispatcher, a reply consumer) runs on the
+/// runtime the broker connected on, not on the caller's. The requester moves to that thread, so it
+/// is `'static`.
+///
+/// A sent request is held to the rest:
 ///
 /// * the request is with the responder once the sending is done, before anybody waits;
 /// * a response that comes before the wait is kept, past the time of the request too;
@@ -77,7 +49,9 @@ async fn send<Req: Requester>(
 /// * a shutdown of the broker ends every wait at once with [`NoResponse::Failed`]: the one under
 ///   way and the one begun afterwards, long before the time of the request is over.
 ///
-/// The factories are those of [`request_reply`](super::request_reply).
+/// The factories mirror [`harness::lifecycle`](crate::harness::lifecycle): `make_source` opens
+/// the responder's subscription, `make_requester` produces the [`Requester`] publisher under test,
+/// and `make_publisher` produces the plain publisher the responder replies through.
 ///
 /// # Examples
 ///
@@ -115,13 +89,7 @@ pub async fn requester<B, MkBroker, Src, MkSrc, Req, MkReq, Pub, MkPub>(
     Pub: Publisher,
     MkPub: Fn(&Connected<B>) -> Pub,
 {
-    round_trips(
-        &make_broker,
-        &make_source,
-        |connected: &Connected<B>| InTwoSteps(make_requester(connected)),
-        &make_publisher,
-    )
-    .await;
+    round_trips(&make_broker, &make_source, &make_requester, &make_publisher).await;
 
     let subject = unique_subject("conformance.requester");
     let without_response = format!("{subject}.void");
