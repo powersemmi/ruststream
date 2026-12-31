@@ -261,9 +261,11 @@ impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
     /// without its count and is only logged as a warning.
     ///
     /// A function generic over its descriptor that declares a cap or a dead letter also states in
-    /// its bounds how the descriptor sends retry copies, as
-    /// `S: SubscriptionSource<C, Copies = AddressedCopies>` with the connected type of the broker
-    /// for `C`.
+    /// its bounds the `Copies` the descriptor declares, with the connected type of the broker for
+    /// `C`. Where the runtime counts with a header, that is
+    /// `S: SubscriptionSource<C, Copies = AddressedCopies>`. Where the broker counts, as the
+    /// in-memory broker does, it is
+    /// `S: SubscriptionSource<C, Copies = Counted<AddressedCopies>> + CountsDeliveries<C>`.
     ///
     /// # Examples
     ///

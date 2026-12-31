@@ -16,7 +16,7 @@ use ruststream::runtime::{
 };
 use ruststream::testing::compio::TestApp;
 use ruststream::{
-    AddressedCopies, Broker, Connected, DefaultPublish, FromFramework, HeaderMap, OutSlot,
+    AddressesCopies, Broker, Connected, DefaultPublish, FromFramework, HeaderMap, OutSlot,
     Outgoing, OutgoingFor, PairError, PublishOutcome, PublishPolicy, Publisher, Serialized,
     Subscribe, nonzero, subscriber,
 };
@@ -265,7 +265,7 @@ async fn transformed(order: &Order, Out(out): Out<impl Publisher, Sent>) -> Hand
 fn mirrors<B>(broker: B) -> impl App
 where
     B: Broker + Send + Sync + 'static,
-    Connected<B>: DefaultPublish + Subscribe<Copies = AddressedCopies> + Send + Sync,
+    Connected<B>: DefaultPublish + Subscribe<Copies: AddressesCopies> + Send + Sync,
     <Connected<B> as Subscribe>::Subscriber: Send + Sync + 'static,
     <Connected<B> as DefaultPublish>::Policy: Send + Sync + 'static,
     <<Connected<B> as DefaultPublish>::Policy as PublishPolicy<Connected<B>>>::Live:

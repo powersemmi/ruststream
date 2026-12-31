@@ -9,7 +9,7 @@ use ruststream::memory::prelude::*;
 use ruststream::metrics::Metrics;
 use ruststream::runtime::{ContextKind, Outgoing as Message, PublishTransform, Reads};
 use ruststream::{
-    AddressedCopies, Connected, DefaultPublish, PublishPolicy, Publisher, SendBroker, Subscribe,
+    AddressesCopies, Connected, DefaultPublish, PublishPolicy, Publisher, SendBroker, Subscribe,
 };
 use serde::{Deserialize, Serialize};
 
@@ -68,7 +68,7 @@ async fn audit(order: &Order) -> HandlerOutcome {
 fn routed<B>() -> impl RouterDef<B>
 where
     B: SendBroker + 'static,
-    Connected<B>: DefaultPublish + Subscribe<Copies = AddressedCopies> + Send + Sync + 'static,
+    Connected<B>: DefaultPublish + Subscribe<Copies: AddressesCopies> + Send + Sync + 'static,
     <Connected<B> as Subscribe>::Subscriber: Send + Sync + 'static,
     <Connected<B> as DefaultPublish>::Policy: Send + Sync + 'static,
     <<Connected<B> as DefaultPublish>::Policy as PublishPolicy<Connected<B>>>::Live:
@@ -88,7 +88,7 @@ where
 fn without_a_layer<B>(broker: B) -> impl App
 where
     B: SendBroker + 'static,
-    Connected<B>: DefaultPublish + Subscribe<Copies = AddressedCopies> + Send + Sync + 'static,
+    Connected<B>: DefaultPublish + Subscribe<Copies: AddressesCopies> + Send + Sync + 'static,
     <Connected<B> as Subscribe>::Subscriber: Send + Sync + 'static,
     <Connected<B> as DefaultPublish>::Policy: Send + Sync + 'static,
     <<Connected<B> as DefaultPublish>::Policy as PublishPolicy<Connected<B>>>::Live:
@@ -109,7 +109,7 @@ where
 fn under_the_metrics_layer<B>(broker: B, metrics: &Metrics) -> impl App
 where
     B: SendBroker + 'static,
-    Connected<B>: DefaultPublish + Subscribe<Copies = AddressedCopies> + Send + Sync + 'static,
+    Connected<B>: DefaultPublish + Subscribe<Copies: AddressesCopies> + Send + Sync + 'static,
     <Connected<B> as Subscribe>::Subscriber: Send + Sync + 'static,
     <Connected<B> as DefaultPublish>::Policy: Send + Sync + 'static,
     <<Connected<B> as DefaultPublish>::Policy as PublishPolicy<Connected<B>>>::Live:
@@ -132,7 +132,7 @@ where
 fn under_a_header_layer<B>(broker: B) -> impl App
 where
     B: SendBroker + 'static,
-    Connected<B>: DefaultPublish + Subscribe<Copies = AddressedCopies> + Send + Sync + 'static,
+    Connected<B>: DefaultPublish + Subscribe<Copies: AddressesCopies> + Send + Sync + 'static,
     <Connected<B> as Subscribe>::Subscriber: Send + Sync + 'static,
     <Connected<B> as DefaultPublish>::Policy: Send + Sync + 'static,
     <<Connected<B> as DefaultPublish>::Policy as PublishPolicy<Connected<B>>>::Live:

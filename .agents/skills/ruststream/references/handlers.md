@@ -81,11 +81,13 @@ otherwise. The remedies:
   offers one (no publisher helps there);
 - declare `max_attempts(1)`, or remove `.max_attempts(..)`.
 
-A function generic over its descriptor that declares a cap or a dead letter states how the
-descriptor sends retry copies in its bounds: `S: SubscriptionSource<C, Copies = AddressedCopies>`,
-where `C` is the broker's connected type. A retry copy sent where no headers are written is the
-payload alone, and on a broker that keeps no count, a naming transform under a cap above one has to
-choose names that take headers; a copy sent elsewhere loses its count and only a warning says so.
+A function generic over its descriptor that declares a cap or a dead letter states the `Copies` the
+descriptor declares in its bounds: `S: SubscriptionSource<C, Copies = AddressedCopies>` where the
+retry header counts, `S: SubscriptionSource<C, Copies = Counted<AddressedCopies>> +
+CountsDeliveries<C>` where the broker counts, as the in-memory broker does. `C` is the broker's
+connected type. A retry copy sent where no headers are written is the payload alone, and on a
+broker that keeps no count, a naming transform under a cap above one has to choose names that take
+headers; a copy sent elsewhere loses its count and only a warning says so.
 
 ## Post-settle work (`and_after`)
 

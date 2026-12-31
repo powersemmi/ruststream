@@ -15,8 +15,8 @@ Otherwise the count travels in the header [`RETRY_COUNT_HEADER`](api:ruststream:
 The publisher has to write headers and the subscription has to read them.
 A broker that moves a spent delivery itself needs neither.
 
-The in-memory broker reports a count with each delivery, and the cap reads it.
-Its subscriptions do not declare that, so a cap above one there still needs a publisher that writes headers, as the default one does.
+The in-memory broker's subscriptions declare its count.
+A cap there holds whichever publisher the retry copies and the dead letter leave through.
 
 ## Example
 

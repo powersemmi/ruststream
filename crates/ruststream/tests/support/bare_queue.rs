@@ -10,7 +10,7 @@ use ruststream::memory::{
     ConnectedMemoryBroker, MemoryBroker, MemoryError, MemoryPublish, MemoryPublisher,
     MemorySubscriber,
 };
-use ruststream::runtime::{Outgoing, PublishLayer, PublishNext, PublishPipeline};
+use ruststream::runtime::{IntoSource, Outgoing, PublishLayer, PublishNext, PublishPipeline};
 use ruststream::{
     AddressedCopies, Bare, Broker, BytesMut, ConnectedBroker, Counted, CountsDeliveries,
     DefaultPublish, FromFramework, Lend, OutgoingMessage, PairError, PublishMessageError,
@@ -232,6 +232,44 @@ impl RedeliveryAddressed<ConnectedMemoryBroker> for PlainList {
         _connected: &ConnectedMemoryBroker,
     ) -> Result<RedeliveryAddress, MemoryError> {
         Ok(RedeliveryAddress::new("plain"))
+    }
+}
+
+/// A queue of [`MemoryBroker`] that keeps no count of its deliveries, under a default publisher
+/// that writes headers.
+#[derive(Clone)]
+pub struct Orders;
+
+impl IntoSource for Orders {
+    type Source = Self;
+
+    fn into_source(self) -> Self {
+        self
+    }
+}
+
+impl SubscriptionSource<ConnectedMemoryBroker> for Orders {
+    type Subscriber = MemorySubscriber;
+    type Copies = AddressedCopies;
+
+    fn name(&self) -> &str {
+        "orders"
+    }
+
+    async fn subscribe(
+        self,
+        connected: &ConnectedMemoryBroker,
+    ) -> Result<MemorySubscriber, MemoryError> {
+        Subscribe::subscribe(connected, "orders").await
+    }
+}
+
+impl RedeliveryAddressed<ConnectedMemoryBroker> for Orders {
+    async fn redelivery_address(
+        &self,
+        _connected: &ConnectedMemoryBroker,
+    ) -> Result<RedeliveryAddress, MemoryError> {
+        Ok(RedeliveryAddress::new("orders"))
     }
 }
 

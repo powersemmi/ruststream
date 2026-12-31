@@ -168,7 +168,7 @@ const POISON: &[u8] = b"poison";
 ///     |connected| connected.publisher(),
 /// )
 /// .await;
-/// // The in-memory broker answers `AddressedCopies` for a bare name too.
+/// // The in-memory broker addresses a bare name too.
 /// harness::redelivery_address(
 ///     MemoryBroker::new,
 ///     |name| Name::new(name.to_owned()),
