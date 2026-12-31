@@ -178,6 +178,7 @@ async fn on_humidity(reading: &Humidity, ctx: &mut Context<'_, (), Lost>) -> Han
     })
 }
 
+// --8<-- [start:retry-mount]
 fn retrying_app(bus: Bus) -> EmbeddedApp<impl Mounts<State = Lost>> {
     EmbeddedApp::new()
         .with_state(Lost(&LOST))
@@ -186,6 +187,7 @@ fn retrying_app(bus: Bus) -> EmbeddedApp<impl Mounts<State = Lost>> {
             b.include(on_humidity).retry_capacity::<2>()
         })
 }
+// --8<-- [end:retry-mount]
 // --8<-- [end:retry]
 
 // --8<-- [start:batch]

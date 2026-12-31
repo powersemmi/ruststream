@@ -257,4 +257,9 @@ fixed size, the build allocates nothing, and the parts whose size the heap would
 their fixed form: `FixedHeaders` for the headers, slice codecs for the payloads, a continuation
 room of 128 bytes, a `Result` from `ctx.after(..)`, and a batch size named with `.batch::<N>()`.
 The [Embedded runtime](https://powersemmi.github.io/ruststream/latest/components/application/embedded-runtime/)
-page shows a device service in the fixed form and every capacity a mount names.
+page shows a device service in the fixed form.
+Its pages list
+[every capacity](https://powersemmi.github.io/ruststream/latest/components/application/embedded-runtime/capacities/),
+and cover
+[retries](https://powersemmi.github.io/ruststream/latest/components/application/embedded-runtime/retries/)
+and [batches](https://powersemmi.github.io/ruststream/latest/components/application/embedded-runtime/batches/).

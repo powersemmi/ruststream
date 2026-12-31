@@ -113,7 +113,7 @@ The state of a service in this build holds no heap type either: a `static` count
 
 ### A build without a heap
 
-The allocator the test binary installs, and a test of a retry on the mock clock against the service of the [Embedded runtime](../embedded-runtime.md) page:
+The allocator the test binary installs, and a test of a retry on the mock clock against the service of the [Embedded runtime](../embedded-runtime/index.md) page:
 
 ```rust reference="crates/ruststream/tests/doc_device.rs#allocator"
 ```

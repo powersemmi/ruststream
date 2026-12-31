@@ -42,5 +42,5 @@ ruststream = { version = "0.8", default-features = false, features = ["embassy",
 消息、任何一个字节或任何一个订阅的总线无法通过构建。
 
 用法见 [Local memory broker](../components/memory/local.md) 组件、
-[Embedded runtime](../components/application/embedded-runtime.md) 页面和
+[Embedded runtime](../components/application/embedded-runtime/index.md) 页面和
 [嵌入式 `TestApp`](../components/application/testing/embedded-app.md)。

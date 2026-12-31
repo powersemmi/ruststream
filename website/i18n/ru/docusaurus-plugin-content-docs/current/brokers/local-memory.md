@@ -45,5 +45,5 @@ ruststream = { version = "0.8", default-features = false, features = ["embassy",
 для одного сообщения, байта или подписки, не собирается.
 
 Как с ней работать, описано в компоненте [Local memory broker](../components/memory/local.md), на
-странице [Embedded runtime](../components/application/embedded-runtime.md) и на странице
+странице [Embedded runtime](../components/application/embedded-runtime/index.md) и на странице
 [встроенного `TestApp`](../components/application/testing/embedded-app.md).

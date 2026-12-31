@@ -85,7 +85,7 @@ What differs is the form of the parts whose size the heap would decide:
 
 The form is chosen by the build, so a handler never branches on it.
 A heap type used in the fixed form does not resolve, and a capacity that is exceeded is a compile error that names it.
-The component page [Embedded runtime](../components/application/embedded-runtime.md) shows a whole device service in the fixed form and every capacity it names.
+The component page [Embedded runtime](../components/application/embedded-runtime/index.md) shows a whole device service in the fixed form and every capacity it names.
 
 ## Testing
 
