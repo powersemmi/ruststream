@@ -133,7 +133,7 @@ serde = { version = "1", default-features = false, features = ["derive"] }
 </Tabs>
 
 在设备上，`#[ruststream::app(runtime = embassy)]` 把这个函数交给板子的执行器。
-设备方面的其余能力见[嵌入式运行时](../../components/application/embedded-runtime/index.md)页面：按板子时钟的重试、延续和批。
+设备方面的其余能力见[嵌入式运行时](../../components/application/embedded-runtime/index.md)下的各页面：按板子时钟的[重试](../../components/application/embedded-runtime/retries.md)、延续和[批](../../components/application/embedded-runtime/batches.md)。
 
 ## 在主机上测试
 
