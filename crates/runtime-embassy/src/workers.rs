@@ -865,6 +865,10 @@ pub trait MountSteps: Sized {
     /// policy. A registration without this step keeps none, so its
     /// `retry_after` requeues.
     ///
+    /// A copy that never waits (a dead letter, a zero delay) needs no record, so a full store does
+    /// not stop it. It is then prepared in buffers of its own, which allocate with the heap and are
+    /// fixed without `alloc`.
+    ///
     /// The `.transform(..)` steps after `.out_retry(..)` run over a copy when it is kept, while
     /// the delivery it copies is still at hand to read, and the copy leaves as they left it,
     /// with the publish settings they wrote. They read the destination and do not name one.

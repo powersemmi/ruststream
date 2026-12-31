@@ -746,6 +746,10 @@ pub trait SubscriberSettings<Mk = AsDeclared>: IntoDeclared<Mk> {
     /// Handles the deliveries (or batches) of this subscriber on `count` dedicated threads of its
     /// own, for a handler that computes. The mount-site spelling of `threads(n)`; it fills the
     /// same position as [`workers`](Self::workers), so a subscription names one of the two.
+    ///
+    /// The subscription's loop spreads deliveries over a bounded ring per thread, and a delivery
+    /// allocates nothing on the way. It stops reading the broker only when every ring is full, and
+    /// reads on once one of them has drained to half.
     fn threads(
         self,
         count: NonZeroUsize,
@@ -760,6 +764,9 @@ pub trait SubscriberSettings<Mk = AsDeclared>: IntoDeclared<Mk> {
 
     /// Runs `count` dedicated threads; a delivery goes to the thread its partition key hashes to,
     /// preserving per-key ordering. The mount-site spelling of `threads(n, by_key)`.
+    ///
+    /// When the ring of a key's thread is full, the subscription's loop waits for that ring alone,
+    /// whatever room the others have, and reads on once it has drained to half.
     fn threads_by_key(
         self,
         count: NonZeroUsize,

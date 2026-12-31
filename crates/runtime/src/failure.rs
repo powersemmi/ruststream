@@ -24,7 +24,9 @@ use crate::host::Halt;
 /// of the offending message, except [`FailFast`](Self::FailFast), which tears the service down so
 /// an orchestrator restarts it.
 ///
-/// A panic in a batch handler settles every message of the batch by the panic policy.
+/// A panic in a batch handler settles every message of the batch by the panic policy. A panic
+/// while the batch is being settled leaves the remaining messages to that policy; the message the
+/// broker's client was settling stays unacknowledged, and the broker redelivers it by its own rules.
 ///
 /// # Examples
 ///

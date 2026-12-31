@@ -12,28 +12,10 @@ import TabItem from '@theme/TabItem';
 A stand-in is a subscriber of the test's own that takes the place of another service: it responds to the app's requests and receives what it publishes.
 
 [`TestApp::with`](api:ruststream::testing::TestApp::with) starts the app with the [stand-ins](api:ruststream::testing::StandIns) its closure mounts on the app's brokers.
-A stand-in is a subscription like any other: its [record](./records/subscriber.md), [`settle`](./driving/settle.md) and [`advance`](./driving/advance.md) see it.
-`stand_ins.broker::<B>()` names the app's broker by its type, and the calls below chain on it.
-
-- [`respond`](api:ruststream::testing::BrokerStandIns::respond) sends what its closure returns to the address the request names, as [`ToRequester`](../../subscribers/publishing/transforms/to-requester.md) does. A message that names no address is acknowledged and gets no response. The response type derives `Outgoing` with no name of its own.
-- [`receive`](api:ruststream::testing::BrokerStandIns::receive) settles a message as its closure says.
-- [`include`](api:ruststream::testing::BrokerStandIns::include) mounts an ordinary handler or a whole chain. It is for a delay, a transform, a publish of its own, another codec or a view that borrows from the payload.
-
-The closures of `respond` and `receive` are not `async`: they take the decoded message, an [`InMessages` enum](../../subscribers/message-sets/index.md) included.
-A descriptor of the broker can take the place of a name.
-
-A stand-in is open before the `after_startup` hooks run.
-The app stays as it is: its layers do not wrap the stand-ins, and its `AsyncAPI` document does not name them.
-Naming a broker the app does not register exactly once fails the start with [`TestError::StandInBroker`](api:ruststream::testing::TestError).
-
-On a tokio service, [`TestApp::with_live`](api:ruststream::testing::TestApp::with_live) runs the same stand-ins against running brokers, so one test body runs in both modes.
-There a stand-in is a real subscription.
-On a broker where subscribers of one group share the messages, its descriptor names a group of its own.
-In one group the two share the messages, and a publish may fail with `TestError::NotSettled`, because the server picks the receiver.
 
 ## Example
 
-The order is priced with the quote of the stand-in, and another stand-in receives the priced order.
+The order is priced with the quote of one stand-in, and another receives the priced order.
 
 <Tabs groupId="api">
 <TabItem value="macros" label="Macros">
@@ -50,9 +32,19 @@ The order is priced with the quote of the stand-in, and another stand-in receive
 </TabItem>
 </Tabs>
 
-A stand-in receives what `after_startup` publishes.
-In process, the test reads it after [`settle`](./driving/settle.md) returns.
-Against a running broker `settle` waits for what the test published, and a startup message may arrive later.
+`stand_ins.broker::<B>()` names the app's broker by its type, and a broker's descriptor can take the place of a name.
+
+[`respond`](api:ruststream::testing::BrokerStandIns::respond) sends what its closure returns to the address the request names.
+A message that names no address is acknowledged and gets no response.
+The response type derives `Outgoing` with no name of its own.
+
+A stand-in is a subscription like any other: its [record](./records/subscriber.md), [`settle`](./driving/settle.md) and [`advance`](./driving/advance.md) see it.
+Naming a broker the app does not register exactly once fails the start with [`TestError::StandInBroker`](api:ruststream::testing::TestError).
+
+## Receive
+
+[`receive`](api:ruststream::testing::BrokerStandIns::receive) settles a message as its closure says.
+It also gets what `after_startup` publishes.
 
 <Tabs groupId="api">
 <TabItem value="macros" label="Macros">
@@ -69,9 +61,15 @@ Against a running broker `settle` waits for what the test published, and a start
 </TabItem>
 </Tabs>
 
-A stand-in that waits is a handler, mounted with `include`.
-Here the handler `sleep`s for a second before it responds, and stands above the test in the file.
-The paused clock of the test passes that second.
+In process, the test reads that message after `settle` returns.
+Against a running broker it may arrive later.
+
+The closures of `respond` and `receive` are not `async`: they take the decoded message, an [`InMessages` enum](../../subscribers/message-sets/index.md) included.
+
+## A handler of your own
+
+A stand-in that waits, publishes by itself or borrows from the payload is a handler mounted with [`include`](api:ruststream::testing::BrokerStandIns::include).
+Here it sleeps for a second before it responds, and the paused clock of the test passes that second.
 
 <Tabs groupId="api">
 <TabItem value="macros" label="Macros">
@@ -88,8 +86,13 @@ The paused clock of the test passes that second.
 </TabItem>
 </Tabs>
 
-One test body runs in process and against running brokers.
-`MemoryBroker` needs no server, so both tests run anywhere.
+## Both modes
+
+One test body runs in process and, with [`TestApp::with_live`](api:ruststream::testing::TestApp::with_live) on a tokio service, against running brokers.
+There a stand-in is a real subscription.
+
+On a broker where subscribers of one group share the messages, give it a group of its own.
+In one group a publish may fail with `TestError::NotSettled`, because the server picks the receiver.
 
 <Tabs groupId="api">
 <TabItem value="macros" label="Macros">
@@ -108,10 +111,8 @@ One test body runs in process and against running brokers.
 
 ## Two brokers of one type
 
-[`stand_ins.broker_named::<B>(label)`](api:ruststream::testing::StandIns::broker_named) picks one of them by the label [`with_broker_labeled`](api:ruststream::runtime::RustStream::with_broker_labeled) gave it.
-The test app reads it with [`broker_named`](./driving/broker-named.md) under the same label.
-A label the app does not give, or one it gives a broker of another type, fails the start with [`TestError::StandInLabel`](api:ruststream::testing::TestError).
-Here each region has a pricing service of its own, and the app of the test stands above it in the file.
+[`stand_ins.broker_named::<B>(label)`](api:ruststream::testing::StandIns::broker_named) picks one by the label [`with_broker_labeled`](api:ruststream::runtime::RustStream::with_broker_labeled) gave it.
+A label the app does not give fails the start with [`TestError::StandInLabel`](api:ruststream::testing::TestError).
 
 <Tabs groupId="api">
 <TabItem value="macros" label="Macros">
