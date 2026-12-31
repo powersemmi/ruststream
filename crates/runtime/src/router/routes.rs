@@ -171,7 +171,8 @@ pub trait RouteSubscription<B: Broker> {
 )]
 pub trait RetryDestinationsDeclared {}
 
-/// A registration that declares a cap or a dead letter has something that counts its deliveries.
+/// A registration that declares a cap has something that counts its deliveries; one that declares
+/// a dead letter alone asks only what its descriptor says of its own count.
 ///
 /// `Via` is the publisher the mount site named for the retry copies, which a declaration under it
 /// is judged by. The route list asks it where it becomes a [`RouterDef`], so the whole chain is

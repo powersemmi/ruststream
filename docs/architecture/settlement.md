@@ -61,7 +61,7 @@ A declared cap is checked before either retry. At the cap, a delivery with a dec
 copied there, and one without is rejected. A broker that moves a spent delivery itself receives the
 declaration at startup and applies it on its own.
 
-Elsewhere a cap or a dead letter needs [a source of the
+Elsewhere a cap above one attempt needs [a source of the
 count](../components/subscribers/retry-cap.md#a-source-of-the-count): the broker's own, or a header
 on the copy that the subscription reads back. A registration with neither does not compile, or the
 service refuses to start. A copy sent where no headers are written is the payload alone.
