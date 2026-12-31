@@ -3,7 +3,7 @@
 //! - [Compio runtime][runtime]: [`RustStream`], the app builder with the names of the tokio
 //!   runner's, [`RustStream::run`] over the [`Cores`] the service runs on, and
 //!   `#[ruststream::app(runtime = compio, cores = n)]`, which generates the `main`.
-//! - [Placement][runtime]: core 0 receives every subscription, `workers(n)` and `threads(n)` are
+//! - [Placement][placement]: core 0 receives every subscription, `workers(n)` and `threads(n)` are
 //!   placed across the cores, and [`Core`] tells a handler which core it runs on.
 //! - [Shutdown and health][runtime]: the signals end the run, [`RustStream::run_until`] ends it on
 //!   a future of the caller's, and [`RunningApp`] hands out a [`HealthProbe`].
@@ -12,6 +12,7 @@
 //!   compio runtime, with a virtual clock that `advance` moves.
 //!
 //! [runtime]: https://powersemmi.github.io/ruststream/latest/components/application/compio-runtime/
+//! [placement]: https://powersemmi.github.io/ruststream/latest/components/application/compio-runtime/placement/
 //! [testing]: https://powersemmi.github.io/ruststream/latest/components/application/testing/compio-app/
 
 pub use ruststream_runtime::Core;

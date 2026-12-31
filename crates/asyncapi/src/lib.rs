@@ -38,6 +38,9 @@ use spec::ASYNCAPI_VERSION;
 /// without a schema, conflicting headers) is a warning through the logger the app selected, as
 /// when the app runs; with none selected it is in the document alone.
 ///
+/// A compio app is taken as a tokio one is, and the two describe the same document for the same
+/// mounts.
+///
 /// # Examples
 ///
 /// ```

@@ -51,6 +51,7 @@ impl Handle<Order> for Audit {
     }
 }
 
+// --8<-- [start:placement]
 fn app() -> impl App {
     RustStream::new(AppInfo::new("orders", "0.1.0"))
         .logger(TracingLogger)
@@ -66,6 +67,7 @@ fn app() -> impl App {
             .include(subscriber(LocalMemorySource::new("orders"), Audit).build())
         })
 }
+// --8<-- [end:placement]
 // --8<-- [end:app]
 
 // What `#[ruststream::app(runtime = compio, cores = 4)]` writes.

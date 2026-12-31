@@ -3,7 +3,8 @@
 A compio service is written with the same handlers as a tokio one: `#[subscriber]`, replies, `Out`
 slots, retries and `workers(n)`. The app is built by `#[ruststream::app(runtime = compio, cores = n)]`;
 without `cores` it runs on every core the process may use. Component pages:
-[Compio runtime](https://powersemmi.github.io/ruststream/latest/components/application/compio-runtime/) and
+[Compio runtime](https://powersemmi.github.io/ruststream/latest/components/application/compio-runtime/),
+[Placement](https://powersemmi.github.io/ruststream/latest/components/application/compio-runtime/placement/) and
 [Testing a compio app](https://powersemmi.github.io/ruststream/latest/components/application/testing/compio-app/).
 
 ## What the runner does
@@ -20,7 +21,7 @@ without `cores` it runs on every core the process may use. Component pages:
   `asyncapi gen` and `help`. `ruststream::asyncapi::build_spec` takes a compio app.
 - The runner reports nothing until the app selects a logger: `RustStream::new(info).logger(TracingLogger)`
   (`ruststream::diagnostics`; `LogLogger` with the `log` feature). The backend's level filter decides what shows.
-- The runner builds on compio 0.20.0-beta.1 and moves to 0.20 when it ships.
+- The runner builds on compio 0.20.0-beta.2 and moves to 0.20 when it ships.
 
 ## Imports
 
