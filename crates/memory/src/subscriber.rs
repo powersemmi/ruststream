@@ -29,7 +29,7 @@ use crate::capability::SeekControl;
 use crate::log;
 use crate::{
     ConnectedMemoryBroker, Discarding, LogMode, MemoryDelivery, MemoryError, MemoryPattern,
-    MemoryState, Sender,
+    MemoryState, WeakSender,
 };
 #[cfg(doc)]
 use crate::{MemoryBroker, MemorySeeker, Retaining};
@@ -120,6 +120,9 @@ impl IntoSource for MemoryPattern {
 /// Subscriber returned by [`MemoryBroker::subscribe`]. Yields one [`MemoryMessage`] per
 /// delivery; consumers must call `ack` or `nack` on each.
 ///
+/// The stream ends once the broker it was opened on shuts down, after it has handed out what was
+/// queued. A new connection does not revive it.
+///
 /// Also consumable in batches through the [`BatchSubscriber`](ruststream_core::BatchSubscriber) capability,
 /// which caps each batch at the size it is asked for and allocates it at that size up front. A
 /// subscription of a [`Retaining`] broker is
@@ -144,8 +147,9 @@ pub(super) struct SubscriptionShared {
     pub(super) name: String,
     /// Bus state, kept so a seek can read the publish log and check liveness.
     pub(super) state: Arc<MemoryState>,
-    /// The subscription's own channel: a requeue and a replay go back through it.
-    pub(super) requeue: Sender,
+    /// The subscription's own channel: a requeue and a replay go back through it. Weak, so the
+    /// bus shutting down closes the channel: an upgrade that fails means exactly that.
+    pub(super) requeue: WeakSender,
     /// The runtime a delayed redelivery's timer runs on: the one the broker connected on.
     ///
     /// Optional because [`MemoryBroker::subscribe`] opens a subscription without connecting, and
@@ -157,11 +161,11 @@ pub(super) struct SubscriptionShared {
 }
 
 impl<Log> MemorySubscriber<Log> {
-    /// The subscriber reading `rx`, whose registration on the bus is `requeue`'s twin.
+    /// The subscriber reading `rx`, whose registration on the bus is the sender `requeue` points at.
     pub(super) fn new(
         name: String,
         rx: mpsc::UnboundedReceiver<MemoryDelivery>,
-        requeue: Sender,
+        requeue: WeakSender,
         state: &Arc<MemoryState>,
         runtime: Option<Handle>,
     ) -> Self {
@@ -310,6 +314,10 @@ impl<Log: LogMode> MemorySubscriber<Log> {
 /// [`nack_after`](Settle::nack_after) pushes it back once the delay has elapsed, and at
 /// once for a zero delay. A delivery dropped without a settlement is pushed back too: only a
 /// settlement consumes it.
+///
+/// Once the broker has shut down there is no queue to go back to: `nack(true)` and `nack_after`
+/// report [`MemoryError::ShutDown`], a delivery dropped unsettled stays gone, and a delayed
+/// redelivery that comes due later is discarded.
 pub struct MemoryMessage<Log = Discarding> {
     pub(super) delivery: Option<MemoryDelivery>,
     /// The subscription this delivery came from, which a requeue goes back to and the seek
@@ -336,7 +344,7 @@ impl<Log> Drop for MemoryMessage<Log> {
     /// redelivery.
     fn drop(&mut self) {
         if let Some(delivery) = self.delivery.take() {
-            self.requeue_now(delivery.redelivered());
+            self.requeue_unsettled(delivery);
         }
         #[cfg(feature = "testing")]
         if let Some(coordinator) = &self.coordinator {
@@ -384,13 +392,30 @@ impl<Log> MemoryMessage<Log> {
 }
 
 impl<Log> MemoryMessage<Log> {
+    /// The requeue of a delivery dropped unsettled.
+    // Out of line: inlined, it makes `drop` too large to inline, and every settled delivery pays
+    // for a call.
+    #[cold]
+    #[inline(never)]
+    fn requeue_unsettled(&self, delivery: MemoryDelivery) {
+        // Nobody to report to: a bus that shut down takes nothing back.
+        let _ = self.requeue_now(delivery.redelivered());
+    }
+
     /// Puts `delivery` back on its subscription's queue now.
-    fn requeue_now(&self, delivery: MemoryDelivery) {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MemoryError::ShutDown`] once the bus has shut down.
+    fn requeue_now(&self, delivery: MemoryDelivery) -> Result<(), AckError> {
         // An inbox reply has no subscription to come back to; see `subscription`.
         let Some(subscription) = &self.subscription else {
-            return;
+            return Ok(());
         };
-        let sent = subscription.requeue.send(delivery);
+        let Some(requeue) = subscription.requeue.upgrade() else {
+            return Err(shut_down());
+        };
+        let sent = requeue.send(delivery);
         // The requeue bypasses `fanout`, so count the re-enqueue here to balance this message's
         // `Drop` decrement. The redelivered copy is consumed (and decremented) in turn.
         #[cfg(feature = "testing")]
@@ -402,7 +427,13 @@ impl<Log> MemoryMessage<Log> {
         // The subscriber may be gone by now; a dropped receiver is not an error.
         #[cfg(not(feature = "testing"))]
         let _ = sent;
+        Ok(())
     }
+}
+
+/// The refusal of a redelivery the shut-down bus cannot make.
+fn shut_down() -> AckError {
+    AckError::Broker(Box::new(MemoryError::ShutDown))
 }
 
 impl<Log: LogMode> IncomingMessage for MemoryMessage<Log> {
@@ -440,10 +471,11 @@ impl<Log: LogMode> Settle for MemoryMessage<Log> {
 
     fn nack(mut self, requeue: bool) -> impl Future<Output = Result<(), AckError>> {
         let delivery = self.delivery.take().expect("delivery already consumed");
-        if requeue {
-            self.requeue_now(delivery.redelivered());
-        }
-        ready(Ok(()))
+        ready(if requeue {
+            self.requeue_now(delivery.redelivered())
+        } else {
+            Ok(())
+        })
     }
 
     fn supports_nack_after(&self) -> bool {
@@ -462,18 +494,21 @@ impl<Log: LogMode> Settle for MemoryMessage<Log> {
         // A zero delay is a requeue that counts as a redelivery: a timer task for it would cost a
         // task allocation and two scheduler turns to reach the same place in the queue.
         if delay.is_zero() {
-            self.requeue_now(delivery);
-            return ready(Ok(()));
+            return ready(self.requeue_now(delivery));
         }
         // Taken rather than cloned: the message is consumed here, so its count moves to the
         // redelivery. An inbox reply has no subscription to come back to; see `subscription`.
         let Some(subscription) = self.subscription.take() else {
             return ready(Ok(()));
         };
-        // The timer holds the requeue sender, not the subscription: the subscription holds the
-        // bus and its publish log, which a redelivery an hour away must not keep alive once the
-        // broker and the subscriber are gone.
+        // The timer holds the way back, not the subscription: the subscription holds the bus and
+        // its publish log, which a redelivery an hour away must not keep alive once the broker
+        // and the subscriber are gone. And weakly: a pending timer must not hold the queue open
+        // past a shutdown.
         let back = subscription.requeue.clone();
+        if back.strong_count() == 0 {
+            return ready(Err(shut_down()));
+        }
         // Under the harness, register the redelivery with the coordinator so the in-flight count is
         // re-balanced when it fires and a test can drive it with `TestApp::advance`. The immediate
         // settlement (`NackAfter`) was already recorded; the redelivery is off the synchronous
@@ -483,7 +518,10 @@ impl<Log: LogMode> Settle for MemoryMessage<Log> {
             drop(subscription);
             let counter = coordinator.clone();
             coordinator.schedule_redelivery(delay, move || {
-                if back.send(delivery).is_ok() {
+                if back
+                    .upgrade()
+                    .is_some_and(|back| back.send(delivery).is_ok())
+                {
                     counter.enqueued();
                 }
             });
@@ -491,8 +529,10 @@ impl<Log: LogMode> Settle for MemoryMessage<Log> {
         }
         let redeliver = async move {
             sleep(delay).await;
-            // The subscriber may be gone by then; a dropped receiver is not an error.
-            let _ = back.send(delivery);
+            // The bus or the subscriber may be gone by then: the delivery is dropped.
+            if let Some(back) = back.upgrade() {
+                let _ = back.send(delivery);
+            }
         };
         // On the runtime the broker connected on, not the settling caller's: a handler on a
         // dedicated thread settles from a runtime that may stop before the delay runs out.

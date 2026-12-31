@@ -468,14 +468,15 @@ impl<Log: LogMode> SubscriptionSource<ConnectedMemoryBroker<Log>> for MemoryPatt
         let subscribed = match Pattern::parse(&self.pattern) {
             Ok(pattern) => {
                 let (tx, rx) = mpsc::unbounded_channel();
+                let requeue = tx.downgrade();
                 connected
                     .state
-                    .register_pattern(&self.pattern, pattern, tx.clone())
+                    .register_pattern(&self.pattern, pattern, tx)
                     .map(|()| {
                         MemorySubscriber::new(
                             self.pattern,
                             rx,
-                            tx,
+                            requeue,
                             &connected.state,
                             Some(connected.runtime.clone()),
                         )

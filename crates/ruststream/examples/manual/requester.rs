@@ -331,9 +331,9 @@ fn main() {}
 mod tests {
     use std::{error::Error, future::ready, sync::Arc};
 
+    use ruststream::ConnectedBroker;
     use ruststream::memory::prelude::*;
     use ruststream::testing::TestApp;
-    use ruststream::{ConnectedBroker, nonzero};
     use tokio::sync::Notify;
 
     use super::{Order, Price, Priced, Pricing, QuoteRequest, Waiting, app};
@@ -424,8 +424,6 @@ mod tests {
         let bus = MemoryBroker::new();
         let app = RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(bus.clone(), |b| {
             b.include(subscriber("orders", Price).build())
-                // The shut-down bus redelivers the retry at once: one attempt ends the test.
-                .max_attempts(nonzero!(1u32))
                 .out(Pricing, Request)
                 .include(subscriber("quotes.request", silent_quotes).build())
         });

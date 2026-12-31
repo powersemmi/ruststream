@@ -120,6 +120,17 @@ enum Fault {
     SubscribesAfterShutdown,
 }
 
+impl Fault {
+    /// Whether the check of this fault reads a subscription after a connection was shut down,
+    /// which the bus going down with it would end.
+    fn keeps_the_bus(self) -> bool {
+        matches!(
+            self,
+            Self::DefersPublishes | Self::RequeuesLateAfterShutdown
+        )
+    }
+}
+
 /// The in-memory bus with one fault switched on.
 #[derive(Clone)]
 struct Faulty {
@@ -203,6 +214,10 @@ impl ConnectedBroker for ConnectedFaulty {
         }
         self.closed.store(true, Ordering::SeqCst);
         drop(take(&mut *self.deferred.lock().expect("poisoned")));
+        if self.fault.keeps_the_bus() {
+            // One connection closes and the world the others share stays, as on a server.
+            return MemoryBroker::new().connect().await?.shutdown().await;
+        }
         self.inner.shutdown().await
     }
 }
@@ -314,6 +329,9 @@ impl Publisher for FaultyPublisher {
         let name = msg.name().to_owned();
         let payload = Bytes::copy_from_slice(msg.payload());
         let headers = msg.headers().clone();
+        if self.fault.keeps_the_bus() && self.closed.load(Ordering::SeqCst) {
+            return Err(MemoryError::ShutDown.into());
+        }
         match self.fault {
             Fault::PublishFails => Err(MemoryError::ShutDown.into()),
             Fault::PublishHangs => pending().await,
@@ -337,9 +355,6 @@ impl Publisher for FaultyPublisher {
                 .await
                 .map_err(Into::into),
             Fault::DefersPublishes => {
-                if self.closed.load(Ordering::SeqCst) {
-                    return Err(MemoryError::ShutDown.into());
-                }
                 self.deferred
                     .lock()
                     .expect("poisoned")

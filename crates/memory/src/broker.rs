@@ -241,9 +241,9 @@ impl<Log: LogMode> MemoryBroker<Log> {
     /// retaining broker's [`Seekable`](ruststream_core::Seekable) capability can replay them from its
     /// publish log.
     ///
-    /// On a shut-down broker the registration is refused and the subscriber simply never
-    /// receives anything, matching this constructor's infallible signature; the
-    /// [`Subscribe`] path reports [`MemoryError::ShutDown`] instead. A name with a wildcard
+    /// On a shut-down broker the registration is refused and the subscriber's stream ends at once,
+    /// matching this constructor's infallible signature; the [`Subscribe`] path reports
+    /// [`MemoryError::ShutDown`] instead. A name with a wildcard
     /// token (`*` or `>`) is a pattern, which this constructor does not open: the subscriber's
     /// stream ends at once, where the [`Subscribe`] path reports [`MemoryError::WildcardName`]
     /// and [`MemoryPattern`] opens the pattern.
@@ -251,12 +251,13 @@ impl<Log: LogMode> MemoryBroker<Log> {
     pub fn subscribe(&self, name: impl Into<String>) -> MemorySubscriber<Log> {
         let (tx, mut rx) = mpsc::unbounded_channel();
         let name = name.into();
+        let requeue = tx.downgrade();
         if has_wildcard(&name) {
             rx.close();
         } else {
-            let _ = self.state.register(&name, tx.clone());
+            let _ = self.state.register(&name, tx);
         }
-        MemorySubscriber::new(name, rx, tx, &self.state, None)
+        MemorySubscriber::new(name, rx, requeue, &self.state, None)
     }
 
     /// Returns a publisher bound to this broker.
@@ -377,11 +378,12 @@ impl<Log: LogMode> ConnectedBroker for ConnectedMemoryBroker<Log> {
 
     /// Enters the terminal shut-down state: the bus itself flips to its `ShutDown` variant, so
     /// every aliased handle that would touch it (a publisher's publish or transaction commit, a
-    /// request) errors with [`MemoryError::ShutDown`]. Consuming `self` makes any further use
-    /// of this handle a compile error; the returned witness reports how many subscriber
-    /// registrations the teardown dropped.
+    /// request) errors with [`MemoryError::ShutDown`]. Every open subscription of the bus, those
+    /// of other services sharing it included, hands out what is queued and then ends. Consuming
+    /// `self` makes any further use of this handle a compile error; the returned witness reports
+    /// how many subscriber registrations the teardown dropped.
     fn shutdown(self) -> impl Future<Output = Result<Self::Closed, Self::Error>> {
-        let dropped = {
+        let registry = {
             let mut bus = self
                 .state
                 .subscribers
@@ -392,10 +394,14 @@ impl<Log: LogMode> ConnectedBroker for ConnectedMemoryBroker<Log> {
                 Bus::ShutDown(routing) => *routing,
             };
             match mem::replace(&mut *bus, Bus::ShutDown(routing)) {
-                Bus::Live(registry) => registry.len(),
-                Bus::ShutDown(_) => 0,
+                Bus::Live(registry) => Some(registry),
+                Bus::ShutDown(_) => None,
             }
         };
+        // The registrations are dropped outside the bus lock: dropping the last sender of a
+        // subscription's queue wakes its reader.
+        let dropped = registry.as_ref().map_or(0, Registry::len);
+        drop(registry);
         ready(Ok(ClosedMemoryBroker {
             subscribers_dropped: dropped,
         }))
@@ -708,13 +714,14 @@ impl<Log: LogMode> Subscribe for ConnectedMemoryBroker<Log> {
         }
         let (tx, rx) = mpsc::unbounded_channel();
         let name = name.to_owned();
-        if let Err(err) = self.state.register(&name, tx.clone()) {
+        let requeue = tx.downgrade();
+        if let Err(err) = self.state.register(&name, tx) {
             return ready(Err(err));
         }
         ready(Ok(MemorySubscriber::new(
             name,
             rx,
-            tx,
+            requeue,
             &self.state,
             Some(self.runtime.clone()),
         )))
