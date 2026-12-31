@@ -123,11 +123,22 @@ impl Logging {
     /// [`LoggingInitError::AlreadyInitialized`] if a global subscriber is already in place (this
     /// function never replaces an existing one).
     pub fn try_init(self) -> Result<(), LoggingInitError> {
-        let directive: Directive = self.default_filter.parse()?;
-        let filter = EnvFilter::builder()
-            .with_default_directive(directive)
+        // Parsed before `RUST_LOG` is read, so an invalid default is refused either way.
+        let default = EnvFilter::builder().parse(&self.default_filter)?;
+        // A filter without directives prints as nothing and would silence the service. Only the
+        // parser can make a `ParseError`, and it refuses the empty directive.
+        if default.to_string().is_empty() {
+            "".parse::<Directive>()?;
+        }
+        let env = EnvFilter::builder()
             .with_env_var("RUST_LOG")
             .from_env_lossy();
+        // `RUST_LOG` replaces the default whole, unless no directive of it survived parsing.
+        let filter = if env.to_string().is_empty() {
+            default
+        } else {
+            env
+        };
         let ansi = self.ansi.unwrap_or_else(|| io::stderr().is_terminal());
         let format = ColorFormatter {
             ansi,
@@ -419,5 +430,111 @@ mod tests {
             matches!(err, Err(LoggingInitError::Filter(_))),
             "got: {err:?}"
         );
+    }
+
+    /// The default the filter-precedence tests install.
+    const DEFAULT_FILTER: &str = "ruststream=debug,info";
+
+    fn log_ruststream_probes() {
+        tracing::debug!(target: "ruststream", "ruststream at debug");
+        tracing::trace!(target: "ruststream", "ruststream at trace");
+    }
+
+    fn log_orders_probes() {
+        tracing::info!(target: "orders", "orders at info");
+        tracing::debug!(target: "orders", "orders at debug");
+    }
+
+    /// Re-runs `test` in a child process with `RUST_LOG` set to `rust_log`, and returns the probes
+    /// that reached its stderr. In the child itself it installs the logger, logs every probe and
+    /// returns `None`.
+    fn probes_logged(test: &str, rust_log: Option<&str>) -> Option<Vec<&'static str>> {
+        const CHILD: &str = "RUSTSTREAM_TEST_DEFAULT_FILTER_CHILD";
+        if env::var_os(CHILD).is_some() {
+            Logging::new()
+                .with_default_filter(DEFAULT_FILTER)
+                .with_ansi(false)
+                .try_init()
+                .expect("the child process installs the first subscriber");
+            log_ruststream_probes();
+            log_orders_probes();
+            return None;
+        }
+
+        let path = module_path!().split_once("::").map_or("", |(_, path)| path);
+        let name = format!("{path}::{test}");
+        let mut command = Command::new(env::current_exe().expect("test binary path"));
+        command
+            .args([name.as_str(), "--exact"])
+            .env(CHILD, "1")
+            .env_remove("RUST_LOG");
+        if let Some(value) = rust_log {
+            command.env("RUST_LOG", value);
+        }
+        let output = command.output().expect("child test process");
+        let logged = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{logged}");
+        Some(
+            [
+                "ruststream at debug",
+                "ruststream at trace",
+                "orders at info",
+                "orders at debug",
+            ]
+            .into_iter()
+            .filter(|probe| logged.contains(probe))
+            .collect(),
+        )
+    }
+
+    #[test]
+    fn the_default_filter_applies_without_rust_log() {
+        let test = "the_default_filter_applies_without_rust_log";
+        if let Some(logged) = probes_logged(test, None) {
+            assert_eq!(logged, ["ruststream at debug", "orders at info"]);
+        }
+    }
+
+    #[test]
+    fn the_default_filter_applies_to_an_empty_rust_log() {
+        let test = "the_default_filter_applies_to_an_empty_rust_log";
+        if let Some(logged) = probes_logged(test, Some("")) {
+            assert_eq!(logged, ["ruststream at debug", "orders at info"]);
+        }
+    }
+
+    #[test]
+    fn rust_log_replaces_the_default_filter_whole() {
+        let test = "rust_log_replaces_the_default_filter_whole";
+        if let Some(logged) = probes_logged(test, Some("orders=debug")) {
+            assert_eq!(logged, ["orders at info", "orders at debug"]);
+        }
+    }
+
+    #[test]
+    fn the_default_filter_applies_when_rust_log_holds_no_valid_directive() {
+        let test = "the_default_filter_applies_when_rust_log_holds_no_valid_directive";
+        if let Some(logged) = probes_logged(test, Some("=:bad:=")) {
+            assert_eq!(logged, ["ruststream at debug", "orders at info"]);
+        }
+    }
+
+    #[test]
+    fn rust_log_keeps_its_valid_directives_beside_an_invalid_one() {
+        let test = "rust_log_keeps_its_valid_directives_beside_an_invalid_one";
+        if let Some(logged) = probes_logged(test, Some("=:bad:=,orders=debug")) {
+            assert_eq!(logged, ["orders at info", "orders at debug"]);
+        }
+    }
+
+    #[test]
+    fn a_default_filter_without_a_valid_directive_list_is_rejected_at_init() {
+        for default in ["", ",", "info,=:bad:="] {
+            let err = Logging::new().with_default_filter(default).try_init();
+            assert!(
+                matches!(err, Err(LoggingInitError::Filter(_))),
+                "{default:?} got: {err:?}"
+            );
+        }
     }
 }
