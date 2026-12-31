@@ -3,6 +3,8 @@
 
 #[path = "../../runtime/tests/support/carrying.rs"]
 mod carrying;
+#[path = "../../runtime/tests/support/one_at_a_time.rs"]
+mod one_at_a_time;
 
 mod capabilities;
 mod harness;

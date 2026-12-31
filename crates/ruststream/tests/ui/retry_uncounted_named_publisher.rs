@@ -1,4 +1,4 @@
-use bare_queue::BarePublish;
+use bare_queue::{BarePublish, Orders};
 use ruststream::memory::MemoryBroker;
 use ruststream::runtime::{AppInfo, HandlerOutcome, RustStream};
 use ruststream::{nonzero, subscriber};
@@ -12,7 +12,7 @@ struct Order {
     id: u32,
 }
 
-#[subscriber("orders")]
+#[subscriber(Orders {})]
 async fn work(order: &Order) -> HandlerOutcome {
     let _ = order.id;
     HandlerOutcome::ack()

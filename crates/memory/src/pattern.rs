@@ -12,7 +12,8 @@ use tokio::sync::mpsc;
 
 use super::{ConnectedMemoryBroker, Discarding, LogMode, MemoryError, MemorySubscriber, Sender};
 use ruststream_core::{
-    AddressedCopies, RedeliveryAddress, RedeliveryAddressed, SubscriptionSource,
+    AddressedCopies, Counted, CountsDeliveries, RedeliveryAddress, RedeliveryAddressed,
+    SubscriptionSource,
 };
 
 /// How the broker picks the subscriptions a publish reaches when patterns are subscribed.
@@ -455,7 +456,8 @@ impl<Log: LogMode> SubscriptionSource<ConnectedMemoryBroker<Log>> for MemoryPatt
     type Subscriber = MemorySubscriber<Discarding>;
     // This broker redelivers a `retry_after` on its own timer, so the runtime publishes no copy
     // to this address; what it reports is the pattern text, which every pattern reads as itself.
-    type Copies = AddressedCopies;
+    // The delivery comes back to this subscription's own queue, so its count goes on.
+    type Copies = Counted<AddressedCopies>;
 
     fn name(&self) -> &str {
         &self.pattern
@@ -488,6 +490,12 @@ impl<Log: LogMode> SubscriptionSource<ConnectedMemoryBroker<Log>> for MemoryPatt
             }),
         };
         ready(subscribed)
+    }
+}
+
+impl<Log: LogMode> CountsDeliveries<ConnectedMemoryBroker<Log>> for MemoryPattern {
+    fn uncounted(&self) -> Option<&'static str> {
+        None
     }
 }
 

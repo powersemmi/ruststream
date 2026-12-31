@@ -6,7 +6,7 @@ mod bare_queue;
 use bare_queue::Trace;
 use ruststream::memory::prelude::*;
 use ruststream::{
-    AddressedCopies, Connected, DefaultPublish, PublishPolicy, Publisher, SendBroker, Subscribe,
+    AddressesCopies, Connected, DefaultPublish, PublishPolicy, Publisher, SendBroker, Subscribe,
 };
 use serde::{Deserialize, Serialize};
 
@@ -31,7 +31,7 @@ async fn audit(order: &Order) -> HandlerOutcome {
 fn broker_layered<B>(broker: B) -> impl App
 where
     B: SendBroker + 'static,
-    Connected<B>: DefaultPublish + Subscribe<Copies = AddressedCopies> + Send + Sync + 'static,
+    Connected<B>: DefaultPublish + Subscribe<Copies: AddressesCopies> + Send + Sync + 'static,
     <Connected<B> as Subscribe>::Subscriber: Send + Sync + 'static,
     <Connected<B> as DefaultPublish>::Policy: Send + 'static,
     <<Connected<B> as DefaultPublish>::Policy as PublishPolicy<Connected<B>>>::Live:
