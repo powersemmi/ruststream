@@ -29,7 +29,7 @@ use futures::{Stream, StreamExt};
 use serde_json::Value;
 use tokio::time::{Instant, timeout, timeout_at};
 
-use super::harness::{assert_reads_no_headers, says_headers};
+use super::harness::{assert_headers_can_be_asked, assert_reads_no_headers, says_headers};
 use super::helpers::unique_subject;
 #[cfg(feature = "asyncapi")]
 use ruststream_asyncapi::build_spec;
@@ -113,10 +113,11 @@ where
     .await
     .expect("message shape: subscription source must open against the connected form");
     let publisher = make_publisher(&connected);
+    let says = says_headers::<Connected<B>, Src>();
+    assert_headers_can_be_asked(&publisher, &subject, says, "lifecycle");
     let sent = publish_every_shape(&publisher, &subject).await;
     {
         let mut stream = std::pin::pin!(subscriber.stream());
-        let says = says_headers::<Connected<B>, Src>();
         receive_every_shape(&mut stream, &sent, says).await;
     }
 

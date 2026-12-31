@@ -213,8 +213,10 @@ impl<B: InProcess> Broker for InProcessBroker<B> {
 ///   source's [`Copies`](SubscriptionSource::Copies) and
 ///   [`Subscriber::READS_HEADERS`](ruststream_core::Subscriber::READS_HEADERS) of what it opens.
 ///   One that says yes receives the headers it was published with byte for byte, or the publish is
-///   refused; one that says no receives each payload without them. A broker with two formats
-///   calls this check once per format, with the source of that format.
+///   refused; one that says no receives each payload without them. The publisher given for a
+///   subscription that says yes [writes headers](ruststream_core::Publisher::carries_headers):
+///   the check fails before publishing where it does not. A broker with two formats calls this
+///   check once per format, with the source of that format.
 ///
 /// Two lifecycle checks need something only the broker can say and are called separately:
 /// [`lifecycle::shutdown_flushes`](crate::lifecycle::shutdown_flushes) (what a shutdown must

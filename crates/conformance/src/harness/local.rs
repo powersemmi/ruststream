@@ -27,8 +27,8 @@ use super::routing::{
     published_log_observes_publishes,
 };
 use super::{
-    assert_reads_no_headers, expect_next, expect_no_more, outgoing, says_headers, set_header,
-    with_map,
+    assert_headers_can_be_asked, assert_reads_no_headers, expect_next, expect_no_more, outgoing,
+    says_headers, set_header, with_map,
 };
 use crate::helpers::unique_subject;
 use crate::lifecycle::Unsent;
@@ -294,15 +294,15 @@ where
         b"headed",
         "local_lifecycle: the subscription must receive what was published to it",
     );
-    if !says {
-        assert_reads_no_headers(&msg, [PROBE_HEADER], "local_lifecycle");
-    } else if carries {
+    if says {
         assert!(
             msg.headers().get(PROBE_HEADER) == Some(b"1".as_slice()),
             "local_lifecycle: the subscription says it reads headers, and the delivery came \
              without the one it was published with; a format without headers answers `false` in \
              `Subscriber::READS_HEADERS`",
         );
+    } else {
+        assert_reads_no_headers(&msg, [PROBE_HEADER], "local_lifecycle");
     }
     settle_ack(msg).await;
 }
@@ -335,8 +335,10 @@ async fn settle_ack<M: Settle>(msg: M) {
 /// * **Headers.** A header goes out where the publisher
 ///   [`carries_headers`](Publisher::carries_headers). A subscription that says its deliveries
 ///   carry headers (its source's [`Copies`](SubscriptionSource::Copies) and
-///   [`Subscriber::READS_HEADERS`]) sees it; one that says no receives the payload without it. A
-///   broker with two formats calls this check once per format, with the source of that format.
+///   [`Subscriber::READS_HEADERS`]) sees it; one that says no receives the payload without it.
+///   The publisher given for a subscription that reads headers writes them: the check fails
+///   before publishing where it does not. A broker with two formats calls this check once per
+///   format, with the source of that format.
 ///
 /// The facade's `conformance` feature brings it without the `tokio` feature, so a broker whose
 /// types are not `Send` runs it with those types. Run it on a current-thread Tokio runtime: it
@@ -390,6 +392,8 @@ pub async fn local_lifecycle<B, MkBroker, Src, MkSrc, Pub, MkPub>(
     let untouched = make_publisher(&connected);
     let mut stream = pin!(subscriber.stream());
 
+    let says = says_headers::<B::Connected, Src>();
+    assert_headers_can_be_asked(&publisher, &subject, says, "local_lifecycle");
     publish(&publisher, &subject, b"first").await;
     let first = expect_next(&mut stream, "local_lifecycle first").await;
     assert_eq!(
@@ -399,13 +403,7 @@ pub async fn local_lifecycle<B, MkBroker, Src, MkSrc, Pub, MkPub>(
     );
     settle_ack(first).await;
 
-    headers_as_said(
-        &publisher,
-        &mut stream,
-        &subject,
-        says_headers::<B::Connected, Src>(),
-    )
-    .await;
+    headers_as_said(&publisher, &mut stream, &subject, says).await;
 
     publish(&publisher, &subject, b"requeued").await;
     requeue_round_trip(&mut stream).await;

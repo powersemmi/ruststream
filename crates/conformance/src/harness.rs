@@ -27,8 +27,8 @@ use futures::StreamExt;
 #[cfg(doc)]
 use ruststream_core::Subscribe;
 use ruststream_core::{
-    ConnectedBroker, CopyPath, Headers, OutgoingFor, OutgoingMessage, PayloadForm, Settle,
-    Subscriber, SubscriptionSource,
+    ConnectedBroker, CopyPath, Headers, OutgoingFor, OutgoingMessage, PayloadForm, Publisher,
+    Settle, Subscriber, SubscriptionSource,
 };
 #[cfg(doc)]
 use ruststream_runtime::testing::{InProcess, TestableBroker};
@@ -108,6 +108,23 @@ where
     Src: SubscriptionSource<C>,
 {
     <Src::Copies as CopyPath>::READS_HEADERS && <Src::Subscriber as Subscriber>::READS_HEADERS
+}
+
+/// Fails where nothing can be asked of a subscription that says it reads headers, because the
+/// publisher the check was given writes none to `subject`. A subscriber that forgot
+/// [`Subscriber::READS_HEADERS`] on a format without headers looks the same, so it may not pass.
+pub(crate) fn assert_headers_can_be_asked<Pub: Publisher>(
+    publisher: &Pub,
+    subject: &str,
+    says: bool,
+    check: &str,
+) {
+    assert!(
+        !says || publisher.carries_headers(subject),
+        "{check}: the subscription says it reads headers, and the publisher the check was given \
+         writes none to {subject:?}; give the check a publisher that writes headers, or, for a \
+         format without them, answer `false` in `Subscriber::READS_HEADERS`",
+    );
 }
 
 /// Fails when a delivery carries one of `sent`, on a subscription that says it reads no headers.
