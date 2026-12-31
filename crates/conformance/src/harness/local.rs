@@ -26,7 +26,10 @@ use super::routing::{
     nack_without_requeue_drops, ordering, publish_before_subscribe,
     published_log_observes_publishes,
 };
-use super::{expect_next, expect_no_more, outgoing, set_header, with_map};
+use super::{
+    assert_reads_no_headers, expect_next, expect_no_more, outgoing, says_headers, set_header,
+    with_map,
+};
 use crate::helpers::unique_subject;
 use crate::lifecycle::Unsent;
 
@@ -260,6 +263,50 @@ async fn requeue_counts<C, M, E, S>(
     );
 }
 
+/// The header the ladder sends to hold a subscription to what it says of headers.
+const PROBE_HEADER: &str = "x-conformance-probe";
+
+/// Sends a header where the publisher writes one: a subscription that says it reads headers sees
+/// it, and one that says it reads none gets the same payload without it.
+async fn headers_as_said<Pub, S, M, E>(publisher: &Pub, stream: &mut S, subject: &str, says: bool)
+where
+    Pub: Publisher,
+    S: Stream<Item = Result<M, E>> + Unpin,
+    M: Settle,
+    E: fmt::Debug,
+{
+    let carries = publisher.carries_headers(subject);
+    let mut headers = Headers::new();
+    set_header(&mut headers, PROBE_HEADER, "1");
+    let mut message = outgoing::<Pub::Payload>(subject, b"headed");
+    if carries {
+        message = with_map(message, &headers);
+    }
+    within(
+        "publish",
+        publisher.send(message, None, FromFramework::__VALUE),
+    )
+    .await
+    .unwrap_or_else(|err| panic!("local_lifecycle: publishing with a header failed: {err}"));
+    let msg = expect_next(stream, "local_lifecycle headed").await;
+    assert_eq!(
+        msg.payload(),
+        b"headed",
+        "local_lifecycle: the subscription must receive what was published to it",
+    );
+    if !says {
+        assert_reads_no_headers(&msg, [PROBE_HEADER], "local_lifecycle");
+    } else if carries {
+        assert!(
+            msg.headers().get(PROBE_HEADER) == Some(b"1".as_slice()),
+            "local_lifecycle: the subscription says it reads headers, and the delivery came \
+             without the one it was published with; a format without headers answers `false` in \
+             `Subscriber::READS_HEADERS`",
+        );
+    }
+    settle_ack(msg).await;
+}
+
 /// Acknowledges `msg`, accepting a transport that cannot acknowledge.
 async fn settle_ack<M: Settle>(msg: M) {
     match msg.ack().await {
@@ -285,6 +332,11 @@ async fn settle_ack<M: Settle>(msg: M) {
 ///   before it and never used, and through the one used before. A delivery received before the
 ///   shutdown and settled with `nack(requeue = true)` after it must answer an error, or come back
 ///   on its own subscription.
+/// * **Headers.** A header goes out where the publisher
+///   [`carries_headers`](Publisher::carries_headers). A subscription that says its deliveries
+///   carry headers (its source's [`Copies`](SubscriptionSource::Copies) and
+///   [`Subscriber::READS_HEADERS`]) sees it; one that says no receives the payload without it. A
+///   broker with two formats calls this check once per format, with the source of that format.
 ///
 /// The facade's `conformance` feature brings it without the `tokio` feature, so a broker whose
 /// types are not `Send` runs it with those types. Run it on a current-thread Tokio runtime: it
@@ -346,6 +398,14 @@ pub async fn local_lifecycle<B, MkBroker, Src, MkSrc, Pub, MkPub>(
         "local_lifecycle: the subscription must receive what was published to it",
     );
     settle_ack(first).await;
+
+    headers_as_said(
+        &publisher,
+        &mut stream,
+        &subject,
+        says_headers::<B::Connected, Src>(),
+    )
+    .await;
 
     publish(&publisher, &subject, b"requeued").await;
     requeue_round_trip(&mut stream).await;

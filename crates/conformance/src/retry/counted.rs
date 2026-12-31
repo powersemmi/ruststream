@@ -6,9 +6,12 @@ use futures::{Stream, StreamExt};
 use tokio::time::timeout;
 
 use super::{ARRIVAL_TIMEOUT, MOVE_TIMEOUT, dashed, settle_ack, unwrap_delivery};
+use crate::harness::says_headers;
+#[cfg(doc)]
+use ruststream_core::CopyPath;
 use ruststream_core::{
-    Connected, ConnectedBroker, CopyPath, CountsDeliveries, FromFramework, OutgoingMessage,
-    Publisher, SendBroker, Settle, Subscriber,
+    Connected, ConnectedBroker, CountsDeliveries, FromFramework, OutgoingMessage, Publisher,
+    SendBroker, Settle, Subscriber,
 };
 use ruststream_runtime::RETRY_COUNT_HEADER;
 
@@ -47,7 +50,8 @@ const RETRIES: [Retry; 3] = [Retry::Immediate, Retry::Delayed, Retry::Immediate]
 /// [`supports_nack_after`](Settle::supports_nack_after) answers `false`, and the runtime publishes
 /// the delayed copy, or the delivery that comes back after [`nack_after`](Settle::nack_after)
 /// carries the header advanced by one. Where the subscription reads headers
-/// ([`CopyPath::READS_HEADERS`]) and offers a delay, the check asks for it twice and expects `1`,
+/// ([`CopyPath::READS_HEADERS`] and
+/// [`Subscriber::READS_HEADERS`]) and offers a delay, the check asks for it twice and expects `1`,
 /// then `2`. A subscription that reads the payload alone is refused under a cap, so nothing is
 /// checked there.
 ///
@@ -104,7 +108,7 @@ pub async fn counted<B, MkBroker, Src, MkSrc, Pub, MkPub>(
     let subject = dashed("conformance-counted");
     let source = make_source(&subject);
     let uncounted = source.uncounted().is_some();
-    if uncounted && !<Src::Copies as CopyPath>::READS_HEADERS {
+    if uncounted && !says_headers::<Connected<B>, Src>() {
         return;
     }
 

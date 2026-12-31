@@ -54,7 +54,7 @@ use std::{
 use futures::{Stream, StreamExt, stream};
 use tokio::time::{Instant, timeout, timeout_at};
 
-use super::harness::on_foreign_runtime;
+use super::harness::{on_foreign_runtime, says_headers};
 use super::helpers::unique_subject;
 use ruststream_core::{
     AckError, BrokerMoves, Connected, ConnectedBroker, CopyPath, EnvelopeKind, FromFramework,
@@ -127,8 +127,9 @@ const POISON: &[u8] = b"poison";
 /// no headers says so: with a [`Bare`](ruststream_core::Bare) payload form, which answers for
 /// every destination, or with `carries_headers` for the names it sends bare. A descriptor whose
 /// [`Copies`](SubscriptionSource::Copies) is [`Bare`](ruststream_core::Bare) reads the payload
-/// alone, so its deliveries owe no header whatever the publisher writes, and may not carry the
-/// count either.
+/// alone, and so does one whose subscriber answers `false` in
+/// [`Subscriber::READS_HEADERS`]: their deliveries owe
+/// no header whatever the publisher writes, and may not carry the count either.
 ///
 /// The copy is then requeued twice with `nack(true)`. Each redelivery keeps both headers, and
 /// where the delivery reports a [`redelivery_count`](ruststream_core::IncomingMessage::redelivery_count), it
@@ -268,7 +269,7 @@ pub async fn redelivery_address<B, MkBroker, Src, MkSrc, Pub, MkPub>(
         first.stream().map(|item| (0_usize, item)),
         second,
     ));
-    let reads_back = framed && <Src::Copies as CopyPath>::READS_HEADERS;
+    let reads_back = framed && says_headers::<Connected<B>, Src>();
     let mut seen = Seen::new(reads_back);
     let deadline = Instant::now() + ARRIVAL_TIMEOUT;
     while seen.control_total() == 0 || seen.copy_total() == 0 {
