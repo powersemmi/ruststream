@@ -206,6 +206,14 @@ pub trait OutSlot: 'static {
     fn outgoing() -> Vec<OutgoingMessageMetadata> {
         Vec::new()
     }
+
+    /// The destinations the dictionary fixes by name, for the build that lists no
+    /// [`outgoing`](Self::outgoing) messages. Machinery.
+    #[doc(hidden)]
+    #[cfg(not(ruststream_alloc))]
+    fn declared_names(tell: &mut impl FnMut(&'static str)) {
+        let _ = tell;
+    }
 }
 
 /// The implicit marker of a single unnamed `Out<impl Publisher>` parameter.
@@ -825,6 +833,14 @@ pub trait OutMessages<M: OutSlot> {
     #[must_use]
     #[cfg(ruststream_alloc)]
     fn outgoing() -> Vec<OutgoingMessageMetadata>;
+
+    /// The destinations the set fixes by name, for the build without `alloc`, where the startup
+    /// warnings name them. Machinery.
+    #[doc(hidden)]
+    #[cfg(not(ruststream_alloc))]
+    fn declared_names(tell: &mut impl FnMut(&'static str)) {
+        let _ = tell;
+    }
 }
 
 // The unrestricted declaration documents the whole dictionary.
@@ -832,6 +848,11 @@ impl<M: OutSlot> OutMessages<M> for () {
     #[cfg(ruststream_alloc)]
     fn outgoing() -> Vec<OutgoingMessageMetadata> {
         M::outgoing()
+    }
+
+    #[cfg(not(ruststream_alloc))]
+    fn declared_names(tell: &mut impl FnMut(&'static str)) {
+        M::declared_names(tell);
     }
 }
 

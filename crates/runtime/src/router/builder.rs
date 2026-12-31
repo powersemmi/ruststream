@@ -200,8 +200,13 @@ impl<B: Broker + 'static, RouteCodec, RouteLayers, RoutePipe>
     /// `impl RouterDef<B>` rather than `Router<B, impl RouterDef<B>>`, and `include_router`
     /// mounts it.
     ///
-    /// A `Serialized` reply goes to the broker as it is and runs no publish layer, neither the
-    /// app's nor a router's. The publishes of a transaction a handler opens run no publish layer.
+    /// A [`PublishLayer`] writes headers, so it is left out for a publisher or a destination that
+    /// keeps none, and the app warns of it at startup. A layer that writes no header implements
+    /// [`BarePublishLayer`](crate::BarePublishLayer) and runs everywhere.
+    ///
+    /// A `Serialized` reply runs the publish layers as an encoded one does, with no codec and no
+    /// reply transform. The publishes of a transaction a handler opens
+    /// run no publish layer.
     ///
     /// # Examples
     ///

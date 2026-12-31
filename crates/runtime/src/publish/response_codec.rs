@@ -8,6 +8,7 @@
 // The shared body serves the local contract, whose futures carry no Send.
 #![allow(clippy::future_not_send)]
 
+use super::left_out::LeftOut;
 use core::error::Error as StdError;
 
 use ruststream_core::MaybeSend;
@@ -109,6 +110,14 @@ where
 
     fn withheld<E: StdError + Send + Sync + 'static>() -> Option<Self::Error<E>> {
         Path::withheld()
+    }
+
+    fn warn_slot_left_out<P: Publisher>(&self, leaf: &P, left: LeftOut<'_>) {
+        self.path.warn_slot_left_out(leaf, left);
+    }
+
+    fn names_destination(&self) -> bool {
+        self.path.names_destination()
     }
 
     // The path's own future: a frame of its own would sit between a publish and its path for

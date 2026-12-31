@@ -113,9 +113,10 @@ where
         extra: Extra,
         connected: &Connected<B>,
         subscriber: &Sub,
+        subscription: &str,
     ) -> Result<Self, ResolveError> {
         Ok(Self {
-            entries: E::resolve(extra, connected, subscriber).await?,
+            entries: E::resolve(extra, connected, subscriber, subscription).await?,
         })
     }
 }

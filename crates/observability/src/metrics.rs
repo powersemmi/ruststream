@@ -11,10 +11,11 @@ use prometheus::{
     TextEncoder,
 };
 
+use ruststream_core::Publisher;
 use ruststream_runtime::HandlerResult;
 use ruststream_runtime::{
-    BlanketLayer, Context, Handler, HandlerOutcome, Layer, Outgoing, PublishLayer, PublishNext,
-    PublishPipeline,
+    BareOutgoing, BarePublishLayer, BarePublishNext, BlanketLayer, Context, Handler,
+    HandlerOutcome, Layer, Outgoing, PublishLayer, PublishNext, PublishPipeline,
 };
 
 use crate::by_name::{ByName, CAPACITY};
@@ -224,7 +225,7 @@ impl Metrics {
         }
     }
 
-    /// A publish-side [`PublishLayer`] that counts each published message.
+    /// A publish-side [`BarePublishLayer`] that counts each published message.
     #[must_use]
     pub fn publish_layer(&self) -> MetricsPublish {
         MetricsPublish {
@@ -375,7 +376,7 @@ where
     }
 }
 
-/// The [`PublishLayer`] handed out by [`Metrics::publish_layer`].
+/// The [`BarePublishLayer`] handed out by [`Metrics::publish_layer`].
 #[derive(Clone)]
 pub struct MetricsPublish {
     inner: Arc<Inner>,
@@ -387,11 +388,25 @@ impl fmt::Debug for MetricsPublish {
     }
 }
 
-impl PublishLayer for MetricsPublish {
-    fn on_publish<'a, N: PublishPipeline, P: ruststream_core::Publisher>(
+impl MetricsPublish {
+    // A layer of a service wraps this one and calls it as a method, with all three publish layer
+    // traits in scope: the inherent method is what keeps that call unambiguous.
+    #[doc(hidden)]
+    pub fn on_publish<'a, N: PublishPipeline, P: Publisher>(
         &'a self,
         out: &'a mut Outgoing<'_>,
         next: PublishNext<'a, N, P>,
+    ) -> impl Future<Output = Result<(), Box<dyn error::Error + Send + Sync>>> + Send + 'a {
+        PublishLayer::on_publish(self, out, next)
+    }
+}
+
+// It writes no header, so it serves a queue whose envelope holds none as well.
+impl BarePublishLayer for MetricsPublish {
+    fn on_publish<'a, N: PublishPipeline, P: Publisher>(
+        &'a self,
+        out: BareOutgoing<'a, '_>,
+        next: BarePublishNext<'a, N, P>,
     ) -> impl Future<Output = Result<(), Box<dyn error::Error + Send + Sync>>> + Send + 'a {
         // The message moves into the rest of the pipeline, so the destination's series are
         // looked up while its name is still readable and kept by reference past the send.

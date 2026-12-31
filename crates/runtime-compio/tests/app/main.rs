@@ -9,6 +9,8 @@ mod connect;
 mod harness;
 mod health;
 mod lifecycle;
+#[path = "../../../runtime/tests/support/log_capture.rs"]
+mod log_capture;
 mod methods;
 mod publish_layers;
 mod replies;

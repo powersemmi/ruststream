@@ -290,6 +290,7 @@ async fn analytics_arena(connected: &ConnectedMemoryBroker) -> AnalyticsArena {
         ((MemoryPublish, JsonCodec, PublishIdentity),),
         connected,
         &(),
+        "analytics",
     )
     .await
     .expect("the memory publish policy pairs infallibly")
@@ -620,7 +621,12 @@ async fn a_refused_pairing_names_the_slot_it_failed_for() {
         MemoryBroker,
         (),
         (RefusePairing, JsonCodec, PublishIdentity),
-    >>::resolve((RefusePairing, JsonCodec, PublishIdentity), &connected, &())
+    >>::resolve(
+        (RefusePairing, JsonCodec, PublishIdentity),
+        &connected,
+        &(),
+        "analytics",
+    )
     .await
     .expect_err("the policy refuses to pair");
     assert!(

@@ -386,12 +386,15 @@ impl fmt::Debug for OtelPublishLayer {
 }
 
 impl PublishLayer for OtelPublishLayer {
+    const COUNTS_ON_HEADERS: bool = false;
+
     fn on_publish<'a, N: PublishPipeline, P: Publisher>(
         &'a self,
         out: &'a mut Outgoing<'_>,
         next: PublishNext<'a, N, P>,
     ) -> impl Future<Output = Result<(), Box<dyn StdError + Send + Sync>>> + Send + 'a {
         if self.stamp_publish_time
+            && next.carries_headers(out.name())
             && let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH)
         {
             out.headers_mut().insert(

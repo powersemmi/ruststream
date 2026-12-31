@@ -23,7 +23,8 @@ use crate::host::{Detach, Halt, HostDetach, PrepareKept, ShutdownWait};
 use crate::input::{InputKind, Materialize};
 use crate::lifecycle::BoxError;
 use crate::middleware::BlanketLayer;
-use crate::publish::PublishPipeline;
+use crate::publish::for_mount;
+use crate::publish::{LeftOut, PublishPipeline, Publishes};
 use crate::redelivery::{
     AppliesDeclaration, CopyPublisher, DeclaredOn, DefaultCopies, NoCopies, PairCopies,
     PrepareCopy, RetryCopies, Undeclared,
@@ -547,6 +548,25 @@ where
     }
 }
 
+/// Warns of the publish layers that the kept copies, or the dead letter the registration declared,
+/// leave without.
+pub(super) fn tell_kept_left_out<Path: CopyPublisher>(
+    subscription: &str,
+    declaration: &RetryDeclaration,
+    path: Option<&Path>,
+) {
+    let Some(path) = path else {
+        return;
+    };
+    let tell = |destination, publishes| {
+        path.warn_left_out(LeftOut::new(subscription, publishes, Some(destination)));
+    };
+    tell(path.address(), Publishes::RetryCopies);
+    if let Some(name) = declaration.dead_letter() {
+        tell(name, Publishes::DeadLetters);
+    }
+}
+
 /// Refuses a registration that declared a cap or a dead letter which nothing counts, where its
 /// copies wait in the mount's store. Asked once the subscription is open: a broker may learn the
 /// envelope of a name by subscribing.
@@ -621,7 +641,7 @@ macro_rules! open_dispatched {
                     B,
                     <$route as OpenOneTaskRoute<B, State, Pipe>>::Source,
                     Pipe,
-                >>::pair(route.source(), connected, pipeline.clone())
+                >>::pair(route.source(), connected, for_mount(pipeline))
                 .await?;
                 let uncounted = <$route as AttemptsCounted<B, DefaultCopies>>::uncounted(&route);
                 let mut route = route
@@ -634,6 +654,7 @@ macro_rules! open_dispatched {
                     >>::Copies,
                     _,
                 >(&route.name, &route.delivery.declaration, uncounted, path.as_ref())?;
+                tell_kept_left_out(&route.name, &route.delivery.declaration, path.as_ref());
                 Ok(OpenedDispatch {
                     route,
                     layers: layers.clone(),

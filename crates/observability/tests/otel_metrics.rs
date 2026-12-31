@@ -5,6 +5,8 @@
 // A test drives the app on its own task; the app's cold path carries no Send.
 #![allow(clippy::future_not_send)]
 
+#[path = "../../runtime/tests/support/bare_queue.rs"]
+mod bare_queue;
 #[path = "../../runtime/tests/support/common.rs"]
 mod common;
 
@@ -25,7 +27,9 @@ use opentelemetry_sdk::metrics::data::{
 };
 use opentelemetry_sdk::metrics::{InMemoryMetricExporter, Instrument, SdkMeterProvider, Stream};
 use opentelemetry_sdk::trace::SdkTracerProvider;
-use ruststream::memory::{MemoryBroker, MemoryPublish, Retention};
+use ruststream::memory::{
+    ConnectedMemoryBroker, MemoryBroker, MemoryPublish, MemoryPublisher, Retention,
+};
 use ruststream::otel::{Otel, PUBLISH_TIME_HEADER, RunningOtel};
 use ruststream::runtime::{
     App, AppInfo, DefaultSlot, ForReply, HandlerOutcome, Names, Out, Outgoing as OutgoingView,
@@ -33,11 +37,15 @@ use ruststream::runtime::{
     RustStream,
 };
 use ruststream::testing::{TestApp, expect_published};
-use ruststream::{HeaderMap, Outgoing, Publisher, Str, nonzero, subscriber};
+use ruststream::{
+    FromFramework, HeaderMap, Outgoing, OutgoingFor, PairError, PublishOutcome, PublishPolicy,
+    Publisher, Serialized, Str, nonzero, subscriber,
+};
 use serde::{Deserialize, Serialize};
 use tokio::runtime::Builder;
 use tokio::sync::Mutex;
 
+use bare_queue::BarePublish;
 use common::{Order, Wire, connected};
 
 #[subscriber("otel.orders")]
@@ -781,4 +789,188 @@ fn a_destination_past_the_kept_ones_builds_only_what_it_records() {
         "a delivery to an uncached subscription allocates its name, the shared set and the \
          outcome set",
     );
+}
+
+/// One publisher for queues with headers and without: the `bare.` names have none.
+#[derive(Clone)]
+struct ByName(MemoryPublisher);
+
+impl Publisher for ByName {
+    type Payload = <MemoryPublisher as Publisher>::Payload;
+    type Error = <MemoryPublisher as Publisher>::Error;
+    type Options = <MemoryPublisher as Publisher>::Options;
+
+    async fn send<'msg>(
+        &self,
+        msg: OutgoingFor<'msg, Self::Payload>,
+        options: Option<&Self::Options>,
+        by: FromFramework,
+    ) -> PublishOutcome<'msg, Self::Error, Self::Payload> {
+        self.0.send(msg, options, by).await
+    }
+
+    fn carries_headers(&self, destination: &str) -> bool {
+        !destination.starts_with("bare.")
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ByNamePolicy;
+
+impl PublishPolicy<ConnectedMemoryBroker> for ByNamePolicy {
+    type Live = ByName;
+
+    fn pair(
+        self,
+        connected: &ConnectedMemoryBroker,
+    ) -> impl Future<Output = Result<Self::Live, PairError>> {
+        ready(Ok(ByName(connected.publisher())))
+    }
+}
+
+#[subscriber("otel.stamp.in", reply("otel.stamp.out"))]
+async fn relay(order: &Order) -> Order {
+    order.clone()
+}
+
+#[subscriber("otel.stamp.bare.in", reply("bare.otel.stamp.out"))]
+async fn relay_bare(order: &Order) -> Order {
+    order.clone()
+}
+
+/// A reply that carries its own bytes.
+#[derive(Outgoing, Serialized)]
+struct Export(Vec<u8>);
+
+#[subscriber("otel.ready.in", reply("otel.ready.out"))]
+async fn export(order: &Order) -> Export {
+    Export(order.id.to_string().into_bytes())
+}
+
+#[subscriber("otel.ready.bare.in", reply("bare.otel.ready.out"))]
+async fn export_bare(order: &Order) -> Export {
+    Export(order.id.to_string().into_bytes())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn publish_layer_stamps_and_counts_a_reply_with_ready_bytes() {
+    let (otel, provider, exporter) = otel_with_memory_exporter();
+    let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
+        .publish_layer(otel.publish_layer())
+        .with_broker(MemoryBroker::new(), |b| {
+            b.include(export)
+                .include(export_bare)
+                .out_reply(BarePublish)
+        });
+
+    let tb = TestApp::start(app).await.expect("harness start failed");
+    for name in ["otel.ready.in", "otel.ready.bare.in"] {
+        tb.broker::<MemoryBroker>()
+            .message(&Order { id: 1 })
+            .to(name)
+            .publish()
+            .await
+            .expect("publish failed");
+    }
+
+    assert!(
+        stamp_of(&tb, "otel.ready.out").is_some(),
+        "a reply with headers carries the publish time",
+    );
+    let bare = tb
+        .broker::<MemoryBroker>()
+        .published::<Order>("bare.otel.ready.out")
+        .assert_called_once();
+    assert!(
+        bare.messages()[0].headers().is_empty(),
+        "a reply without headers arrives without them",
+    );
+    provider.force_flush().expect("flush failed");
+    assert_eq!(
+        u64_sum(&exporter, "messaging.client.sent.messages"),
+        2,
+        "both replies are counted",
+    );
+}
+
+/// The publish time stamped on the one reply published to `name`.
+fn stamp_of(tb: &TestApp<()>, name: &str) -> Option<String> {
+    let published = tb
+        .broker::<MemoryBroker>()
+        .published::<Order>(name)
+        .assert_called_once();
+    published.messages()[0]
+        .headers()
+        .get_str(PUBLISH_TIME_HEADER)
+        .map(str::to_owned)
+}
+
+/// Sends one order to each relay, then checks both replies are counted and only the one whose
+/// envelope has headers is stamped.
+async fn assert_stamps_where_carried(
+    tb: &TestApp<()>,
+    provider: &SdkMeterProvider,
+    exporter: &InMemoryMetricExporter,
+) {
+    for name in ["otel.stamp.in", "otel.stamp.bare.in"] {
+        tb.broker::<MemoryBroker>()
+            .message(&Order { id: 1 })
+            .to(name)
+            .publish()
+            .await
+            .expect("publish failed");
+    }
+
+    assert!(
+        stamp_of(tb, "otel.stamp.out").is_some(),
+        "a reply with headers carries the publish time",
+    );
+    assert_eq!(
+        stamp_of(tb, "bare.otel.stamp.out"),
+        None,
+        "a reply without headers leaves as it is",
+    );
+    provider.force_flush().expect("flush failed");
+    assert_eq!(
+        u64_sum(exporter, "messaging.client.sent.messages"),
+        2,
+        "both replies are counted",
+    );
+    assert_eq!(
+        sum_attr_values(exporter, "messaging.client.sent.messages", "error.type"),
+        Vec::<String>::new(),
+        "neither reply was refused",
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn publish_layer_stamps_only_a_queue_with_headers() {
+    let (otel, provider, exporter) = otel_with_memory_exporter();
+    let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
+        .publish_layer(otel.publish_layer())
+        .with_broker(MemoryBroker::new(), |b| {
+            b.include(relay)
+                .out_reply(MemoryPublish)
+                .include(relay_bare)
+                .out_reply(BarePublish)
+        });
+
+    let tb = TestApp::start(app).await.expect("harness start failed");
+    assert_stamps_where_carried(&tb, &provider, &exporter).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn publish_layer_stamps_by_what_the_publisher_answers_for_the_name() {
+    let (otel, provider, exporter) = otel_with_memory_exporter();
+    let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
+        .publish_layer(otel.publish_layer())
+        .with_broker(MemoryBroker::new(), |b| {
+            b.include(relay)
+                .out_reply(ByNamePolicy)
+                .include(relay_bare)
+                .out_reply(ByNamePolicy)
+        });
+
+    let tb = TestApp::start(app).await.expect("harness start failed");
+    assert_stamps_where_carried(&tb, &provider, &exporter).await;
 }

@@ -1,5 +1,5 @@
-//! A publish layer: app-wide middleware around every publish a handler makes, here a header that
-//! names the service. The scenario is a test.
+//! A publish layer: app-wide middleware around every publish a handler makes, here a count of the
+//! bytes sent and a header that names the service. The scenario is a test.
 //!
 //! ```text
 //! cargo test --example publish_layer --features testing,macros,memory,json
@@ -9,9 +9,14 @@
 #![cfg_attr(not(test), allow(dead_code, unused_imports))]
 
 use std::error::Error;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use ruststream::memory::prelude::*;
-use ruststream::runtime::{Outgoing, PublishLayer, PublishNext, PublishPipeline};
+use ruststream::runtime::{
+    BareOutgoing, BarePublishLayer, BarePublishNext, Outgoing, PublishLayer, PublishNext,
+    PublishPipeline,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
@@ -45,6 +50,69 @@ impl PublishLayer for Origin {
     }
 }
 // --8<-- [end:layer]
+
+// --8<-- [start:bare-layer]
+/// Adds up the payload bytes of the publishes that succeeded.
+#[derive(Clone, Default)]
+struct SentBytes {
+    total: Arc<AtomicU64>,
+}
+
+impl SentBytes {
+    fn total(&self) -> u64 {
+        self.total.load(Ordering::Relaxed)
+    }
+}
+
+impl BarePublishLayer for SentBytes {
+    async fn on_publish<'a, N: PublishPipeline, P: Publisher>(
+        &'a self,
+        out: BareOutgoing<'a, '_>,
+        next: BarePublishNext<'a, N, P>,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
+        let bytes = out.payload().len() as u64;
+        next.run(out).await?;
+        self.total.fetch_add(bytes, Ordering::Relaxed);
+        Ok(())
+    }
+}
+// --8<-- [end:bare-layer]
+
+mod sent {
+    use std::error::Error;
+
+    use ruststream::memory::prelude::*;
+    use ruststream::testing::TestApp;
+
+    use super::{Order, Receipt, SentBytes};
+
+    // --8<-- [start:bare-app]
+    #[subscriber("orders", reply)]
+    async fn issue_receipt(order: &Order) -> Receipt {
+        Receipt { order_id: order.id }
+    }
+
+    fn app(sent: SentBytes) -> impl App {
+        RustStream::new(AppInfo::new("billing", "0.1.0"))
+            .publish_layer(sent)
+            .with_broker(MemoryBroker::new(), |b| b.include(issue_receipt))
+    }
+    // --8<-- [end:bare-app]
+
+    #[tokio::test]
+    async fn the_sent_bytes_are_counted() -> Result<(), Box<dyn Error>> {
+        let sent = SentBytes::default();
+        let tb = TestApp::start(app(sent.clone())).await?;
+        tb.broker::<MemoryBroker>()
+            .message(&Order { id: 7 })
+            .to("orders")
+            .publish()
+            .await?;
+
+        assert_eq!(sent.total(), br#"{"order_id":7}"#.len() as u64);
+        Ok(())
+    }
+}
 
 mod service {
     use std::error::Error;

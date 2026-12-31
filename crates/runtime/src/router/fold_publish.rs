@@ -16,9 +16,12 @@ use crate::batch_publishing::{BatchPublishingDef, BatchPublishingHandler, ReplyL
 use crate::inject::FromStartup;
 use crate::input::{InputKind, Materialize};
 use crate::lifecycle::BoxError;
+use crate::publish::MountPath;
+use crate::publish::for_mount;
 use crate::publish::{
-    BatchPublishTransform, BatchTransformIdentity, Direct, ForReply, PublishCodec, PublishPipeline,
-    PublishTransform, RawReplyWiring, ReplyWiring, SendThrough, TypedPublisher,
+    BatchPublishTransform, BatchTransformIdentity, Direct, ForReply, LeftOut, NamesDestination,
+    PublishCodec, PublishPipeline, PublishTransform, Publishes, RawReplyWiring, ReplyWiring,
+    SendThrough, TypedPublisher,
 };
 use crate::publishing::{EncodeReply, PublishingCall, PublishingHandler, warn_ignored_reply_name};
 use crate::redelivery::{ScopeDelivery, Undeclared, open_local_subscription, startup_failure};
@@ -26,13 +29,13 @@ use crate::redelivery::{ScopeDelivery, Undeclared, open_local_subscription, star
 use crate::testing::coordinator::Origin;
 use crate::{
     BatchSubscriber, Broker, BuildBatchContext, BuildContext, Connected, PublishPolicy, Publisher,
-    RetryDeclaration, Serialized, Settle, Subscriber, SubscriptionSource,
+    ReplyLeaf, RetryDeclaration, Serialized, Settle, Subscriber, SubscriptionSource,
 };
 
 use super::fold_batch::{OneTaskBatchRoute, OpenBatchRoute};
 use super::fold_plan::{OneTaskRoute, OpenOneTaskRoute};
 use super::local::LocalPipeline;
-use super::routes_publish::{BatchPublishingRoute, PublishingRoute, RawReplyRoute};
+use super::routes_publish::{BatchPublishingRoute, PublishingRoute, RawReplyRoute, ReplyUse};
 
 /// The live typed stack an encoded reply wiring pairs into on broker `B`.
 type LocalStack<Policy, B, Enc, PL> =
@@ -110,14 +113,24 @@ where
             .pair_local(connected)
             .await
             .map_err(|err| startup_failure("reply publisher", &name, err))?;
-        let injections = Def::Injections::resolve(extra, connected, &subscriber)
+        // Asked once the subscription is open: a broker may learn the envelope of a name by
+        // subscribing.
+        let named = <ReplyUse<PL, Def::Context, <Policy::Live as Publisher>::Options>>::NAMES;
+        let destination = (!named).then(|| def.reply_name());
+        let mut pipeline = LocalPipeline(pipeline.clone());
+        pipeline.take_own_told();
+        pipeline.tell_left_out(
+            publisher.leaf(),
+            LeftOut::new(&name, Publishes::Replies, destination),
+        );
+        let injections = Def::Injections::resolve(extra, connected, &subscriber, &name)
             .await
             .map_err(|err| err.startup_failure(&name))?;
         let handler = PublishingHandler {
             def,
             codec,
             publisher,
-            pipeline: LocalPipeline(pipeline.clone()),
+            pipeline,
             injections,
             decode: policies.decode,
             #[cfg(feature = "testing")]
@@ -191,14 +204,21 @@ where
             .pair_local(connected)
             .await
             .map_err(|err| startup_failure("reply publisher", &name, err))?;
-        let injections = Def::Injections::resolve(extra, connected, &subscriber)
+        // Asked once the subscription is open, as for an encoded reply.
+        let mut pipeline = LocalPipeline(pipeline.clone());
+        pipeline.take_own_told();
+        pipeline.tell_left_out(
+            &publisher,
+            LeftOut::new(&name, Publishes::Replies, Some(def.reply_name())),
+        );
+        let injections = Def::Injections::resolve(extra, connected, &subscriber, &name)
             .await
             .map_err(|err| err.startup_failure(&name))?;
         let handler = PublishingHandler {
             def,
             codec,
             publisher,
-            pipeline: LocalPipeline(pipeline.clone()),
+            pipeline,
             injections,
             decode: policies.decode,
             #[cfg(feature = "testing")]
@@ -306,14 +326,20 @@ where
             .pair_local(connected)
             .await
             .map_err(|err| startup_failure("reply publisher", &name, err))?;
-        let injections = Def::Injections::resolve(extra, connected, &subscriber)
+        let destination = Some(def.reply_name());
+        let pipeline = for_mount(pipeline);
+        pipeline.warn_left_out(
+            publisher.leaf(),
+            LeftOut::new(&name, Publishes::Replies, destination),
+        );
+        let injections = Def::Injections::resolve(extra, connected, &subscriber, &name)
             .await
             .map_err(|err| err.startup_failure(&name))?;
         let handler = BatchPublishingHandler {
             def,
             codec,
             publisher,
-            pipeline: pipeline.clone(),
+            pipeline,
             injections,
             decode: policies.decode,
             #[cfg(feature = "testing")]
