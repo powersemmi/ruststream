@@ -235,9 +235,11 @@ impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
     ///
     /// A cap needs a source of the count: the broker counts the deliveries of the subscription
     /// and its descriptor declares [`Counted`](crate::Counted), or the retry copy carries a header
-    /// the subscription reads back. Where the types at the mount site rule out both, the
-    /// registration does not compile. Where only a value does, the destination's name or the
-    /// subscription's mode, the service refuses to start.
+    /// the subscription reads back. Where the types at the mount site rule out both
+    /// ([`Bare`](crate::Bare)), the registration does not compile, `max_attempts(1)` included;
+    /// a lone [`dead_letter`](Self::dead_letter) does. Where only a value rules both out, the
+    /// destination's name or the subscription's mode, the service refuses to start a cap above
+    /// one: a single attempt needs no count.
     ///
     /// Declared once per registration, before `out_retry(policy)` names the publisher the copies
     /// leave through. Where the broker applies a delivery limit itself, the subscription
@@ -327,11 +329,13 @@ impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
     ///
     /// Declared on its own, without [`max_attempts`](Self::max_attempts), it takes over every
     /// copy: a handler that asks for a retry has its delivery sent there instead of back to the
-    /// subscription.
+    /// subscription. The exception is a `retry_after` on a broker that holds a delay itself: the
+    /// delivery goes back to the broker.
     ///
-    /// A dead letter needs a source of the count as a cap does
-    /// ([`max_attempts`](Self::max_attempts)). Where the types at the mount site rule one out, the
-    /// registration does not compile. Where only a value does, the service refuses to start.
+    /// So a lone dead letter allows one attempt and needs no count. It compiles and starts where
+    /// nothing counts, over [`Bare`](crate::Bare) included, while
+    /// [`max_attempts`](Self::max_attempts) does not compile there. Beside a cap, the cap's rules
+    /// hold.
     ///
     /// Declared once per registration, before `out_retry(policy)`. Where the broker applies a
     /// dead-letter destination itself, the subscription descriptor takes the declaration into its

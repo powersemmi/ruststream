@@ -75,7 +75,7 @@ route_source!(
         BatchInjectRoute<Source, Def, DecodeCodec, Extra, Size> => Source,
 );
 
-impl<Route: OneTaskRouteSource, Dead> OneTaskRouteSource for DeclaredRoute<Route, Dead> {
+impl<Route: OneTaskRouteSource, Cap> OneTaskRouteSource for DeclaredRoute<Route, Cap> {
     type Source = Route::Source;
 }
 
@@ -310,13 +310,13 @@ open_retried!(
     [Source, Def, DecodeCodec, Wiring, Extra]
         RawReplyRoute<Source, Def, DecodeCodec, Wiring, Extra>,
     [Source, Def, DecodeCodec, Extra] InjectRoute<Source, Def, DecodeCodec, Extra>,
-    [S, H, Cx, Dead] DeclaredRoute<SubscribeRoute<S, H, Cx>, Dead>,
-    [Source, Def, DecodeCodec, Wiring, Extra, Dead]
-        DeclaredRoute<PublishingRoute<Source, Def, DecodeCodec, Wiring, Extra>, Dead>,
-    [Source, Def, DecodeCodec, Wiring, Extra, Dead]
-        DeclaredRoute<RawReplyRoute<Source, Def, DecodeCodec, Wiring, Extra>, Dead>,
-    [Source, Def, DecodeCodec, Extra, Dead]
-        DeclaredRoute<InjectRoute<Source, Def, DecodeCodec, Extra>, Dead>,
+    [S, H, Cx, Cap] DeclaredRoute<SubscribeRoute<S, H, Cx>, Cap>,
+    [Source, Def, DecodeCodec, Wiring, Extra, Cap]
+        DeclaredRoute<PublishingRoute<Source, Def, DecodeCodec, Wiring, Extra>, Cap>,
+    [Source, Def, DecodeCodec, Wiring, Extra, Cap]
+        DeclaredRoute<RawReplyRoute<Source, Def, DecodeCodec, Wiring, Extra>, Cap>,
+    [Source, Def, DecodeCodec, Extra, Cap]
+        DeclaredRoute<InjectRoute<Source, Def, DecodeCodec, Extra>, Cap>,
 );
 
 // The batch twin of the impls above.
@@ -432,15 +432,15 @@ macro_rules! open_batch_retried {
 
 open_batch_retried!(
     [Source, Handler, Cx, Size] BatchRoute<Source, Handler, Cx, Size>,
-    [Source, Handler, Cx, Size, Dead] DeclaredRoute<BatchRoute<Source, Handler, Cx, Size>, Dead>,
+    [Source, Handler, Cx, Size, Cap] DeclaredRoute<BatchRoute<Source, Handler, Cx, Size>, Cap>,
     [Source, Def, DecodeCodec, Wiring, Extra, Size]
         BatchPublishingRoute<Source, Def, DecodeCodec, Wiring, Extra, Size>,
-    [Source, Def, DecodeCodec, Wiring, Extra, Size, Dead]
-        DeclaredRoute<BatchPublishingRoute<Source, Def, DecodeCodec, Wiring, Extra, Size>, Dead>,
+    [Source, Def, DecodeCodec, Wiring, Extra, Size, Cap]
+        DeclaredRoute<BatchPublishingRoute<Source, Def, DecodeCodec, Wiring, Extra, Size>, Cap>,
     [Source, Def, DecodeCodec, Extra, Size]
         BatchInjectRoute<Source, Def, DecodeCodec, Extra, Size>,
-    [Source, Def, DecodeCodec, Extra, Size, Dead]
-        DeclaredRoute<BatchInjectRoute<Source, Def, DecodeCodec, Extra, Size>, Dead>,
+    [Source, Def, DecodeCodec, Extra, Size, Cap]
+        DeclaredRoute<BatchInjectRoute<Source, Def, DecodeCodec, Extra, Size>, Cap>,
 );
 
 /// Opens a registration that bound the position under `plan`: the copy path paired from the
@@ -496,7 +496,7 @@ where
         .open_route(connected, scope, RetryDeclaration::new(), pipeline)
         .await?;
     route.delivery.answered(uncounted);
-    require_kept_count::<<Route::Source as SubscriptionSource<Connected<B>>>::Copies, _>(
+    require_kept_count::<<Route::Source as SubscriptionSource<Connected<B>>>::Copies, Route::Sub, _>(
         &route.name,
         &route.delivery.declaration,
         uncounted,
@@ -558,7 +558,7 @@ where
         .open_route(connected, scope, RetryDeclaration::new(), pipeline)
         .await?;
     route.delivery.answered(uncounted);
-    require_kept_count::<<Route::Source as SubscriptionSource<Connected<B>>>::Copies, _>(
+    require_kept_count::<<Route::Source as SubscriptionSource<Connected<B>>>::Copies, Route::Sub, _>(
         &route.name,
         &route.delivery.declaration,
         uncounted,

@@ -34,6 +34,81 @@ pub trait Subscriber: MaybeSend {
     /// broker crate. `Buffered` over a subscriber that sets it fails to build.
     const DELIVERS_BATCHES: bool = false;
 
+    /// Whether the deliveries of this subscriber carry the headers they were published with.
+    ///
+    /// A subscriber whose format has no headers sets it to `false`, by a constant of that format.
+    /// The framework's retry count travels in a header, so a subscription that answers `false`
+    /// takes a `max_attempts` above one only where the broker counts the deliveries itself:
+    /// anywhere else the service does not start. A wrapper over a subscriber passes the answer of
+    /// the one it wraps on.
+    ///
+    /// This is the opened subscriber's own answer, which startup asks.
+    /// [`Bare`](crate::Bare) says the same by the type of the source, and there a cap does not
+    /// compile.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::convert::Infallible;
+    ///
+    /// use futures::{Stream, StreamExt};
+    /// use ruststream_core::{AckError, Headers, IncomingMessage, Settle, Subscriber};
+    ///
+    /// /// What an envelope says of its entries: whether they have room for headers.
+    /// trait Envelope: Send {
+    ///     const HAS_HEADERS: bool;
+    /// }
+    ///
+    /// /// The payload alone.
+    /// struct Plain;
+    ///
+    /// impl Envelope for Plain {
+    ///     const HAS_HEADERS: bool = false;
+    /// }
+    ///
+    /// struct ListSubscriber<E> {
+    ///     entries: Vec<Vec<u8>>,
+    ///     envelope: E,
+    /// }
+    ///
+    /// struct Entry(Vec<u8>, Headers);
+    ///
+    /// impl IncomingMessage for Entry {
+    ///     fn payload(&self) -> &[u8] {
+    ///         &self.0
+    ///     }
+    ///
+    ///     fn headers(&self) -> &Headers {
+    ///         &self.1
+    ///     }
+    /// }
+    ///
+    /// impl Settle for Entry {
+    ///     async fn ack(self) -> Result<(), AckError> {
+    ///         Ok(())
+    ///     }
+    ///
+    ///     async fn nack(self, _requeue: bool) -> Result<(), AckError> {
+    ///         Ok(())
+    ///     }
+    /// }
+    ///
+    /// impl<E: Envelope> Subscriber for ListSubscriber<E> {
+    ///     type Message = Entry;
+    ///     type Error = Infallible;
+    ///
+    ///     const READS_HEADERS: bool = E::HAS_HEADERS;
+    ///
+    ///     fn stream(&mut self) -> impl Stream<Item = Result<Entry, Infallible>> + Send + '_ {
+    ///         futures::stream::iter(self.entries.drain(..))
+    ///             .map(|payload| Ok(Entry(payload, Headers::new())))
+    ///     }
+    /// }
+    ///
+    /// assert!(!<ListSubscriber<Plain> as Subscriber>::READS_HEADERS);
+    /// ```
+    const READS_HEADERS: bool = true;
+
     /// Returns a stream of broker deliveries.
     ///
     /// The broker defines its own reconnection policy. The stream ends when the subscription

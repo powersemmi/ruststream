@@ -365,7 +365,7 @@ pub use redelivery::{
     DefaultCopies, KeepCopies, KeepsCount, KeptAddress, KeptTransforms, LocalRetrySlot, NamedRetry,
     NoCopies, NoCopyPath, NoPairing, NoRetry, OpenedSubscription, PairCopies, PairSlot,
     PrepareCopy, PublishesCopiesHere, ReadsCount, RetryCopies, RetryLeaf, RetryParts, RetryRoute,
-    RetrySetup, RetrySlot, ScopeDelivery, SlotAddress, Undeclared, UnnamedRetry,
+    RetrySetup, RetrySlot, ScopeDelivery, SlotAddress, SourceAnswer, Undeclared, UnnamedRetry,
     open_mounted_subscriber,
 };
 pub use retry::Retry;

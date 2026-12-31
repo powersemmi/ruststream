@@ -106,6 +106,7 @@ impl<Inner: Subscriber> Subscriber for Yielding<Inner> {
     type Error = Inner::Error;
 
     const DELIVERS_BATCHES: bool = Inner::DELIVERS_BATCHES;
+    const READS_HEADERS: bool = Inner::READS_HEADERS;
 
     fn stream(
         &mut self,
@@ -246,6 +247,8 @@ where
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::convert::Infallible;
+    use std::future::ready;
     use std::pin::pin;
     use std::rc::Rc;
     use std::sync::Arc;
@@ -253,10 +256,57 @@ mod tests {
     use std::task::{Context, Poll, Wake, Waker};
 
     use futures::Stream;
-    use futures::stream::poll_fn;
-    use ruststream_core::ReadyHint;
+    use futures::stream::{empty, poll_fn};
+    use ruststream_core::{AckError, Headers, IncomingMessage, ReadyHint, Settle, Subscriber};
 
-    use super::{Budget, YIELD_AFTER, YieldingStream};
+    use super::{Budget, YIELD_AFTER, Yielding, YieldingStream};
+
+    /// The message of a subscription that yields none.
+    struct Nothing;
+
+    impl IncomingMessage for Nothing {
+        fn payload(&self) -> &[u8] {
+            &[]
+        }
+
+        fn headers(&self) -> &Headers {
+            unreachable!("no delivery is ever yielded")
+        }
+    }
+
+    impl Settle for Nothing {
+        fn ack(self) -> impl Future<Output = Result<(), AckError>> {
+            ready(Ok(()))
+        }
+
+        fn nack(self, _requeue: bool) -> impl Future<Output = Result<(), AckError>> {
+            ready(Ok(()))
+        }
+    }
+
+    /// A subscription that reads the payload alone.
+    struct PayloadAlone;
+
+    impl Subscriber for PayloadAlone {
+        type Message = Nothing;
+        type Error = Infallible;
+
+        const READS_HEADERS: bool = false;
+
+        fn stream(&mut self) -> impl Stream<Item = Result<Nothing, Infallible>> + '_ {
+            empty()
+        }
+    }
+
+    // Startup asks the subscriber the source opened and wraps it later, so no service reaches the
+    // wrapper's answer.
+    #[test]
+    fn the_yielding_loop_reads_what_the_subscriber_it_wraps_reads() {
+        assert_eq!(
+            <Yielding<PayloadAlone> as Subscriber>::READS_HEADERS,
+            PayloadAlone::READS_HEADERS
+        );
+    }
 
     /// A probe with a fixed answer.
     struct Probe(bool);

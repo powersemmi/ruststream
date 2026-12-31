@@ -302,6 +302,7 @@ where
 ///     type Error = S::Error;
 ///
 ///     const DELIVERS_BATCHES: bool = true;
+///     const READS_HEADERS: bool = S::READS_HEADERS;
 ///
 ///     fn stream(&mut self) -> impl Stream<Item = Result<Self::Message, Self::Error>> + Send + '_ {
 ///         self.0.stream()
@@ -351,6 +352,7 @@ impl<S: Subscriber> Subscriber for BufferedSubscriber<S> {
     type Error = S::Error;
 
     const DELIVERS_BATCHES: bool = true;
+    const READS_HEADERS: bool = S::READS_HEADERS;
 
     fn stream(&mut self) -> impl Stream<Item = Result<Self::Message, Self::Error>> + Send + '_ {
         self.inner.stream()

@@ -57,6 +57,8 @@ impl<S: Subscriber> Subscriber for ShapedSubscriber<S> {
     type Message = ShapedMessage<S::Message>;
     type Error = S::Error;
 
+    const READS_HEADERS: bool = S::READS_HEADERS;
+
     fn stream(&mut self) -> impl Stream<Item = Result<Self::Message, Self::Error>> + Send + '_ {
         self.0.stream().map(|item| item.map(ShapedMessage))
     }

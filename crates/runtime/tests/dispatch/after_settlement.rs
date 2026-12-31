@@ -81,6 +81,8 @@ impl<S: Subscriber> Subscriber for SlowSubscriber<S> {
     type Message = SlowMessage<S::Message>;
     type Error = S::Error;
 
+    const READS_HEADERS: bool = S::READS_HEADERS;
+
     fn stream(&mut self) -> impl Stream<Item = Result<Self::Message, Self::Error>> + Send + '_ {
         let log = Arc::clone(&self.log);
         self.inner.stream().map(move |item| {

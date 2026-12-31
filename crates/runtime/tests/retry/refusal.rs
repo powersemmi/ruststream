@@ -1,6 +1,6 @@
-//! A cap or a dead letter that nothing counts stops the app at startup, where only a value could
-//! tell: the publisher's envelope by name, or the mode of a counted descriptor. Where the app
-//! starts, the cap holds, and it reads one count.
+//! A cap above one that nothing counts stops the app at startup, where only a value could tell:
+//! the publisher's envelope by name, or the mode of a counted descriptor. Where the app starts,
+//! the cap holds, and it reads one count. One attempt needs no count.
 
 // A test drives the app on its own task; the app's cold path carries no Send.
 #![allow(clippy::future_not_send)]
@@ -45,8 +45,8 @@ const LIST: &str = "Redis keeps no count of how often a list element was deliver
                     `NoOp`). Give it an envelope with headers, which its producers write too";
 
 /// The way out every refusal ends with.
-const REMOVE: &str = "Or remove `.max_attempts(..)` and `.dead_letter(..)`: a dead letter needs \
-                      the count as a cap does";
+const WAY_OUT: &str = "Or declare `max_attempts(1)`, which ends a message at its first failure \
+                       and needs no count, or remove `.max_attempts(..)`";
 
 /// What a refusal says where the source gives no reason, before the header's side.
 const UNEXPLAINED: &str = "The broker's count: this subscription does not declare that the broker \
@@ -54,18 +54,15 @@ const UNEXPLAINED: &str = "The broker's count: this subscription does not declar
 
 /// The general advice where the publisher of the copies writes no headers.
 const PUBLISHER_WAYS: &str = "Name a publisher that writes headers with `.out_retry(policy)` \
-                              after the declaration, or remove the `.out_retry(..)` that names \
-                              one without them. Or subscribe in a mode in which the broker \
-                              counts the deliveries itself, if the subscription has one. Or, \
-                              where the subscription reads the payload alone, read it in a format \
-                              with headers, if the broker offers one; no publisher named with \
-                              `.out_retry(..)` helps there. ";
+                              after the declaration, remove the `.out_retry(..)` that names one \
+                              without them, or subscribe in a mode in which the broker counts the \
+                              deliveries itself, if the subscription has one. ";
 
 /// The whole text of a refusal of `declared` on `subscription`, which says `why`.
 fn refused(subscription: &str, declared: &str, why: &str) -> String {
     format!(
         "subscription failed: subscription `{subscription}`: {declared} cannot be applied: \
-         nothing counts the attempts. {why}{REMOVE}"
+         nothing counts the attempts. {why}{WAY_OUT}"
     )
 }
 
@@ -323,7 +320,7 @@ async fn a_cap_is_refused_where_the_publisher_keeps_no_headers_at_the_destinatio
         error,
         refused(
             "bare.refusal",
-            "`max_attempts(3)` and `dead_letter(..)`",
+            "`max_attempts(3)`",
             &format!(
                 "{UNEXPLAINED}a retry copy to `bare.refusal` is sent without headers. \
                  {PUBLISHER_WAYS}"
@@ -332,33 +329,10 @@ async fn a_cap_is_refused_where_the_publisher_keeps_no_headers_at_the_destinatio
     );
 }
 
+/// One attempt is not asked about: no copy goes back to the subscription.
 #[tokio::test]
-async fn a_lone_dead_letter_is_refused_as_a_cap_is() {
-    let error = refusal(
-        RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
-            b.include(bare_name)
-                .dead_letter("refusal.dead")
-                .out_retry(ByNamePublish)
-        }),
-    )
-    .await;
-
-    assert_eq!(
-        error,
-        refused(
-            "bare.refusal",
-            "`dead_letter(..)`",
-            &format!(
-                "{UNEXPLAINED}a retry copy to `bare.refusal` is sent without headers. \
-                 {PUBLISHER_WAYS}"
-            ),
-        )
-    );
-}
-
-#[tokio::test]
-async fn a_cap_of_one_attempt_is_refused_as_any_other() {
-    let error = refusal(
+async fn one_attempt_starts_where_nothing_counts() {
+    starts(
         RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
             b.include(bare_name)
                 .max_attempts(nonzero!(1u32))
@@ -366,11 +340,14 @@ async fn a_cap_of_one_attempt_is_refused_as_any_other() {
         }),
     )
     .await;
-
-    assert!(
-        error.contains("`max_attempts(1)` cannot be applied"),
-        "{error}"
-    );
+    starts(
+        RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
+            b.include(bare_name)
+                .dead_letter("refusal.dead")
+                .out_retry(ByNamePublish)
+        }),
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -422,8 +399,8 @@ async fn a_reason_is_printed_with_no_general_advice_after_it() {
          nothing counts the attempts. Redis keeps no count of how often a list element was \
          delivered, and this subscription reads the payload alone (an envelope without headers, \
          such as `NoOp`). Give it an envelope with headers, which its producers write too. Or \
-         remove `.max_attempts(..)` and `.dead_letter(..)`: a dead letter needs the count as a \
-         cap does"
+         declare `max_attempts(1)`, which ends a message at its first failure and needs no \
+         count, or remove `.max_attempts(..)`"
     );
 }
 

@@ -29,10 +29,10 @@ use ruststream::runtime::{
 use ruststream::testing::Outcome;
 use ruststream::testing::embedded::TestApp;
 use ruststream::{
-    AckError, Bare, BrokerMoves, ConnectedBroker, FromFramework, HEADER_ENTRIES, Headers,
-    IncomingMessage, OutSlot, Outgoing, OutgoingFor, PairError, PublishMessageError,
-    PublishOutcome, PublishPolicy, Publisher, Serialized, Settle, Subscriber, SubscriptionSource,
-    nonzero, subscriber,
+    AckError, AddressedCopies, Bare, BrokerMoves, ConnectedBroker, FromFramework, HEADER_ENTRIES,
+    Headers, IncomingMessage, OutSlot, Outgoing, OutgoingFor, PairError, PublishMessageError,
+    PublishOutcome, PublishPolicy, Publisher, RedeliveryAddress, RedeliveryAddressed, Serialized,
+    Settle, Subscriber, SubscriptionSource, nonzero, subscriber,
 };
 use serde::Deserialize;
 
@@ -520,4 +520,172 @@ fn a_delay_the_broker_holds_is_recorded_without_allocation() -> Result<(), Box<d
         tb.shutdown().await?;
         Ok(())
     })
+}
+
+/// A queue whose entries are the payload alone.
+#[derive(Clone)]
+struct Raw(LocalMemorySource);
+
+impl Raw {
+    fn new(name: &'static str) -> Self {
+        Self(LocalMemorySource::new(name))
+    }
+}
+
+impl SubscriptionSource<ConnectedLocalMemoryBroker<4>> for Raw {
+    type Subscriber = RawSubscriber;
+    type Copies = AddressedCopies;
+
+    fn name(&self) -> &str {
+        SubscriptionSource::<ConnectedLocalMemoryBroker<4>>::name(&self.0)
+    }
+
+    async fn subscribe(
+        self,
+        connected: &ConnectedLocalMemoryBroker<4>,
+    ) -> Result<RawSubscriber, <ConnectedLocalMemoryBroker<4> as ConnectedBroker>::Error> {
+        Ok(RawSubscriber(self.0.subscribe(connected).await?))
+    }
+}
+
+impl RedeliveryAddressed<ConnectedLocalMemoryBroker<4>> for Raw {
+    fn redelivery_address(
+        &self,
+        connected: &ConnectedLocalMemoryBroker<4>,
+    ) -> impl Future<
+        Output = Result<
+            RedeliveryAddress,
+            <ConnectedLocalMemoryBroker<4> as ConnectedBroker>::Error,
+        >,
+    > {
+        self.0.redelivery_address(connected)
+    }
+}
+
+struct RawSubscriber(BusSubscriber);
+
+impl Subscriber for RawSubscriber {
+    type Message = <BusSubscriber as Subscriber>::Message;
+    type Error = <BusSubscriber as Subscriber>::Error;
+
+    const READS_HEADERS: bool = false;
+
+    fn stream(&mut self) -> impl Stream<Item = Result<Self::Message, Self::Error>> + '_ {
+        self.0.stream()
+    }
+}
+
+/// The buses of the scenarios below.
+static ONCE_BUS: LocalMemoryBus<4> = LocalMemoryBus::new();
+static TWICE_BUS: LocalMemoryBus<4> = LocalMemoryBus::new();
+
+/// Deliveries under each declaration of one attempt, and the dead letters.
+static ONCE_SEEN: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
+static ONCE_DEAD: AtomicU32 = AtomicU32::new(0);
+
+#[subscriber(Raw::new("once-lone"))]
+async fn on_once_lone(ask: &Ask) -> HandlerOutcome {
+    let _ = ask.id;
+    ONCE_SEEN[0].fetch_add(1, Ordering::Relaxed);
+    HandlerOutcome::retry()
+}
+
+#[subscriber(Raw::new("once-cap"))]
+async fn on_once_cap(ask: &Ask) -> HandlerOutcome {
+    let _ = ask.id;
+    ONCE_SEEN[1].fetch_add(1, Ordering::Relaxed);
+    HandlerOutcome::retry_after(LATER)
+}
+
+#[subscriber(Raw::new("once-both"))]
+async fn on_once_both(ask: &Ask) -> HandlerOutcome {
+    let _ = ask.id;
+    ONCE_SEEN[2].fetch_add(1, Ordering::Relaxed);
+    HandlerOutcome::retry()
+}
+
+#[subscriber(LocalMemorySource::new("bare.once.dead"))]
+async fn see_once_dead(ask: &Ask) -> HandlerOutcome {
+    let _ = ask.id;
+    ONCE_DEAD.fetch_add(1, Ordering::Relaxed);
+    HandlerOutcome::ack()
+}
+
+#[ruststream::app(runtime = embassy)]
+fn once_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
+    EmbeddedApp::new().with_broker(bus, |b| {
+        b.with_codec(PostcardCodec)
+            .include(on_once_lone)
+            .dead_letter("bare.once.dead")
+            .out_retry(BarePublish)
+            .retry_capacity::<1>()
+            .include(on_once_cap)
+            .max_attempts(nonzero!(1u32))
+            .out_retry(ByNamePublish)
+            .retry_capacity::<1>()
+            .include(on_once_both)
+            .max_attempts(nonzero!(1u32))
+            .dead_letter("bare.once.dead")
+            .out_retry(ByNamePublish)
+            .retry_capacity::<1>()
+            .include(see_once_dead)
+    })
+}
+
+#[subscriber(Raw::new("twice"))]
+async fn on_twice(ask: &Ask) -> HandlerOutcome {
+    let _ = ask.id;
+    HandlerOutcome::retry_after(LATER)
+}
+
+#[ruststream::app(runtime = embassy)]
+fn twice_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
+    EmbeddedApp::new().with_broker(bus, |b| {
+        b.with_codec(PostcardCodec)
+            .include(on_twice)
+            .max_attempts(nonzero!(2u32))
+            .retry_capacity::<1>()
+    })
+}
+
+// Each declaration allows one attempt: the message is handed over once, and the dead letter
+// arrives through publishers that refuse a header.
+#[test]
+fn one_attempt_needs_no_count() -> Result<(), Box<dyn Error>> {
+    block_on(async {
+        let tb = TestApp::start(once_app(Bus::new(&ONCE_BUS))).await?;
+        for to in ["once-lone", "once-cap", "once-both"] {
+            tb.broker::<Bus>()
+                .message(&Sent(&[1]))
+                .to(to)
+                .publish()
+                .await?;
+        }
+        tb.advance(LATER).await?;
+        assert_eq!(
+            ONCE_SEEN
+                .each_ref()
+                .map(|seen| seen.load(Ordering::Relaxed)),
+            [1; 3],
+            "each message once"
+        );
+        assert_eq!(ONCE_DEAD.load(Ordering::Relaxed), 2, "dead letters");
+        tb.shutdown().await?;
+        Ok(())
+    })
+}
+
+#[test]
+fn a_second_attempt_needs_a_count_the_subscription_reads() {
+    block_on(async {
+        let started = TestApp::start(twice_app(Bus::new(&TWICE_BUS))).await;
+        let Err(refused) = started else {
+            panic!("the app started with a cap nothing counts");
+        };
+        let mut step: &dyn Error = &refused;
+        while let Some(source) = step.source() {
+            step = source;
+        }
+        assert!(step.to_string().contains("retry count"), "{refused:?}");
+    });
 }

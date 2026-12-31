@@ -392,9 +392,9 @@ forward_steps!([] ReplyLast, [const POS: usize] SlotPos<POS>);
 impl<Mount, R, Def, Under, Cap, Dead> RouterCommit<Mount, R, Def> for Declaring<Under, Cap, Dead>
 where
     Under: RouterCommit<Mount, R, Def>,
-    Under::Out: AttachDeclaration<Dead>,
+    Under::Out: AttachDeclaration<Cap>,
 {
-    type Out = <Under::Out as AttachDeclaration<Dead>>::Out;
+    type Out = <Under::Out as AttachDeclaration<Cap>>::Out;
 
     fn commit(self, def: Def, router: R) -> Self::Out {
         self.under

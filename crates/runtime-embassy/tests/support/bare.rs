@@ -315,6 +315,62 @@ impl RedeliveryAddressed<ConnectedBus> for Uncounted {
 }
 
 /// Whether the broker counts the deliveries of a [`Moded`] subscription.
+/// A queue whose entries are the payload alone.
+#[derive(Clone)]
+pub(crate) struct Raw(&'static str);
+
+impl Raw {
+    pub(crate) const fn new(name: &'static str) -> Self {
+        Self(name)
+    }
+}
+
+impl IntoSource for Raw {
+    type Source = Self;
+
+    fn into_source(self) -> Self {
+        self
+    }
+}
+
+impl SubscriptionSource<ConnectedBus> for Raw {
+    type Subscriber = RawSubscriber;
+    type Copies = AddressedCopies;
+
+    fn name(&self) -> &str {
+        self.0
+    }
+
+    async fn subscribe(self, connected: &ConnectedBus) -> Result<RawSubscriber, LocalMemoryError> {
+        LocalMemorySource::new(self.0)
+            .subscribe(connected)
+            .await
+            .map(RawSubscriber)
+    }
+}
+
+impl RedeliveryAddressed<ConnectedBus> for Raw {
+    fn redelivery_address(
+        &self,
+        _connected: &ConnectedBus,
+    ) -> impl Future<Output = Result<RedeliveryAddress, LocalMemoryError>> {
+        ready(Ok(RedeliveryAddress::new(self.0)))
+    }
+}
+
+pub(crate) struct RawSubscriber(LocalMemorySubscriber<4>);
+
+impl Subscriber for RawSubscriber {
+    type Message = LocalMemoryMessage<4>;
+    type Error = <LocalMemorySubscriber<4> as Subscriber>::Error;
+
+    const READS_HEADERS: bool = false;
+
+    fn stream(&mut self) -> impl Stream<Item = Result<LocalMemoryMessage<4>, Self::Error>> + '_ {
+        self.0.stream()
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Mode {
     /// Deliveries report the bus's own count, and a delay is held by the delivery itself.

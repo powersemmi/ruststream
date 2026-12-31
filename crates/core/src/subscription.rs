@@ -627,9 +627,10 @@ pub trait CountsDeliveries<C: ConnectedBroker>: SubscriptionSource<C, Copies: Co
     /// Why this value of the descriptor keeps no count of its deliveries, although
     /// [`Copies`](SubscriptionSource::Copies) is [`Counted`]; `None` where this value counts.
     ///
-    /// The startup error of a cap or a dead letter that nothing counts prints this text after
+    /// The startup error of a cap above one that nothing counts prints this text after
     /// `nothing counts the attempts.`, in place of the runtime's own advice about publishers and
-    /// modes. So the text names the mode, why it keeps no count, and the way out. Where the
+    /// modes. A single attempt needs no count, so neither `max_attempts(1)` nor a lone dead letter
+    /// prints it. So the text names the mode, why it keeps no count, and the way out. Where the
     /// subscription reads the payload alone ([`Bare`](crate::Bare)), no publisher helps: the way
     /// out is a mode the broker counts, or an envelope with headers, which the producers write
     /// too. Where the subscription reads headers and the copies leave through a publisher without
