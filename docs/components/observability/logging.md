@@ -27,7 +27,7 @@ Three loggers exist, each compiled by a feature of the same name:
 
 `tracing` needs `alloc`.
 The tokio runner turns it on, and an embassy app with a heap turns it on itself.
-A build without `alloc` selects `LogLogger` or `DefmtLogger`; see [Embedded runtime](../application/embedded-runtime.md).
+A build without `alloc` selects `LogLogger` or `DefmtLogger`; see [Embedded runtime](../application/embedded-runtime/index.md).
 The same `logger` step exists on [`EmbeddedApp`](api:ruststream::runtime::EmbeddedApp).
 
 The level is the way to silence a report.

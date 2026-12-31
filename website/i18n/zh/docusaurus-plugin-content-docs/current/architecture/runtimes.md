@@ -85,7 +85,7 @@ embassy 运行器有两种构建形态，一次构建只含其中一种。
 
 形态由构建选定，所以处理器不会按它分支。
 带堆形态的类型在固定形态中无法解析，超出的容量是点名该容量的编译错误。
-组件页面[嵌入式运行时](../components/application/embedded-runtime.md)展示了一个固定形态下的完整设备服务，以及挂载处要指定的每项容量。
+组件页面[嵌入式运行时](../components/application/embedded-runtime/index.md)展示了一个固定形态下的完整设备服务，以及挂载处要指定的每项容量。
 
 ## 测试
 

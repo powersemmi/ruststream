@@ -31,7 +31,10 @@ This site holds the entry pages. How each topic is done lives in the module over
 ## Components
 
 - [Application](https://powersemmi.github.io/ruststream/latest/components/application/): the `RustStream` value, `#[ruststream::app]`, lifecycle hooks, running the service and the `ruststream` command
-- [Embedded runtime](https://powersemmi.github.io/ruststream/latest/components/application/embedded-runtime/): a device service on embassy, the build without `alloc` (fixed headers, slice codecs, a continuation room, the capacities a mount names, batches with their retries, replies and `Out` slots) and its `log` or `defmt` diagnostics
+- [Embedded runtime](https://powersemmi.github.io/ruststream/latest/components/application/embedded-runtime/): a device service on embassy, its features, what changes in the code without `alloc` (fixed headers, slice codecs, borrowed failures) and its `log` or `defmt` diagnostics
+- [Embedded capacities](https://powersemmi.github.io/ruststream/latest/components/application/embedded-runtime/capacities/): every capacity of a device service without `alloc`, its default and limit, and what a run that exceeds one loses
+- [Embedded retries](https://powersemmi.github.io/ruststream/latest/components/application/embedded-runtime/retries/): `retry_after` on the board's clock, the retry store, and work after the ack
+- [Embedded batches](https://powersemmi.github.io/ruststream/latest/components/application/embedded-runtime/batches/): the batch size, one outcome per message, retries, replies and `Out` slots
 - [Compio runtime](https://powersemmi.github.io/ruststream/latest/components/application/compio-runtime/): a service on compio, one runtime per core with `io_uring` on Linux, core 0 receiving, `workers(n)` and `threads(n)` placed across the cores, `Core`, the `Send` rule, shutdown, health and `asyncapi gen`
 - [State](https://powersemmi.github.io/ruststream/latest/components/application/state/): shared application state, handlers generic over static ports, and dependency injection containers wired into it
 - [Testing](https://powersemmi.github.io/ruststream/latest/components/application/testing/): `TestApp`, the test client that runs a service's production app in process, one page per function

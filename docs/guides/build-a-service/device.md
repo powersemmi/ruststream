@@ -11,7 +11,7 @@ import TabItem from '@theme/TabItem';
 A thermometer board runs a RustStream service on the embassy runtime with no heap, and tests it on the host under an allocator that fails on any allocation the framework makes.
 
 The shop of the earlier chapters runs on `MemoryBroker` and the tokio runtime.
-A firmware has its own pair: the [embedded runtime](../../components/application/embedded-runtime.md) and the [local memory broker](../../brokers/local-memory.md), a queue between the parts of one board.
+A firmware has its own pair: the [embedded runtime](../../components/application/embedded-runtime/index.md) and the [local memory broker](../../brokers/local-memory.md), a queue between the parts of one board.
 The subscribers read the same, and the mounts have the same chain form.
 This chapter builds a small board: a sensor publishes readings, the board reports them in degrees and raises an alert when one is hot.
 
@@ -133,7 +133,7 @@ The mount adds the handler and names the publisher behind the slot.
 </Tabs>
 
 On the device, `#[ruststream::app(runtime = embassy)]` puts this function in front of the board's executor.
-The [embedded runtime](../../components/application/embedded-runtime.md) page shows the rest of the device surface: retries on the board's clock, continuations and batches.
+The [embedded runtime](../../components/application/embedded-runtime/index.md) page shows the rest of the device surface: retries on the board's clock, continuations and batches.
 
 ## Testing it on the host
 

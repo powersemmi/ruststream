@@ -883,6 +883,9 @@ pub trait MountSteps: Sized {
     /// the transport cannot take is: the delivery is acknowledged and the reply reaches the
     /// handler's `.error` continuation. A worker owns its buffer for as long as it runs, so the
     /// registration's footprint grows by `N` bytes per worker.
+    ///
+    /// Where the reply publisher keeps the payload (`Take`), `N` is at most 256, the size of the
+    /// buffer it is handed without `alloc`; a larger count does not compile.
     fn encode_capacity<const N: usize>(self) -> Self::WithEncode<N>
     where
         Encode<N>: Within<Self::ReplyRoom>;

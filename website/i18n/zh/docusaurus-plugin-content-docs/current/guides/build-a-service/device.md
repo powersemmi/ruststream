@@ -11,7 +11,7 @@ import TabItem from '@theme/TabItem';
 一块温度计板在没有堆的 embassy 运行时上运行 RustStream 服务，并在主机上用一个分配器测试它：框架一旦发生任何分配，测试就会失败。
 
 前面各章的商店运行在 `MemoryBroker` 和 tokio 运行时上。
-固件有自己的一对组合：[嵌入式运行时](../../components/application/embedded-runtime.md)和[本地内存 Broker](../../brokers/local-memory.md)，后者是同一块板子各部分之间的队列。
+固件有自己的一对组合：[嵌入式运行时](../../components/application/embedded-runtime/index.md)和[本地内存 Broker](../../brokers/local-memory.md)，后者是同一块板子各部分之间的队列。
 订阅者的写法不变，挂载也是同样的链式形式。
 本章构建一块小板子：传感器发布读数，板子把读数换算成摄氏度，读数过高时发出警报。
 
@@ -133,7 +133,7 @@ serde = { version = "1", default-features = false, features = ["derive"] }
 </Tabs>
 
 在设备上，`#[ruststream::app(runtime = embassy)]` 把这个函数交给板子的执行器。
-设备方面的其余能力见[嵌入式运行时](../../components/application/embedded-runtime.md)页面：按板子时钟的重试、延续和批。
+设备方面的其余能力见[嵌入式运行时](../../components/application/embedded-runtime/index.md)页面：按板子时钟的重试、延续和批。
 
 ## 在主机上测试
 

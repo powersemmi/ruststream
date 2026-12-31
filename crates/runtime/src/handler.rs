@@ -373,7 +373,8 @@ impl HandlerOutcome {
     /// runtime alone it carries no `Send`, so it may hold the local bus's publisher or an `Rc`;
     /// the embedded runner's one task polls it, in the one box this call made. Without `alloc`
     /// the future lives in a room of 128 bytes inside the outcome, and a capture past it does not
-    /// compile.
+    /// compile. Nor does a future aligned to more than 8 bytes; one that awaits an
+    /// `embassy-time` timer fits.
     ///
     /// # Cancel safety
     ///
