@@ -4,10 +4,12 @@ use std::fmt;
 use std::time::Duration;
 
 use futures::Stream;
-use tokio::time::{Instant, sleep};
+use tokio::time::{Instant, sleep, timeout};
 
 use super::request_reply::{RoundTrip, respond, round_trips, settle_reply};
-use super::{DEFAULT_TIMEOUT, MISS_TIMEOUT, ack_or_unsupported, promptly, within};
+use super::{
+    AFTER_SHUTDOWN_LIMIT, DEFAULT_TIMEOUT, MISS_TIMEOUT, ack_or_unsupported, promptly, within,
+};
 use crate::harness::expect_next;
 use crate::helpers::unique_subject;
 use crate::lifecycle::shutdown_within;
@@ -18,6 +20,9 @@ use ruststream_core::{
 
 /// The time of the request whose wait starts late.
 const LATE_WAIT: Duration = Duration::from_secs(1);
+/// The time of a request the shutdown finds waiting: far past every limit the suite gives a wait
+/// to end, so only the shutdown can end it.
+const LONG_WAIT: Duration = Duration::from_secs(60);
 
 /// A request sent and waited for in one go.
 struct InTwoSteps<Req>(Req);
@@ -68,7 +73,9 @@ async fn send<Req: Requester>(
 ///   left of it;
 /// * a request nobody responds to ends in [`NoResponse::TimedOut`], and not in the broker's own
 ///   error;
-/// * a dropped request gives its response up: the late response reaches no other request.
+/// * a dropped request gives its response up: the late response reaches no other request;
+/// * a shutdown of the broker ends every wait at once with [`NoResponse::Failed`]: the one under
+///   way and the one begun afterwards, long before the time of the request is over.
 ///
 /// The factories are those of [`request_reply`](super::request_reply).
 ///
@@ -136,6 +143,119 @@ pub async fn requester<B, MkBroker, Src, MkSrc, Req, MkReq, Pub, MkPub>(
     }
     time_counts_from_the_sending(&requester, &without_response).await;
     shutdown_within(connected, "requester").await;
+
+    shutdown_ends_waiting_requests(&make_broker, &make_source, &make_requester).await;
+}
+
+/// Two requests are with a responder that answers neither, one of them waited for, and the broker
+/// is shut down under them.
+async fn shutdown_ends_waiting_requests<B, MkBroker, Src, MkSrc, Req, MkReq>(
+    make_broker: &MkBroker,
+    make_source: &MkSrc,
+    make_requester: &MkReq,
+) where
+    B: SendBroker,
+    MkBroker: Fn() -> B,
+    Src: SubscriptionSource<Connected<B>> + Send,
+    Src::Subscriber: Send,
+    MkSrc: Fn(&str) -> Src,
+    Req: Requester + 'static,
+    MkReq: Fn(&Connected<B>) -> Req,
+{
+    let subject = unique_subject("conformance.requester.shutdown");
+    let connected = within(make_broker().connect(), "requester: connect")
+        .await
+        .expect("broker must connect");
+    let mut responder = within(
+        make_source(&subject).subscribe(&connected),
+        "requester: subscribe",
+    )
+    .await
+    .expect("responder subscription must open after connect");
+    let requester = make_requester(&connected);
+    let under_way = within(
+        send(&requester, &subject, b"under way", Some(LONG_WAIT)),
+        "requester: sending the request that is waited for at the shutdown",
+    )
+    .await
+    .expect("requester: a request must be sent");
+    let begun_late = within(
+        send(&requester, &subject, b"begun late", Some(LONG_WAIT)),
+        "requester: sending the request that is waited for after the shutdown",
+    )
+    .await
+    .expect("requester: a request must be sent");
+    {
+        let mut inbox = std::pin::pin!(responder.stream());
+        for _ in 0..2 {
+            let request = expect_next(
+                &mut inbox,
+                "requester: the requests must be with the responder before the shutdown",
+            )
+            .await;
+            ack_or_unsupported(
+                request,
+                "requester responder, a request left without response",
+            )
+            .await;
+        }
+    }
+
+    let mut wait = std::pin::pin!(under_way.wait());
+    assert!(
+        timeout(MISS_TIMEOUT, &mut wait).await.is_err(),
+        "requester: the wait for a request nobody responded to ended within {MISS_TIMEOUT:?}, \
+         with the broker still connected; it must go on until the response comes, the time runs \
+         out or the broker is shut down"
+    );
+    let mut closing = std::pin::pin!(shutdown_within(connected, "requester"));
+    // The wait is polled while the broker shuts down, and its limit runs from the end of that.
+    let outcome = tokio::select! {
+        outcome = &mut wait => {
+            closing.await;
+            outcome
+        }
+        () = &mut closing => timeout(AFTER_SHUTDOWN_LIMIT, wait).await.unwrap_or_else(|_| {
+            panic!(
+                "requester: a wait under way was still pending {AFTER_SHUTDOWN_LIMIT:?} after the \
+                 shutdown; a shutdown of the broker must end a wait that is under way at once, \
+                 with NoResponse::Failed"
+            )
+        }),
+    };
+    failed_by_the_shutdown(outcome, "a wait under way at the shutdown");
+
+    let outcome = timeout(AFTER_SHUTDOWN_LIMIT, begun_late.wait())
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "requester: a wait begun after the shutdown was still pending after \
+                 {AFTER_SHUTDOWN_LIMIT:?}; a wait begun after the shutdown must end at once, with \
+                 NoResponse::Failed"
+            )
+        });
+    failed_by_the_shutdown(outcome, "a wait begun after the shutdown");
+}
+
+/// Panics unless a wait the shutdown ended reports [`NoResponse::Failed`].
+fn failed_by_the_shutdown<Response, E: fmt::Display>(
+    outcome: Result<Response, NoResponse<E>>,
+    wait: &str,
+) {
+    match outcome {
+        Err(NoResponse::Failed(_)) => {}
+        Err(NoResponse::TimedOut) => panic!(
+            "requester: {wait} was reported as timed out, but the time of the request was not \
+             over: the broker was shut down; it must end in NoResponse::Failed"
+        ),
+        Err(other) => panic!(
+            "requester: {wait} ended in `{other}`; a shutdown must end it in NoResponse::Failed"
+        ),
+        Ok(_) => panic!(
+            "requester: {wait} got a response nobody sent; a shutdown must end it in \
+             NoResponse::Failed"
+        ),
+    }
 }
 
 /// The responder has the request and responds before the requester waits, and the requester comes

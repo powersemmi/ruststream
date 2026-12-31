@@ -1,7 +1,8 @@
 //! Requesters that break what the sent request adds: when it is sent, what waits in it, how its
-//! time runs and what dropping it gives up.
+//! time runs, what dropping it gives up and how a shutdown ends its wait.
 
 use std::fmt;
+use std::future::pending;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -35,6 +36,14 @@ enum Fault {
     SharesItsInbox,
     /// A request that is dropped leaves its inbox to the next one, with the response in it.
     ReusesADroppedInbox,
+    /// A wait that is under way when the broker is shut down goes on.
+    WaitsThroughTheShutdown,
+    /// A wait that starts after the shutdown goes on; the one under way ends as it must.
+    WaitsOnAClosedBroker,
+    /// The shutdown ends a wait as if the time of the request were over.
+    TimesOutOnShutdown,
+    /// The client gives a long wait up on its own, with the broker still connected.
+    GivesUpEarly,
 }
 
 #[derive(Clone)]
@@ -126,6 +135,7 @@ enum FaultyPending {
         until: Instant,
         timeout: Duration,
         fault: Fault,
+        publisher: MemoryPublisher,
     },
     Shared {
         inbox: Arc<AsyncMutex<Option<MemorySubscriber>>>,
@@ -135,6 +145,37 @@ enum FaultyPending {
         inbox: Reused,
         until: Instant,
     },
+}
+
+/// Whether the broker of `publisher` is shut down, as a publish through it says.
+async fn is_shut_down(publisher: &MemoryPublisher) -> bool {
+    publisher
+        .send(
+            OutgoingMessage::with_payload("faulty.probe", BytesMut::new()),
+            None,
+            FromFramework::__VALUE,
+        )
+        .await
+        .is_err()
+}
+
+/// The wait of a double whose only fault is in how a shutdown ends it.
+async fn wait_through_a_shutdown(
+    inner: MemoryPendingResponse,
+    publisher: &MemoryPublisher,
+    fault: Fault,
+) -> Result<MemoryMessage, NoResponse<RequestError>> {
+    let begun_closed = is_shut_down(publisher).await;
+    let outcome = inner.wait().await;
+    if !matches!(outcome, Err(NoResponse::Failed(_))) {
+        return outcome;
+    }
+    match fault {
+        Fault::WaitsThroughTheShutdown if !begun_closed => pending().await,
+        Fault::WaitsOnAClosedBroker if begun_closed => pending().await,
+        Fault::TimesOutOnShutdown => Err(NoResponse::TimedOut),
+        _ => outcome,
+    }
 }
 
 /// The next message on `inbox` before `until`, as the response.
@@ -180,9 +221,21 @@ impl PendingResponse for FaultyPending {
                 until,
                 timeout: whole,
                 fault,
+                publisher,
             } => match fault {
+                Fault::WaitsThroughTheShutdown
+                | Fault::WaitsOnAClosedBroker
+                | Fault::TimesOutOnShutdown => {
+                    wait_through_a_shutdown(inner, &publisher, fault).await
+                }
                 Fault::ForgetsAnEarlyResponse if until <= Instant::now() => {
                     Err(NoResponse::TimedOut)
+                }
+                // Only a long request: the earlier scenarios wait less, and must pass.
+                Fault::GivesUpEarly if whole >= Duration::from_secs(60) => {
+                    timeout(Duration::from_millis(10), inner.wait())
+                        .await
+                        .unwrap_or(Err(NoResponse::Failed(RequestError::ShutDown)))
                 }
                 Fault::CountsFromTheWait => timeout(whole, inner.wait())
                     .await
@@ -289,6 +342,7 @@ impl Requester for RequesterWithFault {
                 until,
                 timeout,
                 fault,
+                publisher: self.publisher.clone(),
             }),
         }
     }
@@ -338,4 +392,28 @@ async fn the_suite_catches_requests_that_share_an_inbox() {
 #[should_panic(expected = "the response to a dropped request was handed to the next one")]
 async fn the_suite_catches_a_dropped_response_handed_on() {
     check(Fault::ReusesADroppedInbox).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[should_panic(expected = "a shutdown of the broker must end a wait that is under way")]
+async fn the_suite_catches_a_wait_that_outlives_the_broker() {
+    check(Fault::WaitsThroughTheShutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[should_panic(expected = "a wait begun after the shutdown must end at once")]
+async fn the_suite_catches_a_wait_begun_on_a_closed_broker() {
+    check(Fault::WaitsOnAClosedBroker).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[should_panic(expected = "was reported as timed out")]
+async fn the_suite_catches_a_shutdown_reported_as_a_timeout() {
+    check(Fault::TimesOutOnShutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[should_panic(expected = "with the broker still connected")]
+async fn the_suite_catches_a_wait_that_ends_before_the_shutdown() {
+    check(Fault::GivesUpEarly).await;
 }
