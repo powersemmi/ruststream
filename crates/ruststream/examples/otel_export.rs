@@ -59,12 +59,14 @@ fn app() -> impl App {
 // --8<-- [end:main]
 
 // --8<-- [start:app]
+// --8<-- [start:layers]
 fn service(otel: Otel) -> impl App {
     RustStream::new(AppInfo::new("orders", "0.1.0"))
         // Per delivery: consumed, processing time, outcomes, in flight, queue time.
         .layer(otel.consume_layer())
         // Per publish: sent, operation time, payload size, the publish-time stamp.
         .publish_layer(otel.publish_layer())
+        // --8<-- [end:layers]
         // Inside the runtime, before the brokers connect: the exporters start, then the
         // service's own instruments are built on the meter they installed.
         .on_startup(async move |()| {

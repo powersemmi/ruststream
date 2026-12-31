@@ -49,7 +49,7 @@ The `main` that [`#[ruststream::app]`](../application/app-macro.md) generates ca
 A hand-written `main` calls `init` itself, or builds a [`Logging`](api:ruststream::logging::Logging) to change the defaults: the fallback filter, colors, and whether each line names its target.
 `try_init` installs it, and returns [`LoggingInitError`](api:ruststream::logging::LoggingInitError) when the filter does not parse or a subscriber is already installed.
 A subscriber installed first stays in place: the generated `main` leaves a service's own stack alone, a JSON formatter for one.
-With the `otel` feature, the logger and the span bridge of [Export](./otel-export.md) share one subscriber, whichever of them is installed first, and the log filter applies to the spans the bridge exports.
+With the `otel` feature, the logger and the span bridge of [Export](./otel-export/index.md#traces-and-logs) share one subscriber, whichever of them is installed first, and the log filter applies to the spans the bridge exports.
 A handler emits its own events with `tracing::info!` and its siblings, which need no logger selection.
 The events of each delivery and its outcome come from [`TracingLayer`](./tracing-layer.md).
 
