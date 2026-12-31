@@ -729,7 +729,7 @@ checksum = "5974e397833d890f2f74963408e0d4a6cd8eda2f6a445ae06750291b5d7a997e"
 
 [[package]]
 name = "ruststream"
-version = "0.8.2"
+version = "0.9.0"
 dependencies = [
  "ruststream-asyncapi",
  "ruststream-cli",
@@ -747,7 +747,7 @@ dependencies = [
 
 [[package]]
 name = "ruststream-asyncapi"
-version = "0.8.2"
+version = "0.9.0"
 dependencies = [
  "ruststream-core",
  "ruststream-runtime",
@@ -759,7 +759,7 @@ dependencies = [
 
 [[package]]
 name = "ruststream-cli"
-version = "0.8.2"
+version = "0.9.0"
 dependencies = [
  "ruststream-asyncapi",
  "ruststream-observability",
@@ -773,7 +773,7 @@ dependencies = [
 
 [[package]]
 name = "ruststream-conformance"
-version = "0.8.2"
+version = "0.9.0"
 dependencies = [
  "bytes",
  "futures",
@@ -790,7 +790,7 @@ dependencies = [
 
 [[package]]
 name = "ruststream-core"
-version = "0.8.2"
+version = "0.9.0"
 dependencies = [
  "bytes",
  "bytes-utils",
@@ -831,7 +831,7 @@ dependencies = [
 
 [[package]]
 name = "ruststream-macros"
-version = "0.8.2"
+version = "0.9.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -840,7 +840,7 @@ dependencies = [
 
 [[package]]
 name = "ruststream-memory"
-version = "0.8.2"
+version = "0.9.0"
 dependencies = [
  "critical-section",
  "futures",
@@ -853,7 +853,7 @@ dependencies = [
 
 [[package]]
 name = "ruststream-observability"
-version = "0.8.2"
+version = "0.9.0"
 dependencies = [
  "ruststream-core",
  "ruststream-runtime",
@@ -865,7 +865,7 @@ dependencies = [
 
 [[package]]
 name = "ruststream-runtime"
-version = "0.8.2"
+version = "0.9.0"
 dependencies = [
  "assert_no_alloc",
  "ciborium",
@@ -889,7 +889,7 @@ dependencies = [
 
 [[package]]
 name = "ruststream-runtime-embassy"
-version = "0.8.2"
+version = "0.9.0"
 dependencies = [
  "embassy-futures",
  "embassy-sync",
@@ -907,7 +907,7 @@ dependencies = [
 
 [[package]]
 name = "ruststream-runtime-tokio"
-version = "0.8.2"
+version = "0.9.0"
 dependencies = [
  "bytes",
  "crossbeam-queue",
@@ -923,7 +923,7 @@ dependencies = [
 
 [[package]]
 name = "ruststream-testing"
-version = "0.8.2"
+version = "0.9.0"
 dependencies = [
  "inventory",
  "ruststream-core",
