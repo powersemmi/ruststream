@@ -55,6 +55,10 @@ skip = [
     # defmt depends on bitflags 1 in every release up to 1.2.0, while the rest of the graph is on
     # bitflags 2. Drop this skip once defmt moves to bitflags 2.
     { crate = "bitflags@1", reason = "defmt depends on bitflags 1" },
+    # tokio 1.55 calls the Windows API through windows-link 0.101, while windows-sys 0.61,
+    # parking_lot_core 0.9 and windows-result 0.4 are still on 0.2. Only Windows builds compile either.
+    # Drop this skip once they move to windows-link 0.101.
+    { crate = "windows-link@0.2", reason = "windows-sys 0.61 depends on windows-link 0.2" },
 ]
 
 [sources]
