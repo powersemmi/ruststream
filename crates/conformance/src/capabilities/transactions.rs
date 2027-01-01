@@ -310,6 +310,7 @@ where
 
 /// Verifies the [`OwnedTransactions`] / [`Transaction`] contract.
 ///
+/// A transaction answers `carries_headers` for the suite's destination as its publisher does.
 /// Nothing published into an open transaction is visible before `commit`, a commit makes the
 /// whole buffer visible atomically in publish order, and an abort discards it. Transactions are
 /// independent: two open at once on one handle settle without affecting each other, and the
@@ -372,6 +373,7 @@ pub async fn owned_transactions<B, MkBroker, Src, MkSrc, Pub, MkPub>(
     let publisher = make_publisher(&connected);
     let mut stream = std::pin::pin!(subscriber.stream());
 
+    owned_envelope(&publisher, &subject).await;
     owned_settlement(&publisher, &mut stream, &subject).await;
     owned_concurrent_settlements(&publisher, &mut stream, &subject).await;
     owned_concurrent_commits(&publisher, &mut stream, &subject).await;
@@ -398,6 +400,24 @@ pub async fn owned_transactions<B, MkBroker, Src, MkSrc, Pub, MkPub>(
     shutdown_within(connected, "owned_transactions").await;
 
     owned_after_shutdown(&publisher, stranded, &subject).await;
+}
+
+/// The runtime lays a publisher's constant headers by the answer of what sends the message.
+async fn owned_envelope<Pub: OwnedTransactions>(publisher: &Pub, subject: &str) {
+    let transaction = within(
+        publisher.transaction(),
+        "owned_transactions: opening a transaction",
+    )
+    .await
+    .expect("transaction must open");
+    assert_eq!(
+        transaction.carries_headers(subject),
+        publisher.carries_headers(subject),
+        "owned_transactions: a transaction must answer `carries_headers` as its publisher does",
+    );
+    within(transaction.abort(), "owned_transactions: an abort")
+        .await
+        .expect("abort failed");
 }
 
 /// Opened, filled and committed from a runtime that stops right after, the way a handler on a

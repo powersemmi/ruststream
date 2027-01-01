@@ -32,7 +32,7 @@ use crate::slot::{OutSlot, SlotPublisher};
 #[cfg(feature = "testing")]
 use crate::testing::coordinator::{RequestHold, hold_request};
 use crate::{
-    AckError, FromFramework, IncomingMessage, NoResponse, OutgoingFor, PendingResponse,
+    AckError, FromFramework, HeaderSet, IncomingMessage, NoResponse, OutgoingFor, PendingResponse,
     PublishMessageError, PublishOutcome, Publisher, Requester, Settle,
 };
 
@@ -807,6 +807,10 @@ impl<P: Requester, M: OutSlot> Publisher for RequestLeaf<'_, P, M> {
             hold,
         });
         Ok(())
+    }
+
+    fn base_headers(&self) -> Option<&HeaderSet> {
+        self.publisher.base_headers()
     }
 
     fn carries_headers(&self, destination: &str) -> bool {

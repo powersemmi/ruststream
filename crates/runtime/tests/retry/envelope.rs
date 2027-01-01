@@ -16,7 +16,8 @@ use ruststream::diagnostics::TracingLogger;
 use ruststream::memory::prelude::*;
 use ruststream::memory::{ConnectedMemoryBroker, MemoryPublisher, MemorySubscriber};
 use ruststream::runtime::{
-    Outgoing, PublishContext, PublishLayer, PublishNext, PublishPipeline, RETRY_COUNT_HEADER,
+    BareOutgoing, BarePublishLayer, BarePublishNext, Outgoing, PublishContext, PublishLayer,
+    PublishNext, PublishPipeline, RETRY_COUNT_HEADER,
 };
 use ruststream::testing::TestApp;
 use ruststream::{
@@ -90,8 +91,7 @@ impl PublishPolicy<ConnectedMemoryBroker> for ByNamePublish {
     }
 }
 
-/// [`ByName`] with no constant: a base goes to every name with an encoded reply, and a `bare.`
-/// name refuses it, layers or none.
+/// [`ByName`] with no constant.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct UnbasedByNamePublish;
 
@@ -612,4 +612,66 @@ async fn a_publisher_with_headers_sends_the_copy_as_it_did() {
     assert_eq!(headers.get_str("tenant"), Some("acme"));
     assert_eq!(headers.get_str(RETRY_COUNT_HEADER), Some("1"));
     assert_eq!(log.lines_with(LEFT_BEHIND), Vec::<String>::new());
+}
+
+/// The constant of the retry publisher is not a header of the delivery, so nothing is warned about.
+#[tokio::test(start_paused = true)]
+async fn the_constant_of_the_retry_publisher_stays_off_a_bare_name_silently() {
+    let log = Captured::default();
+    let _guard = log.install();
+    let app = RustStream::new(AppInfo::new("envelope", "0.1.0"))
+        .logger(TracingLogger)
+        .with_broker(MemoryBroker::new(), |b| {
+            b.include(by_name_bare).out_retry(ByNamePublish)
+        });
+    let tb = TestApp::start(app).await.expect("startup failed");
+
+    send(&tb, "bare.envelope.by-name", 8, HeaderMap::new()).await;
+    tb.advance(DELAY).await.expect("the copy");
+
+    let published = tb
+        .broker::<MemoryBroker>()
+        .published::<Order>("bare.envelope.by-name")
+        .assert_called(2);
+    assert!(published.messages()[1].headers().is_empty());
+    assert_eq!(log.lines_with(LEFT_BEHIND), Vec::<String>::new());
+}
+
+/// Moves what goes to a `bare.` name to one with headers.
+#[derive(Clone)]
+struct ToHeadered;
+
+impl BarePublishLayer for ToHeadered {
+    async fn on_publish<'a, N: PublishPipeline, P: Publisher>(
+        &'a self,
+        mut out: BareOutgoing<'a, '_>,
+        next: BarePublishNext<'a, N, P>,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
+        if out.name().starts_with("bare.") {
+            out.set_name("envelope.moved");
+        }
+        next.run(out).await
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_layer_moving_a_copy_from_a_bare_name_lays_the_constant() {
+    let app = RustStream::new(AppInfo::new("envelope", "0.1.0"))
+        .publish_layer(ToHeadered)
+        .with_broker(MemoryBroker::new(), |b| {
+            b.include(by_name_bare).out_retry(ByNamePublish)
+        });
+    let tb = TestApp::start(app).await.expect("startup failed");
+
+    send(&tb, "bare.envelope.by-name", 9, HeaderMap::new()).await;
+    tb.advance(DELAY).await.expect("the copy");
+
+    let moved = tb
+        .broker::<MemoryBroker>()
+        .published::<Order>("envelope.moved")
+        .assert_called_once();
+    assert_eq!(
+        moved.messages()[0].headers().get_str("origin"),
+        Some("by-name")
+    );
 }

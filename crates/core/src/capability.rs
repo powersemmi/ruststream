@@ -11,8 +11,8 @@ use thiserror::Error;
 
 use crate::subscription::copy_path::Sealed as CopyPathDeclares;
 use crate::{
-    ConnectedBroker, CopyPath, DeclareRetryError, FromFramework, Headers, IncomingMessage,
-    MaybeSend, MaybeSendSync, OutgoingFor, PayloadForm, PublishOutcome, Publisher,
+    ConnectedBroker, CopyPath, DeclareRetryError, EnvelopeKind, FromFramework, Headers,
+    IncomingMessage, MaybeSend, MaybeSendSync, OutgoingFor, PayloadForm, PublishOutcome, Publisher,
     RetryDeclaration, Settle, Subscriber,
 };
 
@@ -420,6 +420,9 @@ pub trait Transaction: MaybeSend {
     /// over nothing. A transaction opened from a handle that carries an argument passes that
     /// argument on here, so a publish behaves the same inside a transaction as outside one.
     ///
+    /// The base goes on a message only where its destination keeps headers, as
+    /// [`carries_headers`](Self::carries_headers) answers.
+    ///
     /// # Examples
     ///
     /// ```
@@ -452,6 +455,10 @@ pub trait Transaction: MaybeSend {
     ///     fn base_headers(&self) -> Option<&Headers> {
     ///         Some(&self.1)
     ///     }
+    ///
+    ///     fn carries_headers(&self, destination: &str) -> bool {
+    ///         self.0.carries_headers(destination)
+    ///     }
     /// }
     ///
     /// async fn settle<T: Transaction>(txn: T) -> Result<(), T::Error> {
@@ -463,6 +470,54 @@ pub trait Transaction: MaybeSend {
     /// [`Publisher::base_headers`]: crate::Publisher::base_headers
     fn base_headers(&self) -> Option<&Headers> {
         None
+    }
+
+    /// Whether what this transaction sends to `destination` keeps headers.
+    ///
+    /// The transaction-side twin of [`Publisher::carries_headers`], with the same default: the
+    /// answer of the [`Payload`](Self::Payload) form. A transaction of a publisher that picks the
+    /// envelope by the destination's name answers as that publisher does.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ruststream::{FromFramework, OutgoingFor, PublishOutcome, Transaction};
+    ///
+    /// /// A transaction of a publisher whose `bare.` names have no headers.
+    /// struct ByName<T>(T);
+    ///
+    /// impl<T: Transaction> Transaction for ByName<T> {
+    ///     type Payload = T::Payload;
+    ///     type Error = T::Error;
+    ///     type Options = T::Options;
+    ///
+    ///     async fn send<'msg>(
+    ///         &mut self,
+    ///         msg: OutgoingFor<'msg, Self::Payload>,
+    ///         options: Option<&Self::Options>,
+    ///         by: FromFramework,
+    ///     ) -> PublishOutcome<'msg, Self::Error, Self::Payload> {
+    ///         self.0.send(msg, options, by).await
+    ///     }
+    ///
+    ///     async fn commit(self) -> Result<(), Self::Error> {
+    ///         self.0.commit().await
+    ///     }
+    ///
+    ///     async fn abort(self) -> Result<(), Self::Error> {
+    ///         self.0.abort().await
+    ///     }
+    ///
+    ///     fn carries_headers(&self, destination: &str) -> bool {
+    ///         !destination.starts_with("bare.")
+    ///     }
+    /// }
+    /// ```
+    ///
+    /// [`Publisher::carries_headers`]: crate::Publisher::carries_headers
+    fn carries_headers(&self, destination: &str) -> bool {
+        let _ = destination;
+        <<Self::Payload as PayloadForm>::Envelope as EnvelopeKind>::CARRIES_HEADERS
     }
 }
 

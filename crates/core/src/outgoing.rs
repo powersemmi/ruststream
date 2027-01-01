@@ -39,6 +39,9 @@ pub struct Outgoing<'a> {
     copy: bool,
     /// What the publisher answered for [`name`](Self::name), once a publish layer asked.
     destination_headers: Option<bool>,
+    /// Whether the publisher's constant headers are under this message's own, `None` where it
+    /// has none. It outlives a rename, unlike the answer for the name.
+    base_laid: Option<bool>,
 }
 
 /// The owned form of a destination name: a `String` with `alloc`, a string of a fixed room
@@ -294,6 +297,7 @@ impl<'a> Outgoing<'a> {
             headers: Headers::new(),
             copy: false,
             destination_headers: None,
+            base_laid: None,
         }
     }
 
@@ -312,6 +316,7 @@ impl<'a> Outgoing<'a> {
             headers,
             copy: false,
             destination_headers: None,
+            base_laid: None,
         }
     }
 
@@ -339,6 +344,32 @@ impl<'a> Outgoing<'a> {
         let answer = ask(&self.name);
         self.destination_headers = Some(answer);
         answer
+    }
+
+    /// Records what the publisher's constants did for this message: the answer it gave for the
+    /// name holds for [`destination_keeps_headers`](Self::destination_keeps_headers) too.
+    /// Machinery.
+    #[doc(hidden)]
+    pub const fn seed_base(&mut self, laid: Option<bool>) {
+        self.base_laid = laid;
+        if laid.is_some() {
+            self.destination_headers = laid;
+        }
+    }
+
+    /// Whether the publisher's constants already agree with the name the message leaves for: it
+    /// has none, or the answer they followed is still the one for the name. Machinery.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn base_settled(&self) -> bool {
+        self.base_laid.is_none() || self.base_laid == self.destination_headers
+    }
+
+    /// Whether the publisher's constants are under this message's headers. Machinery.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn base_laid(&self) -> Option<bool> {
+        self.base_laid
     }
 
     /// The destination name.

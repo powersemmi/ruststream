@@ -18,6 +18,7 @@
 
 use std::error::Error;
 use std::fmt::{self, Write as _};
+use std::str;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
@@ -607,4 +608,214 @@ fn a_header_layer_is_left_out_and_told_over_publishers_without_headers()
     block_on(async { TestApp::start(app).await?.shutdown().await })?;
     assert_warned(&[["export-asks", "its replies", "exports"]]);
     Ok(())
+}
+
+/// Picks the envelope by name: `bare.` names have no headers, and a message with some is refused
+/// there. It has a base header of its own.
+#[derive(Clone)]
+struct Selective(Based);
+
+impl Publisher for Selective {
+    type Payload = Form;
+    type Error = LocalMemoryError;
+    type Options = ();
+
+    fn base_headers(&self) -> Option<&Headers> {
+        self.0.base_headers()
+    }
+
+    fn carries_headers(&self, destination: &str) -> bool {
+        !destination.starts_with("bare.")
+    }
+
+    async fn send<'msg>(
+        &self,
+        msg: OutgoingFor<'msg, Form>,
+        options: Option<&()>,
+        by: FromFramework,
+    ) -> PublishOutcome<'msg, LocalMemoryError, Form> {
+        if !self.carries_headers(msg.name()) && !msg.headers().is_empty() {
+            return Err(PublishMessageError::new(LocalMemoryError::ShutDown));
+        }
+        self.0.send(msg, options, by).await
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SelectivePublish;
+
+impl PublishPolicy<ConnectedLocalMemoryBroker<4, 64, 16>> for SelectivePublish {
+    type Live = Selective;
+
+    async fn pair(
+        self,
+        connected: &ConnectedLocalMemoryBroker<4, 64, 16>,
+    ) -> Result<Selective, PairError> {
+        Ok(Selective(BasedPublish.pair(connected).await?))
+    }
+}
+
+/// Moves what was for a name without headers to one with them.
+#[derive(Clone)]
+struct MoveOut;
+
+impl BarePublishLayer for MoveOut {
+    async fn on_publish<'a, N: PublishPipeline, P: Publisher>(
+        &'a self,
+        mut out: BareOutgoing<'a, '_>,
+        next: BarePublishNext<'a, N, P>,
+    ) -> Result<(), BoxError> {
+        if out.name() == "bare.moving" {
+            out.set_name("moved");
+        }
+        next.run(out).await
+    }
+}
+
+#[derive(Serialize, Outgoing)]
+#[outgoing(name = "bare.selected")]
+struct BareReceipt {
+    id: u8,
+}
+
+#[derive(Serialize, Outgoing)]
+#[outgoing(name = "bare.moving")]
+struct Moving {
+    id: u8,
+}
+
+#[derive(Outgoing, Serialized)]
+#[outgoing(name = "bare.entries")]
+struct BareEntry([u8; 1]);
+
+#[derive(Outgoing, Serialized)]
+#[outgoing(name = "bare.moving")]
+struct MovingEntry([u8; 1]);
+
+#[derive(OutSlot)]
+#[publishes(BareEntry, MovingEntry)]
+struct Selected;
+
+/// The messages that arrived with their own headers alone, the constant not fitting beside them.
+static CROWDED: AtomicU32 = AtomicU32::new(0);
+
+/// Publishes with as many headers as a map holds, to a name a layer moves to one with headers.
+#[subscriber(LocalMemorySource::new("crowded-forwarded"))]
+async fn forward_crowded(ask: &Ask, Out(out): Out<impl Publisher, Selected>) -> HandlerOutcome {
+    let mut own = Headers::new();
+    let mut key = *b"a";
+    while own
+        .insert(str::from_utf8(&key).expect("a letter"), "1")
+        .is_ok()
+    {
+        key[0] += 1;
+    }
+    match out
+        .message(&MovingEntry([ask.id]))
+        .with_headers(own)
+        .publish()
+        .await
+    {
+        Ok(()) => HandlerOutcome::ack(),
+        Err(_) => HandlerOutcome::drop(),
+    }
+}
+
+static BARE_RECEIPTS: AtomicU32 = AtomicU32::new(0);
+static BARE_ENTRIES: AtomicU32 = AtomicU32::new(0);
+static MOVED: AtomicU32 = AtomicU32::new(0);
+
+#[subscriber(LocalMemorySource::new("selected-asks"), reply)]
+async fn answer_bare(ask: &Ask) -> BareReceipt {
+    BareReceipt { id: ask.id }
+}
+
+#[subscriber(LocalMemorySource::new("moving-asks"), reply)]
+async fn answer_moving(ask: &Ask) -> Moving {
+    Moving { id: ask.id }
+}
+
+#[subscriber(LocalMemorySource::new("selected-forwarded"))]
+async fn forward_bare(ask: &Ask, Out(out): Out<impl Publisher, Selected>) -> HandlerOutcome {
+    match out.message(&BareEntry([ask.id])).publish().await {
+        Ok(()) => HandlerOutcome::ack(),
+        Err(_) => HandlerOutcome::drop(),
+    }
+}
+
+#[subscriber(LocalMemorySource::new("bare.selected"))]
+async fn on_bare_receipt(_wire: &Wire<'_>, ctx: &mut Context<'_>) -> HandlerOutcome {
+    count(ctx.headers().get_str(BASE).is_none(), &BARE_RECEIPTS)
+}
+
+#[subscriber(LocalMemorySource::new("bare.entries"))]
+async fn on_bare_entry(_wire: &Wire<'_>, ctx: &mut Context<'_>) -> HandlerOutcome {
+    count(ctx.headers().get_str(BASE).is_none(), &BARE_ENTRIES)
+}
+
+#[subscriber(LocalMemorySource::new("moved"))]
+async fn on_moved(_wire: &Wire<'_>, ctx: &mut Context<'_>) -> HandlerOutcome {
+    if ctx.headers().get_str("a").is_some() {
+        return count(ctx.headers().get_str(BASE).is_none(), &CROWDED);
+    }
+    count(ctx.headers().get_str(BASE) == Some("acme"), &MOVED)
+}
+
+#[ruststream::app(runtime = embassy)]
+fn selective_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
+    EmbeddedApp::new().with_broker(bus, |b| {
+        b.with_codec(PostcardCodec)
+            .include(on_bare_receipt)
+            .include(on_bare_entry)
+            .include(on_moved)
+            .merge(
+                Router::local()
+                    .publish_layer(MoveOut)
+                    .include(answer_bare)
+                    .out_reply(SelectivePublish)
+                    .include(answer_moving)
+                    .out_reply(SelectivePublish)
+                    .include(forward_bare)
+                    .out(Selected, SelectivePublish)
+                    .include(forward_crowded)
+                    .out(Selected, SelectivePublish)
+                    .build(),
+            )
+    })
+}
+
+static SELECTIVE_BUS: LocalMemoryBus<4, 64, 16> = LocalMemoryBus::new();
+
+#[test]
+fn a_publishers_base_goes_only_to_names_that_keep_headers() -> Result<(), Box<dyn Error>> {
+    block_on(async {
+        let tb = TestApp::start(selective_app(Bus::new(&SELECTIVE_BUS))).await?;
+        for name in [
+            "selected-asks",
+            "moving-asks",
+            "selected-forwarded",
+            "crowded-forwarded",
+        ] {
+            tb.broker::<Bus>()
+                .message(&Sent(&[7]))
+                .to(name)
+                .publish()
+                .await?;
+            tb.settle().await?;
+        }
+        assert_eq!(BARE_RECEIPTS.load(Ordering::Relaxed), 1, "encoded reply");
+        assert_eq!(BARE_ENTRIES.load(Ordering::Relaxed), 1, "slot publish");
+        assert_eq!(
+            MOVED.load(Ordering::Relaxed),
+            1,
+            "renamed to a name with headers"
+        );
+        assert_eq!(
+            CROWDED.load(Ordering::Relaxed),
+            1,
+            "a full map is sent without the constant"
+        );
+        tb.shutdown().await?;
+        Ok(())
+    })
 }

@@ -101,7 +101,8 @@ The other layers run.
 
 The choice is made for each publisher, not for each subscription.
 A subscription that reads bare payloads and replies in an envelope with headers has the layer on its replies and not on its retry copies.
-A `Serialized` reply follows the same rule, and takes its publisher's `base_headers` where its destination has headers.
+A `Serialized` reply follows the same rule.
+A publisher's `base_headers` go on a message only where the destination it leaves for keeps headers, whichever transform or layer named it.
 
 A layer is judged by the destination the message has when it reaches the layer.
 A header written before a layer renames the message stays on it, and a publisher that writes no headers there refuses the message.

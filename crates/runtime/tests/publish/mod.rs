@@ -1,6 +1,8 @@
 //! The publish tests: each file is a module of it.
 
 mod bare_layers;
+mod base_headers;
+mod base_headers_transaction;
 mod builder;
 mod carries_headers;
 mod context;

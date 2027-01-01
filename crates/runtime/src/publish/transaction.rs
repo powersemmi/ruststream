@@ -9,6 +9,7 @@ use ruststream_core::{KeptPayload, PlaceRoom};
 use serde::Serialize;
 use thiserror::Error;
 
+use super::base::base_for;
 use super::scratch::Scratch;
 use super::{HeadersUnset, MessageBody, PublishBuilder, PublishCodec, SinkRefusal, message_of};
 use crate::codec::{CodecError, Encoding};
@@ -149,12 +150,21 @@ where
                 .map_err(TransactionPublishError::Encode)?;
         // The place a refused message moves into: the scope keeps none of its own.
         let own = PlaceRoom::<1>::new();
+        // The constants of what sends the message, where the name keeps headers, as in the builder.
+        let (base, _) = base_for::<P::Payload>(self.publisher.base_headers(), || {
+            self.publisher.carries_headers(name)
+        });
+        let headers = base.cloned().unwrap_or_default();
+        #[cfg(ruststream_alloc)]
+        let msg = OutgoingMessage::assembled(name, payload, headers);
+        #[cfg(not(ruststream_alloc))]
+        let msg = OutgoingMessage::assembled(
+            name,
+            <P::Payload as PayloadForm>::shortened(payload),
+            &headers,
+        );
         self.publisher
-            .send(
-                OutgoingMessage::with_payload(name, payload),
-                None,
-                FromFramework::__VALUE,
-            )
+            .send(msg, None, FromFramework::__VALUE)
             .await
             .map_err(|failed| SinkRefusal::returned::<P::Payload>(failed, own.places()))
             .map_err(|refusal| refused(refusal, &mut buf))
@@ -327,12 +337,20 @@ where
                 .map_err(TransactionPublishError::Encode)?;
         // The place a refused message moves into: the transaction keeps none of its own.
         let own = PlaceRoom::<1>::new();
+        // The constants of what sends the message, where the name keeps headers, as in the builder.
+        let (base, _) =
+            base_for::<Txn::Payload>(self.txn.base_headers(), || self.txn.carries_headers(name));
+        let headers = base.cloned().unwrap_or_default();
+        #[cfg(ruststream_alloc)]
+        let msg = OutgoingMessage::assembled(name, payload, headers);
+        #[cfg(not(ruststream_alloc))]
+        let msg = OutgoingMessage::assembled(
+            name,
+            <Txn::Payload as PayloadForm>::shortened(payload),
+            &headers,
+        );
         self.txn
-            .send(
-                OutgoingMessage::with_payload(name, payload),
-                None,
-                FromFramework::__VALUE,
-            )
+            .send(msg, None, FromFramework::__VALUE)
             .await
             .map_err(|failed| SinkRefusal::returned::<Txn::Payload>(failed, own.places()))
             .map_err(|refusal| refused(refusal, &mut buf))

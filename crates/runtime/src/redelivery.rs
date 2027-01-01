@@ -275,8 +275,10 @@ where
         // Asked here because only now are the name and the headers final. Taken out and put
         // back: the name is borrowed from the same message.
         let mut written = mem::take(out.headers_mut());
-        headers_of_copy(&self.live, &mut written, cx.name(), out.name());
+        let keeps = headers_of_copy(&self.live, &mut written, cx.name(), out.name());
         *out.headers_mut() = written;
+        // What the constants did for this name, so that a layer that renames can settle them.
+        out.seed_base(self.live.base_headers().map(|_| keeps));
         // A layer may still write a header, so the last step of the pipeline asks again.
         out.mark_copy();
         let publish = self.pipeline.run(&mut out, &self.live, options.as_ref());

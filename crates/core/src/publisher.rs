@@ -565,6 +565,10 @@ pub struct Bare<Wire>(PhantomData<fn() -> Wire>);
 ///     fn base_headers(&self) -> Option<&Headers> {
 ///         Some(&self.1)
 ///     }
+///
+///     fn carries_headers(&self, destination: &str) -> bool {
+///         self.0.carries_headers(destination)
+///     }
 /// }
 /// ```
 pub type OutgoingFor<'a, Form> = OutgoingMessage<'a, <Form as PayloadForm>::Form<'a>>;
@@ -1114,12 +1118,11 @@ pub trait Publisher: MaybeSendSync + Clone {
     /// it as a field of [`Options`](Self::Options) that the policy defaults and the call site
     /// adjusts.
     ///
-    /// What the runtime sends through this publisher starts from that base: a publish through the
-    /// builder, and the encoded reply a `reply("dest")` handler returns (whose
-    /// [`PublishTransform`](https://docs.rs/ruststream/latest/ruststream/runtime/trait.PublishTransform.html)
-    /// stack then writes over it, like any other call site). A [`Serialized`] reply, with its
-    /// ready bytes, takes the base where [`carries_headers`](Self::carries_headers) answers yes
-    /// for its destination. A publish a handler body issues on a value it obtained outside the
+    /// The base goes on a message only where its destination keeps headers
+    /// ([`carries_headers`](Self::carries_headers), asked for the name the message leaves for), for
+    /// every publish of the framework: a reply, an `Out` slot, a request, a transaction and a
+    /// publish through the builder. A header the call site, a transform or a publish layer wrote
+    /// stays on the message. A publish a handler body issues on a value it obtained outside the
     /// framework is that body's own call and reaches nothing here.
     ///
     /// The map is borrowed, never rebuilt per publish, so a handle that has one keeps it in its
@@ -1155,6 +1158,10 @@ pub trait Publisher: MaybeSendSync + Clone {
     ///     fn base_headers(&self) -> Option<&Headers> {
     ///         Some(&self.1)
     ///     }
+    ///
+    ///     fn carries_headers(&self, destination: &str) -> bool {
+    ///         self.0.carries_headers(destination)
+    ///     }
     /// }
     ///
     /// // Bytes that are already the payload, so this example needs no codec feature.
@@ -1179,9 +1186,10 @@ pub trait Publisher: MaybeSendSync + Clone {
     /// answer per name; a policy fixed to one envelope without headers declares [`Bare`].
     /// A retry copy or a dead letter sent where this answers `false` is the payload alone.
     /// The runtime asks when a subscription opens, for each reply a transform reads the answer
-    /// for, and for each retry copy or dead letter it publishes, and a publish layer may ask for
-    /// each publish, so the answer is one the publisher already holds. Where the answer is `false`,
-    /// a publish layer that writes headers is left out of the publish.
+    /// for, for each retry copy or dead letter it publishes, and for each message of a publisher
+    /// with [`base_headers`](Self::base_headers). A publish layer may ask for each publish, so the
+    /// answer is one the publisher already holds. Where the answer is `false`, a publish layer that
+    /// writes headers is left out of the publish.
     fn carries_headers(&self, destination: &str) -> bool {
         let _ = destination;
         <<Self::Payload as PayloadForm>::Envelope as EnvelopeKind>::CARRIES_HEADERS
