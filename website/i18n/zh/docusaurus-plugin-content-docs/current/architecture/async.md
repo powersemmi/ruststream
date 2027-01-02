@@ -61,11 +61,11 @@ export const shutdown = {
 
 <Diagram name="asyncTopology" words={topology} />
 
-服务运行在 Tokio 上。[`#[ruststream::app]`](../components/application/app-macro.md) 构建一个多线程运行时；`flavor = "current_thread"` 改用单线程运行时，`worker_threads = n` 设定线程数。
+本页描述默认的 tokio 运行器；compio 和 embassy 见[运行时](runtimes.md)。[`#[ruststream::app]`](../components/application/app-macro.md) 构建一个多线程运行时；`flavor = "current_thread"` 改用单线程运行时，`worker_threads = n` 设定线程数。
 
-订阅者是消息的 `Stream`，背压来自轮询本身。默认的循环在上一条消息确认之后才轮询下一条。[`workers(n)`](../components/subscribers/dispatch/workers.md) 同时处理的消息不超过 `n` 条。`workers(n, by_key)` 把同一个键的所有消息交给同一个 worker，所以同一个键内保持顺序。[`threads(n)`](../components/subscribers/dispatch/threads.md) 最多预读 `n × 9` 条消息：每个线程手上一条，环形队列里八条。
+订阅者是消息的 `Stream`，背压来自轮询本身。默认的循环在上一条消息确认之后才轮询下一条。[`workers(n)`](../components/subscribers/dispatch/workers.md) 同时处理的消息不超过 `n` 条。`workers(n, by_key)` 把同一个键的所有消息交给同一个 worker，所以同一个键内保持顺序。这时每个 worker 还有一条消息在等待，循环手上也可能拿着一条正要交给繁忙 worker 的消息。[`threads(n)`](../components/subscribers/dispatch/threads.md) 最多预读 `n × 9` 条消息：每个线程手上一条，环形队列里八条。使用 `by_key` 时，循环还可能多拿着一条。
 
-专用线程在自己的单线程运行时上完成一条消息的全部处理，从解码到确认。处理器通过 [`Ctx<MainRuntime>`](../components/subscribers/context/ctx.md) 交给 [`MainRuntime`](api:ruststream::runtime::MainRuntime) 的工作，会回到应用运行时上执行。
+专用线程在自己的单线程运行时上完成一条消息的全部处理，从解码到确认。它的后续任务、钩子和 `retry_after` 定时器也在那里运行。处理器通过 [`Ctx<MainRuntime>`](../components/subscribers/context/ctx.md) 交给 [`MainRuntime`](api:ruststream::runtime::MainRuntime) 的工作，会回到应用运行时上执行。
 
 ## 一条消息 {/* #one-delivery */}
 
@@ -77,4 +77,4 @@ export const shutdown = {
 
 <Diagram name="asyncShutdown" words={shutdown} />
 
-[关闭超时](../components/application/running/shutdown.md)限制等待的时长。超时之后，仍在运行的循环会被中止，尚未完成的受跟踪任务则任其自行结束。不设超时时，关闭会等待全部任务完成。在专用线程上用普通 `tokio::spawn` 启动的任务不受跟踪，随线程一起结束。
+[关闭超时](../components/application/running/shutdown.md)分别限制两段等待：先等各循环，再等受跟踪任务。超时之后，仍在运行的循环会被中止，应用运行时上的受跟踪任务不再等待。专用线程上的任务随线程一起结束，延迟重试的副本也不例外。不设超时时，关闭会等待全部任务完成。在专用线程上用普通 `tokio::spawn` 启动的任务不受跟踪，随线程一起结束。

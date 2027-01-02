@@ -31,11 +31,11 @@ a call that consumes the one before.
 <Diagram name="lifecycle" words={words} />
 
 A broker is built without I/O, so the [`#[ruststream::app]`](../components/application/app-macro.md)
-builder stays synchronous whatever the broker. Every network call waits for `start()`.
+builder stays synchronous whatever the broker. Every network call waits for the app to start.
 
-Subscribing and publishing are methods of the connected form only. Code that holds a broker
-before `connect` has nothing to subscribe with, and `shutdown` consumes the connection it closes,
-so these mistakes do not compile.
+The broker traits give subscribing and publishing to the connected form only, and `shutdown`
+consumes the connection it closes, so code written against them that subscribes too early or closes
+twice does not compile.
 
 [`start()`](../components/application/running/start.md) connects the brokers in the order they
 were registered, opens every subscription against its connected broker and runs the
@@ -43,6 +43,7 @@ were registered, opens every subscription against its connected broker and runs 
 [`shutdown()`](../components/application/running/shutdown.md) stops the loops, drains them and
 closes the brokers in reverse registration order. Where each
 [hook](../components/application/lifecycle.md) runs is drawn on [Async](async.md#shutdown).
+An embassy app connects, serves and closes in one call, `run`, and stops through its `Control`.
 
 A publisher handed out earlier can outlive the connection. Using it after shutdown returns an
 error. The conformance suite holds every broker crate to this rule.

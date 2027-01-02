@@ -19,7 +19,7 @@ export const words = {
   "capability": ["Out<impl Requester>", "用在不具备该", "能力的发布者上"],
   "capabilityError": ["`MemoryPublisher` cannot", "send a request: it is", "not a `Requester`"],
   "concurrency": ["同一个订阅者上", "同时写 workers(4)", "和 threads(2)"],
-  "concurrencyError": ["workers(..) and threads(..)", "fill the same position:", "name one of them"],
+  "concurrencyError": ["workers(..) and threads(..)", "fill the same concurrency", "position: name one of them"],
   "destination": ["没有目的地", "的发布"],
   "destinationError": ["this publish has", "no destination yet"],
   "headers": ["缺少消息所声明", "的消息头的发布"],
@@ -36,4 +36,4 @@ export const words = {
 
 图中各行依次对应[应答](../components/subscribers/publishing/replies.md)、[变换](../components/subscribers/publishing/transforms/naming-transform.md)、[编解码器](../components/subscribers/codecs/index.md)、[发布者能力](../components/subscribers/publishing/publishers/index.md)、[分发](../components/subscribers/dispatch/index.md)、[发布](../components/subscribers/publishing/publish-builder.md)和[类型化消息头](../components/subscribers/typed-headers/index.md)的规则。挂载链上已经设定过的设置不能再设定一次；Broker 不具备的能力，表现为缺少方法或约束不满足。
 
-[生命周期](lifecycle.md)同样是类型化的：未连接的 Broker 没有用来订阅或发布的方法，已关闭的 Broker 已经被消耗掉了。
+[生命周期](lifecycle.md)同样是类型化的：Broker 的 trait 只允许已连接的 Broker 订阅或发布，已关闭的 Broker 已经被消耗掉了。

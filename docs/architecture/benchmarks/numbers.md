@@ -25,15 +25,17 @@ lower bound on the cost of dispatch, not a measurement of it, and you cannot rea
 
 ## The cost of the code
 
-An instruction count is exact. In `ruststream` two runs of the same binary give the same number,
-and a machine twice as fast gives the same number too, so its rows are comparable with each other
-and with the same row measured on another machine. What a count does not tell you is time: the
-same count costs more where it misses the cache.
+An instruction count is exact. In `ruststream` a scenario on one thread gives the same number in
+every run of one binary, and on a faster machine too, so its rows are comparable with each other
+and with the same row measured on another machine. The scenarios on dedicated threads move with the
+machine's load. What a count does not tell you is time: the same count costs more where it misses
+the cache.
 
-In `ruststream` the number is the crate's own work and nothing else: the service a user writes,
-over the in-process queue, decoding the payload into a type, reading a field and settling the
-delivery. No broker is in it, so the figure moves when the framework's code moves and at no other
-time, which is what lets two percent count as a defect rather than as noise.
+In `ruststream` the number holds the framework, its in-process transport, the codec and the runtime
+that drives them: the service a user writes, over the in-process queue, decoding the payload into a
+type, reading a field and settling the delivery. No broker is in it, so the figure moves with the
+code, its dependencies and the compiler, and two percent counts as a defect rather than as noise.
+The rows of the dedicated threads count the hand-off on the app's runtime alone.
 
 Every per-message figure is the steady state. Starting a service costs what it costs once - the
 connect, the subscription, the first allocations behind them - and dividing that over the messages
@@ -42,10 +44,11 @@ runs, the second twice as long as the first, and what a message costs is the dif
 them; the cold start is measured on its own, over a single delivery. In `ruststream` the two runs
 are a thousand deliveries and two thousand.
 
-Allocations are counted per message. In `ruststream` the figure on the delivery path is zero: once
-the service is running, a message goes from the queue to the handler body without the framework
-asking the allocator for anything. On its publish path the figure is what the broker takes to own
-the message it is handed, and nothing above it.
+Allocations are counted per message. In `ruststream` a single delivery and a decoded batch allocate
+nothing: once the service is running, a message goes from the queue to the handler body without the
+framework asking the allocator for anything. A batch of payloads that construct themselves
+(`Deserialized`) allocates once per batch, and a continuation twice per delivery. On its publish
+path the figure is what the broker takes to own the message it is handed, and nothing above it.
 
 A broker crate measures over its real transport, which in most crates is the broker in its compose
 file, so its number also holds the client's work and moves a little from run to run. Its benchmarks

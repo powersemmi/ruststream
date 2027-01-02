@@ -13,9 +13,9 @@ Benchmarks page reads.
 
 ## The stable path
 
-The file lives at `docs/benchmarks/results.json` in the broker repository, next to the page that
-explains it. The Benchmarks page reads it from `main`, so a measurement shows as soon as it is
-merged.
+The file lives at `docs/benchmarks/results.json` in the broker repository. The page that explains it
+is `docs/architecture/benchmarks/index.md` of the same repository. The Benchmarks page reads it from
+`main`, so a measurement shows as soon as it is merged.
 
 ```text
 https://raw.githubusercontent.com/powersemmi/<crate>/main/docs/benchmarks/results.json
@@ -48,8 +48,8 @@ Everything but `cpu`, `os` and `rustc` is optional, so a schema 1 document stays
 
 `code` feeds the cost chart, one entry per scenario. `framework` is per message in the steady state;
 `cold` is the whole cost of starting the service and taking the first delivery, not divided by
-anything. `gated` says whether a regression in it fails the crate's benchmark recipe. A crate that
-publishes `scenarios` alone declares `schema` 1 and shows its comparison only. A crate that measures
+anything. `gated` says whether a regression in it fails the crate's benchmark recipe. A document
+without `code` shows its comparison only. A crate that measures
 no broker of its own leaves `scenarios` out instead of publishing it empty, and shows a cost chart
 only.
 
@@ -77,11 +77,11 @@ silently missing.
     "memory_speed": "DDR4, 3600 MT/s",
     "os": "Linux 6.16.7",
     "broker": "nats:2.10-alpine in Docker on localhost",
-    "rustc": "1.90.0",
+    "rustc": "1.99.0",
     "valgrind": "3.25.1",
-    "profile": "bench, inheriting release (opt-level = 3, lto = false, codegen-units = 16)",
+    "profile": "bench, inheriting release (opt-level = 3, lto = fat, codegen-units = 16, debug = line-tables-only)",
     "features": "--no-default-features --features memory,macros,json",
-    "rustflags": "-C target-cpu=native"
+    "rustflags": ""
   },
   "scenarios": [
     {

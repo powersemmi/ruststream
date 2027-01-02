@@ -11,7 +11,8 @@ Broker crate 用 `just bench` 对着自己 compose 文件里的 Broker 运行自
 
 ## 稳定路径 {/* #the-stable-path */}
 
-该文件位于 Broker 仓库的 `docs/benchmarks/results.json`，紧挨着解释它的页面。基准测试页面从
+该文件位于 Broker 仓库的 `docs/benchmarks/results.json`。解释它的页面是同一仓库的
+`docs/architecture/benchmarks/index.md`。基准测试页面从
 `main` 分支读取它，所以新的测量结果合并后立即可见。
 
 ```text
@@ -29,7 +30,8 @@ https://raw.githubusercontent.com/powersemmi/<crate>/main/docs/benchmarks/result
 `adapter_overhead_percent` 是该 crate 自己的消费者和发布者对同一客户端测得的结果，不带运行时；
 `adapter_verdict` 把同一条波动规则
 用在 crate 与裸客户端的那项差值上；crate 没有给出它时，页面就按已公布的波动范围自己套同一条
-规则，使同一行的两列不会对“什么是可见的”给出相反的说法。`environment` 里还可以带 `round_trip`，即 `broker_bound`
+规则，使同一行的两列不会对“什么是可见的”给出相反的说法。这几项一个都没有公布的 crate，中间一列留空。
+`environment` 里还可以带 `round_trip`，即 `broker_bound`
 算式所依据的探测值，读者可以自己重算。`overhead_percent` 是框架相对裸客户端的端到端开销，
 两种情况都记录，
 只在判定为 `measured` 时展示。`broker_bound` 标记那些由 Broker 而不是消费者决定节奏的运行。
@@ -41,7 +43,7 @@ https://raw.githubusercontent.com/powersemmi/<crate>/main/docs/benchmarks/result
 
 `code` 供代码开销图使用，每个场景一条记录。`framework` 是稳态下每条消息的量，`cold` 则是启动服务加
 第一条消息的全部开销，没有除以任何东西。`gated` 说明该场景出现回归时，该 crate 的基准测试命令
-是否失败。只公布 `scenarios` 的 crate 声明 `schema` 为 1，只显示对照图。
+是否失败。没有 `code` 的文档只显示对照图。
 自己不测量 Broker 的 crate 则根本不写 `scenarios`，而不是留下一个空数组，只显示代码开销图。
 
 有的 crate 在与裸客户端对照之外，单独运行一次代码测量。
@@ -67,11 +69,11 @@ https://raw.githubusercontent.com/powersemmi/<crate>/main/docs/benchmarks/result
     "memory_speed": "DDR4, 3600 MT/s",
     "os": "Linux 6.16.7",
     "broker": "nats:2.10-alpine in Docker on localhost",
-    "rustc": "1.90.0",
+    "rustc": "1.99.0",
     "valgrind": "3.25.1",
-    "profile": "bench, inheriting release (opt-level = 3, lto = false, codegen-units = 16)",
+    "profile": "bench, inheriting release (opt-level = 3, lto = fat, codegen-units = 16, debug = line-tables-only)",
     "features": "--no-default-features --features memory,macros,json",
-    "rustflags": "-C target-cpu=native"
+    "rustflags": ""
   },
   "scenarios": [
     {

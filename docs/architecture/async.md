@@ -62,19 +62,23 @@ shutdown stops them in.
 
 <Diagram name="asyncTopology" words={topology} />
 
-The service runs on Tokio. [`#[ruststream::app]`](../components/application/app-macro.md) builds a
-multi-thread runtime. `flavor = "current_thread"` picks a single-threaded one, and
+This page describes the tokio runner, the default. [Runtimes](runtimes.md) covers compio and
+embassy. [`#[ruststream::app]`](../components/application/app-macro.md) builds a multi-thread
+runtime. `flavor = "current_thread"` picks a single-threaded one, and
 `worker_threads = n` sets the number of threads.
 
 A subscriber is a `Stream` of deliveries, and back-pressure comes from polling it. The default
 loop polls for the next delivery once the previous one is settled.
 [`workers(n)`](../components/subscribers/dispatch/workers.md) keeps at most `n` deliveries in
 flight. `workers(n, by_key)` sends every delivery of one key to the same worker, so one key keeps
-its order. [`threads(n)`](../components/subscribers/dispatch/threads.md) reads ahead at most
-`n × 9` deliveries: one in the hands of each thread and eight in its ring.
+its order. Each worker then has one more delivery waiting, and the loop may hold one on its way to a
+busy worker. [`threads(n)`](../components/subscribers/dispatch/threads.md) reads ahead at most
+`n × 9` deliveries: one in the hands of each thread and eight in its ring. With `by_key` the loop
+may hold one more.
 
 A dedicated thread runs the whole delivery, from decode to settlement, on its own current-thread
-runtime. Work the handler hands to [`MainRuntime`](api:ruststream::runtime::MainRuntime), taken as
+runtime. Its continuations, hooks and `retry_after` timers run there too. Work the handler hands to
+[`MainRuntime`](api:ruststream::runtime::MainRuntime), taken as
 [`Ctx<MainRuntime>`](../components/subscribers/context/ctx.md), runs back on the app runtime.
 
 ## One delivery
@@ -91,7 +95,8 @@ already settled.
 
 <Diagram name="asyncShutdown" words={shutdown} />
 
-A [shutdown timeout](../components/application/running/shutdown.md) bounds the wait. When it
-expires, loops still running are aborted, and tracked tasks still pending are left to finish on
-their own. Without a timeout, a shutdown waits for all of them. A task spawned with plain
-`tokio::spawn` on a dedicated thread is not tracked and ends with its thread.
+A [shutdown timeout](../components/application/running/shutdown.md) bounds each of two waits: for
+the loops, then for the tracked tasks. When it expires, loops still running are aborted, and tracked
+tasks on the app runtime are no longer waited for. The tasks of a dedicated thread end with the
+thread, a delayed retry copy included. Without a timeout, a shutdown waits for all of them. A task
+spawned with plain `tokio::spawn` on a dedicated thread is not tracked and ends with its thread.
