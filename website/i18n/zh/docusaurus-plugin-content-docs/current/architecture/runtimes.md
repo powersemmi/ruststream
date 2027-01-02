@@ -40,23 +40,23 @@ tokio 运行器在每个 `.await` 处可能把处理器移到另一个线程，�
 compio 运行器会把一条投递交给另一个核心上的通道，所以要求相同：处理器状态和函数体的 future 都必须是 `Send`，在 `.await` 之间持有 `Rc` 的函数体会在 `include` 处报错。
 broker 的连接留在核心 0 上，所有订阅都在那里接收。
 embassy 运行器在同一个任务里轮询所有处理器，对 future 没有要求，所以同一个函数体可以在那里挂载。
-确认之后运行的后续任务（`and_after` 和上下文钩子）遵循同样的规则：启用 tokio 时它的 future 必须是 `Send`，只启用 embassy 时则没有这个要求，因此设备上的后续任务可以通过本地总线发布。
+确认之后运行的后续任务（`and_after` 和上下文钩子）遵循同样的规则：启用 `tokio` 或 `compio` 时它的 future 必须是 `Send`，只启用 embassy 时则没有这个要求，因此设备上的后续任务可以通过本地总线发布。
 
 ## 各运行器共用一套 trait
 
 一个 broker 只实现一个 `Publisher`、一个 `Settle` 和一组能力 trait，所有运行器都使用它们。
-这些 trait 的 future 和父 trait 在启用 `tokio` 时要求 `Send`（以及 `Sync`），只启用 `embassy` 时没有这些要求，所以设备上的 broker 与服务器上的 broker 实现的是同样的 trait。
+这些 trait 的 future 和父 trait 在启用 `tokio` 或 `compio` 时要求 `Send`（以及 `Sync`），只启用 `embassy` 时没有这些要求，所以设备上的 broker 与服务器上的 broker 实现的是同样的 trait。
 broker 的选项步骤以 `PublishSink<Options = ..>` 为界，在任一运行器上都生效。
-同时启用两个 feature 的构建采用更严格的约束：持有 `Rc` 的 broker 类型无法与 tokio 一起编译，系列自带的本地内存总线在这种情况下改用线程安全的指针共享状态。
+在 `tokio` 或 `compio` 之外同时启用 `embassy` 的构建采用更严格的约束：持有 `Rc` 的 broker 类型在这样的构建中无法编译，系列自带的本地内存总线则用线程安全的指针共享状态。
 
 ## 各运行器提供的能力
 
-tokio 运行器提供 `workers(n)`、`threads(n)`、信号处理、指标、OpenTelemetry 和 CLI。
+tokio 运行器提供 `workers(n)`、`threads(n)` 和 `by_key`、信号处理、优雅关闭、健康状态、指标、OpenTelemetry 和 CLI。
 compio 运行器提供按核心放置的 `workers(n)`、`threads(n)` 和 `by_key`，告诉处理器自己在哪个核心上运行的 `Core`，信号处理、优雅关闭、健康状态，以及经由 `run_main` 的 `asyncapi gen`。
 核心 0 接收所有订阅，`threads(n)` 挂载从核心 1 起独占 `n` 个核心。
 组件页面[Compio 运行时](../components/application/compio-runtime/index.md)展示了一个服务，[放置](../components/application/compio-runtime/placement.md)页面说明订阅在哪个核心上运行。
-embassy 运行器提供固定数量的 worker（`.pool::<N>()` 和 `.keyed::<N>()`）、容量在挂载处声明的重试存储（`.retry_capacity::<CAP>()`）、存放被拒绝发布的消息的位置（`.refusal_capacity::<N>()`），以及通过 `Control` 和 `Health` 进行的关闭与健康状态。
-某个运行器没有提供的条目，在另一个运行器上使用就是编译错误。
+embassy 运行器提供固定数量的 worker（`.pool::<N>()` 和 `.keyed::<N>()`）、容量在挂载处声明的重试存储（`.retry_capacity::<CAP>()`）、存放被拒绝发布的消息的位置（`.refusal_capacity::<N>()`）、确认之后运行的后续任务，以及通过 `Control` 和 `Health` 进行的关闭与健康状态。
+某个运行器没有提供的条目，在它上面使用就是编译错误。
 
 当延迟重试发现 embassy 的存储已满时，副本无处等待。
 这与其他发布失败一样，有它自己的错误“没有空闲记录”：处理函数的 `.error` 续体会收到通知；没有它时，失败会写入日志，副本丢失。
@@ -91,5 +91,6 @@ embassy 运行器有两种构建形态，一次构建只含其中一种。
 
 `TestApp` 运行 tokio 应用，`testing::compio::TestApp` 在测试自己的 compio 运行时上用运行器的虚拟时钟运行 compio 应用，`testing::embedded::TestApp` 在主机上用 embassy-time 的模拟时钟运行嵌入式应用。
 启用 `testing` 和相应运行器的 feature 时，它们同时位于门面中。
+参见[测试 compio 应用](../components/application/testing/compio-app.md)。
 启用 `testing` 时，嵌入式应用注册的每个 broker 都实现进程内模式 `InProcess`。
 嵌入式的 `TestApp` 跟随构建的形态：没有 `alloc` 时它驱动固定形态，测试程序可以装上一个对框架的任何内存分配都报错的分配器。

@@ -51,9 +51,10 @@ yields, whether deliveries arrive in batches, how back-pressure reaches the cons
   published. In most brokers those are two different paths.
 - **Every run gets its own names.** A fresh subject, queue, stream or consumer group per run, so
   run N never sees what run N-1 left behind.
-- **The window starts at the first message received and ends at the ack of the last one.** A
-  calibration run precedes the measured ones and its result is discarded. Connection setup,
-  consumer registration and the first allocations are startup cost, not per-message cost.
+- **The window opens at the first delivery and closes when the work on the last one is done.** Each
+  broker's page says where exactly. A calibration run precedes the measured ones and its result is
+  discarded. Connection setup, consumer registration and the first allocations are startup cost, not
+  per-message cost.
 - **The message count makes a run last at least five seconds**, so startup transients and timer
   resolution stay inside the noise.
 - **The loops are interleaved, not blocked.** Raw, crate, framework, raw, crate, framework and so
@@ -83,7 +84,8 @@ Each crate produces its [cost chart](index.md#cost-of-the-code) with a benchmark
 which its benchmarks page names: `just bench` in `ruststream`. The recipe needs valgrind and the
 benchmark runner pinned to the version the crate depends on. `just bench 5000` measures every
 scenario of `ruststream` over five thousand deliveries instead of a thousand: a steadier number for
-a longer run, while the published document stays at the default.
+a longer run. Each run rewrites the published document, and only one at the default count is
+committed.
 
 - **Every scenario is the service a user writes**, started through the real runtime with the test
   harness compiled out, so what is measured is the code that ships. The numbers are absolute, and
@@ -94,9 +96,10 @@ a longer run, while the published document stays at the default.
   numbers must not move with a socket, a server's load or a network. Both halves pay the same
   transport cost anyway, and it cancels in the difference. A broker crate measures over its real
   transport, and its benchmarks page says what that adds to the number.
-- **The queue is filled before the measured region opens.** What a scenario measures is
-  steady-state delivery, never the connect, the subscription open or the first allocation behind
-  them.
+- **The queue is filled before the measured region opens** in a scenario that drains a backlog.
+  The start is measured too and cancels in the difference between the two longer runs, so a
+  per-message figure holds the steady-state delivery alone. The request and reply scenario and those
+  of the embedded runner publish inside the region.
 - **Collection covers the measured region and nothing around it.** Setup and teardown run in the
   same process and through the same framework code, so a measurement that counted them would report
   the queue being filled as the cost of draining it.
@@ -107,11 +110,13 @@ a longer run, while the published document stays at the default.
   part way through a run, which is what makes this work for the allocation counter, whose counting
   cannot be toggled at all.
 - **Two numbers per scenario.** Instructions from callgrind, which is exact and compared;
-  allocations from DHAT, which is exact and held to the floor the scenario declares. In
-  `ruststream`, a separate benchmark measures wall time on scenarios of its own. `just bench`
-  prints those times, which are noisy and informational.
-- **A comparison, not a threshold.** Run with `--baseline=main`, the recipe measures a branch
-  against the same benchmarks run on the branch it targets, and fails when a scenario's
+  allocations from DHAT, which is exact and held to the floor the scenario declares. The two retry
+  scenarios of `ruststream` are measured and held to no number. In `ruststream`, a separate
+  benchmark measures wall time on scenarios of its own. `just bench` prints those times, which are
+  noisy and informational.
+- **A comparison, not a threshold.** `just bench --save-baseline=main` on the target branch records
+  a baseline. Run with `--baseline=main` on a branch, the recipe compares it with that baseline and
+  fails when a scenario's
   instructions grow past the crate's own limit: two percent in `ruststream`, and in a broker crate
   the limit its benchmarks page states. The limit is relative, so it applies only against a
   baseline. Allocations are held to what the scenario declares on every run, with a baseline or

@@ -10,7 +10,7 @@ export const words = {
   "text": "The diagram as text",
   "stream": ["Subscription stream", "opened once, at startup"],
   "loop": ["Dispatch loop", "the delivery in a reused slot"],
-  "layers": ["Consume layers", "the first one added is outermost"],
+  "layers": ["Consume layers", "app's outside, handler's inside"],
   "decode": ["Decode", "the mounting's codec, or the bytes"],
   "body": ["Handler", "async fn under #[subscriber]"],
   "encode": ["Reply", "encoded into the loop's buffer"],
@@ -41,6 +41,7 @@ and the handler does not run again. The failure and the unsent reply reach the h
 [`.error` continuation](../components/subscribers/messages/error.md), and are logged when it has
 none.
 
-The [reply](../components/subscribers/publishing/replies.md) goes where its type declares. A
-publisher that only reads the bytes is lent the dispatch loop's own buffer, so a reply allocates
-nothing. A publisher that keeps the bytes gets a buffer of its own.
+The [reply](../components/subscribers/publishing/replies.md) goes where its type declares, or to the
+name the mount site gives when the type declares none. A publisher that only reads the bytes is lent
+the dispatch loop's own buffer, so a reply allocates nothing. A publisher that keeps the bytes gets
+a buffer of its own.

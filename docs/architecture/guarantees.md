@@ -19,7 +19,7 @@ export const words = {
   "capability": ["Out<impl Requester>", "on a publisher", "without it"],
   "capabilityError": ["`MemoryPublisher` cannot", "send a request: it is", "not a `Requester`"],
   "concurrency": ["workers(4) and", "threads(2) on", "one subscriber"],
-  "concurrencyError": ["workers(..) and threads(..)", "fill the same position:", "name one of them"],
+  "concurrencyError": ["workers(..) and threads(..)", "fill the same concurrency", "position: name one of them"],
   "destination": ["a publish with", "no destination"],
   "destinationError": ["this publish has", "no destination yet"],
   "headers": ["a publish without", "the headers its", "message declares"],
@@ -46,5 +46,5 @@ Each row is a [reply](../components/subscribers/publishing/replies.md),
 fixed once on a mount chain cannot be fixed again, and a capability the broker lacks is a missing
 method or an unmet bound.
 
-The [lifecycle](lifecycle.md) is typed too: a broker that is not connected has no method to
-subscribe or publish with, and a closed one has been consumed.
+The [lifecycle](lifecycle.md) is typed too: the broker traits let only a connected broker
+subscribe or publish, and a closed one has been consumed.

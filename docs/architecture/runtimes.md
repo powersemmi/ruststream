@@ -40,23 +40,23 @@ A body that holds an `Rc` across an `.await` fails at the `include` that mounts 
 The compio runner hands a delivery to a lane on another core, so it asks the same: handler state and the future of a body are `Send`, and a body that holds an `Rc` across an `.await` fails at the `include`.
 A broker's connection stays on core 0, where the subscriptions are received.
 The embassy runner polls every handler on its one task and asks nothing of the future, so the same body mounts there.
-A continuation that runs after the settlement (`and_after`, a context hook) follows the same rule: its future is `Send` when the tokio runtime is on and carries no `Send` when only embassy is, so a device continuation may publish through the local bus.
+A continuation that runs after the settlement (`and_after`, a context hook) follows the same rule: its future is `Send` when `tokio` or `compio` is on and carries no `Send` when only embassy is, so a device continuation may publish through the local bus.
 
 ## One trait for every runner
 
 A broker implements one `Publisher`, one `Settle` and one set of capability traits, and every runner uses them.
-Their futures and supertraits ask for `Send` (and `Sync`) when `tokio` is on and for nothing when only `embassy` is, so a broker on a device implements the same traits as a broker on a server.
-A broker's option steps bound `PublishSink<Options = ..>` and apply on either runner.
-A build with both features takes the stricter bound: a broker type that holds an `Rc` does not compile next to tokio, and the family's local memory bus shares its state through thread-safe pointers there.
+Their futures and supertraits ask for `Send` (and `Sync`) when `tokio` or `compio` is on and for nothing when only `embassy` is, so a broker on a device implements the same traits as a broker on a server.
+A broker's option steps bound `PublishSink<Options = ..>` and apply on every runner.
+A build with `embassy` beside `tokio` or `compio` takes the stricter bound: a broker type that holds an `Rc` does not compile there, and the family's local memory bus shares its state through thread-safe pointers.
 
 ## What each runner offers
 
-The tokio runner offers `workers(n)`, `threads(n)`, the signals, metrics, OpenTelemetry and the CLI.
+The tokio runner offers `workers(n)`, `threads(n)` and `by_key`, the signals, graceful shutdown, health, metrics, OpenTelemetry and the CLI.
 The compio runner offers `workers(n)`, `threads(n)` and `by_key` placed across the cores, `Core` to tell a handler where it runs, the signals, graceful shutdown, health and `asyncapi gen` through `run_main`.
 Core 0 receives every subscription, and a `threads(n)` mount holds `n` cores of its own from core 1 up.
 The component page [Compio runtime](../components/application/compio-runtime/index.md) shows a service, and [Placement](../components/application/compio-runtime/placement.md) says which core runs a subscription.
 The embassy runner offers constant-count workers (`.pool::<N>()` and `.keyed::<N>()`), a retry store with a capacity declared at the mount site (`.retry_capacity::<CAP>()`), places for the messages of refused publishes (`.refusal_capacity::<N>()`), continuations after the settlement, and shutdown and health through `Control` and `Health`.
-An item one runner does not offer is a compile error on the other.
+An item a runner does not offer is a compile error on it.
 
 When a delayed retry finds the embassy store full, the copy has nowhere to wait.
 That is a failed publish like any other, with its own error, "no free record": the handler's `.error` continuation is told, and without one the failure is logged and the copy is lost.

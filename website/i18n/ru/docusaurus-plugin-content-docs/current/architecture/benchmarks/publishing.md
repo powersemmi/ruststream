@@ -13,9 +13,9 @@ description: "Как крейт публикует результаты бенч
 
 ## Стабильный путь {/* #the-stable-path */}
 
-Файл хранится в репозитории адаптации: `docs/benchmarks/results.json`, рядом со страницей, которая
-его объясняет. Страница бенчмарков читает его из ветки `main`, поэтому новый замер виден сразу после
-слияния.
+Файл хранится в репозитории адаптации: `docs/benchmarks/results.json`. Объясняет его страница
+`docs/architecture/benchmarks/index.md` того же репозитория. Страница бенчмарков читает его из ветки
+`main`, поэтому новый замер виден сразу после слияния.
 
 ```text
 https://raw.githubusercontent.com/powersemmi/<crate>/main/docs/benchmarks/results.json
@@ -67,9 +67,9 @@ https://raw.githubusercontent.com/powersemmi/<crate>/main/docs/benchmarks/result
 - поле окружения, которого машина не сообщает, записывается как `unknown`, а не придумывается:
   скорость памяти берётся из таблиц DMI, а их на большинстве систем читает только root.
   Обязательны только `cpu`, `os` и `rustc`, поэтому документ схемы 1 остаётся читаемым;
-- крейт, который публикует только `scenarios`, объявляет `schema` 1 и показывает только
-  сравнение. Крейт, который не измеряет собственный брокер очереди, не пишет `scenarios` вовсе (а не
-  оставляет пустой список) и показывает только график стоимости кода;
+- документ без `code` показывает только сравнение. Крейт, который не измеряет собственный брокер
+  очереди, не пишет `scenarios` вовсе (а не оставляет пустой список) и показывает только график
+  стоимости кода;
 - если документ не загрузился или объявляет незнакомую версию `schema`, на его вкладке остаётся
   строка «результаты ещё не опубликованы». Так сломанная публикация видна, а не пропадает молча.
 
@@ -89,11 +89,11 @@ https://raw.githubusercontent.com/powersemmi/<crate>/main/docs/benchmarks/result
     "memory_speed": "DDR4, 3600 MT/s",
     "os": "Linux 6.16.7",
     "broker": "nats:2.10-alpine in Docker on localhost",
-    "rustc": "1.90.0",
+    "rustc": "1.99.0",
     "valgrind": "3.25.1",
-    "profile": "bench, inheriting release (opt-level = 3, lto = false, codegen-units = 16)",
+    "profile": "bench, inheriting release (opt-level = 3, lto = fat, codegen-units = 16, debug = line-tables-only)",
     "features": "--no-default-features --features memory,macros,json",
-    "rustflags": "-C target-cpu=native"
+    "rustflags": ""
   },
   "scenarios": [
     {

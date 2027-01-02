@@ -19,7 +19,7 @@ export const words = {
   "capability": ["Out<impl Requester>", "у издателя без", "этой совместимости"],
   "capabilityError": ["`MemoryPublisher` cannot", "send a request: it is", "not a `Requester`"],
   "concurrency": ["workers(4) и", "threads(2) на одном", "подписчике"],
-  "concurrencyError": ["workers(..) and threads(..)", "fill the same position:", "name one of them"],
+  "concurrencyError": ["workers(..) and threads(..)", "fill the same concurrency", "position: name one of them"],
   "destination": ["публикация", "без адреса"],
   "destinationError": ["this publish has", "no destination yet"],
   "headers": ["публикация без", "заголовков, которые", "объявило сообщение"],
@@ -47,5 +47,5 @@ export const words = {
 Настройку, однажды заданную в цепочке монтирования, нельзя задать второй раз, а совместимость,
 которой у брокера нет, оборачивается отсутствующим методом или невыполненным ограничением.
 
-[Жизненный цикл](lifecycle.md) тоже типизирован: у неподключённого брокера нет методов для
-подписки и публикации, а закрытый поглощён.
+[Жизненный цикл](lifecycle.md) тоже типизирован: трейты брокера дают подписываться и публиковать
+только подключённому брокеру, а закрытый поглощён.

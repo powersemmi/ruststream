@@ -37,11 +37,12 @@ its best round to its slowest, with a dot at the best round and a notch at the m
 of zero is slower than the raw client. The best round is the closest to the undisturbed cost, and
 the median is the one a rerun typically repeats.
 
-The shaded band around zero is what the runtime's `indistinguishable` verdict rests on: the spread
-from the best round to the worst. A best round inside it cannot be told from the raw client. A
-hollow dot marks every loop the crate judged indistinguishable, and the verdicts beside a row are
-the ones the crate published. A row shows its numbers on hover or focus,
-and the table under the chart lists them all: the best round, with the median in parentheses.
+The shaded band around zero is what the runtime's `indistinguishable` verdict rests on: the wider of
+two spreads from the best round to the worst, the loop's own and the raw client's. A best round
+inside it cannot be told from the raw client. A hollow dot marks every loop the crate judged
+indistinguishable, and the verdicts beside a row are the ones the crate published. A row shows its
+numbers on hover or focus, and the table under the chart lists them all: the best round, with the
+median in parentheses.
 
 `Broker crate` is the crate's own consumer and publisher driven without the runtime, so the two
 differences read apart: what the crate costs over the client it wraps, and what the runtime costs
