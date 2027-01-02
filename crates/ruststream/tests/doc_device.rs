@@ -389,6 +389,21 @@ fn mark(step: usize) {
     TRAIL.store(seen * 10 + step, Ordering::Relaxed);
 }
 
+/// The board's display, dimmed before the stop.
+fn dim_display() {
+    mark(1);
+}
+
+/// The board's radio, switched off once the brokers are gone.
+fn radio_off() {
+    mark(2);
+}
+
+/// The board's power switch.
+fn cut_power() {
+    mark(3);
+}
+
 // --8<-- [start:running]
 #[ruststream::app(runtime = embassy)]
 fn board(bus: Bus) -> EmbeddedApp<impl Mounts> {
@@ -396,12 +411,12 @@ fn board(bus: Bus) -> EmbeddedApp<impl Mounts> {
         .with_broker(bus, |b| b.include(on_report))
         .on_shutdown(async |(): &()| {
             // The brokers are still connected.
-            mark(1);
+            dim_display();
             Ok::<(), fmt::Error>(())
         })
         .after_shutdown(async |(): &()| {
             // The brokers are shut down.
-            mark(2);
+            radio_off();
             Ok::<(), fmt::Error>(())
         })
 }
@@ -424,7 +439,7 @@ async fn power() {
     while !matches!(seen, Health::Stopped | Health::Failed) {
         seen = board::CONTROL.changed(seen).await;
     }
-    mark(3);
+    cut_power();
 }
 // --8<-- [end:running]
 
