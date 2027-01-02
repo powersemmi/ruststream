@@ -5,7 +5,7 @@ description: "LocalMemoryBroker is the bus of the embassy runtime: a queue betwe
 # Local memory
 
 `LocalMemoryBroker` is a complete broker that runs inside one firmware. It comes with the `memory`
-feature of `ruststream` next to `embassy` (or `compio` without `tokio`), and it is the bus of the
+feature of `ruststream` next to `embassy` or `compio`, and it is the bus of the
 embassy runtime, as the [memory broker](memory.md) is of the tokio one. It runs on any executor,
 and it reads no clock. On embassy alone its types are not `Send`, and sharing its state costs no
 atomic. Next to `compio` it shares by `Arc` and guards its state with a critical section, so its
