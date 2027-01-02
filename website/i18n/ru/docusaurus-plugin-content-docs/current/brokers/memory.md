@@ -7,7 +7,7 @@ description: "MemoryBroker - полноценный брокер внутри п
 `MemoryBroker` - полноценный брокер, который работает внутри процесса сервиса. Он входит в фичу
 `memory` крейта `ruststream` и не требует сервера, поэтому подходит для очереди, которая нужна
 одному приложению. С него начинается шаблон `cargo generate` по умолчанию. Он работает на рантайме
-tokio; рантайм embassy и compio без tokio работают на [брокере Local memory](local-memory.md).
+tokio; рантаймы embassy и compio работают на [брокере Local memory](local-memory.md).
 
 ```toml
 ruststream = { version = "0.8", features = ["macros", "memory", "json"] }

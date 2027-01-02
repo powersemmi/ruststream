@@ -15,6 +15,7 @@ A subscriber that fails fast tears the service down, and `run` returns that fail
 So does a panic outside a handler, in a subscription's dispatch loop, a worker or a thread.
 A subscription whose stream ends while the service runs does the same under [`SubscriptionEnd::FailFast`](./health.md#a-subscription-that-stops).
 The `main` that [`#[ruststream::app]`](../app-macro.md) generates calls `run`.
+[Compio](../../runtimes/compio/application/running.md) and [embassy](../../runtimes/embassy/application/running.md) apps take an argument to `run`.
 
 ## Example
 

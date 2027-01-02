@@ -16,6 +16,7 @@ The probe outlives `shutdown` and keeps reporting the final state.
 [`subscriptions`](api:ruststream::runtime::HealthProbe::subscriptions) returns a [`SubscriptionCount`](api:ruststream::runtime::SubscriptionCount): the subscriptions that consume and the subscriptions the service started.
 A subscription counts once, whatever its number of workers.
 The count changes only when a subscription starts or stops, so a delivery pays nothing for it.
+On [embassy](../../runtimes/embassy/application/running.md#health) device code reads the health from the app's `Control`.
 
 ## Example
 

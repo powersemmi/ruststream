@@ -25,6 +25,7 @@ The same bound applies to the `and_after` continuations still to run, which are 
 Without it, shutdown waits for them indefinitely.
 A broker scope's [`after_startup`](api:ruststream::runtime::BrokerScope::after_startup) is a step of its mount chain, written before the `include`s, and receives a live publisher of that broker, paired from the policy it names.
 [`TestApp`](./testing/starting-and-stopping/start.md) runs every hook in the service's order: the startup hooks on `start`, the shutdown hooks on [`shutdown`](./testing/starting-and-stopping/shutdown.md).
+On [embassy](../runtimes/embassy/application/running.md#the-order-of-a-stop) the service stops in another order.
 
 ## Example
 
