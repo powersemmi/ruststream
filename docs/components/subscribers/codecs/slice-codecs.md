@@ -7,7 +7,7 @@ description: "PostcardCodec and JsonCoreCodec encode into a slice and decode fro
 # Slice codecs
 
 A `SliceCodec` encodes into a slice the runtime lends and decodes from a slice, so it needs no allocator.
-It is the codec of the embedded runtime built without `alloc`, in place of `Codec`, which hands out a growing buffer.
+It is the codec of the [embedded runtime built without `alloc`](../../runtimes/embassy/without-a-heap.md), in place of `Codec`, which hands out a growing buffer.
 
 `PostcardCodec` is on with the `postcard` feature.
 It is a compact binary format, `application/octet-stream`, and both ends need the same Rust types.

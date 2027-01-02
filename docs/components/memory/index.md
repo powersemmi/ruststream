@@ -11,6 +11,7 @@ import TabItem from '@theme/TabItem';
 [`MemoryBroker`](api:ruststream::memory::MemoryBroker) is a complete broker inside the service's process, and the reference implementation of the broker contract.
 
 It needs no server, and suits a queue within one process, a prototype or local development.
+On [compio](../runtimes/compio/memory/local.md) and [embassy](../runtimes/embassy/memory/local.md) the in-process bus is the local memory broker.
 
 ## Example
 

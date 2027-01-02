@@ -23,6 +23,7 @@ Handing a delivery to a worker allocates nothing.
 A batch handler gets a pool of batches, each batch in a task of its own.
 A worker that panics outside its handler fails the service, and `run` returns an error that names the subscription.
 On shutdown, the deliveries in flight finish within the app's [`shutdown_timeout`](api:ruststream::runtime::RustStream::shutdown_timeout).
+On [compio](../../runtimes/compio/subscribers/dispatch/threads.md) the workers spread over the cores, and on [embassy](../../runtimes/embassy/subscribers/dispatch/workers.md) their count is a constant.
 
 ## Example
 

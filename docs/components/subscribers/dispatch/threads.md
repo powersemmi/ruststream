@@ -13,6 +13,7 @@ import TabItem from '@theme/TabItem';
 
 Take it from about ten microseconds of computation per delivery.
 On lighter handlers the threads cost more CPU than they save.
+On [compio](../../runtimes/compio/subscribers/dispatch/threads.md) `threads(n)` takes cores of the service.
 
 ## Example
 

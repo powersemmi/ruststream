@@ -7,7 +7,7 @@ description: "MemoryBroker is a complete broker inside the service's process: it
 `MemoryBroker` is a complete broker that runs inside the service's process. It comes with the
 `memory` feature of `ruststream` and needs no server, so it suits a queue that belongs to one
 application. The default `cargo generate` template starts on it. It runs on the tokio runtime;
-the embassy runtime, and compio without tokio, run on the [local memory broker](local-memory.md).
+the embassy and compio runtimes run on the [local memory broker](local-memory.md).
 
 ```toml
 ruststream = { version = "0.8", features = ["macros", "memory", "json"] }

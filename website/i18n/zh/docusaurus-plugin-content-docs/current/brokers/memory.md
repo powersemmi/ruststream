@@ -5,8 +5,8 @@ description: "MemoryBroker 是运行在服务进程内的完整 Broker：不需�
 # 内存 Broker
 
 `MemoryBroker` 是一个运行在服务进程内部的完整 Broker。它属于 `ruststream` 的 `memory` feature，
-不需要服务器，适合只属于单个应用的队列。默认的 `cargo generate` 模板就以它起步。它运行在 tokio 运行时上；embassy 运行时，以及不带 tokio 的
-compio，运行在[本地内存 Broker](local-memory.md) 上。
+不需要服务器，适合只属于单个应用的队列。默认的 `cargo generate` 模板就以它起步。它运行在 tokio 运行时上；embassy 和 compio 运行时
+运行在[本地内存 Broker](local-memory.md) 上。
 
 ```toml
 ruststream = { version = "0.8", features = ["macros", "memory", "json"] }

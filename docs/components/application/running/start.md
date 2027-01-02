@@ -13,6 +13,7 @@ A startup failure is the error `start` returns, before the caller accepts its ow
 `start` installs no signal handlers: the caller stops the service with [`shutdown`](./shutdown.md).
 A caller that stops on `SIGINT` or `SIGTERM` waits for them with [`shutdown_signal`](api:ruststream::runtime::shutdown_signal).
 The `RunningApp` also hands out the service's [health](./health.md) and publishers for tasks beside it, as the [HTTP](./http.md) page shows.
+On [compio](../../runtimes/compio/application/running.md) `start` runs the service on the current runtime alone.
 
 ## Example
 
