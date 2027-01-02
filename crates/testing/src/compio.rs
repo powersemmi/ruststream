@@ -72,8 +72,9 @@ const MAX_ADVANCES: usize = 10_000;
 /// parameter of the app function: `TestApp::start(app(deps))`.
 ///
 /// The harness holds the runner's virtual clock from `start` until it is dropped: the app's
-/// retries, batch deadlines and `ruststream::time::sleep` wait until [`advance`](Self::advance)
-/// moves the clock; a startup hook that sleeps on it is released by the harness itself. Work that waits on compio's own timers or on I/O is not advanced: with nothing
+/// retries, batch deadlines and `ruststream::runtime::compio::time::sleep` wait until
+/// [`advance`](Self::advance) moves the clock; a startup hook that sleeps on it is released by the
+/// harness itself. Work that waits on compio's own timers or on I/O is not advanced: with nothing
 /// else to run and no timer of the clock armed, `settle` returns [`TestError::Stalled`]. One
 /// `TestApp` runs at a time on a thread.
 ///
@@ -373,7 +374,8 @@ impl TestApp {
     }
 
     /// Moves the virtual clock forward by `by` and lets the app handle what fell due: a retry
-    /// copy, a batch deadline, a handler that slept on `ruststream::time::sleep`.
+    /// copy, a batch deadline, a handler that slept on
+    /// `ruststream::runtime::compio::time::sleep`.
     ///
     /// # Errors
     ///
