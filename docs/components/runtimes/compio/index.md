@@ -30,7 +30,7 @@ A service on compio runs one single-threaded runtime per core, `io_uring` on Lin
 
 `cores = 4` runs four cores; without `cores` the app runs on every core the process may use.
 The manual tab writes that `main` by hand, a call to [`run_main`](api:ruststream::runtime::compio::run_main) with the core count.
-[Placement](./subscribers/dispatch/threads.md) says which core runs a subscription.
+[Threads](./subscribers/dispatch/threads.md) says which core runs a subscription.
 
 ## Enabling it
 
@@ -38,9 +38,12 @@ The manual tab writes that `main` by hand, a call to [`run_main`](api:ruststream
 
 ```toml
 ruststream = { version = "0.8", default-features = false, features = ["compio", "memory", "macros", "json"] }
+critical-section = { version = "1.1", features = ["std"] }
 ```
 
-On `compio` alone the in-process bus is `LocalMemoryBroker<N>` from `ruststream::memory::local`, and the items a service names come from `ruststream::runtime::compio`.
+`critical-section` links the lock of the in-process bus, [`LocalMemoryBroker`](./memory/local.md).
+The items a service names come from `ruststream::runtime::compio`.
+The `asyncapi`, `logging`, `metrics` and `otel` features bring tokio into the build.
 The runner depends on exactly compio 0.20.0-beta.2, and moves to compio 0.20 when it ships.
 
 ## Handlers
@@ -52,19 +55,7 @@ Handler state and the future of a handler body are `Send`: a body that holds an 
 ## Running
 
 The binary takes the [commands of a tokio service](../../application/cli.md): `run`, `asyncapi gen` and `help`.
-
-`SIGINT` or `SIGTERM` ends the run.
-[`shutdown_timeout`](api:ruststream::runtime::compio::RustStream::shutdown_timeout) bounds the wait for handlers still running: see [Shutdown](../../application/running/shutdown.md).
-
-A core that fails or panics stops the others, and `run` returns the failure of the lowest core.
-A dispatch loop or a worker that panics outside its handler stops the service the way a handler that panics does, and `run` returns an error that names the subscription.
-
-Where a host refuses an `io_uring` ring (a container profile that blocks it, an old kernel, no memory for it), the runtimes use the polling driver.
-Off Linux the runtimes use the completion or polling driver of the platform.
-
-[`run_until`](api:ruststream::runtime::compio::RustStream::run_until) ends the run on a future of the caller's.
-[`start`](api:ruststream::runtime::compio::RustStream::start) returns a [`RunningApp`](api:ruststream::runtime::compio::RunningApp), whose `health()` is a [`HealthProbe`](api:ruststream::runtime::compio::HealthProbe) a sibling task reads.
-`start` runs the app on the current runtime alone, so it refuses a `threads(n)` subscription.
+[Running a compio app](./application/running.md) covers the stop, `run_until`, `start` and a core that fails.
 
 ## Logging and testing
 

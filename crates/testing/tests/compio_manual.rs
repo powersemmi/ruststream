@@ -178,7 +178,6 @@ mod reply {
         type Wire = SerializedWire;
     }
 
-    // --8<-- [start:reply-service]
     /// The slot alarms leave through.
     struct Alarms;
 
@@ -236,9 +235,7 @@ mod reply {
             .out(Alarms, LocalMemoryPublish)
         })
     }
-    // --8<-- [end:reply-service]
 
-    // --8<-- [start:published]
     #[test]
     fn a_reply_reaches_its_destination() -> Result<(), Box<dyn Error>> {
         Runtime::new()?.block_on(async {
@@ -257,9 +254,7 @@ mod reply {
             Ok(())
         })
     }
-    // --8<-- [end:published]
 
-    // --8<-- [start:out]
     #[test]
     fn a_slot_publish_is_read_back_through_the_slot() -> Result<(), Box<dyn Error>> {
         Runtime::new()?.block_on(async {
@@ -275,7 +270,6 @@ mod reply {
             Ok(())
         })
     }
-    // --8<-- [end:out]
 }
 
 mod retry {
