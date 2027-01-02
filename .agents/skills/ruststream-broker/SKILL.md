@@ -11,7 +11,7 @@ the rustdoc of the [`Broker` trait on docs.rs](https://docs.rs/ruststream/latest
 this skill follows the same order and keeps the depth in its references. `MemoryBroker`
 (`crates/memory` of the core) is the reference implementation, and
 [`ruststream-nats`](https://docs.rs/ruststream-nats/latest/ruststream_nats/) is a worked crate over
-a real client. This guidance targets the 0.8 line; a broker crate's version tracks the core's
+a real client. This guidance targets the 0.9 line; a broker crate's version tracks the core's
 minor line.
 
 Depth:
@@ -22,13 +22,13 @@ Depth:
 ## The order of work
 
 1. **The crate and its dependencies.** The crate depends on the facade alone:
-   `ruststream = { version = "0.8", default-features = false, features = ["tokio"] }`. The runner
+   `ruststream = { version = "0.9", default-features = false, features = ["tokio"] }`. The runner
    feature is part of the line; a crate whose client holds `Rc` or `RefCell` serves the embedded
    runner instead (see below). A `testing = ["ruststream/testing"]` feature carries the in-process
    mode, `asyncapi` forwards `ruststream/asyncapi`, and `conformance` is a dev-dependency:
-   `ruststream = { version = "0.8", features = ["conformance", "testing", "macros", "json"] }`.
+   `ruststream = { version = "0.9", features = ["conformance", "testing", "macros", "json"] }`.
    A crate that also serves a device without a heap adds a device variant beside the tokio one:
-   `ruststream = { version = "0.8", default-features = false, features = ["embassy"] }` (still the
+   `ruststream = { version = "0.9", default-features = false, features = ["embassy"] }` (still the
    facade, never `ruststream-core`) and its own `alloc = ["ruststream/alloc", ..]` feature. The
    framework holds one variant per build, so under `#[cfg(not(feature = "alloc"))]` the crate
    puts a `compile_error!` inside `ruststream::if_heap_variant! { .. }` that asks for its `alloc`;
@@ -184,7 +184,7 @@ tokio and compio runners ask for `Send + Sync` where they hand a delivery to a t
 (`run_local_suite`, `local_lifecycle`, `local_readiness`, `local_refused_publish_returns_message`)
 come with the facade's `conformance` feature alone and ask nothing of `Send`: the crate's
 dev-dependency is
-`ruststream = { version = "0.8", default-features = false, features = ["embassy", "conformance"] }`,
+`ruststream = { version = "0.9", default-features = false, features = ["embassy", "conformance"] }`,
 and they check the client's own types on the test's current-thread Tokio runtime. The suites of
 the `Send` family need the `tokio` feature beside `conformance`.
 

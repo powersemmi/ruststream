@@ -4,7 +4,7 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
 
 - A broker is its own crate that depends on `ruststream` with `default-features = false` and the
   runner it serves, `features = ["tokio"]` (broker clients never go into core). Pre-1.0 the broker
-  crate's version tracks the core minor line (core 0.8.x -> broker 0.8.x); breaking broker changes
+  crate's version tracks the core minor line (core 0.9.x -> broker 0.9.x); breaking broker changes
   ship as a patch within the line.
 - A broker that also serves a device without a heap is one crate with two variants. It still
   depends on the facade alone (`ruststream` with `default-features = false` and `embassy`; never
