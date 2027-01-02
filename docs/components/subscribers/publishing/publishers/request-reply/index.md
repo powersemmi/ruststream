@@ -87,7 +87,7 @@ A handler bounds its slot `Out<impl Requester, Marker>`, and the [builder](../..
 A response that comes in between waits in the sent request.
 Dropping the sent request gives the response up, and the request stays sent.
 
-The request leaves as a publish does, through the slot's codec, [transforms](../../transforms/publish-transform.md) and [publish layers](../../../middleware/publish-layer.md), and the same codec decodes the response.
+The request leaves as a publish does, through the slot's codec, [transforms](../../transforms/publish-transform.md) and [publish layers](../../../middleware/publish-layer/index.md), and the same codec decodes the response.
 The response is read as a handler's [input](../../../index.md) is: a `serde` type, a type that reads its own bytes, or a [message set](../../../message-sets/index.md).
 
 ## When no response comes

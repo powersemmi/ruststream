@@ -57,7 +57,7 @@ A batch subscription records `ruststream.batch.size` and none of the per-deliver
 
 The publish layer on the app does not see the `Out` slots of a router mounted with `include_router`; a router's [`publish_layer`](api:ruststream::runtime::Router::publish_layer) records them.
 On both, that router's replies, retry copies and dead letters are recorded twice.
-To record each publish once, put the layer on the app where no router has an `Out` slot, and otherwise [on the routers alone](../../subscribers/middleware/publish-layer.md#a-layer-of-one-router).
+To record each publish once, put the layer on the app where no router has an `Out` slot, and otherwise [on the routers alone](../../subscribers/middleware/publish-layer/router.md).
 
 ## Poll time and health
 

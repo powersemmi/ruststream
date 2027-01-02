@@ -212,7 +212,8 @@ below shows its attribute form and its manual form ([`subscriber`], [`Handle`]) 
 - [PublishLayer](https://powersemmi.github.io/ruststream/latest/components/subscribers/middleware/publish-layer/):
   [`PublishLayer`], and [`BarePublishLayer`] for a layer that writes no header, added with
   [`RustStream::publish_layer`] or [`Router::publish_layer`]. A [`PublishLayer`] is left out for a
-  publisher whose messages have no headers.
+  publisher whose messages have no headers. A router's own layers are on
+  [their page](https://powersemmi.github.io/ruststream/latest/components/subscribers/middleware/publish-layer/router/).
 - [PublishDynStack](https://powersemmi.github.io/ruststream/latest/components/subscribers/middleware/publish-dyn-stack/):
   the publish side's chain assembled at startup.
 - [TracingLayer](https://powersemmi.github.io/ruststream/latest/components/observability/tracing-layer/):

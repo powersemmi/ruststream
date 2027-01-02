@@ -23,7 +23,7 @@ A codec whose frame names records, such as a schema-registry codec that resolves
 
 A codec generic over another composes with it: the inner codec decides the format, and the wrapper changes the bytes around it, such as a version byte in front.
 Both methods are synchronous, so a codec can only use what it holds and the bytes at hand.
-Work that needs I/O, such as a schema registry lookup, goes around the codec: in the broker's delivery path on the way in, and on the way out in a [publish layer](../middleware/publish-layer.md), a [`BarePublishLayer`](api:ruststream::runtime::BarePublishLayer) where it rewrites the payload alone.
+Work that needs I/O, such as a schema registry lookup, goes around the codec: in the broker's delivery path on the way in, and on the way out in a [publish layer](../middleware/publish-layer/index.md), a [`BarePublishLayer`](api:ruststream::runtime::BarePublishLayer) where it rewrites the payload alone.
 
 The example writes MessagePack with field names: a struct travels as a map, the form a peer in a dynamic language reads, where the built-in [MessagePack](./msgpack.md) codec writes an array.
 It uses `rmp-serde`, the crate behind the `msgpack` feature.

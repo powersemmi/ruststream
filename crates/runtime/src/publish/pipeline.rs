@@ -452,7 +452,12 @@ impl<Pipeline: PublishPipeline> MountPath for Pipeline {
 /// The choice is made for each publisher, not for each subscription. The destination is the one the
 /// message has when it reaches the layer. The app warns of each layer and destination left out: at
 /// startup what is known when a subscription opens, and otherwise at the first such publish.
-/// Without `alloc`, each clone of a slot warns by itself.
+/// Where the names differ per message, one publish path (the replies, the copies or a slot of a
+/// subscription) warns of a layer for four destinations and no more. Without `alloc`, each clone
+/// of a slot warns by itself.
+///
+/// A service generic over its broker adds a publish layer with no extra bound. Over a broker
+/// whose publishers write no headers, its header layers are left out.
 ///
 /// A layer that writes no header (it counts, refuses or changes the payload) is written as a
 /// [`BarePublishLayer`](crate::BarePublishLayer), which runs over every publisher.
