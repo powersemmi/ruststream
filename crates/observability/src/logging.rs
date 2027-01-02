@@ -124,12 +124,7 @@ impl Logging {
     /// function never replaces an existing one).
     pub fn try_init(self) -> Result<(), LoggingInitError> {
         // Parsed before `RUST_LOG` is read, so an invalid default is refused either way.
-        let default = EnvFilter::builder().parse(&self.default_filter)?;
-        // A filter without directives prints as nothing and would silence the service. Only the
-        // parser can make a `ParseError`, and it refuses the empty directive.
-        if default.to_string().is_empty() {
-            "".parse::<Directive>()?;
-        }
+        let default = parse_default_filter(&self.default_filter)?;
         let env = EnvFilter::builder()
             .with_env_var("RUST_LOG")
             .from_env_lossy();
@@ -160,6 +155,51 @@ impl Logging {
             .try_init()
             .map_err(|err| LoggingInitError::AlreadyInitialized(err.into()))
     }
+}
+
+/// Parses a comma-separated list of directives, refusing an invalid one and an empty list.
+fn parse_default_filter(filter: &str) -> Result<EnvFilter, ParseError> {
+    // `Builder::parse` splits at every comma, so a directive that holds one is parsed on its own.
+    // The others go through the builder: it also applies a directive of bare field names to the
+    // events inside a matching span, which `add_directive` does not.
+    let (with_comma, plain): (Vec<&str>, Vec<&str>) = split_directives(filter)
+        .into_iter()
+        .map(str::trim)
+        .partition(|directive| directive.contains(','));
+    let mut parsed = EnvFilter::builder().parse(plain.join(","))?;
+    for directive in with_comma {
+        parsed = parsed.add_directive(directive.parse()?);
+    }
+    // A filter without directives prints as nothing and would silence the service. Only the
+    // parser can make a `ParseError`, and it refuses the empty directive.
+    if parsed.to_string().is_empty() {
+        "".parse::<Directive>()?;
+    }
+    Ok(parsed)
+}
+
+/// Splits a filter at the commas between directives, leaving those inside `[span{fields}]`.
+fn split_directives(filter: &str) -> Vec<&str> {
+    enum Part {
+        Outside,
+        Span,
+        Fields,
+    }
+
+    let mut part = Part::Outside;
+    filter
+        .split(|c| {
+            part = match (&part, c) {
+                (Part::Outside, ',') => return true,
+                (Part::Outside, '[') | (Part::Fields, '}') => Part::Span,
+                (Part::Span, '{') => Part::Fields,
+                (Part::Span, ']') => Part::Outside,
+                // A field value is a pattern, so brackets and braces in it open nothing.
+                _ => return false,
+            };
+            false
+        })
+        .collect()
 }
 
 /// Installs the default colored console logger.
@@ -290,7 +330,7 @@ mod tests {
     use tracing_subscriber::EnvFilter;
     use tracing_subscriber::fmt::MakeWriter;
 
-    use super::{ColorFormatter, Logging, LoggingInitError, init};
+    use super::{ColorFormatter, Logging, LoggingInitError, init, parse_default_filter};
 
     /// A `MakeWriter` that appends every formatted event to a shared buffer, so a test can read
     /// back what `ColorFormatter` rendered.
@@ -535,6 +575,33 @@ mod tests {
                 matches!(err, Err(LoggingInitError::Filter(_))),
                 "{default:?} got: {err:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_default_directive_with_several_fields_is_one_directive() {
+        let request = "orders[request{tenant=acme,region=us}]=debug";
+        for (default, directives) in [
+            (request.to_owned(), vec![request]),
+            (format!("info,{request}"), vec!["info", request]),
+            (format!("{request}, warn"), vec!["warn", request]),
+            (
+                "orders[request{id=[a-z]+,region=us}]=debug,info".to_owned(),
+                vec!["info", "orders[request{id=[a-z]+,region=us}]=debug"],
+            ),
+        ] {
+            let filter = parse_default_filter(&default).expect("a valid default filter");
+            assert_eq!(filter.to_string(), directives.join(","), "{default:?}");
+        }
+    }
+
+    #[test]
+    fn a_default_directive_with_a_broken_field_list_is_rejected() {
+        for default in [
+            "info,orders[request{tenant=acme,}]=debug",
+            "orders[request{tenant=acme,region=us=debug,info",
+        ] {
+            assert!(parse_default_filter(default).is_err(), "{default:?}");
         }
     }
 }
