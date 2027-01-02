@@ -10,7 +10,7 @@ RustStream is an async messaging framework for Rust. A handler is an `async fn` 
 crate decides the transport. Misuse is a compile error that names the fix, so read the compiler
 message before changing the design.
 
-This guidance targets ruststream 0.8. Check the version in `Cargo.toml` before applying it to
+This guidance targets ruststream 0.9. Check the version in `Cargo.toml` before applying it to
 another line. Deeper material:
 
 - [references/handlers.md](references/handlers.md): outcomes, retries and dead letters, `and_after`, mount-site settings (`workers`, `threads`, `batch`, `start_at`, `on_failure`), extractors, raw payloads
@@ -148,7 +148,7 @@ level of the backend (a `tracing` filter, `log::max_level()`, defmt's level) sil
 `ruststream` enables `json` and `tokio` by default, and `#[ruststream::app]` runs the service on
 tokio. `compio` and `embassy` are the other runners and add up with `tokio`; a crate that turns
 default features off names the runner it uses:
-`ruststream = { version = "0.8", default-features = false, features = ["tokio", "json", "macros"] }`.
+`ruststream = { version = "0.9", default-features = false, features = ["tokio", "json", "macros"] }`.
 The app picks its runner by type: `#[ruststream::app(runtime = compio, cores = n)]` or
 `#[ruststream::app(runtime = embassy)]` (see `references/compio.md` and `references/embedded.md`).
 

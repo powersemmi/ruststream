@@ -1,6 +1,6 @@
 # The main impls
 
-The shapes of the impls a broker crate writes, against the core's 0.8 signatures. `MyBroker`, `MyOptions` and `Client` stand for the crate's own types.
+The shapes of the impls a broker crate writes, against the core's 0.9 signatures. `MyBroker`, `MyOptions` and `Client` stand for the crate's own types.
 
 ## The lifecycle ladder
 

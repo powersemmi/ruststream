@@ -18,7 +18,7 @@ and `msgpack` turn it on.
   allocates nothing at startup or per message, and builds for `thumbv6m-none-eabi`.
 
 ```toml
-ruststream = { version = "0.8", default-features = false, features = ["embassy", "memory", "macros", "postcard", "defmt"] }
+ruststream = { version = "0.9", default-features = false, features = ["embassy", "memory", "macros", "postcard", "defmt"] }
 ```
 
 ## What the build without `alloc` holds
