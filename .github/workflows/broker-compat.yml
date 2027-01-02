@@ -110,6 +110,10 @@ jobs:
         id: check
         continue-on-error: true
         working-directory: broker
+        env:
+          # The toolchain step turns colour on. Its codes would stand before `error`, where the
+          # report looks for the first error, and in the issue's text.
+          CARGO_TERM_COLOR: never
         run: |
           # Each check keeps its own pipeline, because a brace group feeding `tee` runs in a
           # subshell: a failure recorded inside it never reaches the status this step exits with.
