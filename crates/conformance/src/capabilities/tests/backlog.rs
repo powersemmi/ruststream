@@ -5,7 +5,6 @@ use std::{
     convert::Infallible,
     future::pending,
     iter,
-    num::NonZeroUsize,
     sync::{
         Arc, Mutex, MutexGuard,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -23,11 +22,11 @@ use ruststream::memory::{
 };
 use ruststream_core::{
     AckError, AddressedCopies, Broker, ConnectedBroker, HeaderMap, IncomingMessage, Positioned,
-    Seekable, Seeker, Settle, Subscribe, Subscriber, SubscriptionSource, nonzero,
+    Seekable, Seeker, Settle, Subscribe, Subscriber, SubscriptionSource,
 };
 
 /// Far more than any buffer between a reader and its handler, so a seek has a backlog behind it.
-const BACKLOG: NonZeroUsize = nonzero!(200);
+const BACKLOG: usize = 200;
 
 /// How long the double's reader takes to fill its buffer, the way one that fetches over a network
 /// does.
@@ -549,12 +548,12 @@ async fn check(fault: Option<Fault>) {
     check_over(fault, BACKLOG).await;
 }
 
-async fn check_over(fault: Option<Fault>, backlog: NonZeroUsize) {
+async fn check_over(fault: Option<Fault>, backlog: usize) {
     seeking_with_backlog(
         move || StuckBroker {
             inner: MemoryBroker::retaining(Retention::Messages(backlog)),
             fault,
-            backlog: backlog.get(),
+            backlog,
         },
         move |name| StuckSource {
             name: name.to_owned(),
@@ -690,7 +689,7 @@ const SERVER_FIRST: &[(isize, usize)] = &[(0, 1), (401, 100), (1, 400), (501, us
 const SERVER_SECOND: &[(isize, usize)] = &[(400, 100), (0, 1), (0, 400), (500, usize::MAX)];
 
 /// Long enough for every run of [`SERVER_FIRST`] and [`SERVER_SECOND`] behind a seek to its middle.
-const SERVER_BACKLOG: NonZeroUsize = nonzero!(1600);
+const SERVER_BACKLOG: usize = 1600;
 
 #[tokio::test(start_paused = true)]
 async fn seeking_with_backlog_accepts_the_first_order_of_a_live_server() {
@@ -744,7 +743,7 @@ async fn seeking_with_backlog_accepts_a_third_arrival_of_a_held_delivery() {
 async fn seeking_with_backlog_accepts_the_record_at_the_position_arriving_last() {
     let last = Replay {
         quirk: Some(Quirk::OnlyAhead),
-        loses: (0, BACKLOG.get()),
+        loses: (0, BACKLOG),
         ..early(&[(1, 99), (0, 1)])
     };
     check(Some(Fault::Replays(last))).await;

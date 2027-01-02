@@ -293,7 +293,7 @@ mod batches {
         RustStream::new(AppInfo::new("billing", "0.1.0")).with_broker(broker, |b| {
             b.include(
                 subscriber("orders", Bill)
-                    .batch(nonzero!(2))
+                    .batch(2)
                     .start_at(MemoryPosition::start())
                     .build(),
             )
@@ -304,7 +304,7 @@ mod batches {
     #[tokio::test]
     async fn the_orders_were_billed_two_at_a_time() -> Result<(), Box<dyn Error>> {
         // The log already holds three orders, so the subscription reads them as full batches.
-        let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(16)));
+        let broker = MemoryBroker::retaining(Retention::Messages(16));
         let publisher = broker.publisher();
         for id in 1..=3 {
             publisher
@@ -357,7 +357,7 @@ mod batches_raw {
         RustStream::new(AppInfo::new("frames", "0.1.0")).with_broker(broker, |b| {
             b.include(
                 subscriber("frames", Ingest)
-                    .batch(nonzero!(2))
+                    .batch(2)
                     .start_at(MemoryPosition::start())
                     .build(),
             )
@@ -368,7 +368,7 @@ mod batches_raw {
     #[tokio::test]
     async fn the_frames_were_cut_in_pairs() -> Result<(), Box<dyn Error>> {
         // The log already holds three frames, so the subscription reads them as full batches.
-        let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(16)));
+        let broker = MemoryBroker::retaining(Retention::Messages(16));
         let publisher = broker.publisher();
         for frame in [b"\x01", b"\x02", b"\x03"] {
             publisher
@@ -418,7 +418,7 @@ mod assert_batch_sizes {
         RustStream::new(AppInfo::new("billing", "0.1.0")).with_broker(broker, |b| {
             b.include(
                 subscriber("orders", Bill)
-                    .batch(nonzero!(2))
+                    .batch(2)
                     .start_at(MemoryPosition::start())
                     .build(),
             )
@@ -429,7 +429,7 @@ mod assert_batch_sizes {
     #[tokio::test]
     async fn five_orders_make_three_calls() -> Result<(), Box<dyn Error>> {
         // The log already holds five orders, so the subscription reads them as full batches.
-        let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(16)));
+        let broker = MemoryBroker::retaining(Retention::Messages(16));
         let publisher = broker.publisher();
         for id in 1..=5 {
             publisher

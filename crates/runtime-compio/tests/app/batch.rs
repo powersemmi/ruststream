@@ -2,7 +2,6 @@
 //! the size the mount named, whether it is mounted through a definition or through a router.
 
 use std::error::Error;
-use std::num::NonZeroUsize;
 
 use compio::runtime::Runtime;
 use futures::future::join_all;
@@ -42,18 +41,15 @@ async fn digest(orders: &[Order]) -> Vec<Digest> {
 }
 
 fn replying() -> impl App {
-    RustStream::new(AppInfo::new("digests", "0.1.0")).with_broker(
-        LocalMemoryBroker::<8>::new(),
-        |b| {
-            b.include(digest.batch(NonZeroUsize::new(2).expect("two")))
-                .out_reply(LocalMemoryPublish)
-        },
-    )
+    RustStream::new(AppInfo::new("digests", "0.1.0"))
+        .with_broker(LocalMemoryBroker::<8>::new(), |b| {
+            b.include(digest.batch(2)).out_reply(LocalMemoryPublish)
+        })
 }
 
 fn app() -> impl App {
     RustStream::new(AppInfo::new("jobs", "0.1.0")).with_broker(LocalMemoryBroker::<8>::new(), |b| {
-        b.include(settle.batch(NonZeroUsize::new(2).expect("two")))
+        b.include(settle.batch(2))
     })
 }
 

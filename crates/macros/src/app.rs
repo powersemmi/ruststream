@@ -208,14 +208,7 @@ impl AppRuntimeArgs {
         let Some(count) = &self.worker_threads else {
             return quote!(#runtime::MultiThread);
         };
-        // The literal was checked to be non-zero, so the `None` arm is unreachable; MIN keeps
-        // the lowering panic-free.
-        quote! {
-            #runtime::MultiThreadWorkers(match ::core::num::NonZeroUsize::new(#count) {
-                ::core::option::Option::Some(count) => count,
-                ::core::option::Option::None => ::core::num::NonZeroUsize::MIN,
-            })
-        }
+        quote!(#runtime::MultiThreadWorkers(#count))
     }
 }
 

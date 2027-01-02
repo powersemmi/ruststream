@@ -1,6 +1,6 @@
 use ruststream::memory::MemoryBroker;
 use ruststream::runtime::{AppInfo, HandlerOutcome, RustStream};
-use ruststream::{nonzero, subscriber};
+use ruststream::subscriber;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -18,7 +18,7 @@ async fn reconcile(order: &Order) -> HandlerOutcome {
 fn main() {
     RustStream::new(AppInfo::new("app", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
         b.include(reconcile)
-            .max_attempts(nonzero!(3u32))
-            .max_attempts(nonzero!(5u32))
+            .max_attempts(3)
+            .max_attempts(5)
     });
 }

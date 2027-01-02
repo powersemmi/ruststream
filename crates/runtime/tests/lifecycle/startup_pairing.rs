@@ -47,7 +47,7 @@ async fn the_scope_hook_publishes_first_with_a_paired_publisher() {
 /// out none, so the app is started by hand.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_running_handle_pairs_a_token_for_sibling_tasks() {
-    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(8))).bindable();
+    let broker = MemoryBroker::retaining(Retention::Messages(8)).bindable();
     let observer = connected(broker.broker()).await;
     let egress = broker.bind(Publish);
 

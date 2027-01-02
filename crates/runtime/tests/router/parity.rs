@@ -191,7 +191,7 @@ async fn forward_batch(events: &[Event], Out(out): Out<impl Publisher>) -> Handl
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_router_mounts_a_batch_out_slot() {
     let router = Router::<MemoryBroker>::new()
-        .include(forward_batch.batch(nonzero!(64)))
+        .include(forward_batch.batch(64))
         .out(DefaultSlot, Publish)
         .build();
     let app = RustStream::new(AppInfo::new("rp-batch", "0.1.0"))
@@ -225,10 +225,10 @@ async fn rewind(event: &Event, Ctx(seeker): Ctx<SeekHandle>) -> HandlerOutcome {
 async fn a_router_mounts_a_seek_key_reader() {
     // A seek key needs a log to reposition over, so this router mounts on a retaining broker.
     let router = Router::<MemoryBroker<Retaining>>::new().include(rewind);
-    let app = RustStream::new(AppInfo::new("rp-seek", "0.1.0")).with_broker(
-        MemoryBroker::retaining(Retention::Messages(nonzero!(32))),
-        |b| b.include_router(router),
-    );
+    let app = RustStream::new(AppInfo::new("rp-seek", "0.1.0"))
+        .with_broker(MemoryBroker::retaining(Retention::Messages(32)), |b| {
+            b.include_router(router)
+        });
     let tb = TestApp::start(app).await.expect("harness start");
 
     tb.broker::<MemoryBroker<Retaining>>()
@@ -408,7 +408,7 @@ async fn settle_batch(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_router_composes_a_batch_reply_with_out_slots() {
     let router = Router::<MemoryBroker>::new()
-        .include(settle_batch.batch(nonzero!(64)))
+        .include(settle_batch.batch(64))
         .out(Reply, Publish)
         .out(DefaultSlot, Publish)
         .build();
@@ -478,7 +478,7 @@ async fn bulk_relay(events: &[Event]) -> Vec<Event> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_router_defaults_the_batch_reply_publisher_on_mount() {
     let router = Router::<MemoryBroker>::new()
-        .include(bulk_relay.batch(nonzero!(64)))
+        .include(bulk_relay.batch(64))
         .build();
     let app = RustStream::new(AppInfo::new("rp-batch", "0.1.0"))
         .with_broker(MemoryBroker::new(), |b| b.include_router(router));
@@ -507,7 +507,7 @@ fn every_new_route_kind_reports_its_metadata_in_registration_order() {
         .build()
         .include(relay::<()>)
         .build()
-        .include(bulk_relay::<()>.batch(nonzero!(64)))
+        .include(bulk_relay::<()>.batch(64))
         .build();
     let names: Vec<_> = plain.handlers().into_iter().map(|m| m.name).collect();
     assert_eq!(
@@ -523,18 +523,18 @@ fn every_new_route_kind_reports_its_metadata_in_registration_order() {
         .build()
         .include(relay)
         .build()
-        .include(bulk_relay.batch(nonzero!(64)))
+        .include(bulk_relay.batch(64))
         .build()
         .include(forward)
         .out(DefaultSlot, Publish)
         .build()
-        .include(forward_batch.batch(nonzero!(64)))
+        .include(forward_batch.batch(64))
         .out(DefaultSlot, Publish)
         .build();
-    let app = RustStream::new(AppInfo::new("rp-order", "0.1.0")).with_broker(
-        MemoryBroker::retaining(Retention::Messages(nonzero!(32))),
-        |b| b.include_router(router),
-    );
+    let app = RustStream::new(AppInfo::new("rp-order", "0.1.0"))
+        .with_broker(MemoryBroker::retaining(Retention::Messages(32)), |b| {
+            b.include_router(router)
+        });
     let names: Vec<_> = app.handlers().iter().map(|m| m.name.clone()).collect();
     assert_eq!(
         names,

@@ -2,7 +2,6 @@
 
 #[cfg(ruststream_alloc)]
 use alloc::sync::Arc;
-use core::num::NonZeroUsize;
 use ruststream_core::{MaybeSend, MaybeSendSync};
 
 use crate::Meta;
@@ -76,7 +75,7 @@ pub trait MountSink<B: Broker, State> {
         meta: Meta,
         policies: FailurePolicies,
         workers: Workers,
-        batch_size: NonZeroUsize,
+        batch_size: usize,
         open: Open,
     ) where
         Open: FnOnce(Arc<Connected<B>>, Arc<ScopeDelivery>, Arc<str>) -> Opening
@@ -117,7 +116,7 @@ pub trait MountSink<B: Broker, State> {
         meta: Meta,
         policies: FailurePolicies,
         workers: Workers,
-        batch_size: NonZeroUsize,
+        batch_size: usize,
         handler: Body,
         open: Open,
     ) where

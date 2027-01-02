@@ -5,7 +5,6 @@
 use crate::common;
 use crate::one_at_a_time::{OneAtATime, OneAtATimeSubscriber};
 
-use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use futures::StreamExt;
@@ -16,17 +15,12 @@ use ruststream::memory::{LogMode, MemoryBroker, MemoryPosition, MemorySubscriber
 use ruststream::runtime::PublishExt;
 use ruststream::{
     BatchSubscriber, Broker, Buffered, BufferedSubscriber, IncomingMessage, Name, Outgoing,
-    Seekable, Seeker, Serialized, Subscriber, SubscriptionSource, nonzero,
+    Seekable, Seeker, Serialized, Subscriber, SubscriptionSource,
 };
 
 /// Bytes that are already the payload.
 #[derive(Outgoing, Serialized)]
 struct Raw(Vec<u8>);
-
-/// The batch size the checks below open their stream at, spelled once.
-fn batch(size: usize) -> NonZeroUsize {
-    NonZeroUsize::new(size).expect("test sizes are nonzero")
-}
 
 // Generic over the broker's log mode: most checks here need no history, the seek one does.
 async fn buffered<Log: LogMode>(
@@ -64,7 +58,7 @@ async fn the_batch_size_closes_a_full_batch() {
     // Paused time moves only when everything waits on a timer: a batch closed by the deadline
     // would advance it by the whole wait bound.
     let started = Instant::now();
-    let mut stream = std::pin::pin!(sub.batches(batch(2)));
+    let mut stream = std::pin::pin!(sub.batches(2));
     let first = common::filled(&mut stream).await.unwrap().unwrap();
     assert_eq!(first.len(), 2);
     let second = common::filled(&mut stream).await.unwrap().unwrap();
@@ -89,7 +83,7 @@ async fn deadline_flushes_a_partial_batch() {
         .await
         .unwrap();
 
-    let mut stream = std::pin::pin!(sub.batches(batch(64)));
+    let mut stream = std::pin::pin!(sub.batches(64));
     let batch = common::filled(&mut stream).await.unwrap().unwrap();
     assert_eq!(batch.len(), 1);
     assert_eq!(batch[0].payload(), b"only");
@@ -102,7 +96,7 @@ async fn deadline_flushes_a_partial_batch() {
 /// batches that come out after the seek are assembled from the replayed deliveries.
 #[tokio::test]
 async fn the_seeker_reaches_through_the_buffer() {
-    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(8)));
+    let broker = MemoryBroker::retaining(Retention::Messages(8));
     let publisher = broker.publisher();
     for i in 0..2u8 {
         publisher
@@ -119,7 +113,7 @@ async fn the_seeker_reaches_through_the_buffer() {
         .await
         .expect("the in-memory log replays from the start");
 
-    let mut stream = std::pin::pin!(sub.batches(batch(8)));
+    let mut stream = std::pin::pin!(sub.batches(8));
     let replayed = common::filled(&mut stream).await.unwrap().unwrap();
     let payloads: Vec<&[u8]> = replayed.iter().map(IncomingMessage::payload).collect();
     assert_eq!(payloads, [[0].as_slice(), [1].as_slice()]);

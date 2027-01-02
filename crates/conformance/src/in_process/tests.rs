@@ -22,7 +22,7 @@ use ruststream_core::PublishOutcome;
 use ruststream_core::{
     AckError, AddressedCopies, Broker, BytesMut, ConnectedBroker, DefaultPublish, FromFramework,
     HeaderMap, IncomingMessage, Name, OutgoingFor, OutgoingMessage, PairError, PublishPolicy,
-    Publisher, RawMessage, Seekable, Seeker, Settle, Subscribe, Subscriber, Take, nonzero,
+    Publisher, RawMessage, Seekable, Seeker, Settle, Subscribe, Subscriber, Take,
 };
 use ruststream_runtime::testing::{Backlog, Coordinator, InProcess, TestableBroker};
 
@@ -124,7 +124,7 @@ struct Faulty {
 impl Faulty {
     fn new(fault: Fault) -> Self {
         Self {
-            bus: MemoryBroker::retaining(Retention::Messages(nonzero!(64))),
+            bus: MemoryBroker::retaining(Retention::Messages(64)),
             fault,
         }
     }

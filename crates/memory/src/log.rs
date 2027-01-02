@@ -7,7 +7,6 @@
 
 use std::{
     collections::{HashMap, VecDeque},
-    num::NonZeroUsize,
     sync::Arc,
 };
 
@@ -23,8 +22,9 @@ use ruststream_core::RawMessage;
 /// How much of one name's publish log a retaining broker keeps.
 ///
 /// The bound is per name: a broker publishing under a thousand names holds up to this much for
-/// each of them. The newest message always stays, so a payload wider than a byte bound is kept
-/// alone rather than dropped on arrival.
+/// each of them. Under a bound above zero the newest message always stays, so a payload wider than
+/// a byte bound is kept alone rather than dropped on arrival; a bound of zero keeps nothing, the
+/// newest message included.
 ///
 /// # Examples
 ///
@@ -47,7 +47,7 @@ use ruststream_core::RawMessage;
 ///
 /// fn app() -> RustStream {
 ///     // The last 1024 messages of every name stay replayable.
-///     let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(1024)));
+///     let broker = MemoryBroker::retaining(Retention::Messages(1024));
 ///     RustStream::new(AppInfo::new("audit", "0.1.0")).with_broker(broker, |b| {
 ///         b.include(rebuild)
 ///     })
@@ -55,32 +55,47 @@ use ruststream_core::RawMessage;
 /// # }
 /// # fn main() {}
 /// ```
+///
+/// A bound of zero keeps nothing: live delivery works, a replay finds nothing and waits for the
+/// next publish, and a captured position reads as evicted. A test's published-message assertions
+/// read this log, so on such a broker they see nothing; the handler and slot assertions do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Retention {
     /// Keep at most this many messages per name.
-    Messages(NonZeroUsize),
+    Messages(usize),
     /// Keep at most this many payload bytes per name; header bytes do not count.
-    Bytes(NonZeroUsize),
+    Bytes(usize),
     /// Keep within both bounds at once: whichever is reached first evicts the oldest message.
     MessagesAndBytes {
         /// The message-count bound.
-        messages: NonZeroUsize,
+        messages: usize,
         /// The payload-byte bound.
-        bytes: NonZeroUsize,
+        bytes: usize,
     },
 }
 
 impl Retention {
+    /// Whether a bound is zero, so that nothing stays.
+    const fn keeps_nothing(self) -> bool {
+        matches!(
+            self,
+            Self::Messages(0)
+                | Self::Bytes(0)
+                | Self::MessagesAndBytes { messages: 0, .. }
+                | Self::MessagesAndBytes { bytes: 0, .. }
+        )
+    }
+
     /// Whether a name holding `messages` messages of `bytes` payload bytes is within the bound.
     fn admits(self, messages: usize, bytes: usize) -> bool {
         match self {
-            Self::Messages(limit) => messages <= limit.get(),
-            Self::Bytes(limit) => bytes <= limit.get(),
+            Self::Messages(limit) => messages <= limit,
+            Self::Bytes(limit) => bytes <= limit,
             Self::MessagesAndBytes {
                 messages: message_limit,
                 bytes: byte_limit,
-            } => messages <= message_limit.get() && bytes <= byte_limit.get(),
+            } => messages <= message_limit && bytes <= byte_limit,
         }
     }
 }
@@ -281,9 +296,13 @@ impl NameLog {
         // irrefutable there; the shape stays as it is because the other variant exists with it.
         #[cfg_attr(not(feature = "testing"), allow(irrefutable_let_patterns))]
         if let Budget::Bounded(retention) = budget {
-            // The newest message always stays: a payload wider than a byte bound is retained
-            // alone, rather than evicted by the same publish that produced it.
-            while self.entries.len() > 1 && !retention.admits(self.entries.len(), self.bytes) {
+            // The newest message stays whatever its width: a payload wider than a byte bound is
+            // retained alone, rather than evicted by the same publish that produced it. A bound
+            // of zero is a request to keep nothing, which holds for the newest too.
+            let floor = usize::from(!retention.keeps_nothing());
+            while self.entries.len() > floor
+                && (floor == 0 || !retention.admits(self.entries.len(), self.bytes))
+            {
                 if let Some(evicted) = self.entries.pop_front() {
                     self.bytes -= evicted.shared.payload.len();
                     self.first_seq += 1;

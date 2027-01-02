@@ -11,7 +11,7 @@ use ruststream_runtime_compio::dispatch::{
     DispatchUnit, Fabric, Layout, Mount, spawn_dispatch_workers,
 };
 
-use crate::support::{Msg, channel, collect, failure, hosted, nonzero, on_cores, reporting};
+use crate::support::{Msg, channel, collect, failure, hosted, on_cores, reporting};
 
 #[test]
 fn threads_three_on_three_cores_is_a_startup_error_naming_the_mount() {
@@ -19,7 +19,7 @@ fn threads_three_on_three_cores_is_a_startup_error_naming_the_mount() {
         3,
         &[Mount {
             name: "scans",
-            workers: Workers::threads(nonzero(3)),
+            workers: Workers::threads(3),
         }],
     )
     .expect_err("three dedicated cores leave none for core 0");
@@ -29,7 +29,7 @@ fn threads_three_on_three_cores_is_a_startup_error_naming_the_mount() {
 #[test]
 fn the_stream_of_a_worker_mount_is_read_on_core_zero_only() {
     let (polled, home) = on_cores(3, async |fabric, stop, tasks| {
-        let workers = Workers::pool(nonzero(3));
+        let workers = Workers::pool(3);
         let layout = Layout::plan(
             3,
             &[Mount {

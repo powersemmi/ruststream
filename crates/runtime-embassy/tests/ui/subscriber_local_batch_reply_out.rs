@@ -1,6 +1,6 @@
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemorySource};
 use ruststream::runtime::{EmbeddedApp, Mounts, Out, SubscriberSettings};
-use ruststream::{OutSlot, Outgoing, Publisher, Serialized, nonzero, subscriber};
+use ruststream::{OutSlot, Outgoing, Publisher, Serialized, subscriber};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
@@ -36,7 +36,7 @@ async fn answer(readings: &[Reading], Out(_audit): Out<impl Publisher, Audit>) -
 #[ruststream::app(runtime = embassy)]
 fn app(bus: LocalMemoryBroker<4>) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
-        b.include(answer.batch(nonzero!(3)))
+        b.include(answer.batch(3))
             .out(Audit, LocalMemoryPublish)
     })
 }

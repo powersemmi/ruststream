@@ -1,4 +1,3 @@
-use ruststream::nonzero;
 use ruststream::prelude::*;
 use ruststream::runtime::SubscriberSettings;
 use serde::Deserialize;
@@ -17,5 +16,5 @@ async fn handle(order: &Order, Out(out): Out<impl Publisher>) -> HandlerOutcome 
 }
 
 fn main() {
-    let _capped = handle.batch(nonzero!(64));
+    let _capped = handle.batch(64);
 }

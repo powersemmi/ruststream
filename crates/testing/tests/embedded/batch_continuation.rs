@@ -18,7 +18,6 @@ use std::time::Duration;
 use embassy_futures::block_on;
 use embassy_time::{Duration as EmbassyDuration, Timer};
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};
-use ruststream::nonzero;
 use ruststream::runtime::{EmbeddedApp, HandlerOutcome, Mounts, SubscriberSettings};
 use ruststream::testing::embedded::TestApp;
 use ruststream::{Deserialized, Outgoing, Serialized, subscriber};
@@ -81,8 +80,7 @@ async fn on_each(jobs: &[Job<'_>], ctx: &mut Context<'_, (), Ran>) -> Vec<Handle
 #[ruststream::app(runtime = embassy)]
 fn app(bus: Bus, ran: Ran) -> EmbeddedApp<impl Mounts<State = Ran>> {
     EmbeddedApp::new().with_state(ran).with_broker(bus, |b| {
-        b.include(on_whole.batch(nonzero!(3)))
-            .include(on_each.batch(nonzero!(3)))
+        b.include(on_whole.batch(3)).include(on_each.batch(3))
     })
 }
 

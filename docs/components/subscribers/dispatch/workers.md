@@ -17,7 +17,7 @@ While `n` deliveries are in flight, the subscription does not read the broker, s
 Deliveries finish in any order: the subscription's global order is lost.
 Workers suit a handler that waits on I/O; a handler that computes belongs on [threads](./threads.md).
 The setting is a clause of the attribute, or [`.workers(n)`](api:ruststream::runtime::SubscriberSettings::workers) among the mount-site [settings](../mount-settings.md).
-The count is a `NonZeroUsize`, and [`nonzero!`](api:ruststream::nonzero) writes one.
+The count is a plain number, and a [zero stops the service at startup](../mount-settings.md).
 A router chain takes a [`Workers`](api:ruststream::runtime::Workers) value through [`Router::workers`](api:ruststream::runtime::Router::workers).
 Handing a delivery to a worker allocates nothing.
 A batch handler gets a pool of batches, each batch in a task of its own.

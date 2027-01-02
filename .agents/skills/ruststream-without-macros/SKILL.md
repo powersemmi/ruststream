@@ -127,7 +127,7 @@ Post-settle work rides the error side: `Err(HandlerOutcome::ack().and_after(fut)
 
 ### Register with `subscriber(..)` and seal with `.build()`
 
-`b.include(subscriber("orders", Confirm).workers(nonzero!(4)).build())`. Settings, `.reply()`,
+`b.include(subscriber("orders", Confirm).workers(4).build())`. Settings, `.reply()`,
 `.to(dest)`, `.describe(..)` and `.undocumented()` ride the chain before `.build()`; publish
 policies (`.out_reply(..)`, `.out(Marker, ..)`) follow `include` exactly as on the macro path.
 `Router::handle` and `BrokerScope::handle` are runtime machinery that skips the scope codec and the

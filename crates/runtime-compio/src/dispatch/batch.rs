@@ -2,7 +2,6 @@
 //! batches handed to workers on other cores.
 
 use std::future::poll_fn;
-use std::num::NonZeroUsize;
 use std::pin::pin;
 use std::sync::Arc;
 use std::task::Poll;
@@ -43,7 +42,7 @@ pub fn spawn_batch_dispatch<S, H, C, St, Retry>(
     hosted: Arc<Hosted<C, Retry>>,
     failure: DispatchFailure<Stop>,
     workers: Workers,
-    batch_size: NonZeroUsize,
+    batch_size: usize,
     fabric: &Fabric,
     cores: &[usize],
 ) -> Result<JoinHandle<()>, StartUnitError>
@@ -69,7 +68,7 @@ where
             batch_loop(subscriber, &shared, &stop, batch_size).await;
         }));
     }
-    let count = workers.count().get();
+    let count = workers.count();
     // A slot per place a batch can wait: a full ring and a batch in hand for each worker, and the
     // one being filled.
     let most = count * (RING + 1) + 1;
@@ -127,7 +126,7 @@ async fn batch_loop<S, H, C, St, Retry>(
     mut subscriber: S,
     shared: &Shared<H, St, C, Retry>,
     stop: &Stop,
-    batch_size: NonZeroUsize,
+    batch_size: usize,
 ) where
     Retry: RetryCopies<C>,
     S: BatchSubscriber,

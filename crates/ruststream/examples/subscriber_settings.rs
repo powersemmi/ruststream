@@ -40,7 +40,7 @@ mod settings {
         RustStream::new(AppInfo::new("billing", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(
                 bill.name("orders")
-                    .workers(nonzero!(4))
+                    .workers(4)
                     // A payload that does not decode is acked and skipped, not dropped.
                     .on_failure(FailurePolicies::default().with_decode(FailurePolicy::Skip)),
             )

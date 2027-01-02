@@ -13,7 +13,6 @@ mod support;
 use core::cell::Cell;
 use core::convert::Infallible;
 use core::future::ready;
-use core::num::NonZeroUsize;
 use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use core::time::Duration;
 use std::alloc::System;
@@ -97,7 +96,7 @@ impl Detach for CountDetached {
 const HANDLER_WAIT: Duration = Duration::from_secs(10);
 
 /// The batch size of the app's batch subscription.
-const BURST: NonZeroUsize = NonZeroUsize::new(4).expect("four is not zero");
+const BURST: usize = 4;
 
 /// What a device keeps in `static`s: the broker's channel, the shutdown, the runner's host, and
 /// what the test reads.

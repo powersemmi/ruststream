@@ -39,7 +39,7 @@ use ruststream::runtime::{
 use ruststream::testing::{TestApp, expect_published};
 use ruststream::{
     FromFramework, HeaderMap, Outgoing, OutgoingFor, PairError, PublishOutcome, PublishPolicy,
-    Publisher, Serialized, Str, nonzero, subscriber,
+    Publisher, Serialized, Str, subscriber,
 };
 use serde::{Deserialize, Serialize};
 use tokio::runtime::Builder;
@@ -504,7 +504,7 @@ async fn shutdown_flushes_metrics_even_when_the_tracer_fails() {
 async fn publish_layer_records_per_publish_metrics_and_queue_time() {
     let (otel, provider, exporter) = otel_with_memory_exporter();
     // The reply is read back off the publish log, so the broker keeps what it published.
-    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(64)));
+    let broker = MemoryBroker::retaining(Retention::Messages(64));
     let publisher = broker.publisher();
     let observer = connected(&broker).await;
     let app = RustStream::new(AppInfo::new("svc", "0.1.0"))

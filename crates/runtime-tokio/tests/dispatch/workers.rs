@@ -80,8 +80,8 @@ async fn routed_batch(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_router_chain_gives_a_batch_registration_its_pool() {
     let router = Router::<MemoryBroker>::new()
-        .include(routed_batch.batch(nonzero!(1)))
-        .workers(Workers::pool(nonzero!(2)));
+        .include(routed_batch.batch(1))
+        .workers(Workers::pool(2));
     let app = RustStream::new(AppInfo::new("batches", "0.1.0"))
         .on_startup(async move |()| Ok::<_, Infallible>(Arc::new(Barrier::new(2))))
         .with_broker(MemoryBroker::new(), |b| b.include_router(router));

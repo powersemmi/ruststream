@@ -17,7 +17,6 @@ use std::time::Duration;
 
 use embassy_futures::block_on;
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};
-use ruststream::nonzero;
 use ruststream::runtime::{
     EmbeddedApp, Failures, HandlerOutcome, MountSteps, Mounts, SubscriberSettings,
 };
@@ -103,18 +102,18 @@ async fn on_lossy(jobs: &[Job<'_>], ctx: &mut Context<'_, (), Lost>) -> Vec<Hand
 #[ruststream::app(runtime = embassy)]
 fn app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
-        b.include(on_whole.batch(nonzero!(3)))
+        b.include(on_whole.batch(3))
             .retry_capacity::<3>()
-            .include(on_each.batch(nonzero!(3)))
+            .include(on_each.batch(3))
             .retry_capacity::<3>()
     })
 }
 
 #[ruststream::app(runtime = embassy)]
 fn lossy_app(bus: Bus, lost: Lost) -> EmbeddedApp<impl Mounts<State = Lost>> {
-    EmbeddedApp::new().with_state(lost).with_broker(bus, |b| {
-        b.include(on_lossy.batch(nonzero!(3))).retry_capacity::<3>()
-    })
+    EmbeddedApp::new()
+        .with_state(lost)
+        .with_broker(bus, |b| b.include(on_lossy.batch(3)).retry_capacity::<3>())
 }
 
 /// Publishes a gate to `to`, then `jobs` behind it, and lets the gate open: the jobs arrive as one

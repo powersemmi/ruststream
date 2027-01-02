@@ -11,7 +11,6 @@ use std::error::Error;
 
 use embassy_futures::block_on;
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemorySource};
-use ruststream::nonzero;
 use ruststream::runtime::{EmbeddedApp, HandlerOutcome, Mounts, Out, SubscriberSettings};
 use ruststream::testing::Outcome;
 use ruststream::testing::embedded::TestApp;
@@ -51,8 +50,7 @@ async fn on_asks(asks: &[Ask], Out(audit): Out<impl Publisher, Audit>) -> Handle
 #[ruststream::app(runtime = embassy)]
 fn audit_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
-        b.include(on_asks.batch(nonzero!(3)))
-            .out(Audit, LocalMemoryPublish)
+        b.include(on_asks.batch(3)).out(Audit, LocalMemoryPublish)
     })
 }
 

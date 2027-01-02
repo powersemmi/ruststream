@@ -44,7 +44,7 @@ once. A body answers for one message with `Vec<HandlerOutcome>`; a vector of the
 panic.
 
 A registration caps its retries at the mount site, right after `include` and before
-`out_retry(..)`: `b.include(reconcile).max_attempts(nonzero!(5)).dead_letter("orders.dead")`.
+`out_retry(..)`: `b.include(reconcile).max_attempts(5).dead_letter("orders.dead")`.
 Where the subscription's descriptor addresses no copies (a wildcard, an MQTT filter, a pattern),
 `.out_retry(policy).to(name)` names where they go, or a transform on the position names one per
 delivery; a registration that names neither is a compile error on a `Router` chain and refuses to
@@ -176,7 +176,7 @@ value carries a builder for the declarative settings, applied before `include` t
 ```rust
 use std::time::Duration;
 
-// FailurePolicies, FailurePolicy and nonzero! ride the prelude; no second import
+// FailurePolicies and FailurePolicy ride the prelude; no second import
 use ruststream::memory::prelude::*;
 
 #[subscriber]
@@ -187,7 +187,7 @@ async fn bill(order: &Order) -> HandlerOutcome {
 // the chain a `with_broker` closure returns (`|b| ..`):
 b.include(
     bill.name("orders")
-        .workers(nonzero!(4))
+        .workers(4)
         .on_failure(FailurePolicies::default().with_decode(FailurePolicy::Skip)),
 )
 
@@ -195,16 +195,16 @@ b.include(
 // is mandatory - a batch handler mounted without it does not compile. The size goes to the broker,
 // which builds its batches to it; the body sees exactly what the broker delivered. It applies to
 // every batch shape and composes with a start position
-b.include(settle.name("orders").batch(nonzero!(64)))
+b.include(settle.name("orders").batch(64))
 b.include(
     drain
         .name("orders")
-        .batch(nonzero!(128))
+        .batch(128)
         .start_at(MemoryPosition::start()),
 )
 
 // a broker's own batching options ride its subscription source, after the core's size:
-// b.include(settle.name("orders").batch(nonzero!(6)).block(Duration::from_secs(5)))
+// b.include(settle.name("orders").batch(6).block(Duration::from_secs(5)))
 
 // where the subscription opens, on a broker with a replayable log (Seekable)
 b.include(audit.name("orders").start_at(MemoryPosition::start()))
@@ -233,7 +233,7 @@ opens at the broker's default. A conditional default (apply only when no stored 
 the group) belongs on the broker's own subscription descriptor.
 
 Seeking needs a log to seek in. `MemoryBroker::new()` keeps nothing, so the two forms are different
-types: `MemoryBroker::retaining(Retention::Messages(nonzero!(64)))` is the one whose subscriptions
+types: `MemoryBroker::retaining(Retention::Messages(64))` is the one whose subscriptions
 are `Seekable`, and a `start_at(..)` or a `SeekHandle` read only compiles against it. A handler
 repositions its own subscription through the broker's context keys
 (`Ctx(seeker): Ctx<SeekHandle>`, then `seeker.seek(MemoryPosition::sequence(3))`); a position the

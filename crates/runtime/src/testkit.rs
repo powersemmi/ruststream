@@ -315,7 +315,6 @@ pub(crate) mod delivery {
 pub(crate) mod batch {
     use alloc::vec::Vec;
     use core::future::poll_fn;
-    use core::num::NonZeroUsize;
 
     use crate::{BatchStream, BatchSubscriber, FromFramework, OutgoingMessage, Publisher};
     use ruststream::memory::{LogMode, MemoryBroker, MemoryMessage, MemorySubscriber};
@@ -357,8 +356,7 @@ pub(crate) mod batch {
     pub(crate) async fn pull_batch<Log: LogMode>(
         sub: &mut MemorySubscriber<Log>,
     ) -> Vec<MemoryMessage<Log>> {
-        let mut stream =
-            core::pin::pin!(sub.batches(NonZeroUsize::new(64).expect("64 is nonzero")));
+        let mut stream = core::pin::pin!(sub.batches(64));
         let mut slot = Vec::new();
         poll_fn(|cx| stream.as_mut().poll_fill(cx, &mut slot))
             .await

@@ -6,7 +6,6 @@
 
 use std::convert::Infallible;
 use std::future::{Ready, pending, ready};
-use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -80,7 +79,7 @@ fn the_probe_counts_each_mount_once_whatever_its_workers() {
         |b| {
             b.include(subscriber(orders, On(accept)).build())
                 .include(subscriber(audit, On(accept)).build())
-                .workers(Workers::pool(NonZeroUsize::new(3).expect("three")))
+                .workers(Workers::pool(3))
         },
     );
 
@@ -161,9 +160,7 @@ fn a_stream_end_under_fail_fast_stops_every_core_and_run_returns_the_error() {
         });
     line.end();
 
-    let cores = Cores::new(NonZeroUsize::new(2).expect("two"))
-        .unpinned()
-        .without_signals();
+    let cores = Cores::new(2).unpinned().without_signals();
     // Nothing but the stream end can stop it: the caller's own signal never comes.
     let error = app
         .run_until(cores, pending())
@@ -229,7 +226,7 @@ fn a_panicking_handler_fails_the_run_fast() {
             b.include(subscriber(orders, On(async |_| panic!("the handler broke"))).build())
         });
 
-    let cores = Cores::new(NonZeroUsize::MIN).without_signals();
+    let cores = Cores::new(1).without_signals();
     let error = app
         .run_until(cores, pending())
         .expect_err("a handler panic fails fast by default");
@@ -249,7 +246,7 @@ fn a_subscription_that_panics_outside_its_handler_fails_the_run_fast() {
             b.include(subscriber(orders.exploding(), On(accept)).build())
         });
 
-    let cores = Cores::new(NonZeroUsize::MIN).without_signals();
+    let cores = Cores::new(1).without_signals();
     // The signal that ends a healthy run comes late: a failed service must not wait for it.
     let started = Instant::now();
     let error = app
@@ -280,7 +277,7 @@ fn a_loop_that_panics_is_the_answer_of_the_run_when_a_broker_then_refuses_to_clo
         })
         .register_broker(Clinging);
 
-    let cores = Cores::new(NonZeroUsize::MIN).without_signals();
+    let cores = Cores::new(1).without_signals();
     let error = app
         .run_until(cores, time::sleep(SIGNAL_AFTER))
         .expect_err("a panic in the subscription's loop fails the service");

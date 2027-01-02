@@ -14,9 +14,7 @@ use ruststream::memory::local::prelude::{
 };
 use ruststream::runtime::{EmbeddedApp, HandlerOutcome, IntoSource, Mounts};
 use ruststream::testing::embedded::TestApp;
-use ruststream::{
-    BrokerMoves, Deserialized, Outgoing, Serialized, SubscriptionSource, nonzero, subscriber,
-};
+use ruststream::{BrokerMoves, Deserialized, Outgoing, Serialized, SubscriptionSource, subscriber};
 
 /// The board's bus.
 type Bus = LocalMemoryBroker<4>;
@@ -71,7 +69,7 @@ async fn on_job(job: &Job<'_>) -> HandlerOutcome {
 
 #[ruststream::app(runtime = embassy)]
 fn app(bus: Bus) -> EmbeddedApp<impl Mounts> {
-    EmbeddedApp::new().with_broker(bus, |b| b.include(on_job).max_attempts(nonzero!(3u32)))
+    EmbeddedApp::new().with_broker(bus, |b| b.include(on_job).max_attempts(3))
 }
 
 #[test]

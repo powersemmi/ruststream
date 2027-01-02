@@ -6,7 +6,6 @@
 //! the slot it was handed back, grows it past the size, hands a batch over without emptying its
 //! slot, or ends the subscription with messages still in the slot fails here.
 
-use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
@@ -17,12 +16,12 @@ use ruststream_core::{BatchSlot, BatchStream};
 pub(super) struct Reused<'s, Fill, Slot> {
     stream: Pin<&'s mut Fill>,
     slot: Slot,
-    size: NonZeroUsize,
+    size: usize,
 }
 
 impl<'s, Fill, Slot: BatchSlot> Reused<'s, Fill, Slot> {
     /// Reads `stream`, which was opened at `size`.
-    pub(super) fn new(stream: Pin<&'s mut Fill>, size: NonZeroUsize) -> Self {
+    pub(super) fn new(stream: Pin<&'s mut Fill>, size: usize) -> Self {
         Self {
             stream,
             slot: Slot::with_capacity(size),
@@ -45,7 +44,7 @@ where
         let this = &mut *self;
         match this.stream.as_mut().poll_fill(cx, &mut this.slot) {
             Poll::Ready(Some(Ok(()))) => {
-                let mut batch = Vec::with_capacity(this.size.get());
+                let mut batch = Vec::with_capacity(this.size);
                 this.slot.hand_over(&mut batch);
                 assert_eq!(
                     left_in(&mut this.slot, this.size),
@@ -53,7 +52,7 @@ where
                     "a slot that handed its batch over must be empty, so the next batch starts clean",
                 );
                 assert!(
-                    batch.len() <= this.size.get(),
+                    batch.len() <= this.size,
                     "a batch must never carry more than the size it was opened with: got {}, asked {}",
                     batch.len(),
                     this.size,
@@ -82,8 +81,8 @@ where
 }
 
 /// How many messages `slot` still holds, which it hands over and drops.
-fn left_in<Slot: BatchSlot>(slot: &mut Slot, size: NonZeroUsize) -> usize {
-    let mut rest = Vec::with_capacity(size.get());
+fn left_in<Slot: BatchSlot>(slot: &mut Slot, size: usize) -> usize {
+    let mut rest = Vec::with_capacity(size);
     slot.hand_over(&mut rest);
     rest.len()
 }
@@ -92,14 +91,14 @@ fn left_in<Slot: BatchSlot>(slot: &mut Slot, size: NonZeroUsize) -> usize {
 /// (the values a batch lends) before it hands the batch over. Each fill gets a fresh slot.
 pub(super) struct Handed<'s, Fill, Slot> {
     stream: Pin<&'s mut Fill>,
-    size: NonZeroUsize,
+    size: usize,
     /// The slot being filled, which a pending fill keeps its messages in.
     current: Option<Slot>,
 }
 
 impl<'s, Fill, Slot> Handed<'s, Fill, Slot> {
     /// Reads `stream`, which was opened at `size`.
-    pub(super) fn new(stream: Pin<&'s mut Fill>, size: NonZeroUsize) -> Self {
+    pub(super) fn new(stream: Pin<&'s mut Fill>, size: usize) -> Self {
         Self {
             stream,
             size,

@@ -95,7 +95,7 @@ async fn forward_batch(events: &[Event], Out(out): Out<impl Publisher>) -> Handl
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_batch_handler_composes_with_an_out_parameter() {
     // Both events are in the log before the subscription opens, so one batch carries them.
-    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(8)));
+    let broker = MemoryBroker::retaining(Retention::Messages(8));
     let publisher = broker.publisher();
     for id in [4u64, 5] {
         publisher
@@ -106,12 +106,8 @@ async fn a_batch_handler_composes_with_an_out_parameter() {
             .expect("publish");
     }
     let app = RustStream::new(AppInfo::new("out-batch", "0.1.0")).with_broker(broker, |b| {
-        b.include(
-            forward_batch
-                .batch(nonzero!(8))
-                .start_at(MemoryPosition::start()),
-        )
-        .out(DefaultSlot, Publish)
+        b.include(forward_batch.batch(8).start_at(MemoryPosition::start()))
+            .out(DefaultSlot, Publish)
     });
     let tb = TestApp::start(app).await.expect("harness start");
     tb.settle().await.expect("the replayed batch settles");

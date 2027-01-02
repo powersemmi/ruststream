@@ -57,7 +57,7 @@ async fn bpc_relay(orders: &[Order]) -> Vec<Receipt> {
 async fn a_chain_codec_decodes_a_batch_and_leaves_the_replies_their_own() {
     let router = Router::<MemoryBroker>::new()
         .with_codec(CborCodec)
-        .include(bpc_relay.batch(nonzero!(8)))
+        .include(bpc_relay.batch(8))
         .out(Reply, Publish)
         .build();
 
@@ -135,7 +135,7 @@ async fn bl_relay(orders: &[Order]) -> Vec<Receipt> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn app_publish_layer_reaches_router_batch_publishing_handlers() {
     let router = Router::<MemoryBroker>::new()
-        .include(bl_relay.batch(nonzero!(8)))
+        .include(bl_relay.batch(8))
         .out(Reply, Publish)
         .build();
 

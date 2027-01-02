@@ -1,6 +1,6 @@
 //! The runtime collector routers and scopes mount into: type-erased starters plus metadata.
 
-use std::{fmt, num::NonZeroUsize, sync::Arc};
+use std::{fmt, sync::Arc};
 
 use compio::runtime::JoinHandle;
 
@@ -11,7 +11,7 @@ use crate::{
     BatchHandler, BatchSubscriber, BlanketLayer, BoxError, Broker, BuildContext, Connected,
     DispatchFailure, FailurePolicies, Handler, HandlerMetadata, LocalBoxFuture, MountSink, NoRetry,
     Opened, OpenedSubscription, RetryCopies, ScopeDelivery, SendBroker, Subscriber, Workers,
-    open_mounted_subscriber,
+    check_counts, open_mounted_subscriber,
 };
 
 /// A deferred registration: given the broker's connected form (produced by
@@ -85,6 +85,7 @@ impl<B: SendBroker, State: Send + Sync + 'static> MountSink<B, State> for CoreSi
         self.starters.push((
             Box::new(move |_connected, state, scope, tasks, launch| {
                 Box::pin(async move {
+                    check_counts(&name, Workers::sequential(), None, &scope)?;
                     // No descriptor to ask where a copy of a delivery would go, and no mount chain
                     // that can bind one here, so this mount carries no retry path at all.
                     let hosted = Arc::new(Hosted::<Cx, NoRetry>::new(
@@ -134,6 +135,7 @@ impl<B: SendBroker, State: Send + Sync + 'static> MountSink<B, State> for CoreSi
             Box::new(
                 move |connected: Arc<Connected<B>>, state, scope, tasks, launch| {
                     Box::pin(async move {
+                        check_counts(&name, workers, None, &scope)?;
                         let (subscriber, handler, delivery, retry) =
                             open(connected, scope, Arc::clone(&name)).await?;
                         // `BlanketLayer::apply` is an RPITIT whose hidden type borrows the layer, so
@@ -166,7 +168,7 @@ impl<B: SendBroker, State: Send + Sync + 'static> MountSink<B, State> for CoreSi
         meta: HandlerMetadata,
         policies: FailurePolicies,
         workers: Workers,
-        batch_size: NonZeroUsize,
+        batch_size: usize,
         open: Open,
     ) where
         Open: FnOnce(Arc<Connected<B>>, Arc<ScopeDelivery>, Arc<str>) -> Opening + Send + 'static,
@@ -183,6 +185,7 @@ impl<B: SendBroker, State: Send + Sync + 'static> MountSink<B, State> for CoreSi
             Box::new(
                 move |connected: Arc<Connected<B>>, state, scope, tasks, launch| {
                     Box::pin(async move {
+                        check_counts(&name, workers, Some(batch_size), &scope)?;
                         let (subscriber, handler, delivery, retry) =
                             open(connected, scope, Arc::clone(&name)).await?;
                         let failure = DispatchFailure::new(policies, launch.stop.clone());
@@ -235,6 +238,7 @@ impl<B: SendBroker, State: Send + Sync + 'static> MountSink<B, State> for CoreSi
             Box::new(
                 move |connected: Arc<Connected<B>>, state, scope, tasks, launch| {
                     Box::pin(async move {
+                        check_counts(&name, workers, None, &scope)?;
                         let (subscriber, delivery, retry) =
                             open(connected, scope, Arc::clone(&name)).await?;
                         let failure = DispatchFailure::new(policies, launch.stop.clone());
@@ -265,7 +269,7 @@ impl<B: SendBroker, State: Send + Sync + 'static> MountSink<B, State> for CoreSi
         meta: HandlerMetadata,
         policies: FailurePolicies,
         workers: Workers,
-        batch_size: NonZeroUsize,
+        batch_size: usize,
         handler: Body,
         open: Open,
     ) where
@@ -285,6 +289,7 @@ impl<B: SendBroker, State: Send + Sync + 'static> MountSink<B, State> for CoreSi
             Box::new(
                 move |connected: Arc<Connected<B>>, state, scope, tasks, launch| {
                     Box::pin(async move {
+                        check_counts(&name, workers, Some(batch_size), &scope)?;
                         let (subscriber, delivery, retry) =
                             open(connected, scope, Arc::clone(&name)).await?;
                         let failure = DispatchFailure::new(policies, launch.stop.clone());

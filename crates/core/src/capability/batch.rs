@@ -5,7 +5,6 @@
 use alloc::vec::Vec;
 #[cfg(feature = "alloc")]
 use core::mem;
-use core::num::NonZeroUsize;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 
@@ -27,7 +26,6 @@ pub const BATCH_CAPACITY: usize = 16;
 /// ```
 /// # #[cfg(feature = "std")]
 /// # mod demo {
-/// use std::num::NonZeroUsize;
 ///
 /// use ruststream::{BatchSlot, BatchVec};
 ///
@@ -42,8 +40,8 @@ pub const BATCH_CAPACITY: usize = 16;
 /// impl BatchSlot for Page {
 ///     type Message = Claim;
 ///
-///     fn with_capacity(size: NonZeroUsize) -> Self {
-///         Self { ids: Vec::with_capacity(size.get()) }
+///     fn with_capacity(size: usize) -> Self {
+///         Self { ids: Vec::with_capacity(size) }
 ///     }
 ///
 ///     fn hand_over(&mut self, taken: &mut BatchVec<Claim>) {
@@ -86,7 +84,6 @@ pub type BatchVec<T> = heapless::Vec<T, BATCH_CAPACITY>;
 /// # #[cfg(feature = "std")]
 /// # mod demo {
 /// use std::convert::Infallible;
-/// use std::num::NonZeroUsize;
 /// use std::pin::Pin;
 /// use std::task::{Context, Poll};
 ///
@@ -104,10 +101,10 @@ pub type BatchVec<T> = heapless::Vec<T, BATCH_CAPACITY>;
 /// impl BatchSlot for Page {
 ///     type Message = Claim;
 ///
-///     fn with_capacity(size: NonZeroUsize) -> Self {
+///     fn with_capacity(size: usize) -> Self {
 ///         Self {
-///             rows: Vec::with_capacity(size.get()),
-///             claims: Vec::with_capacity(size.get()),
+///             rows: Vec::with_capacity(size),
+///             claims: Vec::with_capacity(size),
 ///         }
 ///     }
 ///
@@ -120,7 +117,7 @@ pub type BatchVec<T> = heapless::Vec<T, BATCH_CAPACITY>;
 /// /// The rows the driver read, waiting to be claimed.
 /// pub struct Fetched {
 ///     waiting: Vec<(u64, String)>,
-///     size: NonZeroUsize,
+///     size: usize,
 /// }
 ///
 /// impl BatchStream<Page> for Fetched {
@@ -135,7 +132,7 @@ pub type BatchVec<T> = heapless::Vec<T, BATCH_CAPACITY>;
 ///         if this.waiting.is_empty() {
 ///             return Poll::Ready(None);
 ///         }
-///         let room = this.size.get().min(this.waiting.len());
+///         let room = this.size.min(this.waiting.len());
 ///         for (id, recipient) in this.waiting.drain(..room) {
 ///             page.rows.push(recipient);
 ///             page.claims.push(Claim(id));
@@ -157,8 +154,10 @@ pub trait BatchSlot: MaybeSend {
 
     /// Allocates a slot with room for `size` messages. Called once per worker, as the
     /// subscription starts.
+    ///
+    /// The runtime never asks for a `size` of zero: it refuses such a mount at startup.
     #[must_use]
-    fn with_capacity(size: NonZeroUsize) -> Self;
+    fn with_capacity(size: usize) -> Self;
 
     /// Moves the batch into `taken`, in order, and leaves the slot empty and ready to be filled
     /// again, with room for a batch.
@@ -178,8 +177,8 @@ pub trait BatchSlot: MaybeSend {
 impl<Message: MaybeSend> BatchSlot for Vec<Message> {
     type Message = Message;
 
-    fn with_capacity(size: NonZeroUsize) -> Self {
-        Self::with_capacity(size.get())
+    fn with_capacity(size: usize) -> Self {
+        Self::with_capacity(size)
     }
 
     fn hand_over(&mut self, taken: &mut Self) {
@@ -221,20 +220,19 @@ pub trait BatchStream<Slot> {
 mod tests {
     use alloc::vec;
     use alloc::vec::Vec;
-    use core::num::NonZeroUsize;
 
     use super::BatchSlot;
 
     #[test]
     fn a_vec_slot_has_room_for_the_batch_size() {
-        let slot = <Vec<u32> as BatchSlot>::with_capacity(NonZeroUsize::new(64).unwrap());
+        let slot = <Vec<u32> as BatchSlot>::with_capacity(64);
         assert!(slot.capacity() >= 64);
         assert_eq!(slot.len(), 0);
     }
 
     #[test]
     fn handing_a_vec_slot_over_trades_storage_so_no_message_moves() {
-        let mut slot = <Vec<u32> as BatchSlot>::with_capacity(NonZeroUsize::new(8).unwrap());
+        let mut slot = <Vec<u32> as BatchSlot>::with_capacity(8);
         slot.extend([3, 1, 2]);
         let filled = slot.as_ptr();
         let mut taken = Vec::with_capacity(8);
@@ -251,7 +249,7 @@ mod tests {
 
     #[test]
     fn handing_a_vec_slot_over_to_a_batch_in_progress_appends_after_it() {
-        let mut slot = <Vec<u32> as BatchSlot>::with_capacity(NonZeroUsize::new(8).unwrap());
+        let mut slot = <Vec<u32> as BatchSlot>::with_capacity(8);
         slot.extend([3, 1]);
         let room = slot.capacity();
         let mut taken = vec![9];

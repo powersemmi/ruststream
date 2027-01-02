@@ -11,7 +11,6 @@ use crate::common;
 use std::convert::Infallible;
 use std::error::Error;
 use std::future::ready;
-use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use carrying::{Row, Rows, UNREADABLE_REASON};
@@ -83,7 +82,7 @@ impl<Log: LogMode> BatchSubscriber for ClaimSubscriber<Log> {
 
     fn batches(
         &mut self,
-        size: NonZeroUsize,
+        size: usize,
     ) -> impl BatchStream<Vec<Claim<Log>>, Error = Infallible> + Send + '_ {
         common::Reading::new(self.0.batches(size), Claim::read)
     }
@@ -210,7 +209,7 @@ fn app<Chain: MountChain<Routes: MountRoutes<MemoryBroker>>>(
 /// A retaining bus that already holds `payloads`, each with the tenant contract: a subscription
 /// opened at the start of its log replays them, so its first batch carries all of them.
 async fn holding(name: &str, payloads: &[&str]) -> Result<MemoryBroker<Retaining>, Box<dyn Error>> {
-    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(32)));
+    let broker = MemoryBroker::retaining(Retention::Messages(32));
     let publisher = broker.publisher();
     for payload in payloads {
         publisher
@@ -356,7 +355,7 @@ async fn tally(orders: &[Order]) -> HandlerOutcome {
 async fn a_decoded_batch_leaves_the_refused_delivery_out() -> Result<(), Box<dyn Error>> {
     let broker = holding("orders", &[r#"{"id":1}"#, UNREADABLE_ORDER, r#"{"id":3}"#]).await?;
     let tb = TestApp::start(replaying(broker, |b| {
-        b.include(tally.batch(nonzero!(8)).start_at(MemoryPosition::start()))
+        b.include(tally.batch(8).start_at(MemoryPosition::start()))
     }))
     .await?;
     tb.settle().await?;
@@ -385,7 +384,7 @@ async fn a_self_deserializing_batch_leaves_the_refused_delivery_out() -> Result<
 {
     let broker = holding("frames", &["first", UNREADABLE_FRAME, "third"]).await?;
     let tb = TestApp::start(replaying(broker, |b| {
-        b.include(weigh.batch(nonzero!(8)).start_at(MemoryPosition::start()))
+        b.include(weigh.batch(8).start_at(MemoryPosition::start()))
     }))
     .await?;
     tb.settle().await?;
@@ -410,11 +409,7 @@ async fn tally_tenants(orders: &[Message<Tenant, Order>]) -> HandlerOutcome {
 async fn a_pair_batch_leaves_the_refused_delivery_out() -> Result<(), Box<dyn Error>> {
     let broker = holding("orders", &[r#"{"id":1}"#, UNREADABLE_ORDER, r#"{"id":3}"#]).await?;
     let tb = TestApp::start(replaying(broker, |b| {
-        b.include(
-            tally_tenants
-                .batch(nonzero!(8))
-                .start_at(MemoryPosition::start()),
-        )
+        b.include(tally_tenants.batch(8).start_at(MemoryPosition::start()))
     }))
     .await?;
     tb.settle().await?;
@@ -445,11 +440,7 @@ async fn a_carried_batch_settles_the_refused_delivery_for_its_reported_error()
 -> Result<(), Box<dyn Error>> {
     let broker = holding("rows", &["1:ann", "2:unreadable", "3:cyd"]).await?;
     let tb = TestApp::start(replaying(broker, |b| {
-        b.include(
-            tally_rows
-                .batch(nonzero!(8))
-                .start_at(MemoryPosition::start()),
-        )
+        b.include(tally_rows.batch(8).start_at(MemoryPosition::start()))
     }))
     .await?;
     tb.settle().await?;

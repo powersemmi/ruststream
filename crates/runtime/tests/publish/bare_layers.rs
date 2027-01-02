@@ -13,7 +13,7 @@ use ruststream::runtime::{
     PublishPipeline,
 };
 use ruststream::testing::TestApp;
-use ruststream::{Deserialized, Serialized, nonzero};
+use ruststream::{Deserialized, Serialized};
 
 use crate::bare_queue::BarePublish;
 use crate::common::{Order, Receipt};
@@ -143,7 +143,7 @@ async fn bare_layers_serve_every_publish_over_an_envelope_with_no_headers() {
         .with_broker(MemoryBroker::new(), |b| {
             b.include(answer)
                 .out(Reply, BarePublish)
-                .include(answer_batch.batch(nonzero!(8)))
+                .include(answer_batch.batch(8))
                 .out(Reply, BarePublish)
                 .include(forward)
                 .out(Forwarded, BarePublish)
@@ -216,7 +216,7 @@ async fn a_header_layer_stays_on_its_router_beside_queues_without_headers() {
                     .include(answer)
                     .build(),
             )
-            .include(answer_batch.batch(nonzero!(8)))
+            .include(answer_batch.batch(8))
             .out(Reply, BarePublish)
             .include(forward)
             .out(Forwarded, BarePublish)

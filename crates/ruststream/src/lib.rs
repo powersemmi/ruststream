@@ -254,7 +254,6 @@ pub use ruststream_core::{DeserializeHeadersError, SerializeHeadersError};
 pub use ruststream_core::{IncomingMessage, OutgoingMessage, Settle};
 pub use ruststream_core::{ReadyHint, Subscriber};
 
-pub use ruststream_core::nonzero;
 #[cfg(feature = "tokio")]
 pub use ruststream_runtime_tokio::{Buffered, BufferedSubscriber};
 

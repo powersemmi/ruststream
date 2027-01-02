@@ -363,7 +363,6 @@ impl ClosedLocalMemoryBroker {
 #[cfg(test)]
 mod tests {
     use core::future::poll_fn;
-    use core::num::NonZeroUsize;
     use core::pin::pin;
 
     use embassy_futures::block_on;
@@ -774,7 +773,7 @@ mod tests {
                     .await
                     .unwrap();
             }
-            let size = NonZeroUsize::new(2).unwrap();
+            let size = 2;
             let mut batch =
                 <LocalMemorySubscriber<4> as BatchSubscriber>::Batch::with_capacity(size);
             let mut batches = pin!(readings.batches(size));
@@ -828,12 +827,12 @@ mod tests {
                 .await
                 .unwrap();
             let publisher = connected.publisher();
-            let size = NonZeroUsize::new(2).unwrap();
+            let size = 2;
             let mut batch =
                 <LocalMemorySubscriber<4> as BatchSubscriber>::Batch::with_capacity(size);
             // The runtime's buffer for the batch, which it allocates once per worker.
             #[cfg(ruststream_alloc)]
-            let mut taken = BatchVec::with_capacity(size.get());
+            let mut taken = BatchVec::with_capacity(size);
             #[cfg(not(ruststream_alloc))]
             let mut taken = BatchVec::new();
 

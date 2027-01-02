@@ -3,7 +3,6 @@
 
 use std::env;
 use std::io;
-use std::num::NonZeroUsize;
 use std::process::ExitCode;
 
 use tokio::runtime::{Builder, Runtime};
@@ -90,7 +89,9 @@ pub enum AppRuntime {
     #[default]
     MultiThread,
     /// A multi-threaded runtime with this many workers (`worker_threads = n`).
-    MultiThreadWorkers(NonZeroUsize),
+    ///
+    /// A count of zero is an error when the runtime is built.
+    MultiThreadWorkers(usize),
     /// A runtime on the thread that calls `main` (`flavor = "current_thread"`).
     CurrentThread,
 }
@@ -100,9 +101,17 @@ impl AppRuntime {
     fn build(self) -> io::Result<Runtime> {
         let mut builder = match self {
             Self::MultiThread => Builder::new_multi_thread(),
+            Self::MultiThreadWorkers(0) => {
+                // Tokio panics on no worker, and a panic would escape the CLI's error report.
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "a multi-threaded runtime needs at least one worker thread: write \
+                     `MultiThreadWorkers(1)` or more, or take `MultiThread`",
+                ));
+            }
             Self::MultiThreadWorkers(count) => {
                 let mut builder = Builder::new_multi_thread();
-                builder.worker_threads(count.get());
+                builder.worker_threads(count);
                 builder
             }
             Self::CurrentThread => Builder::new_current_thread(),
@@ -149,7 +158,6 @@ where
 /// ```no_run
 /// # {
 /// use ruststream::memory::MemoryBroker;
-/// use ruststream::nonzero;
 /// use ruststream::runtime::cli::{AppRuntime, run_main_on};
 /// use ruststream::runtime::{App, AppInfo, RustStream};
 ///
@@ -158,7 +166,7 @@ where
 /// }
 ///
 /// fn main() -> std::process::ExitCode {
-///     run_main_on(AppRuntime::MultiThreadWorkers(nonzero!(2)), app)
+///     run_main_on(AppRuntime::MultiThreadWorkers(2), app)
 /// }
 /// # }
 /// ```
@@ -359,13 +367,13 @@ mod tests {
 
     /// The runtime the generated `main` builds, per `#[ruststream::app]` argument.
     mod runtimes {
+        use std::io;
         use std::sync::{Arc, Barrier, mpsc};
         use std::time::Duration;
 
         use tokio::runtime::RuntimeFlavor;
 
         use super::super::AppRuntime;
-        use ruststream::nonzero;
 
         #[test]
         fn the_default_is_multi_threaded() {
@@ -387,11 +395,24 @@ mod tests {
             );
         }
 
+        #[test]
+        fn a_worker_count_of_zero_is_an_error_not_a_panic() {
+            let error = AppRuntime::MultiThreadWorkers(0)
+                .build()
+                .expect_err("tokio panics on no worker");
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+            assert_eq!(
+                error.to_string(),
+                "a multi-threaded runtime needs at least one worker thread: write \
+                 `MultiThreadWorkers(1)` or more, or take `MultiThread`"
+            );
+        }
+
         /// Three tasks that each hold a worker until all three arrive pass only with three
         /// workers.
         #[test]
         fn a_worker_count_starts_that_many_workers() {
-            let runtime = AppRuntime::MultiThreadWorkers(nonzero!(3))
+            let runtime = AppRuntime::MultiThreadWorkers(3)
                 .build()
                 .expect("the runtime builds");
             assert_eq!(

@@ -1,7 +1,7 @@
 error[E0277]: the subscription `MemorySource` does not lend batches of `Row`
-  --> tests/ui/carried_batch_without_carries.rs:26:11
+  --> tests/ui/carried_batch_without_carries.rs:25:11
    |
-26 |         b.include(handle.batch(nonzero!(8)))
+25 |         b.include(handle.batch(8))
    |           ^^^^^^^ a `&[Row]` handler reads the values this subscription's batches hold
    |
    = help: the trait `ruststream_runtime::batch::carried::SourceCarriesBatch<Row, ConnectedMemoryBroker>` is not implemented for `MemorySource`

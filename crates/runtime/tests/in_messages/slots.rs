@@ -30,7 +30,7 @@ mod batch_slots {
 
     #[tokio::test]
     async fn a_batch_of_a_set_publishes_through_its_slot() -> Result<(), Box<dyn Error>> {
-        let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(8)));
+        let broker = MemoryBroker::retaining(Retention::Messages(8));
         let publisher = broker.publisher();
         publisher
             .message(&Wire(serde_json::to_vec(&OrderCreated { id: 15 })?))
@@ -43,12 +43,8 @@ mod batch_slots {
             .publish()
             .await?;
         let app = RustStream::new(AppInfo::new("bslot", "0.1.0")).with_broker(broker, |b| {
-            b.include(
-                on_batch
-                    .batch(nonzero!(2))
-                    .start_at(MemoryPosition::start()),
-            )
-            .out(DefaultSlot, Publish)
+            b.include(on_batch.batch(2).start_at(MemoryPosition::start()))
+                .out(DefaultSlot, Publish)
         });
         let tb = TestApp::start(app).await?;
         tb.settle().await?;
@@ -119,7 +115,7 @@ mod reply_and_slot {
 
     #[tokio::test]
     async fn a_set_handler_replies_and_publishes_through_its_slot() -> Result<(), Box<dyn Error>> {
-        let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(8)));
+        let broker = MemoryBroker::retaining(Retention::Messages(8));
         let publisher = broker.publisher();
         publisher
             .message(&Wire(serde_json::to_vec(&OrderCreated { id: 21 })?))
@@ -135,11 +131,7 @@ mod reply_and_slot {
             b.include(on_event)
                 .out_reply(Publish)
                 .out(DefaultSlot, Publish)
-                .include(
-                    on_batch
-                        .batch(nonzero!(2))
-                        .start_at(MemoryPosition::start()),
-                )
+                .include(on_batch.batch(2).start_at(MemoryPosition::start()))
                 .out_reply(Publish)
                 .out(DefaultSlot, Publish)
         });

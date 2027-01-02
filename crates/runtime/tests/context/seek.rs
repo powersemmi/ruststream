@@ -17,7 +17,7 @@ use common::{Event, Wire};
 /// Repositioning reads the broker's publish log, so every service here is built on a broker
 /// that keeps one. The window is wider than any run below, so nothing is evicted mid-test.
 fn replaying() -> MemoryBroker<Retaining> {
-    MemoryBroker::retaining(Retention::Messages(nonzero!(32)))
+    MemoryBroker::retaining(Retention::Messages(32))
 }
 
 /// The payload view the byte-level handler below takes: the delivery's bytes, borrowed.

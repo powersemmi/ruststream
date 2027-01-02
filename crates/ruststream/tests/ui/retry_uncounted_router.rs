@@ -1,6 +1,6 @@
 use bare_queue::{BareBroker, Jobs};
 use ruststream::runtime::{AppInfo, HandlerOutcome, Router, RouterDef, RustStream};
-use ruststream::{nonzero, subscriber};
+use ruststream::subscriber;
 use serde::Deserialize;
 
 #[path = "../support/bare_queue.rs"]
@@ -20,7 +20,7 @@ async fn work(order: &Order) -> HandlerOutcome {
 fn orders() -> impl RouterDef<BareBroker> {
     Router::<BareBroker>::new()
         .include(work)
-        .max_attempts(nonzero!(3u32))
+        .max_attempts(3)
         .build()
 }
 

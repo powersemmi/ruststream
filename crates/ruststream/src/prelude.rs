@@ -142,8 +142,6 @@ pub use crate::{
 // The byte buffer and the string only the heap variant has.
 #[cfg(any(ruststream_alloc, feature = "testing"))]
 pub use crate::{BytesMut, Str};
-// The counting macro every `workers(..)` chain writes.
-pub use crate::nonzero;
 
 // The derives sharing a name with their trait come in two ways. `MessageInfo` and `OutSlot`
 // carry both halves at the crate root, so the re-exports above bring the derive along. The

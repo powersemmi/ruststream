@@ -193,7 +193,6 @@ impl<B, Routes, RouteCodec, RouteLayers, Pipe> RouterPipe
 /// ```compile_fail
 /// # use std::convert::Infallible;
 /// # use std::future::ready;
-/// use ruststream::nonzero;
 /// use ruststream::runtime::{Context, HandlerOutcome, Handle, Router, Workers, subscriber};
 /// use ruststream_memory::local::{LocalMemoryBroker, LocalMemorySource};
 /// use ruststream_runtime::{Deserialized, Input, SoloDeserialized};
@@ -211,7 +210,7 @@ impl<B, Routes, RouteCodec, RouteLayers, Pipe> RouterPipe
 /// # }
 /// let routes = Router::<LocalMemoryBroker<4>, _, _, _, _>::local()
 ///     .include(subscriber(LocalMemorySource::new("readings"), Log).build())
-///     .workers(Workers::pool(nonzero!(4)));
+///     .workers(Workers::pool(4));
 /// ```
 ///
 /// Neither does the attribute's `workers(..)` clause:

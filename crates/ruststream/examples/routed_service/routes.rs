@@ -51,7 +51,7 @@ pub(crate) fn payments(metrics: &Metrics) -> impl RouterDef<MemoryBroker, Reposi
     Router::new()
         .layer(metrics.consume_layer())
         .include(payments::process_payment)
-        .include(payments::settle.batch(nonzero!(64)))
+        .include(payments::settle.batch(64))
         .out_reply(TransactionalPublish)
         .transactional()
         .build()

@@ -7,7 +7,6 @@ use ruststream_runtime::{
     subscriber,
 };
 use ruststream_runtime_embassy::{EmbeddedApp, Mounts};
-use ruststream::nonzero;
 
 struct Reading<'a>(&'a [u8]);
 
@@ -42,7 +41,7 @@ fn app(bus: LocalMemoryBroker<4>) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
         b.include(
             subscriber(LocalMemorySource::new("readings"), Log)
-                .threads(nonzero!(2))
+                .threads(2)
                 .build(),
         )
     })

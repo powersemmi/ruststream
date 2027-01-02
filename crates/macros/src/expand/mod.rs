@@ -331,7 +331,7 @@ fn failure_policy_tokens(policy: &FailurePolicyArg) -> TokenStream2 {
 
 /// Renders the `workers(..)` clause as the builder step it expands into, or nothing when the
 /// clause is absent.
-fn workers_step(args: &SubscriberArgs, handler: &Ident, shape: Shape) -> syn::Result<TokenStream2> {
+fn workers_step(args: &SubscriberArgs, shape: Shape) -> syn::Result<TokenStream2> {
     let Some(clause) = &args.workers else {
         return Ok(quote!());
     };
@@ -340,7 +340,7 @@ fn workers_step(args: &SubscriberArgs, handler: &Ident, shape: Shape) -> syn::Re
         count,
         by_key,
     } = clause;
-    let count = workers_count(keyword, count, handler)?;
+    let count = workers_count(keyword, count)?;
     if let Some(marker) = by_key {
         if shape == Shape::Batch {
             return Err(Error::new(
@@ -362,38 +362,21 @@ fn workers_step(args: &SubscriberArgs, handler: &Ident, shape: Shape) -> syn::Re
     Ok(quote!(.apply_workers(::ruststream::runtime::Workers::pool(#count))))
 }
 
-/// Lowers the `workers(..)` count to a `NonZeroUsize`: an integer literal is checked at
-/// expansion (zero is a compile error) and lowered panic-free; any other `usize` expression -
-/// a constant, a static, a function call - is not knowable here, so zero surfaces as a
-/// registration-time panic naming the clause (the startup rung: the value is external input to
-/// the macro).
-fn workers_count(keyword: &Ident, count: &Expr, handler: &Ident) -> syn::Result<TokenStream2> {
+/// Lowers the `workers(..)` count to the `usize` the chain takes. A literal zero is visible at
+/// expansion, so it is a compile error; any other expression passes through as written.
+fn workers_count(keyword: &Ident, count: &Expr) -> syn::Result<TokenStream2> {
     if let Expr::Lit(syn::ExprLit {
         lit: syn::Lit::Int(literal),
         ..
     }) = count
+        && literal.base10_parse::<usize>()? == 0
     {
-        if literal.base10_parse::<usize>()? == 0 {
-            return Err(Error::new(
-                literal.span(),
-                format!("{keyword}(0) is not a policy; the minimum is 1"),
-            ));
-        }
-        // The literal is checked above, so the None arm is unreachable; MIN keeps the
-        // lowering panic-free.
-        return Ok(quote! {
-            match ::core::num::NonZeroUsize::new(#literal) {
-                ::core::option::Option::Some(count) => count,
-                ::core::option::Option::None => ::core::num::NonZeroUsize::MIN,
-            }
-        });
+        return Err(Error::new(
+            literal.span(),
+            format!("{keyword}(0) is not a policy; the minimum is 1"),
+        ));
     }
-    let misconfigured = format!(
-        "{keyword}(..) on subscriber `{handler}` needs a non-zero count; the configured value is 0",
-    );
-    Ok(quote! {
-        ::core::num::NonZeroUsize::new(#count).expect(#misconfigured)
-    })
+    Ok(quote!(#count))
 }
 
 fn handler_parts<'a>(args: &SubscriberArgs, func: &'a ItemFn) -> syn::Result<HandlerParts<'a>> {
@@ -441,7 +424,7 @@ fn handler_parts<'a>(args: &SubscriberArgs, func: &'a ItemFn) -> syn::Result<Han
     // The attribute's settings are the builder calls a user would write at the mount site, and
     // the settings state records which of them are no longer open there. `start_at` comes last:
     // it wraps the source the earlier steps left alone.
-    let workers_step = workers_step(args, &func.sig.ident, shape)?;
+    let workers_step = workers_step(args, shape)?;
     let failure_step = failure_step(args);
     let workers_state = state_marker(args.workers.is_some());
     let failure_state = state_marker(args.on_failure.is_some());
@@ -576,7 +559,6 @@ fn publishing_reply<'a>(
 
 #[cfg(test)]
 mod tests {
-    use proc_macro2::Span;
     use syn::parse_quote;
 
     use super::*;
@@ -589,10 +571,9 @@ mod tests {
     fn keyed_workers_do_not_apply_to_a_batch() {
         let args: SubscriberArgs =
             syn::parse2(quote!("orders", workers(4, by_key))).expect("the arguments parse");
-        let handler = Ident::new("on_orders", Span::call_site());
 
         assert_eq!(
-            refusal(workers_step(&args, &handler, Shape::Batch)),
+            refusal(workers_step(&args, Shape::Batch)),
             "by_key workers order single messages per key; they do not apply to a batch handler"
         );
     }

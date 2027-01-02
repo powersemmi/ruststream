@@ -87,7 +87,7 @@ async fn book(
 fn app(broker: MemoryBroker) -> impl App {
     RustStream::new(AppInfo::new("ledger", "0.1.0")).with_broker(broker, |b| {
         // One transaction per batch, committed before the batch is acked.
-        b.include(confirm.batch(nonzero!(64)))
+        b.include(confirm.batch(64))
             .out_reply(TransactionalPublish)
             .transactional()
             .include(book)

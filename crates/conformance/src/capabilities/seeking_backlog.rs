@@ -1,6 +1,6 @@
 //! The seeking suite with a long backlog behind the seek.
 
-use std::{fmt::Debug, num::NonZeroUsize, pin::pin, time::Duration};
+use std::{fmt::Debug, pin::pin, time::Duration};
 
 use futures::Stream;
 use tokio::time::sleep;
@@ -63,13 +63,12 @@ const LABEL: &str = "seeking_with_backlog";
 /// # async fn run() {
 /// use ruststream::conformance::capabilities;
 /// use ruststream::memory::{MemoryBroker, MemorySource, Retention};
-/// use ruststream::nonzero;
 ///
 /// capabilities::seeking_with_backlog(
-///     || MemoryBroker::retaining(Retention::Messages(nonzero!(1000))),
+///     || MemoryBroker::retaining(Retention::Messages(1000)),
 ///     |name| MemorySource::new(name),
 ///     |broker| broker.publisher(),
-///     nonzero!(1000),
+///     1000,
 /// )
 /// .await;
 /// # }
@@ -85,7 +84,7 @@ pub async fn seeking_with_backlog<B, MkBroker, Src, MkSrc, Pub, MkPub>(
     make_broker: MkBroker,
     make_source: MkSrc,
     make_publisher: MkPub,
-    backlog: NonZeroUsize,
+    backlog: usize,
 ) where
     B: SendBroker,
     MkBroker: Fn() -> B,
@@ -97,7 +96,6 @@ pub async fn seeking_with_backlog<B, MkBroker, Src, MkSrc, Pub, MkPub>(
     Pub: Publisher,
     MkPub: Fn(&Connected<B>) -> Pub,
 {
-    let backlog = backlog.get();
     assert!(
         backlog >= MIN_BACKLOG,
         "{LABEL}: a backlog of at least {MIN_BACKLOG} messages is needed, got {backlog}",

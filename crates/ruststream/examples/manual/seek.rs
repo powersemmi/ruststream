@@ -52,7 +52,7 @@ mod start_at {
     /// Replaying reads what the broker kept, so this one keeps the last 64 entries of every name.
     /// `MemoryBroker::new()` keeps nothing, and a mount that seeks does not compile on it.
     fn broker() -> MemoryBroker<Retaining> {
-        MemoryBroker::retaining(Retention::Messages(nonzero!(64)))
+        MemoryBroker::retaining(Retention::Messages(64))
     }
     // --8<-- [end:retaining]
 
@@ -154,7 +154,7 @@ mod seek {
 
     #[tokio::test]
     async fn the_poisoned_region_is_skipped() -> Result<(), Box<dyn Error>> {
-        let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(64)));
+        let broker = MemoryBroker::retaining(Retention::Messages(64));
         let publisher = broker.publisher();
         for id in [1, POISON, 3, 4] {
             publisher.message(&Job { id }).publish().await?;

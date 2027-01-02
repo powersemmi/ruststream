@@ -4,7 +4,7 @@ use ruststream::memory::MemoryBroker;
 use ruststream::runtime::{
     AppInfo, Context, Handle, HandlerOutcome, Router, RustStream, SubscriberSettings, subscriber,
 };
-use ruststream::{Buffered, nonzero};
+use ruststream::Buffered;
 use serde::Deserialize;
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -30,7 +30,7 @@ fn main() {
     // A name resolves to the memory subscription, which delivers batches of its own.
     let router = Router::<MemoryBroker>::new().include(
         subscriber("orders", Store)
-            .batch(nonzero!(64))
+            .batch(64)
             .map_source(Buffered::new)
             .build(),
     );

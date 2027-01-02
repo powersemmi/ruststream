@@ -129,7 +129,7 @@ mod left_to_right {
     /// handler as one batch.
     #[tokio::test]
     async fn a_batch_mixes_the_variants() -> Result<(), Box<dyn Error>> {
-        let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(8)));
+        let broker = MemoryBroker::retaining(Retention::Messages(8));
         let publisher = broker.publisher();
         publisher
             .message(&Wire(serde_json::to_vec(&OrderCreated { id: 3 })?))
@@ -142,11 +142,7 @@ mod left_to_right {
             .publish()
             .await?;
         let app = RustStream::new(AppInfo::new("ltr", "0.1.0")).with_broker(broker, |b| {
-            b.include(
-                on_batch
-                    .batch(nonzero!(2))
-                    .start_at(MemoryPosition::start()),
-            )
+            b.include(on_batch.batch(2).start_at(MemoryPosition::start()))
         });
         let tb = TestApp::start(app).await?;
         tb.settle().await?;
@@ -679,7 +675,7 @@ mod document {
             .logger(TracingLogger)
             .with_broker(MemoryBroker::new(), |b| {
                 b.include(record_returns)
-                    .max_attempts(nonzero!(2))
+                    .max_attempts(2)
                     .dead_letter("doc.returns.dlq")
             });
         let spec = build_spec(&app);

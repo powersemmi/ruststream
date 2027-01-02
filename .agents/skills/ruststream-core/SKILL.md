@@ -81,7 +81,7 @@ impl Subject {
   returned future is `MaybeSend`, which asks for `Send` when `tokio` or `compio` is in the build
   and for nothing on embassy alone; no forced object safety, erasure lives in `runtime`. Destructors never panic or block.
 - **Compile-time first.** A misuse is rejected by the compiler where the design allows: an enum
-  instead of sibling `bool` / `Option` fields, a newtype or `NonZero*` instead of adjacent
+  instead of sibling `bool` / `Option` fields, a newtype instead of adjacent
   same-typed parameters, a consuming `self` transition or a phase type instead of a "call X before
   Y" rule. Bounds users hit carry `#[diagnostic::on_unimplemented]`. A runtime check stays only
   where the force is external, with a comment naming it.

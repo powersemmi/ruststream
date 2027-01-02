@@ -7,7 +7,6 @@
 use std::convert::Infallible;
 use std::future::ready;
 use std::iter;
-use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -206,11 +205,10 @@ fn per_delivery(workers: Workers, keyed: bool, timer_pending: bool) -> f64 {
 
 #[test]
 fn a_delivery_allocates_nothing_on_core_zero_or_across_the_hand_off() {
-    let two = NonZeroUsize::new(2).expect("two");
     let (driver, bound) = hand_off_bound();
     let sequential = per_delivery(Workers::sequential(), false, false);
-    let threads = per_delivery(Workers::threads(two), false, false);
-    let keyed = per_delivery(Workers::threads_keyed(two), true, false);
+    let threads = per_delivery(Workers::threads(2), false, false);
+    let keyed = per_delivery(Workers::threads_keyed(2), true, false);
     println!(
         "per delivery on the {driver:?} driver: sequential {sequential}, threads(2) {threads}, \
          threads(2) by_key {keyed}"
@@ -231,11 +229,10 @@ fn a_delivery_allocates_nothing_on_core_zero_or_across_the_hand_off() {
 
 #[test]
 fn a_delivery_allocates_nothing_while_a_timer_waits_on_the_core() {
-    let two = NonZeroUsize::new(2).expect("two");
     let (driver, bound) = hand_off_bound();
     let sequential = per_delivery(Workers::sequential(), false, true);
-    let threads = per_delivery(Workers::threads(two), false, true);
-    let keyed = per_delivery(Workers::threads_keyed(two), true, true);
+    let threads = per_delivery(Workers::threads(2), false, true);
+    let keyed = per_delivery(Workers::threads_keyed(2), true, true);
     println!(
         "per delivery on the {driver:?} driver, timer pending: sequential {sequential}, \
          threads(2) {threads}, threads(2) by_key {keyed}"

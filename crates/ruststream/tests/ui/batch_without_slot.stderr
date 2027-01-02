@@ -1,13 +1,13 @@
 error[E0277]: `Page` cannot be a lent batch slot
-  --> tests/ui/batch_without_slot.rs:27:18
+  --> tests/ui/batch_without_slot.rs:26:18
    |
-27 |     type Batch = Page;
+26 |     type Batch = Page;
    |                  ^^^^ a `BatchSubscriber::Batch` is a slot the runtime lends and reuses
    |
 help: the trait `BatchSlot` is not implemented for `Page`
-  --> tests/ui/batch_without_slot.rs:13:1
+  --> tests/ui/batch_without_slot.rs:12:1
    |
-13 | struct Page(Vec<MemoryMessage>);
+12 | struct Page(Vec<MemoryMessage>);
    | ^^^^^^^^^^^
    = note: implement `BatchSlot` for the batch type, or use `Vec<..>` of the subscriber's messages
 help: the following other types implement trait `BatchSlot`

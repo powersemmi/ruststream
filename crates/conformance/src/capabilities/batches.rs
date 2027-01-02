@@ -1,6 +1,6 @@
 //! The batch suites: batching and settlement, and seeking a batch subscription.
 
-use std::{any::type_name, fmt, num::NonZeroUsize};
+use std::{any::type_name, fmt};
 
 use futures::{Stream, StreamExt};
 use tokio::time::timeout;
@@ -76,7 +76,7 @@ pub async fn batches<B, MkBroker, Src, MkSrc, Pub, MkPub>(
     const COUNT: u32 = 10;
     // Smaller than the run, so a broker that ignores the size it is given is caught by the
     // batch-length assertion below rather than by luck of timing.
-    const BATCH: NonZeroUsize = NonZeroUsize::new(3).unwrap();
+    const BATCH: usize = 3;
 
     // A run-time check: a crate whose subscriber declares nothing yet must keep building.
     assert!(
@@ -306,10 +306,9 @@ async fn batch_settles_on_foreign_runtime<Pub, S, Batch, M, E>(
 /// # async fn run() {
 /// use ruststream::conformance::capabilities;
 /// use ruststream::memory::{MemoryBroker, MemorySource, Retention};
-/// use ruststream::nonzero;
 ///
 /// capabilities::batch_seeking(
-///     || MemoryBroker::retaining(Retention::Messages(nonzero!(64))),
+///     || MemoryBroker::retaining(Retention::Messages(64)),
 ///     |name| MemorySource::new(name),
 ///     |broker| broker.publisher(),
 /// )
@@ -335,7 +334,7 @@ pub async fn batch_seeking<B, MkBroker, Src, MkSrc, Pub, MkPub>(
     MkPub: Fn(&Connected<B>) -> Pub,
 {
     const LABEL: &str = "batch_seeking";
-    const BATCH: NonZeroUsize = NonZeroUsize::new(2).unwrap();
+    const BATCH: usize = 2;
 
     let subject = unique_subject("conformance.batch_seeking");
 

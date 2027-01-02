@@ -324,7 +324,7 @@ fn slot_axes() -> impl RouterDef<Bus> {
         .out(Analytics, MemoryPublish)
         .build()
         // A slot-carrying batch names its size like any other batch.
-        .include(subscriber("orders", BatchMirror).batch(nonzero!(8)).build())
+        .include(subscriber("orders", BatchMirror).batch(8).build())
         .out(Analytics, MemoryPublish)
         .build()
         .include(
@@ -363,7 +363,7 @@ fn slot_axes() -> impl RouterDef<Bus> {
             subscriber("orders", BatchGateway)
                 .reply()
                 .to("confirmations")
-                .batch(nonzero!(8))
+                .batch(8)
                 .build(),
         )
         .out(Analytics, MemoryPublish)
@@ -381,16 +381,12 @@ fn slot_axes() -> impl RouterDef<Bus> {
             subscriber("orders", BatchGatewayInContext)
                 .reply()
                 .to("confirmations")
-                .batch(nonzero!(8))
+                .batch(8)
                 .build(),
         )
         .out(Analytics, MemoryPublish)
         .build()
-        .include(
-            subscriber("orders", BatchMirrorInContext)
-                .batch(nonzero!(8))
-                .build(),
-        )
+        .include(subscriber("orders", BatchMirrorInContext).batch(8).build())
         .out(Analytics, MemoryPublish)
         .build()
 }

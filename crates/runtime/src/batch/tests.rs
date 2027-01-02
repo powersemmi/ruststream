@@ -1001,7 +1001,7 @@ where
 }
 
 /// A worker's buffer for the batches of `handler`, as the dispatch loop allocates it.
-pub(super) fn taken_for<H, Slot>(_handler: &H, size: NonZeroUsize) -> H::Taken
+pub(super) fn taken_for<H, Slot>(_handler: &H, size: usize) -> H::Taken
 where
     H: BatchHandler<Slot>,
 {
@@ -1019,7 +1019,7 @@ async fn a_vec_slot_hands_its_batch_over_without_moving_a_delivery() {
     let handler = typed_batch(JsonCodec, |_batch: &[u32], _ctx: &mut Context| {
         ready(HandlerOutcome::ack())
     });
-    let size = NonZeroUsize::new(4).unwrap();
+    let size = 4;
     let mut taken = taken_for::<_, Vec<MemoryMessage>>(&handler, size);
     let spare = taken.deliveries.as_ptr();
     load_with(&handler, &mut taken, &mut slot);
@@ -1034,7 +1034,7 @@ async fn a_vec_slot_hands_its_batch_over_without_moving_a_delivery() {
     assert_eq!(payloads, [b"0", b"1", b"2"]);
     assert_eq!(slot.len(), 0);
     assert_eq!(slot.as_ptr(), spare);
-    assert!(slot.capacity() >= size.get());
+    assert!(slot.capacity() >= size);
     for msg in taken.deliveries {
         Settle::ack(msg).await.unwrap();
     }

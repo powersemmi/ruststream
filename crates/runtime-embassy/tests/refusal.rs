@@ -51,7 +51,7 @@ use ruststream::runtime::{
 use ruststream::runtime::{
     Control, EmbeddedApp, HandlerOutcome, MountSteps, Mounts, RunError, SubscriberSettings,
 };
-use ruststream::{AddressedCopies, Bare, Counted, Deserialized, nonzero, subscriber};
+use ruststream::{AddressedCopies, Bare, Counted, Deserialized, subscriber};
 #[cfg(feature = "alloc")]
 use ruststream::{FromFramework, OutgoingFor, PairError, PublishOutcome, PublishPolicy};
 #[cfg(feature = "alloc")]
@@ -147,7 +147,7 @@ async fn on_restarting_dead(job: &Job<'_>) -> HandlerOutcome {
 fn restarting(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
         b.include(on_restarting)
-            .max_attempts(nonzero!(3u32))
+            .max_attempts(3)
             .dead_letter("bus/restarting.dead")
             .out_retry(LocalMemoryPublish)
             .retry_capacity::<1>()
@@ -331,7 +331,7 @@ routed_reply!(reply_by_name, Trace, answer, ByNamePublish);
 routed_reply!(
     batch_reply_by_name,
     Trace,
-    answer_batch.batch(nonzero!(2)),
+    answer_batch.batch(2),
     ByNamePublish
 );
 #[cfg(feature = "alloc")]
@@ -376,7 +376,7 @@ where
 {
     EmbeddedApp::new().with_broker(bus, |b| {
         b.publish_layer(layer)
-            .include(on_named_batch.batch(nonzero!(2)))
+            .include(on_named_batch.batch(2))
             .out_retry(ByNamePublish)
             .to("bare.later")
             .retry_capacity::<2>()
@@ -586,13 +586,13 @@ fn slot_with_headers(bus: Bus) -> EmbeddedApp<impl Mounts> {
 fn header_counts(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
         b.include(on_uncounted)
-            .max_attempts(nonzero!(3u32))
+            .max_attempts(3)
             .retry_capacity::<1>()
-            .include(on_uncounted_batch.batch(nonzero!(1)))
-            .max_attempts(nonzero!(3u32))
+            .include(on_uncounted_batch.batch(1))
+            .max_attempts(3)
             .retry_capacity::<1>()
-            .include(on_uncounted_named_batch.batch(nonzero!(1)))
-            .max_attempts(nonzero!(3u32))
+            .include(on_uncounted_named_batch.batch(1))
+            .max_attempts(3)
             .out_retry(LocalMemoryPublish)
             .retry_capacity::<1>()
             .include(see_default)
@@ -604,15 +604,15 @@ fn header_counts(bus: Bus) -> EmbeddedApp<impl Mounts> {
 fn by_default(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(ByNameBroker(bus), |b| {
         b.include(on_by_default)
-            .max_attempts(nonzero!(3u32))
+            .max_attempts(3)
             .retry_capacity::<1>()
     })
 }
 
 fn batch_by_default(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(ByNameBroker(bus), |b| {
-        b.include(on_batch_by_default.batch(nonzero!(2)))
-            .max_attempts(nonzero!(3u32))
+        b.include(on_batch_by_default.batch(2))
+            .max_attempts(3)
             .retry_capacity::<2>()
     })
 }
@@ -620,7 +620,7 @@ fn batch_by_default(bus: Bus) -> EmbeddedApp<impl Mounts> {
 fn named(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
         b.include(on_named)
-            .max_attempts(nonzero!(3u32))
+            .max_attempts(3)
             .out_retry(ByNamePublish)
             .to("bare.later")
             .retry_capacity::<1>()
@@ -629,18 +629,60 @@ fn named(bus: Bus) -> EmbeddedApp<impl Mounts> {
 
 fn named_batch(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
-        b.include(on_named_batch.batch(nonzero!(2)))
-            .max_attempts(nonzero!(3u32))
+        b.include(on_named_batch.batch(2))
+            .max_attempts(3)
             .out_retry(ByNamePublish)
             .to("bare.later")
             .retry_capacity::<2>()
     })
 }
 
+/// A batch of nothing and a message delivered no times.
+#[cfg(feature = "alloc")]
+fn no_batch(bus: Bus) -> EmbeddedApp<impl Mounts> {
+    EmbeddedApp::new().with_broker(bus, |b| {
+        b.include(on_named_batch.batch(0)).retry_capacity::<1>()
+    })
+}
+
+#[cfg(feature = "alloc")]
+fn no_delivery(bus: Bus) -> EmbeddedApp<impl Mounts> {
+    EmbeddedApp::new().with_broker(bus, |b| {
+        b.include(on_named).max_attempts(0).retry_capacity::<1>()
+    })
+}
+
+#[cfg(feature = "alloc")]
+async fn check_zero_counts(stand: &'static Stand) {
+    let [first, second] = &stand.zeros;
+
+    let outcome = refusal(no_batch(Bus::new()), first).await;
+    assert_eq!(
+        outcome.as_deref(),
+        Some(
+            "subscription `bus/batches`: `batch(0)` cannot be applied: a batch holds at least \
+             one message"
+        ),
+        "the refusal of the batch"
+    );
+    passed("a batch of nothing is refused");
+
+    let outcome = refusal(no_delivery(Bus::new()), second).await;
+    assert_eq!(
+        outcome.as_deref(),
+        Some(
+            "subscription `bus/jobs`: `max_attempts(0)` cannot be applied: a message is \
+             delivered at least once; write 1 to deliver it once and no more"
+        ),
+        "the refusal of the cap"
+    );
+    passed("a message delivered no times is refused");
+}
+
 fn fresh(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
         b.include(on_fresh)
-            .max_attempts(nonzero!(3u32))
+            .max_attempts(3)
             .out_retry(BarePublish)
             .retry_capacity::<1>()
     })
@@ -649,7 +691,7 @@ fn fresh(bus: Bus) -> EmbeddedApp<impl Mounts> {
 fn bare_fresh(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
         b.include(on_bare_fresh)
-            .max_attempts(nonzero!(3u32))
+            .max_attempts(3)
             .out_retry(LocalMemoryPublish)
             .retry_capacity::<1>()
     })
@@ -658,7 +700,7 @@ fn bare_fresh(bus: Bus) -> EmbeddedApp<impl Mounts> {
 fn counted(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
         b.include(on_counted)
-            .max_attempts(nonzero!(3u32))
+            .max_attempts(3)
             .out_retry(BarePublish)
             .retry_capacity::<1>()
     })
@@ -697,7 +739,7 @@ async fn see_once_dead(job: &Job<'_>) -> HandlerOutcome {
 fn once(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
         b.include(on_once_cap)
-            .max_attempts(nonzero!(1u32))
+            .max_attempts(1)
             .out_retry(ByNamePublish)
             .to("bare.once.dead")
             .retry_capacity::<1>()
@@ -706,7 +748,7 @@ fn once(bus: Bus) -> EmbeddedApp<impl Mounts> {
             .out_retry(BarePublish)
             .retry_capacity::<1>()
             .include(on_once_both)
-            .max_attempts(nonzero!(1u32))
+            .max_attempts(1)
             .dead_letter("bare.once.dead")
             .out_retry(ByNamePublish)
             .to("bare.once.dead")
@@ -723,7 +765,7 @@ async fn on_twice(job: &Job<'_>) -> HandlerOutcome {
 fn twice(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
         b.include(on_twice)
-            .max_attempts(nonzero!(2u32))
+            .max_attempts(2)
             .out_retry(LocalMemoryPublish)
             .retry_capacity::<1>()
     })
@@ -734,6 +776,8 @@ struct Stand {
     once_bus: Bus,
     twice: Control,
     refused: [Control; 6],
+    #[cfg(feature = "alloc")]
+    zeros: [Control; 2],
     #[cfg(feature = "alloc")]
     slots: [Control; 2],
     #[cfg(feature = "alloc")]
@@ -1187,9 +1231,9 @@ two_mounts!(two_replies, |b| b
 #[cfg(feature = "alloc")]
 two_mounts!(two_batch_replies, |b| b
     .publish_layer(Trace)
-    .include(late_batch_a.batch(nonzero!(2)))
+    .include(late_batch_a.batch(2))
     .out_reply(LatePublish)
-    .include(late_batch_b.batch(nonzero!(2)))
+    .include(late_batch_b.batch(2))
     .out_reply(LatePublish));
 #[cfg(feature = "alloc")]
 two_mounts!(two_ready_replies, |b| b
@@ -1202,13 +1246,13 @@ two_mounts!(two_ready_replies, |b| b
 two_mounts!(two_dead_letters, |b| b
     .publish_layer(Trace)
     .include(spent_a)
-    .max_attempts(nonzero!(1u32))
+    .max_attempts(1)
     .dead_letter("late.dead")
     .out_retry(LatePublish)
     .to("bus/later")
     .retry_capacity::<1>()
     .include(spent_b)
-    .max_attempts(nonzero!(1u32))
+    .max_attempts(1)
     .dead_letter("late.dead")
     .out_retry(LatePublish)
     .to("bus/later")
@@ -1216,14 +1260,14 @@ two_mounts!(two_dead_letters, |b| b
 #[cfg(feature = "alloc")]
 two_mounts!(two_batch_dead_letters, |b| b
     .publish_layer(Trace)
-    .include(spent_batch_a.batch(nonzero!(2)))
-    .max_attempts(nonzero!(1u32))
+    .include(spent_batch_a.batch(2))
+    .max_attempts(1)
     .dead_letter("late.dead")
     .out_retry(LatePublish)
     .to("bus/later")
     .retry_capacity::<2>()
-    .include(spent_batch_b.batch(nonzero!(2)))
-    .max_attempts(nonzero!(1u32))
+    .include(spent_batch_b.batch(2))
+    .max_attempts(1)
     .dead_letter("late.dead")
     .out_retry(LatePublish)
     .to("bus/later")
@@ -1296,6 +1340,8 @@ async fn drive(stand: &'static Stand) {
     check_restarting(stand).await;
     check_header_counts(stand).await;
     check_refusals(stand).await;
+    #[cfg(feature = "alloc")]
+    check_zero_counts(stand).await;
     check_one_attempt(stand).await;
     #[cfg(feature = "alloc")]
     check_slots(stand).await;
@@ -1319,6 +1365,8 @@ fn main() {
         once_bus: Bus::new(),
         twice: Control::new(),
         refused: [const { Control::new() }; 6],
+        #[cfg(feature = "alloc")]
+        zeros: [const { Control::new() }; 2],
         #[cfg(feature = "alloc")]
         slots: [const { Control::new() }; 2],
         #[cfg(feature = "alloc")]

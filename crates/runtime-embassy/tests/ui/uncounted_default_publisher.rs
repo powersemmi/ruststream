@@ -5,7 +5,7 @@ mod bare;
 
 use bare::{BareBroker, Jobs};
 use ruststream::runtime::{EmbeddedApp, HandlerOutcome, MountSteps, Mounts};
-use ruststream::{Deserialized, nonzero, subscriber};
+use ruststream::{Deserialized, subscriber};
 
 #[derive(Deserialized)]
 struct Job<'a>(&'a [u8]);
@@ -20,7 +20,7 @@ async fn on_job(job: &Job<'_>) -> HandlerOutcome {
 fn app(bus: BareBroker) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
         b.include(on_job)
-            .max_attempts(nonzero!(3u32))
+            .max_attempts(3)
             .retry_capacity::<1>()
     })
 }

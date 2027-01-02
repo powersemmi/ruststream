@@ -178,8 +178,6 @@ streams to it. The size is the registration's `batch(n)`; the deadline that clos
 is the crate's own, set from the descriptor.
 
 ```rust
-use std::num::NonZeroUsize;
-
 use futures::Stream;
 use ruststream::{BatchStream, BatchSubscriber, BufferedSubscriber, Subscriber};
 
@@ -209,7 +207,7 @@ impl BatchSubscriber for MySubscriber {
 
     fn batches(
         &mut self,
-        size: NonZeroUsize,
+        size: usize,
     ) -> impl BatchStream<Self::Batch, Error = MyError> + Send + '_ {
         self.buffered.batches(size)
     }
@@ -265,10 +263,10 @@ with `Vec`'s own `hand_over`, which trades storage instead of moving each delive
 impl BatchSlot for Page {
     type Message = Claim;
 
-    fn with_capacity(size: NonZeroUsize) -> Self {
+    fn with_capacity(size: usize) -> Self {
         Self {
-            rows: Vec::with_capacity(size.get()),
-            claims: Vec::with_capacity(size.get()),
+            rows: Vec::with_capacity(size),
+            claims: Vec::with_capacity(size),
         }
     }
 
@@ -462,7 +460,9 @@ The [`map_source` example on docs.rs](https://docs.rs/ruststream/latest/ruststre
 A step that depends on a core setting reads it off the builder rather than taking it again:
 `dispatch()` (a `Workers` with `count()`, `by_key()`, `placement()`), `batch_size()` (`None` until
 `batch(n)`), `subscription_name()`. It sees each value as fixed when the step is called: the
-attribute's settings always, a mount-site one only when chained before the step.
+attribute's settings always, a mount-site one only when chained before the step. A mount step runs
+before the startup check, so `batch_size()` and `dispatch().count()` may read zero there; do not
+divide by them.
 
 One core setting changes the source type rather than a state slot: `start_at(..)` wraps your
 descriptor in `StartAt<MySubscribeOptions, Position>`, and your methods fall out of scope on every

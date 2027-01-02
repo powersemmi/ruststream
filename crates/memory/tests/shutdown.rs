@@ -25,7 +25,7 @@ use ruststream::testing::TestApp;
 use ruststream::{
     AckError, BatchStream, BatchSubscriber, Broker, BytesMut, ConnectedBroker, Deserialized,
     FromFramework, FromRef, IncomingMessage, Outgoing, OutgoingMessage, Publisher, Seekable,
-    Seeker, Settle, Subscribe, Subscriber, SubscriptionSource, nonzero, subscriber,
+    Seeker, Settle, Subscribe, Subscriber, SubscriptionSource, subscriber,
 };
 use serde::{Deserialize, Serialize};
 use tokio::runtime::Handle;
@@ -36,7 +36,7 @@ const DELAY: Duration = Duration::from_secs(5);
 const DEADLINE: Duration = Duration::from_secs(60);
 
 fn retaining() -> MemoryBroker<Retaining> {
-    MemoryBroker::retaining(Retention::Messages(nonzero!(64)))
+    MemoryBroker::retaining(Retention::Messages(64))
 }
 
 async fn publish(publisher: &impl Publisher<Payload = ruststream::Take>, name: &str, body: &[u8]) {
@@ -105,7 +105,7 @@ async fn an_idle_reader_ends<Log: LogMode>(bus: MemoryBroker<Log>) {
         );
     });
     let batch_reader = tokio::spawn(async move {
-        let mut stream = pin!(batched.batches(nonzero!(8)));
+        let mut stream = pin!(batched.batches(8));
         let mut slot = Vec::new();
         let step = poll_fn(|cx| stream.as_mut().poll_fill(cx, &mut slot)).await;
         assert!(step.is_none(), "the batch stream of a shut-down bus ends");
@@ -154,7 +154,7 @@ async fn queued_first_then_the_end<Log: LogMode>(bus: MemoryBroker<Log>) {
     );
     assert!(next(&mut stream).await.is_none(), "the end stays the end");
 
-    let mut groups = pin!(batched.batches(nonzero!(8)));
+    let mut groups = pin!(batched.batches(8));
     let batch: Vec<MemoryMessage<Log>> = filled(&mut groups).await.unwrap();
     assert_eq!(batch.len(), 2, "the batch holds what was queued");
     for message in batch {
@@ -185,7 +185,7 @@ async fn retries_are_refused<Log: LogMode>(bus: MemoryBroker<Log>) {
     for _ in 0..4 {
         held.push(next(&mut stream).await.unwrap().unwrap());
     }
-    let mut groups = pin!(batched.batches(nonzero!(8)));
+    let mut groups = pin!(batched.batches(8));
     let batch: Vec<MemoryMessage<Log>> = filled(&mut groups).await.unwrap();
     assert_eq!(batch.len(), 4, "every delivery is held");
     shut_down(&bus).await;
@@ -392,9 +392,7 @@ async fn a_retry_under_the_harness_does_not_come_back<Log: LogMode>(
     let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
         .on_startup(async move |()| Ok::<_, Infallible>(state))
         .with_broker(bus.clone(), |b| {
-            b.include(retries)
-                .max_attempts(nonzero!(2u32))
-                .include(retries_later)
+            b.include(retries).max_attempts(2).include(retries_later)
         });
     let tb = TestApp::start(app).await?;
     let broker = tb.broker::<MemoryBroker<Log>>();

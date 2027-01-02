@@ -96,7 +96,7 @@ fn app() -> impl App {
         .on_startup(async move |()| Ok::<_, Infallible>(AppState { db: Db }))
         .with_broker(MemoryBroker::new(), |b| {
             b.include(place)
-                .max_attempts(nonzero!(5u32))
+                .max_attempts(5)
                 .dead_letter("orders.dead")
                 .out(Audit, Publish)
         })
@@ -134,7 +134,7 @@ A mount site imports the broker's prelude (`use ruststream_nats::prelude::*;`,
 `use ruststream::memory::prelude::*;`). A file holding only handler bodies imports
 `use ruststream::prelude::*;`. Name codecs (`ruststream::codec`) and the optional feature modules
 (`testing`, `asyncapi`, `metrics`, `logging`, `otel`) explicitly. Everything else, `Router`,
-`DefaultSlot`, `FailurePolicies`, `nonzero!` and the derives included, rides the glob.
+`DefaultSlot`, `FailurePolicies` and the derives included, rides the glob.
 
 ### The app selects the logger
 
@@ -174,7 +174,7 @@ returns the reply, or `Result<Reply, HandlerOutcome>` to choose the settlement. 
 
 `b.include(handler)` is the one mounting call, and the `with_broker` closure returns the chain it
 opens: `|b| b.include(a).include(b)`. The cap and the dead letter follow `include`:
-`.max_attempts(nonzero!(5u32)).dead_letter("orders.dead")`. Publish policies are named after it:
+`.max_attempts(5).dead_letter("orders.dead")`. Publish policies are named after it:
 `.out_reply(policy)`, `.out(Marker, policy)`, `.out_retry(policy)`, and the next `.include(..)`
 follows directly. Chain nothing and the broker's default policy is used. A broker the service only
 publishes to returns the scope as it is, `|b| b`. `b.after_startup(..)` and
@@ -200,7 +200,7 @@ destination and the call site writes no `.to(..)`; a type naming nothing takes
 
 `#[subscriber("images.resize", threads(8))]` gives a computing handler eight dedicated threads.
 Do not call `spawn_blocking` or `rayon` inside a handler. `workers(16)` is concurrency for handlers
-that wait on I/O. A batch size is mount-site only: `b.include(flush.batch(nonzero!(64)))`.
+that wait on I/O. A batch size is mount-site only: `b.include(flush.batch(64))`.
 
 ### The codec is a property of the mount site
 
@@ -217,12 +217,11 @@ carries a codec, and an attribute has no `codec(..)` clause.
 | `async fn app()` or `#[tokio::main]` | `#[ruststream::app] fn app() -> impl App`; async setup in `on_startup` |
 | `RustStream::new(broker)` | `RustStream::new(AppInfo::new(name, version)).with_broker(broker, \|b\| b.include(..))` |
 | `msg.ack().await` in a handler | return a `HandlerOutcome` |
-| `.max_attempts(5)` | `.max_attempts(nonzero!(5u32))` |
 | `.dead_letter(NatsPublish::new(..))` | `.dead_letter("orders.dead")`: a destination name |
 | `Inject<Db>`, `.state(db)` | `#[derive(FromRef)]` state from `on_startup`, `State<Db>` |
 | `audit: Out<Audit>` | `Out(audit): Out<impl Publisher, Audit>` and `.out(Audit, Publish)` |
 | `\|b\| { b.include(h); }` | `\|b\| b.include(h)`: the closure returns the chain |
-| `#[subscriber("t", batch(64))]` | `b.include(handler.batch(nonzero!(64)))` |
+| `#[subscriber("t", batch(64))]` | `b.include(handler.batch(64))` |
 | `println!` | `tracing` |
 
 ## Where the knowledge lives

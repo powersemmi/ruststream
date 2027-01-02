@@ -6,7 +6,6 @@ use core::convert::Infallible;
 use core::fmt;
 use core::future::ready;
 use core::mem;
-use core::num::NonZeroUsize;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 
@@ -300,10 +299,7 @@ impl<const CAP: usize> ReadyHint for DeliveriesWaiting<CAP> {
 impl<const CAP: usize> BatchSubscriber for LocalMemorySubscriber<CAP> {
     type Batch = Vec<LocalMemoryMessage<CAP>>;
 
-    fn batches(
-        &mut self,
-        size: NonZeroUsize,
-    ) -> impl BatchStream<Self::Batch, Error = Self::Error> + '_ {
+    fn batches(&mut self, size: usize) -> impl BatchStream<Self::Batch, Error = Self::Error> + '_ {
         Batches {
             subscriber: self,
             size,
@@ -333,7 +329,7 @@ impl<const CAP: usize> Stream for Deliveries<'_, CAP> {
 /// already waits, up to the batch size, in the same poll.
 struct Batches<'a, const CAP: usize> {
     subscriber: &'a LocalMemorySubscriber<CAP>,
-    size: NonZeroUsize,
+    size: usize,
 }
 
 impl<const CAP: usize> BatchStream<Vec<LocalMemoryMessage<CAP>>> for Batches<'_, CAP> {
@@ -352,7 +348,7 @@ impl<const CAP: usize> BatchStream<Vec<LocalMemoryMessage<CAP>>> for Batches<'_,
             return Poll::Ready(None);
         };
         slot.push(subscriber.message(first));
-        while slot.len() < self.size.get() {
+        while slot.len() < self.size {
             let Some(next) = subscriber.subscription.try_next() else {
                 break;
             };
@@ -698,7 +694,7 @@ mod tests {
             for payload in [b"a", b"b", b"c"] {
                 publish(&connected, "cmd", payload).await;
             }
-            let mut batches = pin!(subscriber.batches(NonZeroUsize::new(2).unwrap()));
+            let mut batches = pin!(subscriber.batches(2));
             let first = filled(&mut batches).unwrap();
             let second = filled(&mut batches).unwrap();
             let sizes = [first.len(), second.len()];

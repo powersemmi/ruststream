@@ -188,7 +188,7 @@ pub(crate) fn routes<G: PaymentProvider>() -> impl RouterDef<MemoryBroker, Shop<
                 .reply()
                 .build(),
         )
-        .max_attempts(nonzero!(5u32))
+        .max_attempts(5)
         .dead_letter("payments.dead")
         .out_reply(Publish)
         .codec(INTERNAL)

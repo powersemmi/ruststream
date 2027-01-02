@@ -137,7 +137,7 @@ mod error_continuation {
             .with_broker(MemoryBroker::new(), |b| {
                 // The first attempt is the cap, so this retry becomes a dead letter.
                 b.include(subscriber("payments", Reconcile).build())
-                    .max_attempts(nonzero!(1u32))
+                    .max_attempts(1)
                     .dead_letter("payments.dead")
                     .out_retry(Publish)
             })
@@ -321,14 +321,10 @@ mod batch_error {
             .publish_layer(BrokerDown)
             .with_broker(broker, |b| {
                 // The first attempt is the cap, so each retry becomes a dead letter.
-                b.include(
-                    subscriber("payments", ReconcileAll)
-                        .batch(nonzero!(2))
-                        .build(),
-                )
-                .max_attempts(nonzero!(1u32))
-                .dead_letter("payments.dead")
-                .out_retry(Publish)
+                b.include(subscriber("payments", ReconcileAll).batch(2).build())
+                    .max_attempts(1)
+                    .dead_letter("payments.dead")
+                    .out_retry(Publish)
             })
     }
 

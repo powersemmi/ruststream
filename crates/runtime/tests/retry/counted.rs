@@ -20,7 +20,7 @@ use ruststream::runtime::{
 use ruststream::testing::TestApp;
 use ruststream::{
     AddressedCopies, Bare, Buffered, Counted, CountsDeliveries, NamedCopies, RedeliveryAddress,
-    RedeliveryAddressed, StartAt, Subscribe, Subscriber, SubscriptionSource, nonzero, subscriber,
+    RedeliveryAddressed, StartAt, Subscribe, Subscriber, SubscriptionSource, subscriber,
 };
 
 const RETRY_DELAY: Duration = Duration::from_secs(5);
@@ -132,7 +132,7 @@ async fn a_counted_descriptor_retries_and_dead_letters_as_an_addressed_one() {
     let app =
         RustStream::new(AppInfo::new("counted", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(never_ready)
-                .max_attempts(nonzero!(3u32))
+                .max_attempts(3)
                 .dead_letter("parcels.dead")
         });
     let tb = TestApp::start(app).await.expect("startup failed");
@@ -271,19 +271,16 @@ async fn refusal(app: RustStream) -> String {
 }
 
 fn retaining() -> MemoryBroker<Retaining> {
-    MemoryBroker::retaining(Retention::Messages(nonzero!(8)))
+    MemoryBroker::retaining(Retention::Messages(8))
 }
 
 #[tokio::test]
 async fn a_wrapping_descriptor_is_refused_in_the_uncounted_mode_of_the_wrapped_one() {
     let info = || AppInfo::new("counted", "0.1.0");
-    let buffered = RustStream::new(info()).with_broker(retaining(), |b| {
-        b.include(batched.batch(nonzero!(8)))
-            .max_attempts(nonzero!(3u32))
-    });
-    let start_at = RustStream::new(info()).with_broker(retaining(), |b| {
-        b.include(replayed).max_attempts(nonzero!(3u32))
-    });
+    let buffered = RustStream::new(info())
+        .with_broker(retaining(), |b| b.include(batched.batch(8)).max_attempts(3));
+    let start_at =
+        RustStream::new(info()).with_broker(retaining(), |b| b.include(replayed).max_attempts(3));
 
     for (wrapper, app) in [("Buffered", buffered), ("StartAt", start_at)] {
         let error = refusal(app).await;
@@ -291,8 +288,7 @@ async fn a_wrapping_descriptor_is_refused_in_the_uncounted_mode_of_the_wrapped_o
     }
 
     let app = RustStream::new(info()).with_broker(retaining(), |b| {
-        b.include(counting.batch(nonzero!(8)))
-            .max_attempts(nonzero!(3u32))
+        b.include(counting.batch(8)).max_attempts(3)
     });
     TestApp::start(app).await.expect("startup failed");
 }
@@ -303,11 +299,11 @@ async fn a_cap_on_the_memory_broker_holds_with_no_header_anywhere() {
     let app =
         RustStream::new(AppInfo::new("counted", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(not_yet)
-                .max_attempts(nonzero!(3u32))
+                .max_attempts(3)
                 .dead_letter("bins.now.dead")
                 .out_retry(BarePublish)
                 .include(not_yet_later)
-                .max_attempts(nonzero!(3u32))
+                .max_attempts(3)
                 .dead_letter("bins.later.dead")
                 .out_retry(BarePublish)
         });

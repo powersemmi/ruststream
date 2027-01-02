@@ -195,13 +195,10 @@ async fn routed_batch(orders: &[Order]) -> Vec<Receipt> {
 /// replies as well.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_publishers_base_headers_reach_a_batch_reply() {
-    let app = RustStream::new(AppInfo::new("reply-wiring", "0.1.0")).with_broker(
-        MemoryBroker::new(),
-        |b| {
-            b.include(routed_batch.batch(nonzero!(8)))
-                .out(Reply, RoutePublish)
-        },
-    );
+    let app = RustStream::new(AppInfo::new("reply-wiring", "0.1.0"))
+        .with_broker(MemoryBroker::new(), |b| {
+            b.include(routed_batch.batch(8)).out(Reply, RoutePublish)
+        });
     let tb = TestApp::start(app).await.expect("harness start");
 
     tb.message(&Order { id: 6 })
@@ -344,7 +341,7 @@ impl<Log: LogMode> PublishPolicy<ConnectedMemoryBroker<Log>> for JournaledPublis
 /// inside it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_batch_reply_commits_its_transaction() {
-    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(8)));
+    let broker = MemoryBroker::retaining(Retention::Messages(8));
     let publisher = broker.publisher();
     for id in [11u64, 12, 13] {
         publisher
@@ -357,13 +354,9 @@ async fn a_batch_reply_commits_its_transaction() {
     let policy = JournaledPublish::default();
     let begins = Arc::clone(&policy.begins);
     let app = RustStream::new(AppInfo::new("reply-wiring", "0.1.0")).with_broker(broker, |b| {
-        b.include(
-            confirm_batch
-                .batch(nonzero!(8))
-                .start_at(MemoryPosition::start()),
-        )
-        .out(Reply, policy)
-        .transactional()
+        b.include(confirm_batch.batch(8).start_at(MemoryPosition::start()))
+            .out(Reply, policy)
+            .transactional()
     });
     let tb = TestApp::start(app).await.expect("harness start");
     tb.settle().await.expect("the replayed batch settles");
@@ -418,7 +411,7 @@ async fn a_reply_and_slot_chain_keeps_the_reply_only_steps() {
     let app = RustStream::new(AppInfo::new("reply-wiring", "0.1.0")).with_broker(
         MemoryBroker::new(),
         |b| {
-            b.include(confirm_and_journal.batch(nonzero!(8)))
+            b.include(confirm_and_journal.batch(8))
                 .out(Reply, JournaledPublish::default())
                 .batch_transform(for_batch(Stamp))
                 .transactional()

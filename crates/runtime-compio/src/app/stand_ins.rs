@@ -106,7 +106,6 @@ impl<Layers, State, Pipeline, Phase> RustStream<Layers, State, Pipeline, Phase> 
 mod tests {
     use std::convert::Infallible;
     use std::future::ready;
-    use std::num::NonZeroUsize;
 
     use ruststream_memory::{MemoryBroker, MemorySource};
     use ruststream_runtime::{
@@ -147,12 +146,11 @@ mod tests {
 
     #[test]
     fn a_stand_in_is_placed_and_not_described() {
-        let two = NonZeroUsize::new(2).expect("two is not zero");
         let mut app = RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(
             MemoryBroker::new(),
             |b| {
                 b.include(subscriber(MemorySource::new("orders"), Accept).build())
-                    .workers(Workers::threads(two))
+                    .workers(Workers::threads(2))
             },
         );
 

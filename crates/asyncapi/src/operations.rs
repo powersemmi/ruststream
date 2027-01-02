@@ -3,7 +3,6 @@
 //! declared outgoing message.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroU32;
 
 use ruststream_core::diag::warn;
 use serde_json::Value;
@@ -215,7 +214,7 @@ fn retry_extension(handler: &HandlerMetadata) -> Option<RetryExtension> {
         return None;
     }
     Some(RetryExtension {
-        max_attempts: declaration.max_attempts().map(NonZeroU32::get),
+        max_attempts: declaration.max_attempts(),
         dead_letter: declaration.dead_letter().map(str::to_owned),
         retry_destination,
     })

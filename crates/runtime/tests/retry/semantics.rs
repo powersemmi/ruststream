@@ -14,8 +14,8 @@ use common::Order;
 use futures::future::join_all;
 use ruststream::memory::MemoryBroker;
 use ruststream::runtime::{AppInfo, HandlerOutcome, RustStream, SubscriberSettings};
+use ruststream::subscriber;
 use ruststream::testing::{Outcome, TestApp};
-use ruststream::{nonzero, subscriber};
 use tokio::sync::Barrier;
 use tokio::time;
 
@@ -88,9 +88,7 @@ async fn overlap(_orders: &[Order], ctx: &mut Context<'_, (), Arc<Barrier>>) -> 
 async fn batch_pool_overlaps_batches() {
     let app = RustStream::new(AppInfo::new("overlap", "0.1.0"))
         .on_startup(async move |()| Ok::<_, Infallible>(Arc::new(Barrier::new(2))))
-        .with_broker(MemoryBroker::new(), |b| {
-            b.include(overlap.batch(nonzero!(1)))
-        });
+        .with_broker(MemoryBroker::new(), |b| b.include(overlap.batch(1)));
     let tb = TestApp::start(app).await.expect("startup failed");
 
     let orders = [Order { id: 1 }, Order { id: 2 }];

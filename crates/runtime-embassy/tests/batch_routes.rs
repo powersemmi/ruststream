@@ -21,7 +21,7 @@ mod scenarios {
     use ruststream::runtime::{
         EmbeddedApp, Failures, HandlerOutcome, MountSteps, Mounts, Out, SubscriberSettings,
     };
-    use ruststream::{Deserialized, OutSlot, Outgoing, Publisher, Serialized, nonzero, subscriber};
+    use ruststream::{Deserialized, OutSlot, Outgoing, Publisher, Serialized, subscriber};
 
     use crate::support::{publish, run, settle};
     use serde::{Deserialize, Serialize};
@@ -174,23 +174,23 @@ mod scenarios {
     #[ruststream::app(runtime = embassy)]
     fn batch_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
         EmbeddedApp::new().with_broker(bus, |b| {
-            b.include(on_uniform.batch(nonzero!(3)))
-                .include(on_each.batch(nonzero!(3)))
-                .include(on_retried.batch(nonzero!(3)))
+            b.include(on_uniform.batch(3))
+                .include(on_each.batch(3))
+                .include(on_retried.batch(3))
                 .retry_capacity::<3>()
-                .include(on_errored.batch(nonzero!(3)))
+                .include(on_errored.batch(3))
                 .retry_capacity::<3>()
-                .include(on_capped.batch(nonzero!(3)))
-                .max_attempts(nonzero!(2u32))
+                .include(on_capped.batch(3))
+                .max_attempts(2)
                 .dead_letter("capped.dead")
                 .retry_capacity::<3>()
-                .include(on_then.batch(nonzero!(3)))
-                .include(on_decoded.batch(nonzero!(3)))
+                .include(on_then.batch(3))
+                .include(on_decoded.batch(3))
                 .retry_capacity::<3>()
-                .include(on_replied.batch(nonzero!(3)))
-                .include(on_guarded.batch(nonzero!(3)))
+                .include(on_replied.batch(3))
+                .include(on_guarded.batch(3))
                 .retry_capacity::<3>()
-                .include(on_audited.batch(nonzero!(3)))
+                .include(on_audited.batch(3))
                 .out(Audit, LocalMemoryPublish)
         })
     }

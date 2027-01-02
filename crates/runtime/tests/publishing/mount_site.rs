@@ -63,8 +63,7 @@ async fn a_batch_reply_takes_the_policy_the_include_site_names() {
     let app = RustStream::new(AppInfo::new("mount-scope", "0.1.0"))
         .publish_layer(AppStamp)
         .with_broker(MemoryBroker::new(), |b| {
-            b.include(confirm_batch.batch(nonzero!(4)))
-                .out(Reply, Publish)
+            b.include(confirm_batch.batch(4)).out(Reply, Publish)
         });
     let tb = TestApp::start(app).await.expect("harness start");
 
@@ -156,7 +155,7 @@ async fn a_broker_settings_trait_reaches_the_reply_policy() {
     let app = RustStream::new(AppInfo::new("mount-map-reply", "0.1.0")).with_broker(
         MemoryBroker::new(),
         |b| {
-            b.include(confirm_batch.batch(nonzero!(4)))
+            b.include(confirm_batch.batch(4))
                 .out(Reply, Prefixed::default())
                 .prefixed("pre.")
         },

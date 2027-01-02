@@ -1,6 +1,6 @@
 use ruststream::memory::{MemoryBroker, MemoryRequest};
 use ruststream::runtime::{AppInfo, Reply, RustStream, SubscriberSettings};
-use ruststream::{Outgoing, nonzero, subscriber};
+use ruststream::{Outgoing, subscriber};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
@@ -23,7 +23,7 @@ async fn confirm(orders: &[Order]) -> Vec<Receipt> {
 // but has no transactions, so the mount fails to compile with the capability diagnostic.
 fn main() {
     RustStream::new(AppInfo::new("app", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-        b.include(confirm.batch(nonzero!(8)))
+        b.include(confirm.batch(8))
             .out(Reply, MemoryRequest)
             .transactional()
     });

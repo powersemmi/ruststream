@@ -660,11 +660,9 @@ mod tests {
     #[cfg(feature = "compio")]
     #[tokio::test]
     async fn the_core_extractor_binds_the_core_the_thread_is() {
-        use core::num::NonZeroUsize;
-
         use super::super::core_ctx::Core;
 
-        let _core = Core::new(2, NonZeroUsize::new(4).expect("four is not zero")).enter();
+        let _core = Core::new(2, 4).enter();
         let state = ();
         let delivery = Delivery::empty();
         let headers = headers_with("7");
@@ -673,6 +671,6 @@ mod tests {
         let Ctx(core) = <Ctx<Core> as FromContext<(), ()>>::from_context(&mut ctx)
             .await
             .expect("the core extractor never rejects");
-        assert_eq!((core.index(), core.count().get()), (2, 4));
+        assert_eq!((core.index(), core.count()), (2, 4));
     }
 }

@@ -10,8 +10,6 @@ use core::marker::PhantomData;
 use ruststream_core::NameText;
 use ruststream_core::{MaybeSend, MaybeSendSync, MaybeSync};
 
-use core::num::NonZeroU32;
-
 use crate::{Broker, Connected, CopyPath, PublishPolicy, Publisher, RetryDeclaration, Subscriber};
 
 #[cfg(ruststream_alloc)]
@@ -461,7 +459,7 @@ impl<B, S, H, Cx, Routes, RouteCodec, RouteLayers, RoutePipe>
     ///     // Four workers; the jobs of one key stay in order on one worker.
     ///     Router::new()
     ///         .include(work)
-    ///         .workers(Workers::keyed(nonzero!(4)))
+    ///         .workers(Workers::keyed(4))
     /// }
     ///
     /// fn app() -> RustStream {
@@ -678,10 +676,12 @@ impl<B, Head, Tail, RouteCodec, RouteLayers, RoutePipe>
     /// does not compile, `max_attempts(1)` included, while a lone
     /// [`dead_letter`](Self::dead_letter) does. Where only a value rules the count out, a cap
     /// above one is refused at startup.
+    ///
+    /// A cap of zero is refused at startup.
     #[allow(clippy::type_complexity)] // the chain's own state; an alias would hide the position
     pub fn max_attempts(
         self,
-        attempts: NonZeroU32,
+        attempts: u32,
     ) -> RouterWith<DeclareMount, Self, (), RouteDeclaring<Present, Absent>>
     where
         Head: RetryOpen,

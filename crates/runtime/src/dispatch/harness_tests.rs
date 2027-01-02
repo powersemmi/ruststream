@@ -9,7 +9,6 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::convert::Infallible;
 use core::future::ready;
-use core::num::NonZeroUsize;
 use core::pin::Pin;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use core::task::{Context as TaskContext, Poll};
@@ -127,10 +126,10 @@ impl CarriesBatch<Counted> for Page {
 impl BatchSlot for Page {
     type Message = Claim;
 
-    fn with_capacity(size: NonZeroUsize) -> Self {
+    fn with_capacity(size: usize) -> Self {
         Self {
-            values: Vec::with_capacity(size.get()),
-            claims: Vec::with_capacity(size.get()),
+            values: Vec::with_capacity(size),
+            claims: Vec::with_capacity(size),
         }
     }
 
@@ -174,10 +173,7 @@ impl Subscriber for PageSubscriber {
 impl BatchSubscriber for PageSubscriber {
     type Batch = Page;
 
-    fn batches(
-        &mut self,
-        _size: NonZeroUsize,
-    ) -> impl BatchStream<Page, Error = Infallible> + Send + '_ {
+    fn batches(&mut self, _size: usize) -> impl BatchStream<Page, Error = Infallible> + Send + '_ {
         NoPages
     }
 }
@@ -199,7 +195,7 @@ impl BatchStream<Page> for NoPages {
 
 /// A worker's taken batch for `handler`, sized for one delivery.
 fn taken_for<Handler: BatchHandler<Page, (), ()>>(_handler: &Handler) -> Handler::Taken {
-    Handler::taken(NonZeroUsize::MIN)
+    Handler::taken(1)
 }
 
 /// Dispatches one page of two counted values to a body that reads the slice and acks it, and

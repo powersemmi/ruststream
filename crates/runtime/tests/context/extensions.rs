@@ -33,10 +33,10 @@ async fn locate(_order: &Order, Ctx(at): Ctx<Position>) -> Result<Seen, HandlerO
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn broker_contributed_field_reaches_handler_by_key() {
-    let app = RustStream::new(AppInfo::new("svc", "0.1.0")).with_broker(
-        MemoryBroker::retaining(Retention::Messages(nonzero!(8))),
-        |b| b.include(locate),
-    );
+    let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
+        .with_broker(MemoryBroker::retaining(Retention::Messages(8)), |b| {
+            b.include(locate)
+        });
     let tb = TestApp::start(app).await.expect("startup failed");
 
     for id in [1, 2] {

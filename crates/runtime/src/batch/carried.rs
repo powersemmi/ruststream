@@ -10,7 +10,6 @@ use core::any::type_name;
 use core::fmt;
 use core::marker::PhantomData;
 use core::mem;
-use core::num::NonZeroUsize;
 #[cfg(any(feature = "std", feature = "testing"))]
 use ruststream_core::MaybeSend;
 use ruststream_core::{BatchSlot, MaybeSendSync};
@@ -278,10 +277,10 @@ where
     type Scratch = ();
     type Taken = Lent<Src, Conn, Batch, M, T>;
 
-    fn taken(size: NonZeroUsize) -> Self::Taken {
+    fn taken(size: usize) -> Self::Taken {
         Lent {
             batch: Batch::with_capacity(size),
-            collected: Collected::with_room(size.get()),
+            collected: Collected::with_room(size),
             recorded: lent_nothing(),
             handed: false,
             _lane: PhantomData,

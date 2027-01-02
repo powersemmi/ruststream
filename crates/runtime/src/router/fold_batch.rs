@@ -10,7 +10,6 @@
 #![allow(clippy::future_not_send)]
 
 use core::any::type_name;
-use core::num::NonZeroUsize;
 use core::pin::pin;
 use core::task::Poll;
 use ruststream_core::diag::error;
@@ -89,7 +88,7 @@ pub struct OneTaskBatchRoute<Sub, Body, Cx> {
     /// The subscription's name, for diagnostics.
     pub name: SubscriptionName,
     /// The size its batches open at.
-    pub batch_size: NonZeroUsize,
+    pub batch_size: usize,
     /// What each batch runs under.
     pub delivery: Delivery<Cx>,
     /// The registration's failure policies.
@@ -260,8 +259,14 @@ where
     B: Broker,
     Source: SubscriptionSource<Connected<B>>,
 {
-    let (name, subscriber, delivery) =
-        open_local_subscription::<B, _, _>(route.source, connected, scope, declaration).await?;
+    let (name, subscriber, delivery) = open_local_subscription::<B, _, _>(
+        route.source,
+        connected,
+        scope,
+        declaration,
+        Some(route.batch_size),
+    )
+    .await?;
     Ok(OneTaskBatchRoute {
         subscriber,
         handler: route.handler,

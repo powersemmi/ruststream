@@ -688,8 +688,7 @@ mod tests {
     #[tokio::test]
     async fn an_immediate_retry_under_a_cap_is_a_copy_through_the_store() {
         let store = Store::with_room(1);
-        let delivery = Delivery::empty()
-            .declaring(RetryDeclaration::new().with_max_attempts(crate::nonzero!(3u32)));
+        let delivery = Delivery::empty().declaring(RetryDeclaration::new().with_max_attempts(3));
         let settled = settle_on(
             &store,
             HandlerResult::Nack { requeue: true },

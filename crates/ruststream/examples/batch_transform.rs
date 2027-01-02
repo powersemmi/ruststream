@@ -61,7 +61,7 @@ async fn confirm(orders: &[Order]) -> Vec<Receipt> {
 // --8<-- [start:app]
 fn app(broker: MemoryBroker) -> impl App {
     RustStream::new(AppInfo::new("billing", "0.1.0")).with_broker(broker, |b| {
-        b.include(confirm.batch(nonzero!(64)))
+        b.include(confirm.batch(64))
             .out_reply(Publish)
             .batch_transform(Batched)
             .batch_transform(for_batch(Service("billing")))

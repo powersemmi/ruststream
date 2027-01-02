@@ -3,7 +3,6 @@
 
 use super::NameText;
 use core::marker::PhantomData;
-use core::num::NonZeroU32;
 
 use crate::Bare;
 
@@ -270,7 +269,7 @@ impl CopyPath for NamedCopies {
 ///     }
 ///
 ///     fn declare_retry(mut self, declaration: &RetryDeclaration) -> Self {
-///         self.delivery_limit = declaration.max_attempts().map(|n| n.get());
+///         self.delivery_limit = declaration.max_attempts();
 ///         self.dead_letter = declaration.dead_letter().map(str::to_owned);
 ///         self
 ///     }
@@ -348,7 +347,7 @@ impl CopyPath for BrokerMoves {
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct RetryDeclaration {
-    max_attempts: Option<NonZeroU32>,
+    max_attempts: Option<u32>,
     dead_letter: Option<NameText>,
 }
 
@@ -358,13 +357,13 @@ impl RetryDeclaration {
     /// # Examples
     ///
     /// ```
-    /// use ruststream::{DeclareRetryError, RetryDeclaration, Subscribe, nonzero};
+    /// use ruststream::{DeclareRetryError, RetryDeclaration, Subscribe};
     ///
     /// /// What the runtime declares for
-    /// /// `b.include(reconcile).max_attempts(nonzero!(5)).dead_letter("orders.dead")`.
+    /// /// `b.include(reconcile).max_attempts(5).dead_letter("orders.dead")`.
     /// fn declare<C: Subscribe>(connected: &C) -> Result<(), DeclareRetryError> {
     ///     let declared = RetryDeclaration::new()
-    ///         .with_max_attempts(nonzero!(5u32))
+    ///         .with_max_attempts(5)
     ///         .with_dead_letter("orders.dead");
     ///     connected.declare_retry("orders", &declared)
     /// }
@@ -382,16 +381,16 @@ impl RetryDeclaration {
     /// # Examples
     ///
     /// ```
-    /// use ruststream::{DeclareRetryError, RetryDeclaration, Subscribe, nonzero};
+    /// use ruststream::{DeclareRetryError, RetryDeclaration, Subscribe};
     ///
-    /// /// What the runtime declares for `b.include(reconcile).max_attempts(nonzero!(5))`.
+    /// /// What the runtime declares for `b.include(reconcile).max_attempts(5)`.
     /// fn declare<C: Subscribe>(connected: &C) -> Result<(), DeclareRetryError> {
-    ///     let declared = RetryDeclaration::new().with_max_attempts(nonzero!(5u32));
+    ///     let declared = RetryDeclaration::new().with_max_attempts(5);
     ///     connected.declare_retry("orders", &declared)
     /// }
     /// ```
     #[must_use]
-    pub fn with_max_attempts(mut self, attempts: NonZeroU32) -> Self {
+    pub fn with_max_attempts(mut self, attempts: u32) -> Self {
         self.max_attempts = Some(attempts);
         self
     }
@@ -465,7 +464,7 @@ impl RetryDeclaration {
     /// }
     /// ```
     #[must_use]
-    pub const fn max_attempts(&self) -> Option<NonZeroU32> {
+    pub const fn max_attempts(&self) -> Option<u32> {
         self.max_attempts
     }
 

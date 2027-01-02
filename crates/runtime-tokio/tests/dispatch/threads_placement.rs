@@ -715,7 +715,7 @@ fn a_batch_is_handled_on_a_dedicated_thread() {
         let report = Report::new(&broker);
         let app = RustStream::new(AppInfo::new("threads", "0.1.0"))
             .on_startup(async move |()| Ok::<_, Infallible>(report))
-            .with_broker(broker.clone(), |b| b.include(batched.batch(nonzero!(4))));
+            .with_broker(broker.clone(), |b| b.include(batched.batch(4)));
         let running = app.start().await.expect("startup");
         broker
             .publisher()
@@ -753,7 +753,7 @@ fn every_thread_samples_into_the_subscription_report() {
 
     const JOBS: u32 = 8;
     let broker = MemoryBroker::new();
-    let diagnostics = PollDiagnostics::new().sample_every(ruststream::nonzero!(1u32));
+    let diagnostics = PollDiagnostics::new().sample_every(1);
     app_runtime().block_on(async {
         let mut subscriber = broker.subscribe("sampled.done");
         let mut replies = pin!(subscriber.stream());

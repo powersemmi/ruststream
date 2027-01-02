@@ -7,7 +7,7 @@ use bare::{BarePublish, Bus};
 use ruststream::memory::local::LocalMemorySource;
 use ruststream::runtime::HandlerOutcome;
 use ruststream::runtime::compio::{AppInfo, RustStream};
-use ruststream::{Deserialized, nonzero, subscriber};
+use ruststream::{Deserialized, subscriber};
 
 #[derive(Deserialized)]
 struct Job<'a>(&'a [u8]);
@@ -21,7 +21,7 @@ async fn on_job(job: &Job<'_>) -> HandlerOutcome {
 fn main() {
     let _app = RustStream::new(AppInfo::new("jobs", "0.1.0")).with_broker(Bus::new(), |b| {
         b.include(on_job)
-            .max_attempts(nonzero!(3u32))
+            .max_attempts(3)
             .out_retry(BarePublish)
     });
 }

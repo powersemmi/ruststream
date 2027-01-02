@@ -6,12 +6,12 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use ruststream::Seeker;
 use ruststream::memory::{
     MemoryBatchContext, MemoryBroker, MemoryPosition, Retaining, Retention, SeekHandle,
 };
 use ruststream::prelude::*;
 use ruststream::testing::TestApp;
-use ruststream::{Seeker, nonzero};
 
 /// The producer's cursor contract: an element carrying `resume_at` asks the consumer to
 /// reposition the subscription there once the batch is settled.
@@ -66,7 +66,7 @@ async fn publish_entry(broker: &MemoryBroker<Retaining>, id: u64, resume_at: Opt
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_batch_reads_its_seek_target_from_element_headers() {
     // A batch replays over the publish log, so the broker keeps one.
-    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(32)));
+    let broker = MemoryBroker::retaining(Retention::Messages(32));
 
     // The whole run is in the log before the subscription opens, so the opening replay hands
     // the body one full batch: the entries land at log positions 0, 1 and 2, and the first
@@ -76,7 +76,7 @@ async fn a_batch_reads_its_seek_target_from_element_headers() {
     publish_entry(&broker, 2, None).await;
 
     let app = RustStream::new(AppInfo::new("replay", "0.1.0")).with_broker(broker, |b| {
-        b.include(replay.batch(nonzero!(64)).start_at(MemoryPosition::start()))
+        b.include(replay.batch(64).start_at(MemoryPosition::start()))
     });
     let tb = TestApp::start(app).await.expect("startup failed");
     // Nothing is injected here: the reaction was started by the opening replay, so the harness

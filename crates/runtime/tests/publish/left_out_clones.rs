@@ -393,9 +393,9 @@ async fn two_batch_replies_are_told_of_one_name_each() {
         late,
         Signed,
         |b| b
-            .include(batch_a.batch(nonzero!(4)))
+            .include(batch_a.batch(4))
             .out_reply(late.clone())
-            .include(batch_b.batch(nonzero!(4)))
+            .include(batch_b.batch(4))
             .out_reply(late.clone()),
         &["two.batch.a", "two.batch.b"]
     );
@@ -424,11 +424,11 @@ async fn two_dead_letters_are_told_of_one_name_each() {
         Signed,
         |b| b
             .include(spend_a)
-            .max_attempts(nonzero!(1u32))
+            .max_attempts(1)
             .dead_letter("late.dead")
             .out_retry(late.clone())
             .include(spend_b)
-            .max_attempts(nonzero!(1u32))
+            .max_attempts(1)
             .dead_letter("late.dead")
             .out_retry(late.clone()),
         &["two.spent.a", "two.spent.b"]
@@ -442,12 +442,12 @@ async fn two_batch_dead_letters_are_told_of_one_name_each() {
         late,
         Signed,
         |b| b
-            .include(spend_batch_a.batch(nonzero!(4)))
-            .max_attempts(nonzero!(1u32))
+            .include(spend_batch_a.batch(4))
+            .max_attempts(1)
             .dead_letter("late.dead")
             .out_retry(late.clone())
-            .include(spend_batch_b.batch(nonzero!(4)))
-            .max_attempts(nonzero!(1u32))
+            .include(spend_batch_b.batch(4))
+            .max_attempts(1)
             .dead_letter("late.dead")
             .out_retry(late.clone()),
         &["two.spent.batch.a", "two.spent.batch.b"]
@@ -462,11 +462,11 @@ async fn two_replying_subscriptions_dead_letters_are_told_of_one_name_each() {
         Signed,
         |b| b
             .include(spend_reply_a)
-            .max_attempts(nonzero!(1u32))
+            .max_attempts(1)
             .dead_letter("late.dead")
             .out_retry(late.clone())
             .include(spend_reply_b)
-            .max_attempts(nonzero!(1u32))
+            .max_attempts(1)
             .dead_letter("late.dead")
             .out_retry(late.clone()),
         &["two.spent.reply.a", "two.spent.reply.b"]
@@ -481,12 +481,12 @@ async fn two_slot_subscriptions_dead_letters_are_told_of_one_name_each() {
         Signed,
         |b| b
             .include(spend_slot_a)
-            .max_attempts(nonzero!(1u32))
+            .max_attempts(1)
             .dead_letter("late.dead")
             .out_retry(late.clone())
             .out(Forward, ByNamePolicy)
             .include(spend_slot_b)
-            .max_attempts(nonzero!(1u32))
+            .max_attempts(1)
             .dead_letter("late.dead")
             .out_retry(late.clone())
             .out(Forward, ByNamePolicy),
@@ -496,13 +496,13 @@ async fn two_slot_subscriptions_dead_letters_are_told_of_one_name_each() {
         late,
         Signed,
         |b| b
-            .include(spend_slot_batch_a.batch(nonzero!(4)))
-            .max_attempts(nonzero!(1u32))
+            .include(spend_slot_batch_a.batch(4))
+            .max_attempts(1)
             .dead_letter("late.dead")
             .out_retry(late.clone())
             .out(Forward, ByNamePolicy)
-            .include(spend_slot_batch_b.batch(nonzero!(4)))
-            .max_attempts(nonzero!(1u32))
+            .include(spend_slot_batch_b.batch(4))
+            .max_attempts(1)
             .dead_letter("late.dead")
             .out_retry(late.clone())
             .out(Forward, ByNamePolicy),
@@ -520,7 +520,7 @@ async fn a_reply_and_a_dead_letter_of_one_mount_are_told_of_one_name_each() {
         Signed,
         |b| b
             .include(own_reply)
-            .max_attempts(nonzero!(1u32))
+            .max_attempts(1)
             .dead_letter("late.own")
             .out_retry(late.clone())
             .out_reply(late.clone()),
@@ -531,7 +531,7 @@ async fn a_reply_and_a_dead_letter_of_one_mount_are_told_of_one_name_each() {
         Signed,
         |b| b
             .include(own_ready)
-            .max_attempts(nonzero!(1u32))
+            .max_attempts(1)
             .dead_letter("late.ready")
             .out_retry(late.clone())
             .out_reply(late.clone()),
@@ -541,8 +541,8 @@ async fn a_reply_and_a_dead_letter_of_one_mount_are_told_of_one_name_each() {
         late,
         Signed,
         |b| b
-            .include(own_batch.batch(nonzero!(4)))
-            .max_attempts(nonzero!(1u32))
+            .include(own_batch.batch(4))
+            .max_attempts(1)
             .dead_letter("late.own")
             .out_retry(late.clone())
             .out_reply(late.clone()),

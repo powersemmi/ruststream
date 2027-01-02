@@ -64,7 +64,7 @@ async fn poisoned(orders: &[Order]) -> HandlerOutcome {
 
 /// A broker whose log already holds three orders, so the opening replay is one batch of three.
 pub(super) async fn three_orders(name: &str) -> MemoryBroker<Retaining> {
-    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(32)));
+    let broker = MemoryBroker::retaining(Retention::Messages(32));
     let publisher = broker.publisher();
     for id in [1u32, 2, 3] {
         publisher
@@ -89,11 +89,7 @@ macro_rules! start {
         let app = RustStream::new(AppInfo::new($name, "0.1.0"))
             .on_startup(async move |()| Ok::<_, Infallible>(Tripped::default()))
             .with_broker(three_orders($name).await, |b| {
-                b.include(
-                    $handler
-                        .batch(nonzero!(8))
-                        .start_at(MemoryPosition::start()),
-                )
+                b.include($handler.batch(8).start_at(MemoryPosition::start()))
             });
         TestApp::start(app).await.expect("startup failed")
     }};
@@ -176,13 +172,9 @@ async fn the_attempts_cap_sends_a_panicking_batch_to_the_dead_letter() {
     let app = RustStream::new(AppInfo::new("poisoned", "0.1.0")).with_broker(
         three_orders("poisoned").await,
         |b| {
-            b.include(
-                poisoned
-                    .batch(nonzero!(8))
-                    .start_at(MemoryPosition::start()),
-            )
-            .max_attempts(nonzero!(2u32))
-            .dead_letter("dead")
+            b.include(poisoned.batch(8).start_at(MemoryPosition::start()))
+                .max_attempts(2)
+                .dead_letter("dead")
         },
     );
     let tb = TestApp::start(app).await.expect("startup failed");
@@ -226,7 +218,7 @@ async fn a_pool_serves_the_batches_beside_and_after_a_panicked_one() {
     let app = RustStream::new(AppInfo::new("pooled", "0.1.0"))
         .on_startup(async move |()| Ok::<_, Infallible>(Tripped::default()))
         .with_broker(three_orders("pooled").await, |b| {
-            b.include(pooled.batch(nonzero!(1)).start_at(MemoryPosition::start()))
+            b.include(pooled.batch(1).start_at(MemoryPosition::start()))
         });
     let tb = TestApp::start(app).await.expect("startup failed");
     tb.settle().await.expect("every batch settles");
@@ -339,11 +331,7 @@ macro_rules! hooked {
         let app = RustStream::new(AppInfo::new("hooked", "0.1.0"))
             .on_startup(async move |()| Ok::<_, Infallible>(state))
             .with_broker(three_orders("hooked").await, |b| {
-                b.include(
-                    $handler
-                        .batch(nonzero!(8))
-                        .start_at(MemoryPosition::start()),
-                )
+                b.include($handler.batch(8).start_at(MemoryPosition::start()))
             });
         TestApp::start(app).await.expect("startup failed")
     }};

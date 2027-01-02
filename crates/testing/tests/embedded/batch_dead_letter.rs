@@ -12,7 +12,6 @@ use std::time::Duration;
 
 use embassy_futures::block_on;
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};
-use ruststream::nonzero;
 use ruststream::runtime::{EmbeddedApp, HandlerOutcome, MountSteps, Mounts, SubscriberSettings};
 use ruststream::testing::embedded::TestApp;
 use ruststream::{Deserialized, Outgoing, Serialized, subscriber};
@@ -67,12 +66,12 @@ async fn on_dead(job: &Job<'_>) -> HandlerOutcome {
 fn app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
         b.include(on_dead)
-            .include(on_jobs.batch(nonzero!(3)))
-            .max_attempts(nonzero!(2u32))
+            .include(on_jobs.batch(3))
+            .max_attempts(2)
             .dead_letter("dead")
             .retry_capacity::<3>()
-            .include(on_whole.batch(nonzero!(3)))
-            .max_attempts(nonzero!(2u32))
+            .include(on_whole.batch(3))
+            .max_attempts(2)
             .dead_letter("dead")
             .retry_capacity::<3>()
     })

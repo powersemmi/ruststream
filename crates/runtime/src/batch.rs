@@ -17,7 +17,7 @@ use alloc::format;
 use alloc::string::String;
 #[cfg(ruststream_alloc)]
 use alloc::sync::Arc;
-use core::{any, fmt, marker::PhantomData, num::NonZeroUsize};
+use core::{any, fmt, marker::PhantomData};
 #[cfg(all(test, feature = "json"))]
 use ruststream_core::__alloc::bytes::Bytes;
 use ruststream_core::{BatchSlot, MaybeSend, MaybeSendSync};
@@ -514,7 +514,7 @@ pub trait BatchHandler<Slot, C = (), S = ()>: MaybeSendSync {
     type Taken: TakenBatch<C> + MaybeSend;
 
     /// Allocates a worker's [`Taken`](Self::Taken), with room for batches of `size`.
-    fn taken(size: NonZeroUsize) -> Self::Taken;
+    fn taken(size: usize) -> Self::Taken;
 
     /// Takes the batch the broker filled `slot` with, leaving `slot` empty and ready to be filled
     /// again. Nothing is allocated and no delivery moves: the slot hands its batch over
@@ -545,7 +545,7 @@ where
     type Taken = H::Taken;
 
     #[inline]
-    fn taken(size: NonZeroUsize) -> H::Taken {
+    fn taken(size: usize) -> H::Taken {
         H::taken(size)
     }
 
@@ -667,8 +667,8 @@ where
     type Scratch = BatchVec<Input::Owned>;
     type Taken = Collected<M>;
 
-    fn taken(size: NonZeroUsize) -> Collected<M> {
-        Collected::with_room(size.get())
+    fn taken(size: usize) -> Collected<M> {
+        Collected::with_room(size)
     }
 
     fn load(taken: &mut Collected<M>, slot: &mut Slot) {
@@ -765,8 +765,8 @@ where
     type Scratch = ();
     type Taken = Collected<M>;
 
-    fn taken(size: NonZeroUsize) -> Collected<M> {
-        Collected::with_room(size.get())
+    fn taken(size: usize) -> Collected<M> {
+        Collected::with_room(size)
     }
 
     fn load(taken: &mut Collected<M>, slot: &mut Slot) {

@@ -131,9 +131,9 @@ impl ruststream_core::BuildContext<MemoryMessage<Retaining>> for MemoryContext {
 /// }
 ///
 /// fn app() -> RustStream {
-///     let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(1024)));
+///     let broker = MemoryBroker::retaining(Retention::Messages(1024));
 ///     RustStream::new(AppInfo::new("jobs", "0.1.0")).with_broker(broker, |b| {
-///         b.include(subscriber("jobs", Replayer::default()).batch(nonzero!(8)).build())
+///         b.include(subscriber("jobs", Replayer::default()).batch(8).build())
 ///     })
 /// }
 /// # #[tokio::main(flavor = "current_thread")]

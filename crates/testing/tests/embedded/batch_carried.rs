@@ -18,7 +18,6 @@ use embassy_futures::block_on;
 use embassy_time::{Duration as EmbassyDuration, Timer};
 use futures_core::Stream;
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemorySource};
-use ruststream::nonzero;
 use ruststream::runtime::{EmbeddedApp, Failures, HandlerOutcome, Mounts, Out, SubscriberSettings};
 use ruststream::testing::Outcome;
 use ruststream::testing::embedded::TestApp;
@@ -131,8 +130,7 @@ async fn on_answers_stuck(answer: &Verdict) -> HandlerOutcome {
 #[ruststream::app(runtime = embassy)]
 fn audit_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
-        b.include(on_rows.batch(nonzero!(3)))
-            .out(Audit, LocalMemoryPublish)
+        b.include(on_rows.batch(3)).out(Audit, LocalMemoryPublish)
     })
 }
 
@@ -140,7 +138,7 @@ fn audit_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
 fn reply_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
         b.include(on_answers)
-            .include(on_asked.batch(nonzero!(3)))
+            .include(on_asked.batch(3))
             .out_reply(LocalMemoryPublish)
     })
 }
@@ -149,7 +147,7 @@ fn reply_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
 fn lossy_app(bus: Bus, lost: Lost) -> EmbeddedApp<impl Mounts<State = Lost>> {
     EmbeddedApp::new().with_state(lost).with_broker(bus, |b| {
         b.include(on_answers_stuck)
-            .include(on_lossy.batch(nonzero!(3)))
+            .include(on_lossy.batch(3))
             .out_reply(LocalMemoryPublish)
     })
 }

@@ -1,7 +1,7 @@
 error[E0277]: a registration on a local router takes no worker count at run time
-  --> tests/ui/router_takes_workers.rs:44:14
+  --> tests/ui/router_takes_workers.rs:43:14
    |
-44 |             .workers(Workers::pool(nonzero!(4)))
+43 |             .workers(Workers::pool(4))
    |              ^^^^^^^ the trait `ruststream_runtime::TakesWorkers` is not implemented for `LocalPipeline`
    |
    = note: the embedded runner fixes the count at its mount site: on EmbeddedApp write `.include(def).pool::<N>()` or `.keyed::<N>()`

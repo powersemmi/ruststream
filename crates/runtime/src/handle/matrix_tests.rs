@@ -27,7 +27,6 @@ use crate::dispatch::Delivery;
 use crate::failure::FailurePolicy;
 use crate::handler::{Handler, HandlerOutcome};
 use crate::inject::{FromStartup, InjectCall, InjectDef};
-use crate::nonzero;
 use crate::publish::PublishIdentity;
 use crate::publishing::PublishingDef;
 use crate::settings::{BatchSized, SubscriberBuilder, SubscriberSettings};
@@ -455,22 +454,22 @@ fn a_short_batch_reply_outcome_vector_names_the_subscription() {
 /// Every batch form carries the size to the mount, whatever else its signature holds.
 #[test]
 fn every_batch_form_carries_its_size_to_the_mount() {
-    let plain = subscriber("orders", SettleBatch).batch(nonzero!(2)).build();
-    assert_eq!(BatchSized::batch_size(&plain), nonzero!(2));
+    let plain = subscriber("orders", SettleBatch).batch(2).build();
+    assert_eq!(BatchSized::batch_size(&plain), 2);
 
     let replying = subscriber("orders", ConfirmBatches)
         .reply()
         .to("confirmations")
-        .batch(nonzero!(4))
+        .batch(4)
         .build();
-    assert_eq!(BatchSized::batch_size(&replying), nonzero!(4));
+    assert_eq!(BatchSized::batch_size(&replying), 4);
 
     let with_slots = subscriber("orders", PinnedBatchGateway)
         .reply()
         .to("confirmations")
-        .batch(nonzero!(8))
+        .batch(8)
         .build();
-    assert_eq!(BatchSized::batch_size(&with_slots), nonzero!(8));
+    assert_eq!(BatchSized::batch_size(&with_slots), 8);
 }
 /// A payload the input type refuses to construct settles by the subscriber's decode policy,
 /// exactly as a codec decode failure does.

@@ -1,7 +1,7 @@
 error[E0277]: this subscriber has no batches to size
-  --> tests/ui/subscriber_batch_without_a_slice_body.rs:19:26
+  --> tests/ui/subscriber_batch_without_a_slice_body.rs:18:26
    |
-19 |     let _capped = handle.batch(nonzero!(64));
+18 |     let _capped = handle.batch(64);
    |                          ^^^^^ `batch(..)` sizes the batches a batch body is handed
    |
    = help: the trait `ruststream::runtime::CapsBatches` is not implemented for `HandleValue<Solo<Order>, (), (), (), FnBody<handle, for<'a, 'b, 'c, 'd> fn(BodyTag<handle>, &'a Order, &'b (), &'c mut ruststream::prelude::Context<'d, (), _>) -> impl Future<Output = Result<(), HandlerOutcome>> {handle::<_>}>, ruststream::runtime::Probed>`

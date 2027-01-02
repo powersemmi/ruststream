@@ -1,7 +1,6 @@
 //! A batch handler taking values of the carried lane, mounted on a subscription whose batches lend
 //! nothing: the error names the subscription and the type.
 use ruststream::memory::{MemoryBroker, MemorySource};
-use ruststream::nonzero;
 use ruststream::prelude::*;
 use ruststream::runtime::{Input, SoloCarried};
 
@@ -23,6 +22,6 @@ async fn handle(rows: &[Row]) -> HandlerOutcome {
 
 fn main() {
     let _ = RustStream::new(AppInfo::new("svc", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-        b.include(handle.batch(nonzero!(8)))
+        b.include(handle.batch(8))
     });
 }

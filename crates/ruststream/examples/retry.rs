@@ -133,18 +133,14 @@ mod batch_retry_after {
         RustStream::new(AppInfo::new("payments", "0.1.0"))
             .on_startup(async move |()| Ok::<_, Infallible>(ledger))
             .with_broker(broker, |b| {
-                b.include(
-                    reconcile
-                        .batch(nonzero!(2))
-                        .start_at(MemoryPosition::start()),
-                )
+                b.include(reconcile.batch(2).start_at(MemoryPosition::start()))
             })
     }
 
     #[tokio::test(start_paused = true)]
     async fn only_the_pending_payment_comes_back() -> Result<(), Box<dyn Error>> {
         // The log already holds both payments, so the subscription reads them as one batch.
-        let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(16)));
+        let broker = MemoryBroker::retaining(Retention::Messages(16));
         let publisher = broker.publisher();
         for id in [1, 2] {
             publisher.message(&Payment { id }).publish().await?;
@@ -185,7 +181,7 @@ mod declaration {
         RustStream::new(AppInfo::new("payments", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             // Three deliveries, then the payment goes to the dead-letter subject.
             b.include(charge)
-                .max_attempts(nonzero!(3u32))
+                .max_attempts(3)
                 .dead_letter("payments.dead")
         })
     }

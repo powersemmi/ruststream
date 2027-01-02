@@ -201,7 +201,7 @@ async fn the_error_continuation_of_an_outcome_in_err_runs() {
         .publish_layer(BrokerDown)
         .with_broker(MemoryBroker::new(), |b| {
             b.include(lost)
-                .max_attempts(nonzero!(1u32))
+                .max_attempts(1)
                 .dead_letter("err.lost.dead")
                 .out_retry(Publish)
         });
@@ -223,7 +223,7 @@ async fn capped(_ticket: &Ticket) -> Result<(), HandlerOutcome> {
 async fn the_cap_and_the_dead_letter_count_a_retry_in_err() {
     let tb = TestApp::start(service!((), |b| b
         .include(capped)
-        .max_attempts(nonzero!(2u32))
+        .max_attempts(2)
         .dead_letter("err.capped.dead")
         .out_retry(Publish)))
     .await
@@ -490,7 +490,7 @@ async fn a_static_lifetime_in_the_error_type_keeps_the_outcome() {
 
 /// Publishes `labels` before the subscriptions open, so each reads them as one batch.
 async fn retained(labels: &[&str], subjects: &[&str]) -> MemoryBroker<Retaining> {
-    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(8)));
+    let broker = MemoryBroker::retaining(Retention::Messages(8));
     let publisher = broker.publisher();
     for subject in subjects {
         for label in labels {
@@ -565,11 +565,11 @@ async fn an_err_settles_a_batch_whole_or_element_by_element() {
     let broker = retained(&["", "b"], &subjects).await;
     let app = RustStream::new(AppInfo::new("err-outcomes", "0.1.0")).with_broker(broker, |b| {
         let from_start = MemoryPosition::start();
-        b.include(batch_uniform.batch(nonzero!(8)).start_at(from_start))
-            .include(batch_acked.batch(nonzero!(8)).start_at(from_start))
-            .include(batch_each.batch(nonzero!(8)).start_at(from_start))
-            .include(batch_outcome.batch(nonzero!(8)).start_at(from_start))
-            .include(batch_parsed.batch(nonzero!(8)).start_at(from_start))
+        b.include(batch_uniform.batch(8).start_at(from_start))
+            .include(batch_acked.batch(8).start_at(from_start))
+            .include(batch_each.batch(8).start_at(from_start))
+            .include(batch_outcome.batch(8).start_at(from_start))
+            .include(batch_parsed.batch(8).start_at(from_start))
     });
     let tb = TestApp::start(app).await.expect("start");
     tb.settle().await.expect("settle");
@@ -647,12 +647,8 @@ async fn ported_batches<P: Batched>(sizes: &[usize], outcome: fn() -> HandlerOut
     let broker = retained(&["a", "b"], &["batch.ports", "batch.ports.outcome"]).await;
     let app = RustStream::new(AppInfo::new("err-outcomes", "0.1.0")).with_broker(broker, |b| {
         let from_start = MemoryPosition::start();
-        b.include(batch_ported::<P>.batch(nonzero!(8)).start_at(from_start))
-            .include(
-                batch_ported_outcome::<P>
-                    .batch(nonzero!(8))
-                    .start_at(from_start),
-            )
+        b.include(batch_ported::<P>.batch(8).start_at(from_start))
+            .include(batch_ported_outcome::<P>.batch(8).start_at(from_start))
     });
     let tb = TestApp::start(app).await.expect("start");
     tb.settle().await.expect("settle");
@@ -720,9 +716,7 @@ async fn a_wrong_length_vector_in_err_ends_as_the_plain_vector_does() {
         ($handler:ident, $name:literal) => {
             ends_in_a_panic(
                 RustStream::new(AppInfo::new("err-outcomes", "0.1.0"))
-                    .with_broker(MemoryBroker::new(), |b| {
-                        b.include($handler.batch(nonzero!(8)))
-                    }),
+                    .with_broker(MemoryBroker::new(), |b| b.include($handler.batch(8))),
                 $name,
             )
             .await

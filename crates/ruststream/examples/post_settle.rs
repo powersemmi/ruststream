@@ -123,14 +123,14 @@ mod batch {
         RustStream::new(AppInfo::new("orders", "0.1.0"))
             .on_startup(async move |()| Ok::<_, Infallible>(notifier))
             .with_broker(broker, |b| {
-                b.include(accept.batch(nonzero!(3)).start_at(MemoryPosition::start()))
+                b.include(accept.batch(3).start_at(MemoryPosition::start()))
             })
     }
 
     #[tokio::test]
     async fn only_the_acked_orders_are_announced() -> Result<(), Box<dyn Error>> {
         // The log already holds three orders, so the subscription reads them as one batch.
-        let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(16)));
+        let broker = MemoryBroker::retaining(Retention::Messages(16));
         let publisher = broker.publisher();
         for id in [1, 0, 2] {
             publisher.message(&Order { id }).publish().await?;

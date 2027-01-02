@@ -243,7 +243,7 @@ use crate::bindable::Bindable;
 /// }
 ///
 /// fn app() -> RustStream {
-///     let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(1024)));
+///     let broker = MemoryBroker::retaining(Retention::Messages(1024));
 ///     RustStream::new(AppInfo::new("orders", "0.1.0"))
 ///         .with_broker(broker, |b| b.include(settle.name("orders").replayed()))
 /// }

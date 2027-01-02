@@ -12,7 +12,6 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt;
 use core::marker::PhantomData;
-use core::num::NonZeroUsize;
 #[cfg(ruststream_alloc)]
 use ruststream_core::{MaybeSend, MaybeSendSync};
 
@@ -104,7 +103,7 @@ pub struct BatchInjectRoute<Source, Def, DecodeCodec, Extra, Size = ()> {
     pub(super) policies: FailurePolicies,
     pub(super) workers: Workers,
     /// The size the subscription opens its batches at, from the registration's `batch(n)`.
-    pub(super) batch_size: NonZeroUsize,
+    pub(super) batch_size: usize,
     /// The size as a type: `BatchSize<N>` without `alloc`, `()` with it.
     pub(super) _size: PhantomData<fn() -> Size>,
 }
@@ -389,7 +388,7 @@ mod tests {
             meta: Meta::raw("bulk-jobs"),
             policies: FailurePolicies::default(),
             workers: Workers::sequential(),
-            batch_size: crate::nonzero!(8),
+            batch_size: 8,
             _size: PhantomData,
         };
         let rendered = format!("{batched:?}");

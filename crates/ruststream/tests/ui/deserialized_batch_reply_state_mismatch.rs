@@ -2,7 +2,6 @@
 //! app does not have: the error shows the signature the mount expects beside the one the body
 //! has.
 use ruststream::memory::MemoryBroker;
-use ruststream::nonzero;
 use ruststream::prelude::*;
 use serde::Serialize;
 
@@ -32,6 +31,6 @@ async fn handle(frames: &[Frame<'_>], ctx: &mut Context<'_, (), Counter>) -> Vec
 
 fn main() {
     let _ = RustStream::new(AppInfo::new("svc", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-        b.include(handle.batch(nonzero!(8)))
+        b.include(handle.batch(8))
     });
 }

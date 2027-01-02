@@ -15,13 +15,11 @@ use crate::common;
 use crate::log_capture::Captured;
 
 use std::hint::black_box;
-use std::num::NonZeroU32;
 use std::time::Duration;
 
 use common::Order;
 use ruststream::diagnostics::TracingLogger;
 use ruststream::memory::MemoryBroker;
-use ruststream::nonzero;
 use ruststream::prelude::*;
 use ruststream::runtime::PollDiagnostics;
 use ruststream::testing::TestApp;
@@ -63,7 +61,7 @@ async fn fast(_order: &Order) -> HandlerOutcome {
 
 /// Every poll counted, so the counts below are exact.
 fn every_poll() -> PollDiagnostics {
-    PollDiagnostics::new().sample_every(NonZeroU32::MIN)
+    PollDiagnostics::new().sample_every(1)
 }
 
 async fn publish(tb: &TestApp<()>, to: &str, count: u32) {
@@ -209,7 +207,7 @@ async fn a_name_shared_with_threads_still_warns_for_the_app_runtime() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn every_nth_poll_is_sampled() {
-    let diagnostics = PollDiagnostics::new().sample_every(nonzero!(4u32));
+    let diagnostics = PollDiagnostics::new().sample_every(4);
     let app = RustStream::new(AppInfo::new("diag", "0.1.0"))
         .logger(TracingLogger)
         .poll_diagnostics(diagnostics.clone())
@@ -269,9 +267,7 @@ async fn a_batch_handler_is_sampled() {
     let app = RustStream::new(AppInfo::new("diag", "0.1.0"))
         .logger(TracingLogger)
         .poll_diagnostics(diagnostics.clone())
-        .with_broker(MemoryBroker::new(), |b| {
-            b.include(batches.batch(nonzero!(8)))
-        });
+        .with_broker(MemoryBroker::new(), |b| b.include(batches.batch(8)));
     let tb = TestApp::start(app).await.expect("startup");
     publish(&tb, "batches", 3).await;
     let handled: Vec<Vec<Order>> = tb.broker::<MemoryBroker>().subscriber("batches").batches();

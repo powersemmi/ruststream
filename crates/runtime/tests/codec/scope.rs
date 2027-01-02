@@ -43,10 +43,10 @@ async fn scope_codec_include_family_dispatches() {
         CborCodec,
         |b| {
             b.include(plain)
-                .include(batch.batch(nonzero!(64)))
+                .include(batch.batch(64))
                 .include(relay)
                 .out(Reply, Publish)
-                .include(batch_relay.batch(nonzero!(64)))
+                .include(batch_relay.batch(64))
                 .out(Reply, Publish)
         },
     );

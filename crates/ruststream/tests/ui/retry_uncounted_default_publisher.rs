@@ -1,6 +1,6 @@
 use bare_queue::{BareBroker, Jobs};
 use ruststream::runtime::{AppInfo, HandlerOutcome, RustStream};
-use ruststream::{nonzero, subscriber};
+use ruststream::subscriber;
 use serde::Deserialize;
 
 #[path = "../support/bare_queue.rs"]
@@ -20,6 +20,6 @@ async fn work(order: &Order) -> HandlerOutcome {
 // The default publisher has no headers and nothing counts, so a cap has nothing to count.
 fn main() {
     RustStream::new(AppInfo::new("app", "0.1.0")).with_broker(BareBroker::default(), |b| {
-        b.include(work).max_attempts(nonzero!(3u32))
+        b.include(work).max_attempts(3)
     });
 }

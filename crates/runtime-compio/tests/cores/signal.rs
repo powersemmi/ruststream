@@ -1,7 +1,6 @@
 //! The shutdown signal of the process stops the cores.
 
 use std::convert::Infallible;
-use std::num::NonZeroUsize;
 use std::process::{self, Command};
 
 use ruststream_runtime::ShutdownWait;
@@ -17,7 +16,7 @@ rusty_fork_test! {
     #[test]
     fn a_termination_signal_raises_the_stop_and_the_cores_end() {
         let stop = Stop::default();
-        let outcome = Cores::new(NonZeroUsize::new(2).expect("a core count"))
+        let outcome = Cores::new(2)
             .unpinned()
             .run(&stop, async |core, stop| {
                 if core.is_main() {

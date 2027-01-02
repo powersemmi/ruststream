@@ -1,4 +1,3 @@
-use ruststream::nonzero;
 use ruststream::runtime::{HandlerOutcome, SubscriberSettings};
 use ruststream::subscriber;
 use serde::Deserialize;
@@ -16,5 +15,5 @@ async fn handle(order: &Order) -> HandlerOutcome {
 }
 
 fn main() {
-    let _widened = handle.workers(nonzero!(4));
+    let _widened = handle.workers(4);
 }

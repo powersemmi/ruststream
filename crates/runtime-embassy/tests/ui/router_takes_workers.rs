@@ -6,7 +6,6 @@ use ruststream_runtime::{
     Context, Deserialized, HandlerOutcome, Input, Handle, SoloDeserialized, subscriber,
 };
 use ruststream_runtime_embassy::{EmbeddedApp, Mounts};
-use ruststream::nonzero;
 use ruststream_runtime::Workers;
 
 struct Reading<'a>(&'a [u8]);
@@ -41,7 +40,7 @@ impl Handle<Reading<'_>> for Log {
 fn app(bus: LocalMemoryBroker<4>) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
         b.include(subscriber(LocalMemorySource::new("readings"), Log).build())
-            .workers(Workers::pool(nonzero!(4)))
+            .workers(Workers::pool(4))
     })
 }
 

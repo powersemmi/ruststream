@@ -1,7 +1,5 @@
 //! What the chain fixed so far, read back by a broker's own mount step.
 
-use core::num::NonZeroUsize;
-
 use crate::dispatch::Workers;
 use crate::{ConnectedBroker, SubscriptionSource};
 
@@ -55,7 +53,7 @@ impl<Def, Src, State, DefCodec> SubscriberBuilder<Def, Src, State, DefCodec> {
     ///     fn apply_pools(self, per_pool: usize, limit: usize) -> Result<Self, TooManyConnections> {
     ///         let dispatch = self.dispatch();
     ///         let pools = match dispatch.placement() {
-    ///             Placement::Threads => dispatch.count().get(),
+    ///             Placement::Threads => dispatch.count(),
     ///             _ => 1,
     ///         };
     ///         if pools * per_pool > limit {
@@ -76,7 +74,7 @@ impl<Def, Src, State, DefCodec> SubscriberBuilder<Def, Src, State, DefCodec> {
     ///
     /// fn app() -> Result<RustStream, TooManyConnections> {
     ///     // The step comes after `threads(4)`, so it counts four pools of two connections.
-    ///     let mounted = scan.name("scans").threads(nonzero!(4)).pools(2, 16)?;
+    ///     let mounted = scan.name("scans").threads(4).pools(2, 16)?;
     ///     Ok(RustStream::new(AppInfo::new("scans", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
     ///         b.include(mounted)
     ///     }))
@@ -84,6 +82,9 @@ impl<Def, Src, State, DefCodec> SubscriberBuilder<Def, Src, State, DefCodec> {
     /// # }
     /// # fn main() {}
     /// ```
+    ///
+    /// A mount step runs before the startup check, so the count it reads here may be zero, which
+    /// the app then refuses.
     #[must_use]
     pub const fn dispatch(&self) -> Workers {
         self.workers
@@ -98,7 +99,6 @@ impl<Def, Src, State, DefCodec> SubscriberBuilder<Def, Src, State, DefCodec> {
     /// ```
     /// # #[cfg(feature = "json")]
     /// # mod demo {
-    /// use std::num::NonZeroUsize;
     ///
     /// use ruststream::memory::prelude::*;
     /// use ruststream::runtime::{Declared, SubscriberBuilder};
@@ -121,7 +121,7 @@ impl<Def, Src, State, DefCodec> SubscriberBuilder<Def, Src, State, DefCodec> {
     ///
     /// impl<Def, State, DefCodec> PageStep for SubscriberBuilder<Def, MemorySource, State, DefCodec> {
     ///     fn apply_page_of(self, rows: usize) -> Result<Self, PageTooSmall> {
-    ///         let batch = self.batch_size().map_or(1, NonZeroUsize::get);
+    ///         let batch = self.batch_size().unwrap_or(1);
     ///         if batch > rows {
     ///             return Err(PageTooSmall { batch, rows });
     ///         }
@@ -142,7 +142,7 @@ impl<Def, Src, State, DefCodec> SubscriberBuilder<Def, Src, State, DefCodec> {
     /// }
     ///
     /// fn app() -> Result<RustStream, PageTooSmall> {
-    ///     let mounted = settle.name("orders").batch(nonzero!(64)).page_of(100)?;
+    ///     let mounted = settle.name("orders").batch(64).page_of(100)?;
     ///     Ok(RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
     ///         b.include(mounted)
     ///     }))
@@ -150,8 +150,11 @@ impl<Def, Src, State, DefCodec> SubscriberBuilder<Def, Src, State, DefCodec> {
     /// # }
     /// # fn main() {}
     /// ```
+    ///
+    /// A mount step runs before the startup check, so the size it reads here may be zero, which
+    /// the app then refuses.
     #[must_use]
-    pub const fn batch_size(&self) -> Option<NonZeroUsize> {
+    pub const fn batch_size(&self) -> Option<usize> {
         self.batch_size
     }
 

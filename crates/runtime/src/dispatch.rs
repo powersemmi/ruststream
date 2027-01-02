@@ -101,7 +101,7 @@ pub(crate) mod rings;
 /// fn app() -> impl App {
 ///     RustStream::new(AppInfo::new("ledger", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
 ///         b.include(reconcile)
-///             .max_attempts(nonzero!(3u32))
+///             .max_attempts(3)
 ///             .out_retry(Publish)
 ///     })
 /// }

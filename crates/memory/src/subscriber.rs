@@ -663,7 +663,7 @@ mod tests {
     /// the subscriber are gone, the bus and its publish log are freed while the timer still waits.
     #[tokio::test(start_paused = true)]
     async fn a_pending_redelivery_does_not_keep_the_bus_alive() {
-        let broker = MemoryBroker::retaining(Retention::Messages(ruststream_core::nonzero!(8)));
+        let broker = MemoryBroker::retaining(Retention::Messages(8));
         let bus = Arc::downgrade(&broker.state);
         let mut sub = broker.subscribe("delayed");
         let publisher = broker.publisher();

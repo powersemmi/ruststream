@@ -5,7 +5,7 @@
 //! emulation cost.
 
 use core::any::type_name;
-use core::{error::Error as StdError, num::NonZeroUsize, time::Duration};
+use core::{error::Error as StdError, time::Duration};
 
 use thiserror::Error;
 
@@ -34,7 +34,7 @@ use crate::{
 /// [`batches`](Self::batches) unchanged. Everything else about how a batch forms (a block
 /// timeout, a consumer group, a prefetch window) is the broker's own vocabulary on its
 /// subscription source, so a service writes the core's word first and the broker's after
-/// it: `b.include(handler.batch(nonzero!(6)).block(Duration::from_secs(5)))`.
+/// it: `b.include(handler.batch(6).block(Duration::from_secs(5)))`.
 ///
 /// Put the capability on every subscriber a mount can reach. `#[subscriber("topic")]` opens
 /// [`Subscribe::Subscriber`], so a `&[T]` body on that form asks for `BatchSubscriber`
@@ -96,6 +96,8 @@ pub trait BatchSubscriber: Subscriber {
     /// with no native batching wraps its subscriber in [`BufferedSubscriber`], which honours the
     /// size on the client.
     ///
+    /// The runtime never asks for a `size` of zero: it refuses such a mount at startup.
+    ///
     /// [`BufferedSubscriber`]: https://docs.rs/ruststream/latest/ruststream/struct.BufferedSubscriber.html
     ///
     /// # Cancel safety
@@ -103,7 +105,7 @@ pub trait BatchSubscriber: Subscriber {
     /// Same guarantees as [`Subscriber::stream`]: cancel-safe between polls.
     fn batches(
         &mut self,
-        size: NonZeroUsize,
+        size: usize,
     ) -> impl BatchStream<Self::Batch, Error = <Self as Subscriber>::Error> + MaybeSend + '_;
 }
 
@@ -916,11 +918,11 @@ pub trait Subscribe: ConnectedBroker {
     /// # Examples
     ///
     /// ```
-    /// use ruststream::{DeclareRetryError, RetryDeclaration, Subscribe, nonzero};
+    /// use ruststream::{DeclareRetryError, RetryDeclaration, Subscribe};
     ///
     /// fn cap<C: Subscribe>(connected: &C) -> Result<(), DeclareRetryError> {
     ///     let declared = RetryDeclaration::new()
-    ///         .with_max_attempts(nonzero!(5u32))
+    ///         .with_max_attempts(5)
     ///         .with_dead_letter("orders.dead");
     ///     connected.declare_retry("orders", &declared)?;
     ///     Ok(())

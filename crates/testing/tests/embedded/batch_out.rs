@@ -16,7 +16,6 @@ use std::time::Duration;
 
 use embassy_futures::block_on;
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemorySource};
-use ruststream::nonzero;
 use ruststream::runtime::{
     EmbeddedApp, HandlerOutcome, MountSteps, Mounts, Out, SubscriberSettings,
 };
@@ -88,7 +87,7 @@ async fn on_retried_asks(asks: &[Ask], Out(audit): Out<impl Publisher, Audit>) -
 #[ruststream::app(runtime = embassy)]
 fn retrying_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
-        b.include(on_retried_asks.batch(nonzero!(1)))
+        b.include(on_retried_asks.batch(1))
             .out(Audit, LocalMemoryPublish)
             .retry_capacity::<1>()
     })
@@ -97,8 +96,7 @@ fn retrying_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
 #[ruststream::app(runtime = embassy)]
 fn audit_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
-        b.include(on_asks.batch(nonzero!(3)))
-            .out(Audit, LocalMemoryPublish)
+        b.include(on_asks.batch(3)).out(Audit, LocalMemoryPublish)
     })
 }
 

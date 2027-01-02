@@ -63,7 +63,7 @@ async fn replay_digest(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_replying_batch_repositions_through_the_batch_context() {
-    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(32)));
+    let broker = MemoryBroker::retaining(Retention::Messages(32));
     let publisher = broker.publisher();
     // The orders sit at log positions 0, 1 and 2 before the subscription opens, so the replay
     // hands the body all three. The first one asks to resume at position 2.
@@ -77,11 +77,7 @@ async fn a_replying_batch_repositions_through_the_batch_context() {
             .expect("publish");
     }
     let app = RustStream::new(AppInfo::new("replay", "0.1.0")).with_broker(broker, |b| {
-        b.include(
-            replay_digest
-                .batch(nonzero!(8))
-                .start_at(MemoryPosition::start()),
-        )
+        b.include(replay_digest.batch(8).start_at(MemoryPosition::start()))
     });
     let tb = TestApp::start(app).await.expect("harness start");
     tb.settle().await.expect("the replay settles");

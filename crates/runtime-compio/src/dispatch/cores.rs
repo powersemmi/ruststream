@@ -63,7 +63,7 @@ impl Layout {
         let asked: usize = mounts
             .iter()
             .filter(threads)
-            .map(|mount| mount.workers.count().get())
+            .map(|mount| mount.workers.count())
             .sum();
         let available = count - 1;
         if asked > available {
@@ -87,7 +87,7 @@ impl Layout {
         let placed = mounts
             .iter()
             .map(|mount| {
-                let wanted = mount.workers.count().get();
+                let wanted = mount.workers.count();
                 if mount.workers.is_sequential() {
                     vec![0]
                 } else if threads(&mount) {
@@ -369,13 +369,8 @@ fn watch(mail: Mail) -> impl Future<Output = (Box<str>, DispatchUnit, Result<(),
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroUsize;
 
     use super::*;
-
-    fn n(count: usize) -> NonZeroUsize {
-        NonZeroUsize::new(count).expect("a count")
-    }
 
     #[test]
     fn a_core_that_has_ended_refuses_a_unit_in_the_word_of_its_mount() {
@@ -406,11 +401,11 @@ mod tests {
             &[
                 Mount {
                     name: "scans",
-                    workers: Workers::threads(n(2)),
+                    workers: Workers::threads(2),
                 },
                 Mount {
                     name: "orders",
-                    workers: Workers::pool(n(3)),
+                    workers: Workers::pool(3),
                 },
                 Mount {
                     name: "audit",
@@ -431,11 +426,11 @@ mod tests {
             &[
                 Mount {
                     name: "a",
-                    workers: Workers::pool(n(2)),
+                    workers: Workers::pool(2),
                 },
                 Mount {
                     name: "b",
-                    workers: Workers::keyed(n(2)),
+                    workers: Workers::keyed(2),
                 },
             ],
         )
@@ -450,7 +445,7 @@ mod tests {
             3,
             &[Mount {
                 name: "scans",
-                workers: Workers::threads(n(2)),
+                workers: Workers::threads(2),
             }],
         )
         .expect("fits");
@@ -464,11 +459,11 @@ mod tests {
             &[
                 Mount {
                     name: "scans",
-                    workers: Workers::threads(n(2)),
+                    workers: Workers::threads(2),
                 },
                 Mount {
                     name: "ocr",
-                    workers: Workers::threads_keyed(n(1)),
+                    workers: Workers::threads_keyed(1),
                 },
             ],
         )

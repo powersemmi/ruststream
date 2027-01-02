@@ -5,7 +5,7 @@ use ruststream::memory::{ConnectedMemoryBroker, MemoryBroker, MemoryError, Memor
 use ruststream::runtime::{AppInfo, HandlerOutcome, RustStream};
 use ruststream::{
     AddressedCopies, Counted, CountsDeliveries, RedeliveryAddress, RedeliveryAddressed, Subscribe,
-    SubscriptionSource, nonzero, subscriber,
+    SubscriptionSource, subscriber,
 };
 use serde::Deserialize;
 
@@ -134,7 +134,7 @@ async fn wrapped(order: &Order) -> HandlerOutcome {
 fn main() {
     let _ =
         RustStream::new(AppInfo::new("app", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-            b.include(plain).max_attempts(nonzero!(3u32))
+            b.include(plain).max_attempts(3)
         });
     let _ =
         RustStream::new(AppInfo::new("app", "0.1.0")).with_broker(MemoryBroker::new(), |b| {

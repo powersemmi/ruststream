@@ -92,7 +92,7 @@ async fn a_dead_letter_leaves_without_the_header_of_an_app_layer() {
             b.include_router(
                 Router::new()
                     .include(capped)
-                    .max_attempts(nonzero!(2u32))
+                    .max_attempts(2)
                     .dead_letter("bare.layers.dead")
                     .out_retry(ByNamePublish)
                     .build(),
@@ -110,7 +110,7 @@ async fn a_dead_letter_leaves_without_the_header_of_a_router_layer() {
                 Router::new()
                     .publish_layer(Tag("r"))
                     .include(capped)
-                    .max_attempts(nonzero!(2u32))
+                    .max_attempts(2)
                     .dead_letter("bare.layers.dead")
                     .out_retry(ByNamePublish)
                     .build(),

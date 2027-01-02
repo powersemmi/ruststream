@@ -458,7 +458,7 @@ async fn bulk(chunks: &[Message<ChunkMeta, Chunk>]) -> HandlerOutcome {
 #[tokio::test]
 async fn a_batch_handler_reads_one_header_contract_per_element() {
     let app = RustStream::new(AppInfo::new("typed-headers-batch", "1.0"))
-        .with_broker(MemoryBroker::new(), |b| b.include(bulk.batch(nonzero!(2))));
+        .with_broker(MemoryBroker::new(), |b| b.include(bulk.batch(2)));
     let tb = TestApp::start(app).await.expect("start");
 
     // The second delivery carries no contract at all, so it is the one the decode policy drops
@@ -513,7 +513,7 @@ async fn the_router_path_carries_the_batch_header_contract() {
     // The chain codec form: `with_codec` and the default-codec entry point share one mount.
     let router = Router::<MemoryBroker>::new()
         .with_codec(JsonCodec)
-        .include(routed.batch(nonzero!(2)));
+        .include(routed.batch(2));
     let app = RustStream::new(AppInfo::new("typed-headers-router", "1.0"))
         .with_broker(MemoryBroker::new(), |b| b.include_router(router));
     let tb = TestApp::start(app).await.expect("start");

@@ -139,7 +139,7 @@ pub(crate) fn routes<G: PaymentProvider>() -> impl RouterDef<MemoryBroker, Shop<
             subscriber(Paid::DESTINATION, Pack::<G>(PhantomData))
                 .describe("Packs a paid order into parcels.")
                 // Packing is computation: two threads of its own keep it off the app's runtime.
-                .threads(nonzero!(2))
+                .threads(2)
                 .reply()
                 .build(),
         )
@@ -151,7 +151,7 @@ pub(crate) fn routes<G: PaymentProvider>() -> impl RouterDef<MemoryBroker, Shop<
             subscriber(Packed::DESTINATION, Dispatch::<G>(PhantomData))
                 .describe("Books a courier for a packed order and tells the customer.")
                 // Booking waits on the courier's API, so four bookings run at once.
-                .workers(nonzero!(4))
+                .workers(4)
                 .build(),
         )
         // A slot encodes with the router's codec unless it names one; notices stay JSON.

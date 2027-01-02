@@ -23,7 +23,7 @@ use ruststream::runtime::{
     EmbeddedApp, HandlerOutcome, MountSteps, Mounts, Outgoing, PublishLayer, PublishNext,
     PublishPipeline,
 };
-use ruststream::{Deserialized, Publisher, nonzero, subscriber};
+use ruststream::{Deserialized, Publisher, subscriber};
 use static_cell::StaticCell;
 use support::{advance, passed, publish, run, settle};
 
@@ -127,7 +127,7 @@ fn layered_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
             .out_retry(ByNamePublish)
             .retry_capacity::<1>()
             .include(on_capped)
-            .max_attempts(nonzero!(2u32))
+            .max_attempts(2)
             .dead_letter("bare.dead")
             .out_retry(ByNamePublish)
             .retry_capacity::<1>()

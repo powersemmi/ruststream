@@ -114,7 +114,7 @@ use ruststream::codec::CborCodec;
 fn metrics() -> Router<MemoryBroker, impl RouterDef<MemoryBroker>, CborCodec> {
     Router::new()
         .with_codec(CborCodec)
-        .include(write_samples.batch(nonzero!(64)))
+        .include(write_samples.batch(64))
 }
 ```
 

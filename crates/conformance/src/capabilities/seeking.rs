@@ -39,10 +39,9 @@ const SEEK_COUNT: u8 = 5;
 /// # async fn run() {
 /// use ruststream::conformance::capabilities;
 /// use ruststream::memory::{MemoryBroker, MemorySource, Retention};
-/// use ruststream::nonzero;
 ///
 /// capabilities::seeking(
-///     || MemoryBroker::retaining(Retention::Messages(nonzero!(64))),
+///     || MemoryBroker::retaining(Retention::Messages(64)),
 ///     |name| MemorySource::new(name),
 ///     |broker| broker.publisher(),
 /// )
@@ -302,10 +301,9 @@ where
 /// # async fn run() {
 /// use ruststream::conformance::capabilities;
 /// use ruststream::memory::{MemoryBroker, MemoryPosition, MemorySource, Retention};
-/// use ruststream::nonzero;
 ///
 /// capabilities::seeking_unknown_position(
-///     || MemoryBroker::retaining(Retention::Messages(nonzero!(2))),
+///     || MemoryBroker::retaining(Retention::Messages(2)),
 ///     |name| MemorySource::new(name),
 ///     |broker| broker.publisher(),
 ///     |_subject| MemoryPosition::sequence(0),

@@ -8,7 +8,7 @@ use ruststream::runtime::{
     AppInfo, Context, Handle, HandlerOutcome, IntoSource, RustStream, subscriber,
 };
 use ruststream::{
-    AddressedCopies, Counted, CountsDeliveries, RedeliveryAddressed, SubscriptionSource, nonzero,
+    AddressedCopies, Counted, CountsDeliveries, RedeliveryAddressed, SubscriptionSource,
 };
 use serde::Deserialize;
 
@@ -50,7 +50,7 @@ where
 {
     RustStream::new(AppInfo::new("app", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
         b.include(subscriber(source, Work).build())
-            .max_attempts(nonzero!(3u32))
+            .max_attempts(3)
     })
 }
 
@@ -67,7 +67,7 @@ where
 {
     RustStream::new(AppInfo::new("app", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
         b.include(subscriber(source, Work).build())
-            .max_attempts(nonzero!(3u32))
+            .max_attempts(3)
     })
 }
 

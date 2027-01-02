@@ -15,7 +15,6 @@ use std::time::Duration;
 use tokio::runtime::{Handle, RuntimeFlavor};
 
 use ruststream::memory::{MemoryBroker, Retaining, Retention};
-use ruststream_core::nonzero;
 
 mod backlog;
 mod pending_responses;
@@ -28,7 +27,7 @@ mod transactional;
 const LOST_AFTER: Duration = Duration::from_millis(50);
 
 fn retaining() -> MemoryBroker<Retaining> {
-    MemoryBroker::retaining(Retention::Messages(nonzero!(64)))
+    MemoryBroker::retaining(Retention::Messages(64))
 }
 
 /// Whether the caller runs on a current-thread runtime, where a handler on a dedicated thread

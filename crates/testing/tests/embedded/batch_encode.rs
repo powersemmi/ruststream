@@ -15,7 +15,6 @@ use std::error::Error;
 
 use embassy_futures::block_on;
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemorySource};
-use ruststream::nonzero;
 use ruststream::runtime::{EmbeddedApp, MountSteps, Mounts, SubscriberSettings};
 use ruststream::testing::embedded::TestApp;
 use ruststream::{Outgoing, subscriber};
@@ -50,7 +49,7 @@ async fn on_asks(asks: &[Ask]) -> Vec<Verdict> {
 #[ruststream::app(runtime = embassy)]
 fn app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
-        b.include(on_asks.batch(nonzero!(3)))
+        b.include(on_asks.batch(3))
             .out_reply(LocalMemoryPublish)
             .encode_capacity::<64>()
     })

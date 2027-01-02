@@ -85,6 +85,7 @@ mod coop;
 mod copied;
 #[cfg(feature = "compio")]
 mod core_ctx;
+mod counts;
 mod dispatch;
 // Boxed futures per layer: the stack serves the heap variant.
 #[cfg(ruststream_alloc)]
@@ -172,6 +173,8 @@ pub use batch::{BatchSize, FitsBatch, Outcomes};
 pub use context::{After, AfterError, AfterThen, Context};
 #[cfg(feature = "compio")]
 pub use core_ctx::{Core, CoreGuard};
+#[doc(hidden)]
+pub use counts::check_counts;
 #[cfg(ruststream_alloc)]
 pub use described::Described;
 #[cfg(feature = "std")]

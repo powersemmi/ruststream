@@ -16,7 +16,8 @@ A retaining [`MemoryBroker`](api:ruststream::memory::MemoryBroker) keeps the new
 `Retention::Bytes(n)` keeps the newest payloads that fit in `n` bytes.
 `Retention::MessagesAndBytes { .. }` applies both.
 A broker that publishes under a thousand names keeps up to that much for each of them.
-The newest message always stays, so a payload larger than a byte bound is kept alone.
+Under a bound above zero the newest message always stays, so a payload larger than a byte bound is kept alone.
+A bound of zero keeps nothing.
 The retaining broker is a type of its own, `MemoryBroker<Retaining>`, and only its subscriptions implement [`Seekable`](api:ruststream::Seekable).
 A [`start_at`](../subscribers/replay/start-at.md) or a [seek](../subscribers/replay/seek.md) therefore does not compile on `MemoryBroker::new()`, which keeps nothing.
 A [`MemoryPosition`](api:ruststream::memory::MemoryPosition) names a place in the log of one name: `start()` is the oldest message still kept, `sequence(n)` the zero-based `n`-th message ever published to the name, and `end()` the tip.

@@ -148,7 +148,7 @@ where
     Cx: BuildContext<Message> + Send + Sync + 'static,
     State: Send + Sync + 'static,
 {
-    let count = workers.count().get();
+    let count = workers.count();
     // Every worker is free at the start, so the queue of free ones is seeded with all of them;
     // it never holds more.
     let (free_side, free) = mpsc::channel(count);
@@ -210,7 +210,7 @@ where
     );
     spawn_followed(async move {
         let _guards = guards;
-        let count = workers.count().get();
+        let count = workers.count();
         let keyed = workers.by_key();
         let shared = Arc::new(Shared {
             handler,

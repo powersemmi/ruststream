@@ -10,7 +10,6 @@ use crate::common;
 
 use std::io;
 use std::marker::PhantomData;
-use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use common::Order;
@@ -20,7 +19,7 @@ use ruststream::testing::{Coordinator, InProcess, TestApp, TestableBroker};
 use ruststream::{
     Broker, BrokerMoves, Connected, ConnectedBroker, DeclareRetryError, DefaultPublish,
     NamedCopies, OutgoingMessage, PairError, PublishPolicy, RawMessage, RetryDeclaration,
-    Subscribe, nonzero, register_testable_broker, subscriber,
+    Subscribe, register_testable_broker, subscriber,
 };
 
 /// What a broker records when a registration mounted by a bare name declares its retries: the
@@ -204,14 +203,10 @@ async fn refused(order: &Order) -> HandlerOutcome {
 #[tokio::test]
 async fn a_declaration_a_bare_name_carries_nowhere_refuses_to_start() {
     let declared = Declared::default();
-    let app = RustStream::new(AppInfo::new("declared", "0.1.0")).with_broker(
-        Bus::<Moved>::new(&declared),
-        |b| {
-            b.include(moved)
-                .max_attempts(nonzero!(3u32))
-                .dead_letter("orders.dead")
-        },
-    );
+    let app = RustStream::new(AppInfo::new("declared", "0.1.0"))
+        .with_broker(Bus::<Moved>::new(&declared), |b| {
+            b.include(moved).max_attempts(3).dead_letter("orders.dead")
+        });
 
     let failed = TestApp::start(app)
         .await
@@ -237,20 +232,16 @@ async fn a_declaration_a_bare_name_carries_nowhere_refuses_to_start() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_broker_that_maps_a_bare_name_takes_both_halves() {
     let declared = Declared::default();
-    let app = RustStream::new(AppInfo::new("declared", "0.1.0")).with_broker(
-        Bus::<Mapped>::new(&declared),
-        |b| {
-            b.include(moved)
-                .max_attempts(nonzero!(5u32))
-                .dead_letter("orders.dead")
-        },
-    );
+    let app = RustStream::new(AppInfo::new("declared", "0.1.0"))
+        .with_broker(Bus::<Mapped>::new(&declared), |b| {
+            b.include(moved).max_attempts(5).dead_letter("orders.dead")
+        });
     let _tb = TestApp::start(app).await.expect("startup failed");
 
     let recorded = declared.lock().expect("declaration mutex poisoned").clone();
     assert_eq!(recorded.len(), 1, "{recorded:?}");
     assert_eq!(recorded[0].0, "orders-workers");
-    assert_eq!(recorded[0].1.max_attempts().map(NonZeroU32::get), Some(5));
+    assert_eq!(recorded[0].1.max_attempts(), Some(5));
     assert_eq!(recorded[0].1.dead_letter(), Some("orders.dead"));
 }
 
@@ -261,7 +252,7 @@ async fn a_broker_that_refuses_half_a_declaration_refuses_to_start() {
     let declared = Declared::default();
     let app = RustStream::new(AppInfo::new("declared", "0.1.0"))
         .with_broker(Bus::<Mapped>::new(&declared), |b| {
-            b.include(moved).max_attempts(nonzero!(5u32))
+            b.include(moved).max_attempts(5)
         });
 
     let failed = TestApp::start(app)
@@ -285,7 +276,7 @@ async fn a_bare_name_on_an_unaddressed_broker_declares_with_a_named_destination(
         Bus::<Unaddressed>::new(&declared),
         |b| {
             b.include(refused)
-                .max_attempts(nonzero!(1u32))
+                .max_attempts(1)
                 .dead_letter("orders.dead")
                 .out_retry(BusPublish)
                 .to("orders.retry")

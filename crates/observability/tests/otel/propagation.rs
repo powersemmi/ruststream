@@ -199,7 +199,7 @@ async fn a_batch_reply_without_headers_is_delivered() {
     let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
         .layer(otel.consume_layer())
         .with_broker(MemoryBroker::new(), |b| {
-            b.include(echo_batch.batch(nonzero!(8)))
+            b.include(echo_batch.batch(8))
                 .out_reply(BarePublish)
                 .batch_transform(for_batch(otel.propagation()))
         });

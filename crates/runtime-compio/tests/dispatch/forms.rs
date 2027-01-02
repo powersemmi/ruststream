@@ -2,7 +2,6 @@
 //! the end of it, and the shutdown, each form on its own cores.
 
 use std::mem;
-use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context as TaskContext, Poll};
@@ -21,9 +20,7 @@ use ruststream_runtime_compio::dispatch::{
 use ruststream_runtime_compio::{Stop, SubscriptionEnd, Tasks, yield_now};
 use thiserror::Error;
 
-use crate::support::{
-    Msg, Seen, collect, failure, hosted, nonzero, on_cores, on_cores_stopping, reporting,
-};
+use crate::support::{Msg, Seen, collect, failure, hosted, on_cores, on_cores_stopping, reporting};
 
 #[derive(Debug, Error)]
 #[error("subscriber stream failed")]
@@ -114,10 +111,7 @@ impl Subscriber for Scripted {
 impl BatchSubscriber for Scripted {
     type Batch = Vec<Msg>;
 
-    fn batches(
-        &mut self,
-        _size: NonZeroUsize,
-    ) -> impl BatchStream<Vec<Msg>, Error = Fault> + Send + '_ {
+    fn batches(&mut self, _size: usize) -> impl BatchStream<Vec<Msg>, Error = Fault> + Send + '_ {
         // A batch closes as soon as it holds one delivery, so a subscription that goes quiet
         // hands over the delivery it has rather than waiting for the rest.
         Poured(Box::pin(self.items().map(|item| item.map(|msg| vec![msg]))))
@@ -188,8 +182,8 @@ impl BatchHandler<Vec<Msg>, (), ()> for ReportingBatches {
     type Scratch = ();
     type Taken = MsgBatch;
 
-    fn taken(size: NonZeroUsize) -> MsgBatch {
-        MsgBatch(Vec::with_capacity(size.get()))
+    fn taken(size: usize) -> MsgBatch {
+        MsgBatch(Vec::with_capacity(size))
     }
 
     fn load(taken: &mut MsgBatch, slot: &mut Vec<Msg>) {
@@ -220,22 +214,14 @@ impl BatchHandler<Vec<Msg>, (), ()> for ReportingBatches {
 /// The forms a delivery loop runs under, the dedicated cores included.
 const FORMS: [Workers; 5] = [
     Workers::sequential(),
-    Workers::pool(nonzero_two()),
-    Workers::keyed(nonzero_two()),
-    Workers::threads(nonzero_two()),
-    Workers::threads_keyed(nonzero_two()),
+    Workers::pool(2),
+    Workers::keyed(2),
+    Workers::threads(2),
+    Workers::threads_keyed(2),
 ];
 
 /// The forms of a batch loop; keyed workers do not apply at batch granularity.
-const BATCH_FORMS: [Workers; 3] = [
-    Workers::sequential(),
-    Workers::pool(nonzero_two()),
-    Workers::threads(nonzero_two()),
-];
-
-const fn nonzero_two() -> NonZeroUsize {
-    NonZeroUsize::new(2).expect("two")
-}
+const BATCH_FORMS: [Workers; 3] = [Workers::sequential(), Workers::pool(2), Workers::threads(2)];
 
 /// How the loop under test is started.
 #[derive(Clone, Copy, Debug)]
@@ -281,7 +267,7 @@ fn start(
             hosted(tasks),
             failure(stop),
             form,
-            nonzero(1),
+            1,
             fabric,
             layout.cores(0),
         ),

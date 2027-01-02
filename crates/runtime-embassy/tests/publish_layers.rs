@@ -32,7 +32,7 @@ use ruststream::runtime::{
 };
 use ruststream::{
     Deserialized, FromFramework, HeaderMap, OutSlot, Outgoing, OutgoingFor, PairError,
-    PublishMessageError, PublishOutcome, PublishPolicy, Publisher, Serialized, nonzero, subscriber,
+    PublishMessageError, PublishOutcome, PublishPolicy, Publisher, Serialized, subscriber,
 };
 use serde::Serialize;
 use static_cell::StaticCell;
@@ -482,7 +482,7 @@ fn app(bus: Bus, framed: Bus) -> EmbeddedApp<impl Mounts> {
                 .include(answer_based)
                 .out_reply(BasedPublish)
                 .include(answer_coded)
-                .include(answer_batch.batch(nonzero!(4)))
+                .include(answer_batch.batch(4))
                 .include(answer_refused)
                 .include(again)
                 .retry_capacity::<1>()
@@ -492,7 +492,7 @@ fn app(bus: Bus, framed: Bus) -> EmbeddedApp<impl Mounts> {
                 .to("bus/named.later")
                 .retry_capacity::<1>()
                 .include(spent)
-                .max_attempts(nonzero!(2u32))
+                .max_attempts(2)
                 .dead_letter("bus/dead")
                 .retry_capacity::<1>()
                 .include(lose)

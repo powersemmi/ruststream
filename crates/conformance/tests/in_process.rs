@@ -11,7 +11,7 @@ use ruststream::conformance::harness::{self, InProcessBroker};
 use ruststream::memory::{ConnectedMemoryBroker, MemoryBroker, MemorySource, Retaining, Retention};
 use ruststream::runtime::{App, AppInfo, HandlerOutcome, RustStream};
 use ruststream::testing::{InProcess, TestApp, TestError};
-use ruststream::{Broker, Outgoing, nonzero, register_testable_broker, subscriber};
+use ruststream::{Broker, Outgoing, register_testable_broker, subscriber};
 use serde::{Deserialize, Serialize};
 
 /// A broker whose `connect` dials a server this test does not have.
@@ -25,7 +25,7 @@ struct Dialling {
 impl Default for Dialling {
     fn default() -> Self {
         Self {
-            bus: MemoryBroker::retaining(Retention::Messages(nonzero!(64))),
+            bus: MemoryBroker::retaining(Retention::Messages(64)),
         }
     }
 }

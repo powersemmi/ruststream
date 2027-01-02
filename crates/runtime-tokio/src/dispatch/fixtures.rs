@@ -3,7 +3,6 @@
 //! outside any app.
 
 use std::future::ready;
-use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::task::{Context as TaskContext, Poll};
 
@@ -114,14 +113,14 @@ pub(super) struct StreamFault;
 /// waiting for the rest of the batch.
 pub(super) fn batched<S>(
     stream: S,
-    size: NonZeroUsize,
+    size: usize,
 ) -> impl BatchStream<Vec<PlainMessage>, Error = StreamFault> + Send
 where
     S: Stream<Item = Result<PlainMessage, StreamFault>> + Send,
 {
     Poured(Box::pin(
         stream
-            .chunks(size.get())
+            .chunks(size)
             .map(|chunk| chunk.into_iter().collect::<Result<Vec<_>, _>>()),
     ))
 }

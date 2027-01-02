@@ -14,7 +14,7 @@ use crate::one_at_a_time::OneAtATime;
 /// The suites that read a broker's publish log back - the routing contract's log check and the
 /// seeking capability - need a broker that keeps one.
 fn replaying() -> MemoryBroker<Retaining> {
-    MemoryBroker::retaining(Retention::Messages(nonzero!(64)))
+    MemoryBroker::retaining(Retention::Messages(64))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -140,10 +140,10 @@ async fn memory_broker_passes_owned_transactions_suite() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn memory_broker_passes_seeking_with_backlog_suite() {
     capabilities::seeking_with_backlog(
-        || MemoryBroker::retaining(Retention::Messages(nonzero!(1000))),
+        || MemoryBroker::retaining(Retention::Messages(1000)),
         |name| MemorySource::new(name),
         |broker| broker.publisher(),
-        nonzero!(1000),
+        1000,
     )
     .await;
 }

@@ -1,7 +1,6 @@
 //! [`Core`]: the core of the compio runner a handler runs on, for the work that belongs to one.
 
 use core::cell::Cell;
-use core::num::NonZeroUsize;
 use std::thread_local;
 
 thread_local! {
@@ -31,24 +30,21 @@ thread_local! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Core {
     index: usize,
-    count: NonZeroUsize,
+    count: usize,
 }
 
 impl Core {
     /// The core `index` of `count`.
     #[doc(hidden)]
     #[must_use]
-    pub const fn new(index: usize, count: NonZeroUsize) -> Self {
+    pub const fn new(index: usize, count: usize) -> Self {
         Self { index, count }
     }
 
     /// The core the calling thread is.
     #[must_use]
     pub fn current() -> Self {
-        CURRENT.get().unwrap_or(Self {
-            index: 0,
-            count: NonZeroUsize::MIN,
-        })
+        CURRENT.get().unwrap_or(Self { index: 0, count: 1 })
     }
 
     /// Makes the calling thread this core until the guard drops.
@@ -67,7 +63,7 @@ impl Core {
 
     /// How many cores the app runs on.
     #[must_use]
-    pub const fn count(self) -> NonZeroUsize {
+    pub const fn count(self) -> usize {
         self.count
     }
 
@@ -94,35 +90,30 @@ impl Drop for CoreGuard {
 
 #[cfg(test)]
 mod tests {
-    use core::num::NonZeroUsize;
     use std::thread;
 
     use super::Core;
-
-    fn four() -> NonZeroUsize {
-        NonZeroUsize::new(4).expect("four is not zero")
-    }
 
     #[test]
     fn a_thread_no_runner_started_is_core_zero_of_one() {
         let core = Core::current();
         assert_eq!(core.index(), 0);
-        assert_eq!(core.count().get(), 1);
+        assert_eq!(core.count(), 1);
         assert!(core.is_main());
     }
 
     #[test]
     fn a_thread_a_runner_entered_reports_its_core() {
-        let _core = Core::new(2, four()).enter();
+        let _core = Core::new(2, 4).enter();
         let core = Core::current();
         assert_eq!(core.index(), 2);
-        assert_eq!(core.count().get(), 4);
+        assert_eq!(core.count(), 4);
         assert!(!core.is_main());
     }
 
     #[test]
     fn the_core_is_per_thread() {
-        let _core = Core::new(3, four()).enter();
+        let _core = Core::new(3, 4).enter();
         let other = thread::spawn(Core::current).join().expect("thread ends");
         assert_eq!(other.index(), 0);
         assert_eq!(Core::current().index(), 3);
@@ -130,8 +121,8 @@ mod tests {
 
     #[test]
     fn leaving_a_core_restores_the_one_before() {
-        let outer = Core::new(1, four()).enter();
-        drop(Core::new(2, four()).enter());
+        let outer = Core::new(1, 4).enter();
+        drop(Core::new(2, 4).enter());
         assert_eq!(Core::current().index(), 1);
         drop(outer);
         assert_eq!(Core::current().index(), 0);

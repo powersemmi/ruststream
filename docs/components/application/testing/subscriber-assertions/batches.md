@@ -16,7 +16,7 @@ It decodes with `DefaultCodec`; [`batches_with(&codec)`](api:ruststream::testing
 A publish through the harness runs each message to completion on its own, so it reaches a batch handler as a batch of one.
 Fuller batches come from a log that already holds the messages: the test fills a retaining broker, the subscription opens at the start of its log, and [`tb.settle()`](api:ruststream::testing::TestApp::settle) drives the replay.
 The [`settle`](../driving/settle.md) page shows a batch built from a bare publisher.
-The mount names the size, `batch(nonzero!(2))`, so three orders arrive as two and one.
+The mount names the size, `batch(2)`, so three orders arrive as two and one.
 [`batches_raw`](./batches-raw.md) returns the same batches as bytes, and [`assert_batch_sizes`](./assert-batch-sizes.md) checks only the sizes.
 
 ## Example

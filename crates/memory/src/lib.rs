@@ -641,11 +641,11 @@ impl MemoryState {
 #[cfg(feature = "std")]
 mod tests {
     use futures::{FutureExt, StreamExt};
-    use ruststream_core::Settle;
     use ruststream_core::{
         Broker, ConnectedBroker, FromFramework, Publisher, Subscribe, Subscriber,
         SubscriptionSource,
     };
+    use ruststream_core::{IncomingMessage, Settle};
 
     use super::*;
 
@@ -674,7 +674,7 @@ mod tests {
     /// positions of what is left do not shift.
     #[tokio::test]
     async fn a_retaining_broker_evicts_past_its_message_bound() {
-        let broker = MemoryBroker::retaining(Retention::Messages(ruststream_core::nonzero!(2)));
+        let broker = MemoryBroker::retaining(Retention::Messages(2));
         let publisher = broker.publisher();
         for i in 0..5u8 {
             publisher
@@ -707,7 +707,7 @@ mod tests {
     /// message a publish just produced must be readable back.
     #[tokio::test]
     async fn a_byte_bound_keeps_the_newest_message_whatever_its_size() {
-        let broker = MemoryBroker::retaining(Retention::Bytes(ruststream_core::nonzero!(4)));
+        let broker = MemoryBroker::retaining(Retention::Bytes(4));
         let publisher = broker.publisher();
         publisher
             .send(
@@ -741,7 +741,7 @@ mod tests {
     /// A byte bound evicts the oldest messages until what is left fits, whatever their count.
     #[tokio::test]
     async fn a_byte_bound_evicts_the_oldest_past_its_budget() {
-        let broker = MemoryBroker::retaining(Retention::Bytes(ruststream_core::nonzero!(4)));
+        let broker = MemoryBroker::retaining(Retention::Bytes(4));
         let publisher = broker.publisher();
         for i in 0..3u8 {
             publisher
@@ -762,8 +762,8 @@ mod tests {
     #[tokio::test]
     async fn a_combined_bound_evicts_at_whichever_bound_is_reached_first() {
         let broker = MemoryBroker::retaining(Retention::MessagesAndBytes {
-            messages: ruststream_core::nonzero!(2),
-            bytes: ruststream_core::nonzero!(4),
+            messages: 2,
+            bytes: 4,
         });
         let publisher = broker.publisher();
         for i in 0..3u8 {
@@ -789,6 +789,54 @@ mod tests {
 
         assert_eq!(retained(&broker, "small"), [vec![1], vec![2]]);
         assert_eq!(retained(&broker, "wide"), [vec![1; 3]]);
+    }
+
+    /// A zero in either bound keeps nothing, an empty payload included, while the message is
+    /// still delivered and positions stay absolute.
+    #[tokio::test]
+    async fn a_zero_bound_keeps_nothing_and_still_delivers() {
+        for retention in [
+            Retention::Messages(0),
+            Retention::Bytes(0),
+            Retention::MessagesAndBytes {
+                messages: 0,
+                bytes: 64,
+            },
+            Retention::MessagesAndBytes {
+                messages: 64,
+                bytes: 0,
+            },
+        ] {
+            let broker = MemoryBroker::retaining(retention);
+            let mut subscriber = broker.subscribe("orders");
+            let publisher = broker.publisher();
+            for payload in [&b"a"[..], b""] {
+                publisher
+                    .send(
+                        OutgoingMessage::new("orders", payload),
+                        None,
+                        FromFramework::__VALUE,
+                    )
+                    .await
+                    .unwrap();
+            }
+
+            {
+                let log = broker.state.log.lock().unwrap();
+                let name = log.name("orders").expect("the name was published to");
+                let (messages, seqs) =
+                    (name.messages("orders"), (name.first_seq(), name.next_seq()));
+                drop(log);
+                assert!(messages.is_empty(), "{retention:?}");
+                assert_eq!(seqs, (2, 2), "{retention:?}");
+            }
+            let mut stream = std::pin::pin!(subscriber.stream());
+            for payload in [&b"a"[..], b""] {
+                let delivery = stream.next().await.unwrap().unwrap();
+                assert_eq!(delivery.payload(), payload, "{retention:?}");
+                delivery.ack().await.unwrap();
+            }
+        }
     }
 
     /// One name per subscription rather than one per delivery: the fanout stamps the delivery with

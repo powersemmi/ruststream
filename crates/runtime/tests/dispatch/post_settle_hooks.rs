@@ -17,8 +17,8 @@ use std::time::Duration;
 use common::Order;
 use ruststream::memory::MemoryBroker;
 use ruststream::runtime::{AppInfo, HandlerOutcome, RustStream, SubscriberSettings};
+use ruststream::subscriber;
 use ruststream::testing::{Outcome, TestApp};
-use ruststream::{nonzero, subscriber};
 use tokio::time;
 
 /// What the hooks under test count, held in application state so a macro handler (a free fn)
@@ -174,9 +174,7 @@ async fn batch_runs_after_settle_drops_outcome_gated() {
 
     let app = RustStream::new(AppInfo::new("batched", "0.1.0"))
         .on_startup(async move |()| Ok::<_, Infallible>(startup_counters))
-        .with_broker(MemoryBroker::new(), |b| {
-            b.include(handle_batch.batch(nonzero!(64)))
-        });
+        .with_broker(MemoryBroker::new(), |b| b.include(handle_batch.batch(64)));
     let tb = TestApp::start(app).await.expect("startup failed");
 
     for id in 0..3u32 {

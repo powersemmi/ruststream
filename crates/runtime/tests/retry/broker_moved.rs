@@ -14,7 +14,6 @@ use crate::common;
 use crate::log_capture::Captured;
 
 use std::convert::Infallible;
-use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -30,8 +29,7 @@ use ruststream::runtime::{AppInfo, HandlerOutcome, RustStream, State};
 use ruststream::testing::TestApp;
 use ruststream::{
     AckError, BrokerMoves, FromFramework, FromRef, HeaderMap, IncomingMessage, OutgoingMessage,
-    Publisher, RetryDeclaration, Settle, Subscribe, Subscriber, SubscriptionSource, nonzero,
-    subscriber,
+    Publisher, RetryDeclaration, Settle, Subscribe, Subscriber, SubscriptionSource, subscriber,
 };
 
 const RETRY_DELAY: Duration = Duration::from_secs(5);
@@ -75,7 +73,7 @@ impl SubscriptionSource<ConnectedMemoryBroker> for MovedQueue {
             .declared
             .max_attempts()
             .zip(self.declared.dead_letter())
-            .map(|(cap, dead)| (NonZeroU64::from(cap).get(), dead.to_owned()));
+            .map(|(cap, dead)| (u64::from(cap), dead.to_owned()));
         Ok(MovedSubscriber {
             inner: connected.subscribe(self.name).await?,
             publisher: connected.publisher(),
@@ -204,7 +202,7 @@ async fn a_spent_delivery_is_moved_without_a_dropped_delay_warning() {
         .logger(TracingLogger)
         .with_broker(MemoryBroker::new(), |b| {
             b.include(not_ready)
-                .max_attempts(nonzero!(1u32))
+                .max_attempts(1)
                 .dead_letter("orders.dead")
         });
     let tb = TestApp::start(app).await.expect("startup failed");
@@ -241,7 +239,7 @@ async fn a_delivery_with_attempts_left_warns_that_its_delay_is_dropped() {
         .on_startup(async move |()| Ok::<_, Infallible>(deliveries))
         .with_broker(MemoryBroker::new(), |b| {
             b.include(ready_on_return)
-                .max_attempts(nonzero!(2u32))
+                .max_attempts(2)
                 .dead_letter("invoices.dead")
         });
     let tb = TestApp::start(app).await.expect("startup failed");

@@ -310,7 +310,7 @@ async fn a_cap_is_refused_where_the_publisher_keeps_no_headers_at_the_destinatio
     let error = refusal(
         RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
             b.include(bare_name)
-                .max_attempts(nonzero!(3u32))
+                .max_attempts(3)
                 .dead_letter("refusal.dead")
                 .out_retry(ByNamePublish)
         }),
@@ -336,7 +336,7 @@ async fn one_attempt_starts_where_nothing_counts() {
     starts(
         RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
             b.include(bare_name)
-                .max_attempts(nonzero!(1u32))
+                .max_attempts(1)
                 .out_retry(ByNamePublish)
         }),
     )
@@ -355,9 +355,7 @@ async fn one_attempt_starts_where_nothing_counts() {
 async fn a_counted_descriptor_in_a_mode_that_keeps_no_count_is_refused_with_its_reason() {
     let error = refusal(
         RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
-            b.include(fresh)
-                .max_attempts(nonzero!(3u32))
-                .out_retry(BarePublish)
+            b.include(fresh).max_attempts(3).out_retry(BarePublish)
         }),
     )
     .await;
@@ -373,7 +371,7 @@ async fn a_subscription_that_reads_the_payload_alone_is_refused_whatever_publish
     let error = refusal(
         RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
             b.include(fresh_alone)
-                .max_attempts(nonzero!(3u32))
+                .max_attempts(3)
                 .out_retry(MemoryPublish)
         }),
     )
@@ -389,7 +387,7 @@ async fn a_subscription_that_reads_the_payload_alone_is_refused_whatever_publish
 async fn a_reason_is_printed_with_no_general_advice_after_it() {
     let error = refusal(
         RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
-            b.include(list_alone).max_attempts(nonzero!(3u32))
+            b.include(list_alone).max_attempts(3)
         }),
     )
     .await;
@@ -410,7 +408,7 @@ async fn the_destination_the_mount_site_names_is_the_one_asked_about() {
     let error = refusal(
         RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
             b.include(many_queues)
-                .max_attempts(nonzero!(3u32))
+                .max_attempts(3)
                 .out_retry(ByNamePublish)
                 .to("bare.elsewhere")
         }),
@@ -429,7 +427,7 @@ async fn a_destination_a_transform_names_is_judged_by_the_payload_form() {
     starts(
         RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
             b.include(many_queues)
-                .max_attempts(nonzero!(3u32))
+                .max_attempts(3)
                 .out_retry(ByNamePublish)
                 .transform(ToBare)
         }),
@@ -439,7 +437,7 @@ async fn a_destination_a_transform_names_is_judged_by_the_payload_form() {
     let error = refusal(
         RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
             b.include(fresh_many)
-                .max_attempts(nonzero!(3u32))
+                .max_attempts(3)
                 .out_retry(BarePublish)
                 .transform(ToBare)
         }),
@@ -456,7 +454,7 @@ async fn the_dead_letter_destination_plays_no_part() {
     starts(
         RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
             b.include(headed_name)
-                .max_attempts(nonzero!(3u32))
+                .max_attempts(3)
                 .dead_letter("bare.refusal.dead")
                 .out_retry(ByNamePublish)
         }),
@@ -498,7 +496,7 @@ async fn holds_the_cap(tb: &TestApp<impl Send + Sync + 'static>, name: &str, dea
 async fn a_counted_descriptor_holds_its_cap_with_no_header_anywhere() {
     let app = RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
         b.include(counting)
-            .max_attempts(nonzero!(3u32))
+            .max_attempts(3)
             .dead_letter("refusal.counting.dead")
             .out_retry(BarePublish)
     });
@@ -512,7 +510,7 @@ async fn a_counted_descriptor_holds_its_cap_with_no_header_anywhere() {
 async fn a_publisher_with_headers_counts_for_a_mode_that_does_not() {
     let app = RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
         b.include(fresh)
-            .max_attempts(nonzero!(3u32))
+            .max_attempts(3)
             .dead_letter("refusal.fresh.dead")
     });
 
@@ -607,7 +605,7 @@ async fn the_publisher_is_asked_after_the_subscription_opens() {
     let error = refusal(
         RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
             b.include(learning)
-                .max_attempts(nonzero!(3u32))
+                .max_attempts(3)
                 .out_retry(LearnedPublish)
         }),
     )
@@ -623,7 +621,7 @@ async fn the_publisher_is_asked_after_the_subscription_opens() {
 async fn a_delayed_retry_is_counted_by_the_header_where_the_broker_count_starts_over() {
     let app = RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
         b.include(restarting)
-            .max_attempts(nonzero!(3u32))
+            .max_attempts(3)
             .dead_letter("refusal.restarting.dead")
     });
     let tb = TestApp::start(app).await.expect("startup failed");
@@ -637,7 +635,7 @@ async fn an_immediate_retry_is_a_copy_where_the_broker_count_starts_over() {
         .on_startup(async move |()| Ok::<_, Infallible>(Calls::default()))
         .with_broker(MemoryBroker::new(), |b| {
             b.include(restarting_now)
-                .max_attempts(nonzero!(3u32))
+                .max_attempts(3)
                 .dead_letter("refusal.restarting.now.dead")
         });
     let tb = TestApp::start(app).await.expect("startup failed");
@@ -656,7 +654,7 @@ async fn an_immediate_retry_stays_the_brokers_requeue_where_the_broker_counts() 
         .on_startup(async move |()| Ok::<_, Infallible>(Calls::default()))
         .with_broker(MemoryBroker::new(), |b| {
             b.include(counting_now)
-                .max_attempts(nonzero!(3u32))
+                .max_attempts(3)
                 .dead_letter("refusal.counting.now.dead")
         });
     let tb = TestApp::start(app).await.expect("startup failed");

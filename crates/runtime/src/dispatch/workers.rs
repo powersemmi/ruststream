@@ -1,8 +1,6 @@
 //! The concurrency policy of one subscription's dispatch loop: how many deliveries run at
 //! once, and where.
 
-use core::num::NonZeroUsize;
-
 /// Concurrency policy for one subscriber's dispatch loop, declared with the `workers(..)` or
 /// `threads(..)` macro argument (or [`Workers::sequential`] by default).
 ///
@@ -26,7 +24,7 @@ use core::num::NonZeroUsize;
 /// The default is sequential dispatch (`workers(1)`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Workers {
-    pub(super) count: NonZeroUsize,
+    pub(super) count: usize,
     pub(super) by_key: bool,
     pub(super) placement: Placement,
 }
@@ -70,7 +68,7 @@ pub struct Workers {
 ///     fn apply_pools(self, per_pool: usize, limit: usize) -> Result<Self, TooManyConnections> {
 ///         let dispatch = self.dispatch();
 ///         let pools = match dispatch.placement() {
-///             Placement::Threads => dispatch.count().get(),
+///             Placement::Threads => dispatch.count(),
 ///             _ => 1,
 ///         };
 ///         if pools * per_pool > limit {
@@ -113,15 +111,17 @@ impl Workers {
     #[must_use]
     pub const fn sequential() -> Self {
         Self {
-            count: NonZeroUsize::MIN,
+            count: 1,
             by_key: false,
             placement: Placement::Runtime,
         }
     }
 
     /// A pool of up to `count` concurrent deliveries. One behaves like sequential dispatch.
+    ///
+    /// A count of zero is refused at startup.
     #[must_use]
-    pub const fn pool(count: NonZeroUsize) -> Self {
+    pub const fn pool(count: usize) -> Self {
         Self {
             count,
             by_key: false,
@@ -132,8 +132,10 @@ impl Workers {
     /// `count` sequential workers keyed by the message
     /// [`partition_key`](crate::IncomingMessage::partition_key): per-key ordering is preserved.
     /// One worker behaves like sequential dispatch.
+    ///
+    /// A count of zero is refused at startup.
     #[must_use]
-    pub const fn keyed(count: NonZeroUsize) -> Self {
+    pub const fn keyed(count: usize) -> Self {
         Self {
             count,
             by_key: true,
@@ -169,7 +171,7 @@ impl Workers {
     ///     // Resizing computes, so it runs on eight threads of its own.
     ///     Router::new()
     ///         .include(resize)
-    ///         .workers(Workers::threads(nonzero!(8)))
+    ///         .workers(Workers::threads(8))
     /// }
     ///
     /// fn app() -> RustStream {
@@ -180,8 +182,10 @@ impl Workers {
     /// # }
     /// # fn main() {}
     /// ```
+    ///
+    /// A count of zero is refused at startup.
     #[must_use]
-    pub const fn threads(count: NonZeroUsize) -> Self {
+    pub const fn threads(count: usize) -> Self {
         Self {
             count,
             by_key: false,
@@ -217,7 +221,7 @@ impl Workers {
     ///     // One tenant's images stay in order: a key always lands on the same thread.
     ///     Router::new()
     ///         .include(resize)
-    ///         .workers(Workers::threads_keyed(nonzero!(4)))
+    ///         .workers(Workers::threads_keyed(4))
     /// }
     ///
     /// fn app() -> RustStream {
@@ -228,8 +232,10 @@ impl Workers {
     /// # }
     /// # fn main() {}
     /// ```
+    ///
+    /// A count of zero is refused at startup.
     #[must_use]
-    pub const fn threads_keyed(count: NonZeroUsize) -> Self {
+    pub const fn threads_keyed(count: usize) -> Self {
         Self {
             count,
             by_key: true,
@@ -268,7 +274,7 @@ impl Workers {
     ///     for SubscriberBuilder<Def, MemorySource, State, DefCodec>
     /// {
     ///     fn apply_prefetch(self, per_delivery: usize) -> Self {
-    ///         let window = self.dispatch().count().get() * per_delivery;
+    ///         let window = self.dispatch().count() * per_delivery;
     ///         tracing::info!(window, "prefetch window");
     ///         self
     ///     }
@@ -283,14 +289,14 @@ impl Workers {
     /// fn app() -> RustStream {
     ///     RustStream::new(AppInfo::new("audit", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
     ///         // The step sees the eight workers named before it: a window of 80.
-    ///         b.include(audit.name("orders").workers(nonzero!(8)).prefetch(10))
+    ///         b.include(audit.name("orders").workers(8).prefetch(10))
     ///     })
     /// }
     /// # }
     /// # fn main() {}
     /// ```
     #[must_use]
-    pub const fn count(&self) -> NonZeroUsize {
+    pub const fn count(&self) -> usize {
         self.count
     }
 
@@ -413,7 +419,7 @@ impl Workers {
     #[doc(hidden)]
     #[must_use]
     pub const fn is_sequential(&self) -> bool {
-        self.count.get() == 1 && matches!(self.placement, Placement::Runtime)
+        self.count == 1 && matches!(self.placement, Placement::Runtime)
     }
 
     /// The same concurrency as tasks of the runtime the loop runs on: what a `threads(n)`
@@ -442,7 +448,7 @@ mod tests {
     fn the_default_worker_policy_is_sequential() {
         assert!(Workers::default().is_sequential());
         // One worker of either shape is the sequential loop, not a pool of one.
-        assert!(Workers::pool(NonZeroUsize::new(1).unwrap()).is_sequential());
-        assert!(!Workers::pool(NonZeroUsize::new(2).unwrap()).is_sequential());
+        assert!(Workers::pool(1).is_sequential());
+        assert!(!Workers::pool(2).is_sequential());
     }
 }

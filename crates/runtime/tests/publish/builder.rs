@@ -186,7 +186,7 @@ async fn every_destination_form_resolves_through_one_builder() {
 /// The broker these checks publish through: they read every message back off its publish log,
 /// so it keeps one, wide enough for anything they send.
 fn replaying() -> MemoryBroker<Retaining> {
-    MemoryBroker::retaining(Retention::Messages(nonzero!(64)))
+    MemoryBroker::retaining(Retention::Messages(64))
 }
 
 /// A call that names a codec encodes with it rather than with the crate default the builder

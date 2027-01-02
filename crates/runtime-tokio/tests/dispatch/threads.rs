@@ -146,7 +146,7 @@ async fn routed(_job: &Order, ctx: &mut Context<'_, (), Arc<Barrier>>) -> Handle
 async fn a_router_chain_gives_threads_through_workers() {
     let router = Router::<MemoryBroker>::new()
         .include(routed)
-        .workers(Workers::threads(nonzero!(3)));
+        .workers(Workers::threads(3));
     let app = RustStream::new(AppInfo::new("threads", "0.1.0"))
         .on_startup(async move |()| Ok::<_, Infallible>(Arc::new(Barrier::new(3))))
         .with_broker(MemoryBroker::new(), |b| b.include_router(router));
@@ -183,7 +183,7 @@ async fn routed_keyed(order: &Order) -> HandlerOutcome {
 async fn a_router_chain_keys_threads_through_workers() {
     let router = Router::<MemoryBroker>::new()
         .include(routed_keyed)
-        .workers(Workers::threads_keyed(nonzero!(4)));
+        .workers(Workers::threads_keyed(4));
     let app = RustStream::new(AppInfo::new("threads", "0.1.0"))
         .with_broker(MemoryBroker::new(), |b| b.include_router(router));
     let tb = TestApp::start(app).await.expect("startup");

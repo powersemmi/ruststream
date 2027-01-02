@@ -15,7 +15,6 @@ use serde::{Deserialize, Serialize};
 // --8<-- [start:app]
 use ruststream::diagnostics::TracingLogger;
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemorySource};
-use ruststream::nonzero;
 use ruststream::prelude::SubscriberSettings;
 use ruststream::runtime::compio::{App, AppInfo, Core, RustStream};
 use ruststream::runtime::{Context, Handle, HandlerOutcome, subscriber};
@@ -58,7 +57,7 @@ fn app() -> impl App {
         .with_broker(LocalMemoryBroker::<4>::new(), |b| {
             b.include(
                 subscriber(LocalMemorySource::new("orders"), Confirm)
-                    .workers(nonzero!(4))
+                    .workers(4)
                     .reply()
                     .to("confirmations")
                     .build(),

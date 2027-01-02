@@ -14,7 +14,6 @@ use alloc::string::String;
 #[cfg(ruststream_alloc)]
 use alloc::vec::Vec;
 use core::fmt;
-use core::num::NonZeroUsize;
 use ruststream_core::{BatchSlot, MaybeSend, MaybeSendSync};
 
 use crate::batch::BatchVec;
@@ -173,8 +172,8 @@ where
     type Scratch = BatchVec<<Def::Input as InputKind>::Owned>;
     type Taken = Collected<Msg>;
 
-    fn taken(size: NonZeroUsize) -> Collected<Msg> {
-        Collected::with_room(size.get())
+    fn taken(size: usize) -> Collected<Msg> {
+        Collected::with_room(size)
     }
 
     fn load(taken: &mut Collected<Msg>, slot: &mut Batch) {

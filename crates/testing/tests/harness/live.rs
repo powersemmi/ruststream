@@ -8,7 +8,6 @@
 use std::convert::Infallible;
 use std::error::Error;
 use std::future::{self, ready};
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -26,8 +25,7 @@ use ruststream::runtime::{
 use ruststream::testing::{TestApp, TestError};
 use ruststream::{
     AckError, AddressedCopies, Broker, Buffered, HeaderMap, IncomingMessage, Name, Outgoing,
-    RedeliveryAddress, RedeliveryAddressed, Settle, Subscriber, SubscriptionSource, nonzero,
-    subscriber,
+    RedeliveryAddress, RedeliveryAddressed, Settle, Subscriber, SubscriptionSource, subscriber,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use tokio::time;
@@ -197,9 +195,7 @@ fn announcing_app() -> RustStream {
             })
             .include(take_order)
         })
-        .with_broker_labeled("west", west, |b| {
-            b.include(take_orders_lingering.batch(nonzero!(8)))
-        })
+        .with_broker_labeled("west", west, |b| b.include(take_orders_lingering.batch(8)))
 }
 
 /// What a startup hook publishes is the service's own publishing, like a publisher it holds: a
@@ -376,7 +372,7 @@ async fn a_capped_retry_is_settled_to_its_dead_letter() -> Result<(), Box<dyn Er
     let app =
         RustStream::new(AppInfo::new("jobs", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(refuse)
-                .max_attempts(nonzero!(5u32))
+                .max_attempts(5)
                 .dead_letter("jobs.dead")
                 .include(bury)
         });
@@ -612,7 +608,7 @@ fn garbled() -> Garbled {
 
 /// An app whose one batch of `orders` closes only when `size` deliveries are in it, so what a test
 /// publishes together is one batch.
-fn batched_app(size: NonZeroUsize) -> RustStream {
+fn batched_app(size: usize) -> RustStream {
     RustStream::new(AppInfo::new("batched", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
         b.include(take_orders_lingering.batch(size))
     })
@@ -620,7 +616,7 @@ fn batched_app(size: NonZeroUsize) -> RustStream {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_rejected_element_of_a_batch_is_settled_live() -> Result<(), Box<dyn Error>> {
-    let tb = TestApp::start_live_within(batched_app(nonzero!(3)), Duration::from_secs(2)).await?;
+    let tb = TestApp::start_live_within(batched_app(3), Duration::from_secs(2)).await?;
     let broker = tb.broker::<MemoryBroker>();
 
     let (good, bad, other) = (Order { id: 1 }, garbled(), Order { id: 2 });
@@ -647,7 +643,7 @@ async fn a_rejected_element_of_a_batch_is_settled_live() -> Result<(), Box<dyn E
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_batch_rejected_whole_is_settled_live() -> Result<(), Box<dyn Error>> {
-    let tb = TestApp::start_live_within(batched_app(nonzero!(2)), Duration::from_secs(2)).await?;
+    let tb = TestApp::start_live_within(batched_app(2), Duration::from_secs(2)).await?;
     let broker = tb.broker::<MemoryBroker>();
 
     let (bad, other) = (garbled(), garbled());
@@ -666,7 +662,7 @@ async fn a_batch_rejected_whole_is_settled_live() -> Result<(), Box<dyn Error>> 
 // Each publish is a batch of its own, and the worker reuses one buffer for all of them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn every_rejected_batch_in_a_row_is_settled_live() -> Result<(), Box<dyn Error>> {
-    let tb = TestApp::start_live_within(batched_app(nonzero!(1)), Duration::from_secs(2)).await?;
+    let tb = TestApp::start_live_within(batched_app(1), Duration::from_secs(2)).await?;
     let broker = tb.broker::<MemoryBroker>();
 
     for _ in 0..3 {
@@ -692,10 +688,10 @@ async fn a_retried_rejected_element_is_waited_for_live() -> Result<(), Box<dyn E
         RustStream::new(AppInfo::new("retried", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(
                 take_orders_lingering
-                    .batch(nonzero!(1))
+                    .batch(1)
                     .on_failure(FailurePolicies::default().with_decode(FailurePolicy::Retry)),
             )
-            .max_attempts(nonzero!(3u32))
+            .max_attempts(3)
             .dead_letter("orders.dead")
             .include(bury_garbled)
         });
@@ -737,7 +733,7 @@ async fn a_rejected_element_of_a_panicked_batch_is_settled_live() -> Result<(), 
         RustStream::new(AppInfo::new("touchy", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(
                 take_touchy
-                    .batch(nonzero!(2))
+                    .batch(2)
                     .on_failure(FailurePolicies::default().with_panic(FailurePolicy::Drop)),
             )
         });

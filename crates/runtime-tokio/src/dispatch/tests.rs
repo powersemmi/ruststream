@@ -18,7 +18,7 @@ use super::*;
 use crate::Settle;
 use crate::{
     CallerName, Connected, Handle, Name, OutgoingDestination, Router, SubscriberBuilder,
-    SubscriberSettings, nonzero, subscriber,
+    SubscriberSettings, subscriber,
 };
 use crate::{Context, FailurePolicies, HandlerOutcome, HeaderMap, SendHost, SubscriptionEnd};
 
@@ -78,7 +78,7 @@ impl BatchSubscriber for SaturatedSubscriber {
 
     fn batches(
         &mut self,
-        size: NonZeroUsize,
+        size: usize,
     ) -> impl BatchStream<Self::Batch, Error = <Self as Subscriber>::Error> + Send + '_ {
         batched(self.stream(), size)
     }
@@ -102,7 +102,7 @@ impl BatchSubscriber for QuietSubscriber {
 
     fn batches(
         &mut self,
-        size: NonZeroUsize,
+        size: usize,
     ) -> impl BatchStream<Self::Batch, Error = <Self as Subscriber>::Error> + Send + '_ {
         batched(self.stream(), size)
     }
@@ -180,7 +180,7 @@ async fn a_stream_error_does_not_stop_the_sequential_loop() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stream_error_does_not_stop_the_worker_pool() {
-    let handled = dispatched_under(Workers::pool(NonZeroUsize::new(2).unwrap()), &["a", "b"]).await;
+    let handled = dispatched_under(Workers::pool(2), &["a", "b"]).await;
     // The pool loses global order by design, so assert the set, not the sequence.
     let mut handled = handled;
     handled.sort();
@@ -193,8 +193,7 @@ async fn a_stream_error_does_not_stop_the_worker_pool() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stream_error_does_not_stop_the_keyed_workers() {
     // Keyless deliveries rotate over the workers, so both workers get exercised.
-    let handled =
-        dispatched_under(Workers::keyed(NonZeroUsize::new(2).unwrap()), &["a", "b"]).await;
+    let handled = dispatched_under(Workers::keyed(2), &["a", "b"]).await;
     let mut handled = handled;
     handled.sort();
     assert_eq!(
@@ -213,8 +212,8 @@ impl BatchHandler<Vec<PlainMessage>, (), ()> for ReportingBatchHandler {
     type Scratch = ();
     type Taken = PlainBatch;
 
-    fn taken(size: NonZeroUsize) -> PlainBatch {
-        PlainBatch(Vec::with_capacity(size.get()))
+    fn taken(size: usize) -> PlainBatch {
+        PlainBatch(Vec::with_capacity(size))
     }
 
     fn load(taken: &mut PlainBatch, slot: &mut Vec<PlainMessage>) {
@@ -241,18 +240,11 @@ impl BatchHandler<Vec<PlainMessage>, (), ()> for ReportingBatchHandler {
 
 /// The worker policies a subscription runs under, each with a dispatch loop of its own:
 /// sequential, a pool, and keyed workers.
-const WORKER_FORMS: [Workers; 3] = [
-    Workers::sequential(),
-    Workers::pool(crate::nonzero!(2usize)),
-    Workers::keyed(crate::nonzero!(2usize)),
-];
+const WORKER_FORMS: [Workers; 3] = [Workers::sequential(), Workers::pool(2), Workers::keyed(2)];
 
 /// The batch loop drives both of its own forms from one place, so both are worth the same
 /// shutdown check; keyed workers do not apply at batch granularity.
-const BATCH_FORMS: [Workers; 2] = [
-    Workers::sequential(),
-    Workers::pool(crate::nonzero!(2usize)),
-];
+const BATCH_FORMS: [Workers; 2] = [Workers::sequential(), Workers::pool(2)];
 
 /// Starts the loop `workers` names over `subscriber`, reporting each delivery it handled.
 fn reporting_workers<S>(
@@ -295,7 +287,7 @@ where
             Arc::new(Hosted::empty()),
             dispatch_failure(),
             workers,
-            crate::nonzero!(1usize),
+            1,
         )
         .expect("the dispatch starts")
     }
@@ -389,18 +381,15 @@ async fn shutdown_wakes_a_loop_parked_on_an_empty_subscription() {
 /// its stream to the end on its own.
 const ALL_WORKER_FORMS: [Workers; 5] = [
     Workers::sequential(),
-    Workers::pool(crate::nonzero!(2usize)),
-    Workers::keyed(crate::nonzero!(2usize)),
-    Workers::threads(crate::nonzero!(2usize)),
-    Workers::threads_keyed(crate::nonzero!(2usize)),
+    Workers::pool(2),
+    Workers::keyed(2),
+    Workers::threads(2),
+    Workers::threads_keyed(2),
 ];
 
 /// The batch counterpart of [`ALL_WORKER_FORMS`].
-const ALL_BATCH_FORMS: [Workers; 3] = [
-    Workers::sequential(),
-    Workers::pool(crate::nonzero!(2usize)),
-    Workers::threads(crate::nonzero!(2usize)),
-];
+const ALL_BATCH_FORMS: [Workers; 3] =
+    [Workers::sequential(), Workers::pool(2), Workers::threads(2)];
 
 /// A subscriber whose stream has ended before the loop reads it: the consumer the server
 /// cancelled.
@@ -420,7 +409,7 @@ impl BatchSubscriber for EndedSubscriber {
 
     fn batches(
         &mut self,
-        size: NonZeroUsize,
+        size: usize,
     ) -> impl BatchStream<Self::Batch, Error = <Self as Subscriber>::Error> + Send + '_ {
         batched(self.stream(), size)
     }
@@ -445,7 +434,7 @@ impl BatchSubscriber for EndsOnShutdown {
 
     fn batches(
         &mut self,
-        size: NonZeroUsize,
+        size: usize,
     ) -> impl BatchStream<Self::Batch, Error = <Self as Subscriber>::Error> + Send + '_ {
         batched(self.stream(), size)
     }
@@ -678,7 +667,7 @@ impl BatchSubscriber for HangingSubscriber {
 
     fn batches(
         &mut self,
-        size: NonZeroUsize,
+        size: usize,
     ) -> impl BatchStream<Self::Batch, Error = <Self as Subscriber>::Error> + Send + '_ {
         batched(self.stream(), size)
     }
@@ -718,7 +707,7 @@ impl BatchSubscriber for LateSubscriber {
 
     fn batches(
         &mut self,
-        size: NonZeroUsize,
+        size: usize,
     ) -> impl BatchStream<Self::Batch, Error = <Self as Subscriber>::Error> + Send + '_ {
         batched(self.stream(), size)
     }
@@ -731,8 +720,8 @@ impl BatchHandler<Vec<PlainMessage>, (), ()> for StillbornBatchHandler {
     type Scratch = BrokenScratch;
     type Taken = PlainBatch;
 
-    fn taken(size: NonZeroUsize) -> PlainBatch {
-        PlainBatch(Vec::with_capacity(size.get()))
+    fn taken(size: usize) -> PlainBatch {
+        PlainBatch(Vec::with_capacity(size))
     }
 
     fn load(taken: &mut PlainBatch, slot: &mut Vec<PlainMessage>) {
@@ -761,7 +750,7 @@ async fn a_batch_pool_whose_workers_died_stops_rather_than_waits() {
         Arc::new(Hosted::empty()),
         dispatch_failure(),
         BATCH_FORMS[1],
-        crate::nonzero!(1usize),
+        1,
     )
     .expect("the dispatch starts");
     // A batch handed to a worker that is gone would wait there for good.
@@ -788,8 +777,8 @@ trait ReadsTheChain: Sized {
 impl<Def, State, DefCodec> ReadsTheChain for SubscriberBuilder<Def, Name, State, DefCodec> {
     fn recorded(self, reads: &Mutex<Vec<StepRead>>) -> Self {
         let read = StepRead {
-            workers: self.dispatch().count().get(),
-            batch: self.batch_size().map(NonZeroUsize::get),
+            workers: self.dispatch().count(),
+            batch: self.batch_size(),
             name: self
                 .subscription_name::<Connected<MemoryBroker>>()
                 .to_owned(),
@@ -851,7 +840,7 @@ fn a_broker_step_on_a_definition_reads_the_chain_on_either_side_of_a_reply_posit
     let _routes = Router::<MemoryBroker>::new()
         .include(
             subscriber("orders", Confirm)
-                .workers(nonzero!(3))
+                .workers(3)
                 .recorded(&reads)
                 .reply()
                 .to("confirmations")
@@ -860,7 +849,7 @@ fn a_broker_step_on_a_definition_reads_the_chain_on_either_side_of_a_reply_posit
         .out_reply(MemoryPublish)
         .include(
             subscriber("audits", Audit)
-                .workers(nonzero!(2))
+                .workers(2)
                 .recorded(&reads)
                 .build(),
         );

@@ -4,7 +4,6 @@
 //! the deliveries without one last.
 
 use std::fmt;
-use std::num::NonZeroUsize;
 use std::slice;
 use std::time::Duration;
 
@@ -29,7 +28,7 @@ const ROUNDS: usize = 5;
 
 /// The batch size the batch suite opens its subscription with: room for every value it
 /// publishes at once.
-const BATCH: NonZeroUsize = NonZeroUsize::new(16).unwrap();
+const BATCH: usize = 16;
 
 /// The copy check a descriptor's copy path owes the carried suites.
 ///
@@ -321,7 +320,6 @@ pub async fn carries<
 /// # mod demo {
 /// # use std::convert::Infallible;
 /// # use std::future::Future;
-/// # use std::num::NonZeroUsize;
 /// # use std::pin::Pin;
 /// # use std::task::{Context, Poll, ready};
 /// # use futures::{Stream, StreamExt};
@@ -351,7 +349,7 @@ pub async fn carries<
 /// # }
 /// # impl BatchSubscriber for RowSubscriber {
 /// #     type Batch = Page;
-/// #     fn batches(&mut self, size: NonZeroUsize)
+/// #     fn batches(&mut self, size: usize)
 /// #         -> impl BatchStream<Page, Error = Self::Error> + Send + '_ {
 /// #         Reading { inner: Box::pin(self.0.batches(size)), lent: Vec::new() }
 /// #     }
@@ -384,8 +382,8 @@ pub async fn carries<
 /// # }
 /// # impl BatchSlot for Page {
 /// #     type Message = MemoryMessage;
-/// #     fn with_capacity(size: NonZeroUsize) -> Self {
-/// #         Page { rows: Vec::with_capacity(size.get()), deliveries: Vec::with_capacity(size.get()) }
+/// #     fn with_capacity(size: usize) -> Self {
+/// #         Page { rows: Vec::with_capacity(size), deliveries: Vec::with_capacity(size) }
 /// #     }
 /// #     fn hand_over(&mut self, taken: &mut Vec<MemoryMessage>) {
 /// #         self.rows.clear();

@@ -12,7 +12,6 @@ use std::time::Duration;
 use embassy_futures::block_on;
 use embassy_time::{Duration as EmbassyDuration, Timer};
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemorySource};
-use ruststream::nonzero;
 use ruststream::runtime::{
     EmbeddedApp, Failures, HandlerOutcome, MountSteps, Mounts, NoFreeRecordError,
     RETRY_COUNT_HEADER,
@@ -120,7 +119,7 @@ fn dead_letter_app(bus: TightBus, lost: Lost) -> EmbeddedApp<impl Mounts<State =
     EmbeddedApp::new().with_state(lost).with_broker(bus, |b| {
         b.include(on_stuck)
             .include(on_job)
-            .max_attempts(nonzero!(2u32))
+            .max_attempts(2)
             .dead_letter("jobs.dead")
             .retry_capacity::<1>()
     })

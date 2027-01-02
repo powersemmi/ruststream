@@ -505,7 +505,7 @@ mod typed_headers_spec {
                 b.include(convert)
                     .out(Events, Publish)
                     .include(respond)
-                    .include(bulk.batch(nonzero!(8)))
+                    .include(bulk.batch(8))
             },
         );
         let spec = build_spec(&app);
@@ -717,7 +717,6 @@ fn every_handler_on_a_shared_channel_gets_its_own_receive_operation() {
 /// leaving it to a runbook.
 mod dead_letter {
     use super::*;
-    use ruststream::nonzero;
     use serde::Deserialize;
 
     #[derive(Deserialize, schemars::JsonSchema)]
@@ -737,7 +736,7 @@ mod dead_letter {
             MemoryBroker::new(),
             |b| {
                 b.include(reconcile)
-                    .max_attempts(nonzero!(5u32))
+                    .max_attempts(5)
                     .dead_letter("orders.dead")
             },
         );
@@ -756,7 +755,7 @@ mod dead_letter {
     fn a_cap_without_a_destination_adds_no_channel() {
         let app = RustStream::new(AppInfo::new("orders", "0.1.0"))
             .with_broker(MemoryBroker::new(), |b| {
-                b.include(reconcile).max_attempts(nonzero!(5u32))
+                b.include(reconcile).max_attempts(5)
             });
         let spec = build_spec(&app);
 
@@ -809,7 +808,7 @@ mod dead_letter {
             MemoryBroker::new(),
             |b| {
                 b.include(reconcile)
-                    .max_attempts(nonzero!(5u32))
+                    .max_attempts(5)
                     .dead_letter("orders.dead")
                     .out_retry(Publish)
                     .to("orders.retry")
@@ -845,7 +844,7 @@ mod document_surface {
     use ruststream::memory::prelude::*;
     use ruststream::runtime::HandlerMetadata;
     use ruststream::schemars::JsonSchema;
-    use ruststream::{AppId, Contact, ExternalDocs, License, ServerSpec, Tag, nonzero};
+    use ruststream::{AppId, Contact, ExternalDocs, License, ServerSpec, Tag};
     use serde::{Deserialize, Serialize};
 
     use super::build_spec;
@@ -1059,7 +1058,7 @@ mod document_surface {
             MemoryBroker::new(),
             |b| {
                 b.include(reconcile)
-                    .max_attempts(nonzero!(5u32))
+                    .max_attempts(5)
                     .dead_letter("orders.dead")
             },
         );

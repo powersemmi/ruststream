@@ -17,12 +17,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use common::Order;
 use ruststream::memory::{MemoryBroker, MemoryPosition, Retaining, Retention};
 use ruststream::runtime::{AppInfo, HandlerOutcome, PublishExt, RustStream, SubscriberSettings};
+use ruststream::subscriber;
 use ruststream::testing::TestApp;
-use ruststream::{nonzero, subscriber};
 
 /// A broker holding three orders on `subject` before any subscription exists.
 async fn three_orders_on(subject: &str) -> MemoryBroker<Retaining> {
-    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(32)));
+    let broker = MemoryBroker::retaining(Retention::Messages(32));
     let publisher = broker.publisher();
     for id in 0..3u32 {
         publisher
@@ -48,7 +48,7 @@ async fn refuse(orders: &[Order]) -> HandlerOutcome {
 async fn a_uniform_refusal_settles_every_element_of_the_batch() {
     let broker = three_orders_on("uniform-drop").await;
     let app = RustStream::new(AppInfo::new("uniform", "0.1.0")).with_broker(broker, |b| {
-        b.include(refuse.batch(nonzero!(8)).start_at(MemoryPosition::start()))
+        b.include(refuse.batch(8).start_at(MemoryPosition::start()))
     });
     let tb = TestApp::start(app).await.expect("startup failed");
     tb.settle().await.expect("the replayed batch settles");
@@ -86,7 +86,7 @@ async fn a_uniform_ack_runs_its_attached_work_once_for_the_batch() {
             async move { Ok::<_, Infallible>(Continued(counter)) }
         })
         .with_broker(broker, |b| {
-            b.include(accept.batch(nonzero!(8)).start_at(MemoryPosition::start()))
+            b.include(accept.batch(8).start_at(MemoryPosition::start()))
         });
     let tb = TestApp::start(app).await.expect("startup failed");
     tb.settle().await.expect("the replayed batch settles");

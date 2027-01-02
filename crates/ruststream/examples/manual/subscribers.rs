@@ -112,12 +112,8 @@ impl Handle<[Order]> for Reconcile {
 /// broker: at most 64 orders per call, whatever the broker builds its batches out of.
 fn batch_routes() -> impl RouterDef<MemoryBroker> {
     Router::<MemoryBroker>::new()
-        .include(
-            subscriber("orders", SettleBatch)
-                .batch(nonzero!(64))
-                .build(),
-        )
-        .include(subscriber("orders", Reconcile).batch(nonzero!(64)).build())
+        .include(subscriber("orders", SettleBatch).batch(64).build())
+        .include(subscriber("orders", Reconcile).batch(64).build())
 }
 // --8<-- [end:batch_mount]
 
@@ -176,8 +172,7 @@ impl Handle<Order> for FanOut {
 }
 
 fn fan_out_routes() -> impl RouterDef<MemoryBroker> {
-    Router::<MemoryBroker>::new()
-        .include(subscriber("orders", FanOut).workers(nonzero!(16)).build())
+    Router::<MemoryBroker>::new().include(subscriber("orders", FanOut).workers(16).build())
 }
 // --8<-- [end:workers]
 
@@ -199,11 +194,8 @@ impl Handle<Order> for PerCustomer {
 }
 
 fn per_customer_routes() -> impl RouterDef<MemoryBroker> {
-    Router::<MemoryBroker>::new().include(
-        subscriber("orders", PerCustomer)
-            .workers_by_key(nonzero!(16))
-            .build(),
-    )
+    Router::<MemoryBroker>::new()
+        .include(subscriber("orders", PerCustomer).workers_by_key(16).build())
 }
 // --8<-- [end:workers_by_key]
 
@@ -295,12 +287,12 @@ fn app() -> RustStream {
                     .build(),
             )
             // --8<-- [end:named_kind]
-            .include(subscriber("frames", Ingest).batch(nonzero!(32)).build())
-            .include(subscriber("orders", Drain).batch(nonzero!(128)).build())
+            .include(subscriber("frames", Ingest).batch(32).build())
+            .include(subscriber("orders", Drain).batch(128).build())
             // --8<-- [start:builder_settings]
             .include(
                 subscriber("orders", Bill)
-                    .workers(nonzero!(4))
+                    .workers(4)
                     .on_failure(FailurePolicies::default().with_decode(FailurePolicy::Skip))
                     .build(),
             )
