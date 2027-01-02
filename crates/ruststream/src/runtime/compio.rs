@@ -5,13 +5,17 @@
 //!   `#[ruststream::app(runtime = compio, cores = n)]`, which generates the `main`.
 //! - [Placement][placement]: core 0 receives every subscription, `workers(n)` and `threads(n)` are
 //!   placed across the cores, and [`Core`] tells a handler which core it runs on.
-//! - [Shutdown and health][runtime]: the signals end the run, [`RustStream::run_until`] ends it on
+//! - [Shutdown and health][running]: the signals end the run, [`RustStream::run_until`] ends it on
 //!   a future of the caller's, and [`RunningApp`] hands out a [`HealthProbe`].
+//! - [Local bus][local]: `ruststream::memory::local::LocalMemoryBroker`, one bus shared by every
+//!   core.
 //! - [Time][runtime]: [`time::sleep`] sleeps on the app's clock, [`CompioClock`].
 //! - [Testing][testing]: `ruststream::testing::compio::TestApp` drives the app on the test's own
 //!   compio runtime, with a virtual clock that `advance` moves.
 //!
 //! [runtime]: https://powersemmi.github.io/ruststream/latest/components/runtimes/compio/
+//! [running]: https://powersemmi.github.io/ruststream/latest/components/runtimes/compio/application/running/
+//! [local]: https://powersemmi.github.io/ruststream/latest/components/runtimes/compio/memory/local/
 //! [placement]: https://powersemmi.github.io/ruststream/latest/components/runtimes/compio/subscribers/dispatch/threads/
 //! [testing]: https://powersemmi.github.io/ruststream/latest/components/runtimes/compio/application/testing/
 
