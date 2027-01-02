@@ -43,7 +43,7 @@ critical-section = { version = "1.1", features = ["std"] }
 
 `critical-section` links the lock of the in-process bus, [`LocalMemoryBroker`](./memory/local.md).
 The items a service names come from `ruststream::runtime::compio`.
-The `asyncapi`, `logging`, `metrics` and `otel` features bring tokio into the build.
+The `asyncapi`, `logging`, `metrics` and `otel` features bring tokio into the build, and the app still runs on compio.
 The runner depends on exactly compio 0.20.0-beta.2, and moves to compio 0.20 when it ships.
 
 ## Handlers
@@ -55,6 +55,7 @@ Handler state and the future of a handler body are `Send`: a body that holds an 
 ## Running
 
 The binary takes the [commands of a tokio service](../../application/cli.md): `run`, `asyncapi gen` and `help`.
+`asyncapi gen` needs the `asyncapi` feature, one of those that [bring tokio into the build](#enabling-it).
 [Running a compio app](./application/running.md) covers the stop, `run_until`, `start` and a core that fails.
 
 ## Logging and testing
