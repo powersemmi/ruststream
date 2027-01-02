@@ -222,5 +222,45 @@
   "sidebar.components.category.Context and extractors": {
     "message": "Контекст и экстракторы",
     "description": "The label for category 'Context and extractors' in sidebar 'components'"
+  },
+  "sidebar.components.category.Runtimes": {
+    "message": "Рантаймы",
+    "description": "The label for category 'Runtimes' in sidebar 'components'"
+  },
+  "sidebar.components.category.Compio": {
+    "message": "Compio",
+    "description": "The label for category 'Compio' in sidebar 'components'"
+  },
+  "sidebar.components.category.Embassy": {
+    "message": "Embassy",
+    "description": "The label for category 'Embassy' in sidebar 'components'"
+  },
+  "sidebar.components.category.runtimes-compio-application": {
+    "message": "Приложение",
+    "description": "The label for category 'Application' in sidebar 'components'"
+  },
+  "sidebar.components.category.runtimes-compio-subscribers": {
+    "message": "Подписчики",
+    "description": "The label for category 'Subscribers' in sidebar 'components'"
+  },
+  "sidebar.components.category.runtimes-compio-dispatch": {
+    "message": "Диспетчеризация",
+    "description": "The label for category 'Dispatch' in sidebar 'components'"
+  },
+  "sidebar.components.category.runtimes-embassy-application": {
+    "message": "Приложение",
+    "description": "The label for category 'Application' in sidebar 'components'"
+  },
+  "sidebar.components.category.runtimes-embassy-subscribers": {
+    "message": "Подписчики",
+    "description": "The label for category 'Subscribers' in sidebar 'components'"
+  },
+  "sidebar.components.category.runtimes-embassy-messages": {
+    "message": "Сообщения",
+    "description": "The label for category 'Messages' in sidebar 'components'"
+  },
+  "sidebar.components.category.runtimes-embassy-memory": {
+    "message": "Брокер в памяти",
+    "description": "The label for category 'Memory broker' in sidebar 'components'"
   }
 }

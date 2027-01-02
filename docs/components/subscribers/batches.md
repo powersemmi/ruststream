@@ -107,4 +107,4 @@ The elements borrow the deliveries' bytes, and no codec runs on the way in.
 One `HandlerOutcome` for the whole batch takes one [`.error`](./messages/error.md), and a `Vec<HandlerOutcome>` one per element.
 The `and_after` beside the batch's `.error` runs once, when at least one copy was published.
 
-On the embedded runtime, see [its batches page](../application/embedded-runtime/batches.md).
+On the embedded runtime, see [its batches page](../runtimes/embassy/subscribers/batches.md).

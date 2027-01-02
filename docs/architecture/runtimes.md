@@ -54,7 +54,7 @@ A build with `embassy` beside `tokio` or `compio` takes the stricter bound: a br
 The tokio runner offers `workers(n)`, `threads(n)` and `by_key`, the signals, graceful shutdown, health, metrics, OpenTelemetry and the CLI.
 The compio runner offers `workers(n)`, `threads(n)` and `by_key` placed across the cores, `Core` to tell a handler where it runs, the signals, graceful shutdown, health and `asyncapi gen` through `run_main`.
 Core 0 receives every subscription, and a `threads(n)` mount holds `n` cores of its own from core 1 up.
-The component page [Compio runtime](../components/application/compio-runtime/index.md) shows a service, and [Placement](../components/application/compio-runtime/placement.md) says which core runs a subscription.
+The component page [Compio runtime](../components/runtimes/compio/index.md) shows a service, and [Placement](../components/runtimes/compio/subscribers/dispatch/threads.md) says which core runs a subscription.
 The embassy runner offers constant-count workers (`.pool::<N>()` and `.keyed::<N>()`), a retry store with a capacity declared at the mount site (`.retry_capacity::<CAP>()`), places for the messages of refused publishes (`.refusal_capacity::<N>()`), continuations after the settlement, and shutdown and health through `Control` and `Health`.
 An item a runner does not offer is a compile error on it.
 
@@ -85,12 +85,12 @@ What differs is the form of the parts whose size the heap would decide:
 
 The form is chosen by the build, so a handler never branches on it.
 A heap type used in the fixed form does not resolve, and a capacity that is exceeded is a compile error that names it.
-The component page [Embedded runtime](../components/application/embedded-runtime/index.md) shows a whole device service in the fixed form, and [Capacities](../components/application/embedded-runtime/capacities.md) lists every capacity it names.
+The component page [Embedded runtime](../components/runtimes/embassy/index.md) shows a whole device service in the fixed form, and [Capacities](../components/runtimes/embassy/capacities.md) lists every capacity it names.
 
 ## Testing
 
 `TestApp` runs a tokio app, `testing::compio::TestApp` runs a compio app on the test's own compio runtime with the runner's virtual clock, and `testing::embedded::TestApp` runs an embedded app on the host with embassy-time's mock clock.
 Each is in the facade when `testing` and its runner's feature are on, beside the others.
-See [Testing a compio app](../components/application/testing/compio-app.md).
+See [Testing a compio app](../components/runtimes/compio/application/testing.md).
 With `testing` on, every broker an embedded app registers implements the in-process mode, `InProcess`.
 The embedded `TestApp` follows the form of the build: without `alloc` it drives the fixed form, and a test binary can install an allocator that fails every allocation the framework makes.

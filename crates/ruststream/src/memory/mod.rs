@@ -18,7 +18,7 @@
 //! [memory]: https://powersemmi.github.io/ruststream/latest/components/memory/
 //! [retention]: https://powersemmi.github.io/ruststream/latest/components/memory/retention/
 //! [patterns]: https://powersemmi.github.io/ruststream/latest/components/memory/patterns/
-//! [local]: https://powersemmi.github.io/ruststream/latest/components/memory/local/
+//! [local]: https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/memory/local/
 
 #[doc(inline)]
 pub use ruststream_memory::*;

@@ -41,6 +41,6 @@ ruststream = { version = "0.8", default-features = false, features = ["embassy",
 内核上（例如 Cortex-M0+），固件还要为 `portable-atomic` 开启 `critical-section` 特性。容不下任何一条
 消息、任何一个字节或任何一个订阅的总线无法通过构建。
 
-用法见 [Local memory broker](../components/memory/local.md) 组件、
-[Embedded runtime](../components/application/embedded-runtime/index.md) 页面和
-[嵌入式 `TestApp`](../components/application/testing/embedded-app.md)。
+用法见 [Local memory broker](../components/runtimes/embassy/memory/local.md) 组件、
+[Embedded runtime](../components/runtimes/embassy/index.md) 页面和
+[嵌入式 `TestApp`](../components/runtimes/embassy/application/testing.md)。

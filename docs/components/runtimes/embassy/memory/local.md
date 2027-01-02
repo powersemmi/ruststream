@@ -38,4 +38,4 @@ A subscription receives what is published after it opened, and a bus that was sh
 The binary supplies the `critical-section` implementation.
 On a core without compare-and-swap, such as a Cortex-M0+, it also gives `portable-atomic` its `critical-section` feature.
 
-The [Embedded runtime](../application/embedded-runtime/index.md) page teaches the service, and the [embedded `TestApp`](../application/testing/embedded-app.md) tests it.
+The [Embedded runtime](../index.md) page teaches the service, and the [embedded `TestApp`](../application/testing.md) tests it.

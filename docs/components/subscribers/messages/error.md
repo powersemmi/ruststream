@@ -58,7 +58,7 @@ The publish is not repeated: the message is lost unless the broker took it.
 
 On a [`BrokerMoves`](api:ruststream::BrokerMoves) subscription the runtime publishes no retry or dead-letter copy, so there `.error` hears of a failed reply only.
 
-On the embedded runtime a [full retry store](../../application/embedded-runtime/retries.md) is a failed publish too, and without `alloc` the message can come [without its bytes](../../application/embedded-runtime/capacities.md).
+On the embedded runtime a [full retry store](../../runtimes/embassy/subscribers/messages/retry-after.md) is a failed publish too, and without `alloc` the message can come [without its bytes](../../runtimes/embassy/capacities.md).
 
 `.error` combines with [`and_after`](./and-after.md) on an outcome and with [`then`](./hooks.md) on the context.
 The success half runs once the publish succeeded, `.error` once it failed.

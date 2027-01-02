@@ -68,7 +68,7 @@ How many times a delivery may come back is the registration's [`max_attempts`](.
 
 A test runs on a paused clock (`#[tokio::test(start_paused = true)]`), and [`tb.advance(delay)`](api:ruststream::testing::TestApp::advance) [brings the delivery back](../../application/testing/driving/advance.md).
 
-On the embedded runtime a copy waits in a store the mount sizes, and a [full store](../../application/embedded-runtime/retries.md) loses it unless `.error` takes it.
+On the embedded runtime a copy waits in a store the mount sizes, and a [full store](../../runtimes/embassy/subscribers/messages/retry-after.md) loses it unless `.error` takes it.
 
 ## Per element of a batch
 

@@ -44,6 +44,6 @@ ruststream = { version = "0.8", default-features = false, features = ["embassy",
 прошивка ещё включает у `portable-atomic` фичу `critical-section`. Шина, в которой нет места ни
 для одного сообщения, байта или подписки, не собирается.
 
-Как с ней работать, описано в компоненте [Local memory broker](../components/memory/local.md), на
-странице [Embedded runtime](../components/application/embedded-runtime/index.md) и на странице
-[встроенного `TestApp`](../components/application/testing/embedded-app.md).
+Как с ней работать, описано в компоненте [Local memory broker](../components/runtimes/embassy/memory/local.md), на
+странице [Embedded runtime](../components/runtimes/embassy/index.md) и на странице
+[встроенного `TestApp`](../components/runtimes/embassy/application/testing.md).

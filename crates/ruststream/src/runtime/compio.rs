@@ -11,9 +11,9 @@
 //! - [Testing][testing]: `ruststream::testing::compio::TestApp` drives the app on the test's own
 //!   compio runtime, with a virtual clock that `advance` moves.
 //!
-//! [runtime]: https://powersemmi.github.io/ruststream/latest/components/application/compio-runtime/
-//! [placement]: https://powersemmi.github.io/ruststream/latest/components/application/compio-runtime/placement/
-//! [testing]: https://powersemmi.github.io/ruststream/latest/components/application/testing/compio-app/
+//! [runtime]: https://powersemmi.github.io/ruststream/latest/components/runtimes/compio/
+//! [placement]: https://powersemmi.github.io/ruststream/latest/components/runtimes/compio/subscribers/dispatch/threads/
+//! [testing]: https://powersemmi.github.io/ruststream/latest/components/runtimes/compio/application/testing/
 
 pub use ruststream_runtime::Core;
 pub use ruststream_runtime_compio::dispatch::LayoutError;

@@ -19,7 +19,7 @@
 //! - [`prelude`]: the bus and the contract traits a device service calls it through.
 //!
 //! How a device service uses it is taught on its component page:
-//! [Local memory broker](https://powersemmi.github.io/ruststream/latest/components/memory/local/).
+//! [Local memory broker](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/memory/local/).
 //!
 //! # Examples
 //!

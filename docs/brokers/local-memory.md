@@ -44,6 +44,6 @@ implementation. On a core without compare-and-swap, such as a Cortex-M0+, the fi
 `portable-atomic` its `critical-section` feature. A bus that holds no message, no byte or no
 subscription does not build.
 
-How to use it is in the [Local memory broker](../components/memory/local.md) component, the
-[Embedded runtime](../components/application/embedded-runtime/index.md) page and the
-[embedded `TestApp`](../components/application/testing/embedded-app.md).
+How to use it is in the [Local memory broker](../components/runtimes/embassy/memory/local.md) component, the
+[Embedded runtime](../components/runtimes/embassy/index.md) page and the
+[embedded `TestApp`](../components/runtimes/embassy/application/testing.md).

@@ -259,10 +259,10 @@ payloads, continuations and failures live on the heap. Without it, they live in 
 fixed size, the build allocates nothing, and the parts whose size the heap would decide take
 their fixed form: `FixedHeaders` for the headers, slice codecs for the payloads, a continuation
 room of 128 bytes, a `Result` from `ctx.after(..)`, and a batch size named with `.batch::<N>()`.
-The [Embedded runtime](https://powersemmi.github.io/ruststream/latest/components/application/embedded-runtime/)
+The [Embedded runtime](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/)
 page shows a device service in the fixed form.
 Its pages list
-[every capacity](https://powersemmi.github.io/ruststream/latest/components/application/embedded-runtime/capacities/),
+[every capacity](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/capacities/),
 and cover
-[retries](https://powersemmi.github.io/ruststream/latest/components/application/embedded-runtime/retries/)
-and [batches](https://powersemmi.github.io/ruststream/latest/components/application/embedded-runtime/batches/).
+[retries](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/subscribers/messages/retry-after/)
+and [batches](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/subscribers/batches/).

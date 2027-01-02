@@ -8,7 +8,7 @@ description: "On a device without a heap a batch handler takes a slice, and the 
 
 On a device without a heap a batch handler takes a slice, and the mount names how many messages it holds, from 1 to 16.
 
-With a heap the size has no such limit, and a [batch handler](../../subscribers/batches.md) is written as on a server: `batch(n)`, with a `Vec` in place of `Outcomes`.
+With a heap the size has no such limit, and a [batch handler](../../../subscribers/batches.md) is written as on a server: `batch(n)`, with a `Vec` in place of `Outcomes`.
 
 The messages deserialize themselves, are decoded by the mount's codec, or are values the subscription already carries.
 
