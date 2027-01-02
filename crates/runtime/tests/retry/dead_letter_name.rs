@@ -21,7 +21,7 @@ use ruststream::runtime::{
     Router, RustStream, SubscriberSettings,
 };
 use ruststream::testing::TestApp;
-use ruststream::{Buffered, Publisher, nonzero, subscriber};
+use ruststream::{Buffered, Publisher, subscriber};
 
 const RETRY_DELAY: Duration = Duration::from_secs(5);
 
@@ -48,7 +48,7 @@ async fn the_cap_dead_letters_under_the_declared_name() {
             b.include_router(
                 Router::<MemoryBroker>::new()
                     .include(never_ready_later)
-                    .max_attempts(nonzero!(3u32))
+                    .max_attempts(3)
                     .dead_letter("gauges.dead")
                     .out_retry(MemoryPublish)
                     .transform(ToOriginalTopic)
@@ -130,7 +130,7 @@ async fn a_spent_element_of_a_batch_is_dead_lettered_under_the_declared_name() {
         RustStream::new(AppInfo::new("dead", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include_router(
                 Router::<MemoryBroker>::new()
-                    .include(all_but_the_second.batch(nonzero!(3)))
+                    .include(all_but_the_second.batch(3))
                     .dead_letter("readings.dead")
                     .out_retry(MemoryPublish)
                     .transform(ToOriginalTopic)

@@ -6,7 +6,6 @@
 //! are allocated as it ramps up and never again. When all of them are out, the loop waits for a
 //! thread to give one back, which is the back-pressure a full ring applies to deliveries.
 
-use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
@@ -43,7 +42,7 @@ impl<Slot> Stock<Slot> {
 pub(super) struct Filled<Fill, Slot: BatchSlot> {
     stream: Pin<Box<Fill>>,
     stock: Arc<Stock<Slot>>,
-    size: NonZeroUsize,
+    size: usize,
     most: usize,
     made: usize,
     /// The slot being filled, which a pending fill keeps its messages in.
@@ -57,12 +56,7 @@ impl<Fill, Slot: BatchSlot> Unpin for Filled<Fill, Slot> {}
 
 impl<Fill, Slot: BatchSlot> Filled<Fill, Slot> {
     /// Fills slots of `size` from `stream`, taking them from `stock` and allocating up to `most`.
-    pub(super) fn new(
-        stream: Fill,
-        stock: Arc<Stock<Slot>>,
-        size: NonZeroUsize,
-        most: usize,
-    ) -> Self {
+    pub(super) fn new(stream: Fill, stock: Arc<Stock<Slot>>, size: usize, most: usize) -> Self {
         Self {
             stream: Box::pin(stream),
             stock,
@@ -70,7 +64,7 @@ impl<Fill, Slot: BatchSlot> Filled<Fill, Slot> {
             most,
             made: 0,
             current: None,
-            spare: BatchVec::with_capacity(size.get()),
+            spare: BatchVec::with_capacity(size),
         }
     }
 }

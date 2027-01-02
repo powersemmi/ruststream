@@ -166,7 +166,6 @@ pub(crate) fn rejection<C, S>(
 mod tests {
     use alloc::vec::Vec;
     use core::future::ready;
-    use core::num::NonZeroUsize;
 
     use ruststream::memory::{MemoryBroker, MemoryMessage};
     use ruststream_core::__alloc::bytes::BytesMut;
@@ -233,7 +232,7 @@ mod tests {
                 .with_panic(FailurePolicy::Retry),
             Shutdown::new(),
         );
-        let size = NonZeroUsize::new(4).unwrap();
+        let size = 4;
         let mut slot = pull_batch(&mut sub).await;
         assert_eq!(slot.len(), 3);
         let mut taken = taken_for::<_, Vec<MemoryMessage>>(&handler, size);

@@ -15,7 +15,6 @@
 #![allow(clippy::future_not_send)]
 
 use std::mem;
-use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::task::{Context as TaskContext, Poll, ready};
 use std::time::Duration;
@@ -136,7 +135,7 @@ const DEFAULT_MAX_WAIT: Duration = Duration::from_millis(10);
 ///     RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
 ///         b.include(
 ///             settle
-///                 .batch(nonzero!(64))
+///                 .batch(64)
 ///                 .linger(Duration::from_millis(20)),
 ///         )
 ///     })
@@ -168,7 +167,7 @@ const DEFAULT_MAX_WAIT: Duration = Duration::from_millis(10);
 ///
 /// fn main() {
 ///     let _app = RustStream::new(AppInfo::new("orders", "0.1.0"))
-///         .with_broker(MemoryBroker::new(), |b| b.include(settle.batch(nonzero!(64))));
+///         .with_broker(MemoryBroker::new(), |b| b.include(settle.batch(64)));
 /// }
 /// ```
 #[derive(Debug, Clone)]
@@ -281,7 +280,6 @@ where
 /// A subscriber built this way sets [`Subscriber::DELIVERS_BATCHES`]:
 ///
 /// ```
-/// use std::num::NonZeroUsize;
 /// use std::time::Duration;
 ///
 /// use futures::Stream;
@@ -314,7 +312,7 @@ where
 ///
 ///     fn batches(
 ///         &mut self,
-///         size: NonZeroUsize,
+///         size: usize,
 ///     ) -> impl BatchStream<Self::Batch, Error = Self::Error> + Send + '_ {
 ///         self.0.batches(size)
 ///     }
@@ -474,11 +472,11 @@ impl<S: Subscriber> BatchSubscriber for BufferedSubscriber<S> {
     /// to the broker's redelivery policy.
     fn batches(
         &mut self,
-        size: NonZeroUsize,
+        size: usize,
     ) -> impl BatchStream<Self::Batch, Error = <Self as Subscriber>::Error> + Send + '_ {
         Filling {
             stream: Box::pin(self.inner.stream()),
-            size: size.get(),
+            size,
             max_wait: self.max_wait,
             deadline: None,
             open: false,
@@ -496,11 +494,6 @@ mod tests {
 
     use super::*;
     use crate::{IncomingMessage, Settle};
-
-    /// The batch size the checks below open their stream at, spelled once.
-    fn batch(size: usize) -> NonZeroUsize {
-        NonZeroUsize::new(size).expect("test sizes are nonzero")
-    }
 
     #[derive(Debug, thiserror::Error)]
     #[error("subscriber stream failed")]
@@ -565,7 +558,7 @@ mod tests {
             Err(StreamFault),
             Ok(Frame(b"b".to_vec())),
         ]);
-        let mut stream = std::pin::pin!(sub.batches(batch(8)));
+        let mut stream = std::pin::pin!(sub.batches(8));
         let mut slot = Vec::new();
 
         // The batch collected so far goes out first; the fault cannot jump ahead of it.
@@ -588,7 +581,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_fault_as_the_first_item_is_yielded_without_a_batch() {
         let mut sub = scripted(vec![Err(StreamFault), Ok(Frame(b"a".to_vec()))]);
-        let mut stream = std::pin::pin!(sub.batches(batch(8)));
+        let mut stream = std::pin::pin!(sub.batches(8));
         let mut slot = Vec::new();
 
         assert!(fill(&mut stream, &mut slot).await.unwrap().is_err());
@@ -600,7 +593,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_stream_ending_mid_batch_flushes_it_before_terminating() {
         let mut sub = scripted(vec![Ok(Frame(b"a".to_vec())), Ok(Frame(b"b".to_vec()))]);
-        let mut stream = std::pin::pin!(sub.batches(batch(8)));
+        let mut stream = std::pin::pin!(sub.batches(8));
         let mut slot = Vec::new();
 
         // The end of the stream is carried the same way a fault is: the partial batch goes out.
@@ -614,7 +607,7 @@ mod tests {
     async fn a_full_batch_closes_at_its_size_into_the_same_slot_every_time() {
         let script = (0..6u8).map(|n| Ok(Frame(vec![n]))).collect();
         let mut sub = scripted(script);
-        let mut stream = std::pin::pin!(sub.batches(batch(3)));
+        let mut stream = std::pin::pin!(sub.batches(3));
         let mut slot = Vec::with_capacity(3);
         let storage = slot.as_ptr();
 
@@ -630,7 +623,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn the_deadline_closes_a_partial_batch_that_a_pending_poll_left_in_the_slot() {
         let mut sub = BufferedSubscriber::new(OneThenQuiet).max_wait(Duration::from_millis(10));
-        let mut stream = std::pin::pin!(sub.batches(batch(8)));
+        let mut stream = std::pin::pin!(sub.batches(8));
         let mut slot = Vec::new();
 
         // The first poll takes the delivery and parks on the quiet stream with the batch open; the

@@ -12,7 +12,6 @@
 //! ```
 //! # #[cfg(feature = "json")]
 //! # mod demo {
-//! use ruststream::nonzero;
 //! use ruststream::runtime::{HandlerOutcome, SubscriberSettings};
 //! use ruststream::subscriber;
 //! # #[derive(serde::Deserialize)]
@@ -38,7 +37,6 @@ pub use forward::CloneSource;
 use core::fmt;
 use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
-use core::num::NonZeroUsize;
 use ruststream_core::MaybeSendSync;
 use ruststream_core::NameText;
 
@@ -146,7 +144,7 @@ pub struct SubscriberBuilder<Def, Src, State, DefCodec = ()> {
     failures: FailurePolicies,
     /// The batch size, present exactly while the state's batch slot reads [`Fixed`] - which is
     /// the only way [`BatchStep`] hands it over.
-    batch_size: Option<NonZeroUsize>,
+    batch_size: Option<usize>,
     codec: DefCodec,
     _state: PhantomData<fn() -> State>,
 }
@@ -220,7 +218,7 @@ impl<Def, Src, State> SubscriberBuilder<Def, Src, State> {
 }
 
 /// The settings a step moves across a rebuild, next to the definition and the source.
-type Collected<DefCodec> = (Workers, FailurePolicies, Option<NonZeroUsize>, DefCodec);
+type Collected<DefCodec> = (Workers, FailurePolicies, Option<usize>, DefCodec);
 
 impl<Def, Src, State, DefCodec> SubscriberBuilder<Def, Src, State, DefCodec> {
     /// The pieces a step rebuilds from: the source moves out, so a step can wrap it without
@@ -464,7 +462,6 @@ impl<Def, Src, F, P, B, DC> WorkersStep for SubscriberBuilder<Def, Src, (Open, F
 /// ```compile_fail
 /// # use std::convert::Infallible;
 /// # use std::future::ready;
-/// use ruststream::nonzero;
 /// use ruststream::runtime::{Context, HandlerOutcome, Handle, Router, SubscriberSettings, subscriber};
 /// use ruststream_memory::local::{LocalMemoryBroker, LocalMemorySource};
 /// use ruststream_runtime::{Deserialized, Input, SoloDeserialized};
@@ -482,7 +479,7 @@ impl<Def, Src, F, P, B, DC> WorkersStep for SubscriberBuilder<Def, Src, (Open, F
 /// # }
 /// let routes = Router::<LocalMemoryBroker<4>, _, _, _, _>::local().include(
 ///     subscriber(LocalMemorySource::new("readings"), Log)
-///         .workers(nonzero!(4))
+///         .workers(4)
 ///         .build(),
 /// );
 /// ```
@@ -578,7 +575,7 @@ pub trait BatchStep<Size = ()>: Sized {
     type Out;
 
     /// Fixes the size of the batches the broker delivers.
-    fn apply_batch(self, size: NonZeroUsize) -> Self::Out;
+    fn apply_batch(self, size: usize) -> Self::Out;
 }
 
 impl<Def, Src, W, F, P, DC, Size> BatchStep<Size>
@@ -588,7 +585,7 @@ where
 {
     type Out = SubscriberBuilder<Def, Src, (W, F, P, Fixed<Size>), DC>;
 
-    fn apply_batch(self, size: NonZeroUsize) -> Self::Out {
+    fn apply_batch(self, size: usize) -> Self::Out {
         let (def, source, (workers, failures, _open, codec)) = self.into_parts();
         Self::from_parts(def, source, (workers, failures, Some(size), codec))
     }
@@ -604,7 +601,7 @@ where
 #[diagnostic::on_unimplemented(
     message = "this batch subscriber has no batch size",
     label = "a batch handler needs one",
-    note = "add `.batch(nonzero!(n))` at the mount site: the batch size is the one parameter the \
+    note = "add `.batch(n)` at the mount site: the batch size is the one parameter the \
             framework passes to the broker, and the broker's own batching options (a block \
             timeout, a consumer group) ride its subscription source"
 )]
@@ -615,7 +612,7 @@ pub trait BatchSized {
     type Size;
 
     /// The size each delivered batch is capped at.
-    fn batch_size(&self) -> NonZeroUsize;
+    fn batch_size(&self) -> usize;
 }
 
 impl<Def, Src, W, F, P, DC, Size> BatchSized
@@ -623,7 +620,7 @@ impl<Def, Src, W, F, P, DC, Size> BatchSized
 {
     type Size = Size;
 
-    fn batch_size(&self) -> NonZeroUsize {
+    fn batch_size(&self) -> usize {
         // `Fixed` is reachable only through `apply_batch`, which puts the value here; the
         // typestate is the guarantee, and this names it rather than inventing a default.
         self.batch_size
@@ -691,7 +688,7 @@ where
 ///         b.include(
 ///             audit
 ///                 .name(format!("orders-{shard}"))
-///                 .workers(nonzero!(4))
+///                 .workers(4)
 ///                 .on_failure(FailurePolicies::default().with_decode(FailurePolicy::Skip)),
 ///         )
 ///     })
@@ -717,10 +714,9 @@ pub trait SubscriberSettings<Mk = AsDeclared>: IntoDeclared<Mk> {
 
     /// Processes up to `count` deliveries (or batches) of this subscriber concurrently. The
     /// mount-site spelling of `workers(n)`.
-    fn workers(
-        self,
-        count: NonZeroUsize,
-    ) -> <<Self::Decl as Declared>::Settings as WorkersStep>::Out
+    ///
+    /// A count of zero is refused at startup.
+    fn workers(self, count: usize) -> <<Self::Decl as Declared>::Settings as WorkersStep>::Out
     where
         <Self::Decl as Declared>::Settings: WorkersStep,
     {
@@ -731,9 +727,11 @@ pub trait SubscriberSettings<Mk = AsDeclared>: IntoDeclared<Mk> {
 
     /// Runs `count` sequential workers keyed by the message's partition key, preserving per-key
     /// ordering. The mount-site spelling of `workers(n, by_key)`.
+    ///
+    /// A count of zero is refused at startup.
     fn workers_by_key(
         self,
-        count: NonZeroUsize,
+        count: usize,
     ) -> <<Self::Decl as Declared>::Settings as WorkersStep>::Out
     where
         <Self::Decl as Declared>::Settings: WorkersStep,
@@ -750,10 +748,9 @@ pub trait SubscriberSettings<Mk = AsDeclared>: IntoDeclared<Mk> {
     /// The subscription's loop spreads deliveries over a bounded ring per thread, and the
     /// framework allocates nothing for a delivery on the way. It stops reading the broker only when
     /// every ring is full, and reads on once one of them has drained to half.
-    fn threads(
-        self,
-        count: NonZeroUsize,
-    ) -> <<Self::Decl as Declared>::Settings as WorkersStep>::Out
+    ///
+    /// A count of zero is refused at startup.
+    fn threads(self, count: usize) -> <<Self::Decl as Declared>::Settings as WorkersStep>::Out
     where
         <Self::Decl as Declared>::Settings: WorkersStep,
     {
@@ -767,9 +764,11 @@ pub trait SubscriberSettings<Mk = AsDeclared>: IntoDeclared<Mk> {
     ///
     /// When the ring of a key's thread is full, the subscription's loop waits for that ring alone,
     /// whatever room the others have, and reads on once it has drained to half.
+    ///
+    /// A count of zero is refused at startup.
     fn threads_by_key(
         self,
-        count: NonZeroUsize,
+        count: usize,
     ) -> <<Self::Decl as Declared>::Settings as WorkersStep>::Out
     where
         <Self::Decl as Declared>::Settings: WorkersStep,
@@ -836,7 +835,9 @@ pub trait SubscriberSettings<Mk = AsDeclared>: IntoDeclared<Mk> {
     /// mounting one without it does not compile. A single-message body takes no batch, so the
     /// step is not offered there at all - how many deliveries it handles at once is
     /// [`workers`](Self::workers).
-    fn batch(self, size: NonZeroUsize) -> <<Self::Decl as Declared>::Settings as BatchStep>::Out
+    ///
+    /// A size of zero is refused at startup.
+    fn batch(self, size: usize) -> <<Self::Decl as Declared>::Settings as BatchStep>::Out
     where
         <Self::Decl as Declared>::Settings: BatchStep,
     {
@@ -902,7 +903,7 @@ pub trait SubscriberSettings<Mk = AsDeclared>: IntoDeclared<Mk> {
     /// }
     ///
     /// fn app() -> RustStream {
-    ///     let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(1024)));
+    ///     let broker = MemoryBroker::retaining(Retention::Messages(1024));
     ///     RustStream::new(AppInfo::new("orders", "0.1.0"))
     ///         .with_broker(broker, |b| b.include(settle.name("orders").replayed()))
     /// }
@@ -934,7 +935,7 @@ mod tests {
     use crate::input::Decoded;
     use crate::router::IncludeDef;
     use crate::subscriber_def::SubscriberDef;
-    use crate::{Name, Unnamed, nonzero};
+    use crate::{Name, Unnamed};
     use ruststream::memory::ConnectedMemoryBroker;
 
     /// Stands in for a generated definition: the steps only move it around, so it carries the
@@ -972,10 +973,10 @@ mod tests {
     fn the_steps_collect_the_settings_the_mount_reads_back() {
         let built = Stub
             .name("orders")
-            .workers(nonzero!(4))
+            .workers(4)
             .on_failure(FailurePolicies::default().with_decode(FailurePolicy::Skip));
 
-        assert_eq!(built.workers, Workers::pool(nonzero!(4)));
+        assert_eq!(built.workers, Workers::pool(4));
         assert_eq!(built.failures.decode, FailurePolicy::Skip);
         assert_eq!(
             SubscriptionSource::<ConnectedMemoryBroker>::name(&built.source.value),
@@ -989,14 +990,14 @@ mod tests {
     /// the batch mounts read it back through.
     #[test]
     fn the_batch_size_reaches_the_mount_through_the_fixed_slot() {
-        let built = Stub.name("orders").batch(nonzero!(16));
-        assert_eq!(BatchSized::batch_size(&built), nonzero!(16));
+        let built = Stub.name("orders").batch(16);
+        assert_eq!(BatchSized::batch_size(&built), 16);
     }
 
     #[test]
     fn keyed_workers_are_the_same_slot_as_the_pool() {
-        let built = Stub.name("orders").workers_by_key(nonzero!(2));
-        assert_eq!(built.workers, Workers::keyed(nonzero!(2)));
+        let built = Stub.name("orders").workers_by_key(2);
+        assert_eq!(built.workers, Workers::keyed(2));
     }
 
     /// A definition that names its own form instead of expanding into a settings builder: the
@@ -1038,7 +1039,7 @@ mod fixed_tests {
     use crate::forms;
     use crate::input::Decoded;
     use crate::subscriber_def::SubscriberDef;
-    use crate::{Name, Unnamed, nonzero};
+    use crate::{Name, Unnamed};
 
     /// Stands in for a generated batch definition.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1071,7 +1072,7 @@ mod fixed_tests {
     #[test]
     fn the_batch_size_is_a_number_the_mount_names_in_its_type() {
         let built = Stub.name("orders").batch::<4>();
-        assert_eq!(BatchSized::batch_size(&built), nonzero!(4));
+        assert_eq!(BatchSized::batch_size(&built), 4);
     }
 
     /// Compiles only when the size the mount named is the builder's `Size`.

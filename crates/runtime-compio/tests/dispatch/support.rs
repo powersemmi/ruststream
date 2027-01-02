@@ -2,7 +2,6 @@
 
 use std::convert::Infallible;
 use std::future::{Ready, ready};
-use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context as TaskContext, Poll};
@@ -183,10 +182,6 @@ pub(crate) fn failure(stop: &Stop) -> DispatchFailure<Stop> {
     DispatchFailure::new(FailurePolicies::default(), stop.clone())
 }
 
-pub(crate) fn nonzero(count: usize) -> NonZeroUsize {
-    NonZeroUsize::new(count).expect("a count")
-}
-
 /// Runs `main` on core 0 of `count` cores, every other core serving its mailbox, and returns what
 /// `main` returned once every core has ended. Core 0 serves its own mailbox beside `main`.
 pub(crate) fn on_cores<Out, Main>(count: usize, main: Main) -> Out
@@ -206,7 +201,7 @@ where
     let fabric = Fabric::open(count);
     let tasks = Tasks::default();
     let main = Mutex::new(Some(main));
-    let outs = Cores::new(nonzero(count))
+    let outs = Cores::new(count)
         .unpinned()
         .without_signals()
         .run(stop, async |core, stop| {

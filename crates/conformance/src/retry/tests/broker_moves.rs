@@ -1,7 +1,7 @@
 //! The checks of a broker that moves a delivery itself, against the in-memory broker and against
 //! a [`Moves`] double broken the way such a broker breaks.
 
-use std::{convert::Infallible, num::NonZeroU64, time::Duration};
+use std::{convert::Infallible, time::Duration};
 
 use futures::{Stream, StreamExt};
 
@@ -13,7 +13,7 @@ use ruststream::memory::{
 use ruststream_core::{
     AckError, BrokerMoves, DeclareRetryError, FromFramework, HeaderMap, IncomingMessage,
     OutgoingMessage, Publisher, RetryDeclaration, Settle, Subscribe, Subscriber,
-    SubscriptionSource, nonzero,
+    SubscriptionSource,
 };
 
 // The factories stay closures throughout: their bounds are higher-ranked, which a method path
@@ -22,7 +22,7 @@ use ruststream_core::{
 #[allow(clippy::redundant_closure_for_method_calls)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_broker_that_moves_at_the_cap_passes() {
-    for attempts in [nonzero!(1u32), nonzero!(2u32), nonzero!(3u32)] {
+    for attempts in [1, 2, 3] {
         broker_moves(
             MemoryBroker::new,
             |name| Moves::new(name, Moving::AtCap),
@@ -41,7 +41,7 @@ async fn a_broker_that_ignores_the_declaration_fails() {
         MemoryBroker::new,
         |name| Moves::new(name, Moving::Never),
         |connected| connected.publisher(),
-        nonzero!(2u32),
+        2,
     )
     .await;
 }
@@ -54,7 +54,7 @@ async fn a_broker_that_moves_one_delivery_late_fails() {
         MemoryBroker::new,
         |name| Moves::new(name, Moving::PastCap),
         |connected| connected.publisher(),
-        nonzero!(2u32),
+        2,
     )
     .await;
 }
@@ -67,7 +67,7 @@ async fn a_broker_that_accepts_half_a_declaration_fails() {
         MemoryBroker::new,
         |name| Moves::new(name, Moving::AcceptsHalves),
         |connected| connected.publisher(),
-        nonzero!(2u32),
+        2,
     )
     .await;
 }
@@ -80,7 +80,7 @@ async fn a_broker_without_requeue_passes() {
         MemoryBroker::new,
         |name| Moves::new(name, Moving::NoRequeue),
         |connected| connected.publisher(),
-        nonzero!(2u32),
+        2,
     )
     .await;
 }
@@ -93,7 +93,7 @@ async fn a_broker_whose_requeue_fails_fails() {
         MemoryBroker::new,
         |name| Moves::new(name, Moving::RequeueFails),
         |connected| connected.publisher(),
-        nonzero!(2u32),
+        2,
     )
     .await;
 }
@@ -108,7 +108,7 @@ async fn a_broker_that_counts_from_zero_fails() {
         MemoryBroker::new,
         |name| Moves::new(name, Moving::CountsFromZero),
         |connected| connected.publisher(),
-        nonzero!(2u32),
+        2,
     )
     .await;
 }
@@ -121,7 +121,7 @@ async fn a_broker_that_refuses_the_full_declaration_fails() {
         MemoryBroker::new,
         |name| Moves::new(name, Moving::RefusesDeclaration),
         |connected| connected.publisher(),
-        nonzero!(2u32),
+        2,
     )
     .await;
 }
@@ -134,7 +134,7 @@ async fn a_broker_that_refuses_the_declared_subscription_fails() {
         MemoryBroker::new,
         |name| Moves::new(name, Moving::RefusesSubscription),
         |connected| connected.publisher(),
-        nonzero!(2u32),
+        2,
     )
     .await;
 }
@@ -147,7 +147,7 @@ async fn a_broker_that_moves_one_delivery_early_fails() {
         MemoryBroker::new,
         |name| Moves::new(name, Moving::BeforeCap),
         |connected| connected.publisher(),
-        nonzero!(2u32),
+        2,
     )
     .await;
 }
@@ -160,7 +160,7 @@ async fn a_broker_that_moves_twice_fails() {
         MemoryBroker::new,
         |name| Moves::new(name, Moving::MovesTwice),
         |connected| connected.publisher(),
-        nonzero!(2u32),
+        2,
     )
     .await;
 }
@@ -173,7 +173,7 @@ async fn a_broker_that_delivers_a_moved_message_again_fails() {
         MemoryBroker::new,
         |name| Moves::new(name, Moving::MovesAndRedelivers),
         |connected| connected.publisher(),
-        nonzero!(2u32),
+        2,
     )
     .await;
 }
@@ -244,7 +244,7 @@ impl SubscriptionSource<ConnectedMemoryBroker> for Moves {
         let inner = Subscribe::subscribe(connected, &self.name).await?;
         let rule = match (self.declared.max_attempts(), self.declared.dead_letter()) {
             (Some(cap), Some(dead)) if self.moving != Moving::Never => {
-                Some((NonZeroU64::from(cap).get(), dead.to_owned()))
+                Some((u64::from(cap), dead.to_owned()))
             }
             _ => None,
         };

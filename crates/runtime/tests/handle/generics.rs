@@ -158,9 +158,7 @@ fn split_app<P: Ports>(storage: P::Storage) -> impl App {
     let state = state::<P>(storage);
     RustStream::new(AppInfo::new("generic-split", "0.1.0"))
         .on_startup(async move |()| Ok::<_, Infallible>(state))
-        .with_broker(MemoryBroker::new(), |b| {
-            b.include(split::<P>.workers(nonzero!(2)))
-        })
+        .with_broker(MemoryBroker::new(), |b| b.include(split::<P>.workers(2)))
 }
 
 // The test awaits it on its own task, so it need not be `Send`.
@@ -365,8 +363,7 @@ fn batch_app<P: Ports>(storage: P::Storage) -> impl App {
     RustStream::new(AppInfo::new("generic-batch", "0.1.0"))
         .on_startup(async move |()| Ok::<_, Infallible>(state))
         .with_broker(MemoryBroker::new(), |b| {
-            b.include(batched::<P>.batch(nonzero!(2)))
-                .out(Stamped, Publish)
+            b.include(batched::<P>.batch(2)).out(Stamped, Publish)
         })
 }
 
@@ -815,7 +812,7 @@ async fn bulked<P: Ports>(storage: P::Storage, expected: HandlerOutcome, receipt
     let app = RustStream::new(AppInfo::new("generic-bulk", "0.1.0"))
         .on_startup(async move |()| Ok::<_, Infallible>(state))
         .with_broker(MemoryBroker::new(), |b| {
-            b.include(bulk::<P>.batch(nonzero!(2)))
+            b.include(bulk::<P>.batch(2))
                 .out_reply(Publish)
                 .out(Stamped, Publish)
                 .out(Mirrored, Publish)

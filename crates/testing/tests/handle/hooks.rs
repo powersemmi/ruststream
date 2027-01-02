@@ -64,7 +64,7 @@ fn app() -> RustStream {
         b.include(accept)
             .out_reply(Publish)
             .out(Audit, Publish)
-            .include(take_bulk.batch(nonzero!(8)))
+            .include(take_bulk.batch(8))
     })
 }
 
@@ -177,17 +177,13 @@ async fn a_hook_on_an_out_slot_counts_its_publishes() -> Result<(), Box<dyn Erro
 #[tokio::test]
 async fn a_batch_calls_the_hook_once_per_batch() -> Result<(), Box<dyn Error>> {
     // Retained before the service subscribes, so the lines arrive as one batch.
-    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(8)));
+    let broker = MemoryBroker::retaining(Retention::Messages(8));
     let publisher = broker.publisher();
     for id in [1, 2, 3] {
         publisher.message(&Line { id }).publish().await?;
     }
     let app = RustStream::new(AppInfo::new("bulk", "0.1.0")).with_broker(broker, |b| {
-        b.include(
-            take_bulk
-                .batch(nonzero!(8))
-                .start_at(MemoryPosition::start()),
-        )
+        b.include(take_bulk.batch(8).start_at(MemoryPosition::start()))
     });
     let tb = TestApp::start(app).await?;
     let calls = Arc::new(AtomicUsize::new(0));

@@ -7,7 +7,7 @@ use ruststream::memory::{
 };
 use ruststream::{
     Broker, Buffered, Name, RedeliveryAddress, RedeliveryAddressed, StartAt, SubscriptionSource,
-    Unnamed, nonzero,
+    Unnamed,
 };
 
 use crate::one_at_a_time::OneAtATime;
@@ -69,7 +69,7 @@ async fn a_source_reports_the_address_its_broker_gives_the_name() {
 
     // The start-position decorator only wraps a source whose subscriptions replay, so it is
     // asked on a retaining broker.
-    let retaining = MemoryBroker::retaining(Retention::Messages(nonzero!(8)))
+    let retaining = MemoryBroker::retaining(Retention::Messages(8))
         .connect()
         .await
         .expect("the in-memory broker connects");

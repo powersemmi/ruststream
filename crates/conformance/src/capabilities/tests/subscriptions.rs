@@ -3,7 +3,6 @@
 use std::{
     convert::Infallible,
     future::pending,
-    num::NonZeroUsize,
     pin::Pin,
     sync::{
         Arc,
@@ -23,7 +22,7 @@ use ruststream::memory::{
 };
 use ruststream_core::{
     AckError, AddressedCopies, BatchStream, BatchSubscriber, Broker, HeaderMap, IncomingMessage,
-    Positioned, Seekable, Seeker, Settle, Subscribe, Subscriber, SubscriptionSource, nonzero,
+    Positioned, Seekable, Seeker, Settle, Subscribe, Subscriber, SubscriptionSource,
 };
 
 // The in-memory reference passes the opt-in suites; the others run in the crate's
@@ -42,7 +41,7 @@ async fn memory_broker_passes_batch_seeking() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn memory_broker_passes_seeking_unknown_position() {
     seeking_unknown_position(
-        || MemoryBroker::retaining(Retention::Messages(nonzero!(2))),
+        || MemoryBroker::retaining(Retention::Messages(2)),
         |name| MemorySource::new(name),
         |broker| broker.publisher(),
         |_| MemoryPosition::sequence(0),
@@ -251,13 +250,13 @@ impl<Log: LogMode> BatchSubscriber for FaultySubscriber<Log> {
 
     fn batches(
         &mut self,
-        size: NonZeroUsize,
+        size: usize,
     ) -> impl BatchStream<Self::Batch, Error = Self::Error> + Send + '_ {
         self.streamed.store(true, Ordering::SeqCst);
         let settle = self.settle;
         let size = match self.batch {
             Some(BatchFault::Oversized) => size.saturating_add(1),
-            Some(BatchFault::Singletons) => NonZeroUsize::MIN,
+            Some(BatchFault::Singletons) => 1,
             Some(BatchFault::FailsWithMessages | BatchFault::EndsWithMessages) | None => size,
         };
         Wrapping {
@@ -570,7 +569,7 @@ async fn seeking_catches_a_seek_that_succeeds_after_shutdown() {
 #[should_panic(expected = "a seek to a position the log does not hold reported success")]
 async fn seeking_unknown_position_catches_a_fallback_to_the_start() {
     seeking_unknown_position(
-        || MemoryBroker::retaining(Retention::Messages(nonzero!(2))),
+        || MemoryBroker::retaining(Retention::Messages(2)),
         |name| FaultySource::seeking(name, SeekFault::EvictedFallsBackToStart),
         |broker| broker.publisher(),
         |_| MemoryPosition::sequence(0),
@@ -582,7 +581,7 @@ async fn seeking_unknown_position_catches_a_fallback_to_the_start() {
 #[should_panic(expected = "a refused seek must not move the subscription")]
 async fn seeking_unknown_position_catches_a_refusal_that_moved_anyway() {
     seeking_unknown_position(
-        || MemoryBroker::retaining(Retention::Messages(nonzero!(2))),
+        || MemoryBroker::retaining(Retention::Messages(2)),
         |name| FaultySource::seeking(name, SeekFault::EvictedRefusedButMoved),
         |broker| broker.publisher(),
         |_| MemoryPosition::sequence(0),
@@ -707,7 +706,7 @@ async fn seeking_catches_a_seek_refused_from_another_runtime() {
 #[should_panic(expected = "a refused seek must not move the subscription")]
 async fn seeking_unknown_position_reads_past_an_error_to_a_moved_subscription() {
     seeking_unknown_position(
-        || MemoryBroker::retaining(Retention::Messages(nonzero!(2))),
+        || MemoryBroker::retaining(Retention::Messages(2)),
         |name| FaultySource::seeking(name, SeekFault::EvictedErrorsAndMoves),
         |broker| broker.publisher(),
         |_| MemoryPosition::sequence(0),
@@ -718,7 +717,7 @@ async fn seeking_unknown_position_reads_past_an_error_to_a_moved_subscription() 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn seeking_unknown_position_passes_an_error_before_the_next_publish() {
     seeking_unknown_position(
-        || MemoryBroker::retaining(Retention::Messages(nonzero!(2))),
+        || MemoryBroker::retaining(Retention::Messages(2)),
         |name| FaultySource::seeking(name, SeekFault::EvictedErrorsAndStays),
         |broker| broker.publisher(),
         |_| MemoryPosition::sequence(0),
@@ -729,7 +728,7 @@ async fn seeking_unknown_position_passes_an_error_before_the_next_publish() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn seeking_unknown_position_passes_a_subscription_that_ends_with_the_refusal() {
     seeking_unknown_position(
-        || MemoryBroker::retaining(Retention::Messages(nonzero!(2))),
+        || MemoryBroker::retaining(Retention::Messages(2)),
         |name| FaultySource::seeking(name, SeekFault::EvictedErrorsAndEnds),
         |broker| broker.publisher(),
         |_| MemoryPosition::sequence(0),
@@ -743,7 +742,7 @@ async fn seeking_unknown_position_passes_a_subscription_that_ends_with_the_refus
 #[should_panic(expected = "the next publish did not arrive within")]
 async fn seeking_unknown_position_catches_a_subscription_that_only_errors_after_the_refusal() {
     seeking_unknown_position(
-        || MemoryBroker::retaining(Retention::Messages(nonzero!(2))),
+        || MemoryBroker::retaining(Retention::Messages(2)),
         |name| FaultySource::seeking(name, SeekFault::EvictedErrorsForever),
         |broker| broker.publisher(),
         |_| MemoryPosition::sequence(0),
@@ -755,7 +754,7 @@ async fn seeking_unknown_position_catches_a_subscription_that_only_errors_after_
 #[should_panic(expected = "the next publish did not arrive and the subscription did not end")]
 async fn seeking_unknown_position_catches_a_subscription_that_stalls_after_the_refusal() {
     seeking_unknown_position(
-        || MemoryBroker::retaining(Retention::Messages(nonzero!(2))),
+        || MemoryBroker::retaining(Retention::Messages(2)),
         |name| FaultySource::seeking(name, SeekFault::EvictedStalls),
         |broker| broker.publisher(),
         |_| MemoryPosition::sequence(0),
@@ -801,7 +800,7 @@ impl BatchSubscriber for UndeclaredSubscriber {
 
     fn batches(
         &mut self,
-        size: NonZeroUsize,
+        size: usize,
     ) -> impl BatchStream<Self::Batch, Error = Self::Error> + Send + '_ {
         self.0.batches(size)
     }

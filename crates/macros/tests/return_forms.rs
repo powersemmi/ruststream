@@ -98,7 +98,7 @@ async fn every_settling_return_form_acks_a_finished_body() {
 /// tickets as one batch.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_batch_body_settles_its_whole_batch() {
-    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(8)));
+    let broker = MemoryBroker::retaining(Retention::Messages(8));
     let publisher = broker.publisher();
     for label in ["1", "2"] {
         publisher
@@ -109,11 +109,7 @@ async fn a_batch_body_settles_its_whole_batch() {
             .expect("publish");
     }
     let app = RustStream::new(AppInfo::new("returns", "0.1.0")).with_broker(broker, |b| {
-        b.include(
-            settle_batch
-                .batch(nonzero!(8))
-                .start_at(MemoryPosition::start()),
-        )
+        b.include(settle_batch.batch(8).start_at(MemoryPosition::start()))
     });
     let tb = TestApp::start(app).await.expect("harness start");
     tb.settle().await.expect("the replayed batch settles");

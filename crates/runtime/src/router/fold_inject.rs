@@ -62,7 +62,7 @@ where
             ..
         } = self;
         let (name, subscriber, delivery) =
-            open_local_subscription::<B, _, _>(source, connected, scope, declaration).await?;
+            open_local_subscription::<B, _, _>(source, connected, scope, declaration, None).await?;
         // Resolved before the loop starts, so every slot the body reaches is live.
         let injections = Def::Injections::resolve(extra, connected, &subscriber, &name)
             .await
@@ -126,8 +126,14 @@ where
             batch_size,
             ..
         } = self;
-        let (name, subscriber, delivery) =
-            open_local_subscription::<B, _, _>(source, connected, scope, declaration).await?;
+        let (name, subscriber, delivery) = open_local_subscription::<B, _, _>(
+            source,
+            connected,
+            scope,
+            declaration,
+            Some(batch_size),
+        )
+        .await?;
         // Resolved before the loop starts, so every slot the body reaches is live.
         let injections = Def::Injections::resolve(extra, connected, &subscriber, &name)
             .await

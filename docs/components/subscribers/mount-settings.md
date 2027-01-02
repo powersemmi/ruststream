@@ -24,7 +24,8 @@ Each setting has two spellings: a clause in the attribute, or a method of [`Subs
 
 A setting the attribute named is fixed in the definition's type, so naming it again at the mount site does not compile.
 The mount site is where a value known only at run time goes: a name from configuration, a pool size per deployment.
-Counts are `NonZeroUsize`, and the [`nonzero!`](api:ruststream::nonzero) macro writes one: `nonzero!(4)` compiles and `nonzero!(0)` does not.
+A count is a plain number, so one read from the configuration goes in as it is.
+A zero stops the service at startup, and the error names the subscription and the step: ``subscription failed: subscription `orders`: `batch(0)` cannot be applied: a batch holds at least one message``.
 `on_failure` takes a [`FailurePolicies`](api:ruststream::runtime::FailurePolicies) value: one [`FailurePolicy`](api:ruststream::runtime::FailurePolicy) for a panic and one for a decode failure.
 A subscription takes `workers` or `threads`, not both: they fill one position.
 `batch` exists only on a batch handler, and a batch handler does not mount without it.

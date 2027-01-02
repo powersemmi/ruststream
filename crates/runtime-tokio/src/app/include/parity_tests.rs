@@ -12,7 +12,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::BytesMut;
 use crate::PublishedThrough;
-use crate::nonzero;
 use crate::{
     Buffered, CallerName, FixedName, MessageHeaders, NoHeaders, OutgoingDestination, Publisher,
     Seeker,
@@ -46,7 +45,7 @@ type Bus = MemoryBroker<Retaining>;
 
 /// The broker behind [`Bus`], with a window wider than anything these tests publish.
 fn bus() -> Bus {
-    MemoryBroker::retaining(Retention::Messages(nonzero!(32)))
+    MemoryBroker::retaining(Retention::Messages(32))
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -339,22 +338,18 @@ impl Handle<Order, Message<Meta, Confirmation>> for ConfirmWithMeta {
 /// Every plain input spelling mounts through the one constructor on a router.
 fn eager_axes() -> impl RouterDef<Bus> {
     Router::<Bus>::new()
-        .include(subscriber("orders", Audit).workers(nonzero!(4)).build())
+        .include(subscriber("orders", Audit).workers(4).build())
         .include(subscriber("frames", Inspect).build())
         .include(subscriber("orders", Expedite).build())
         // Every batch spelling names its size, and none of them mounts without it: the decoded
         // one, the self-deserializing one and the paired one.
-        .include(subscriber("orders", SettleBatch).batch(nonzero!(8)).build())
-        .include(subscriber("frames", Frames).batch(nonzero!(8)).build())
-        .include(
-            subscriber("orders", HeaderedBatch)
-                .batch(nonzero!(8))
-                .build(),
-        )
+        .include(subscriber("orders", SettleBatch).batch(8).build())
+        .include(subscriber("frames", Frames).batch(8).build())
+        .include(subscriber("orders", HeaderedBatch).batch(8).build())
         // The size composes with a start position, in either order.
         .include(
             subscriber("orders", SettleBatch)
-                .batch(nonzero!(4))
+                .batch(4)
                 .start_at(MemoryPosition::start())
                 .build(),
         )
@@ -415,7 +410,7 @@ fn reply_axes() -> impl RouterDef<Bus> {
             subscriber("orders", ConfirmBatches)
                 .reply()
                 .to("confirmations")
-                .batch(nonzero!(8))
+                .batch(8)
                 .build(),
         )
         .build()
@@ -424,7 +419,7 @@ fn reply_axes() -> impl RouterDef<Bus> {
             subscriber("orders", ConfirmBatches)
                 .reply()
                 .to("confirmations")
-                .batch(nonzero!(8))
+                .batch(8)
                 .build(),
         )
         .out(Reply, MemoryPublish)
@@ -442,7 +437,7 @@ fn reply_axes() -> impl RouterDef<Bus> {
             subscriber("orders", ConfirmBatchesInContext)
                 .reply()
                 .to("confirmations")
-                .batch(nonzero!(8))
+                .batch(8)
                 .build(),
         )
         .build()
@@ -450,7 +445,7 @@ fn reply_axes() -> impl RouterDef<Bus> {
             subscriber("orders", HeaderedBatchInContext)
                 .reply()
                 .to("confirmations")
-                .batch(nonzero!(8))
+                .batch(8)
                 .build(),
         )
         .out(Reply, MemoryPublish)
@@ -462,7 +457,7 @@ fn reply_axes() -> impl RouterDef<Bus> {
                 .reply()
                 .to("confirmations")
                 .map_source(|source| Buffered::new(OneAtATime(source)))
-                .batch(nonzero!(4))
+                .batch(4)
                 .build(),
         )
         .build()
@@ -499,7 +494,7 @@ fn order_free_reply_axes() -> impl RouterDef<Bus> {
             subscriber("orders", ConfirmBatches)
                 .reply()
                 .to("confirmations")
-                .batch(nonzero!(8))
+                .batch(8)
                 .build(),
         )
         .out(Reply, MemoryPublish)
@@ -507,7 +502,7 @@ fn order_free_reply_axes() -> impl RouterDef<Bus> {
         .build()
         .include(
             subscriber("orders", ConfirmBatches)
-                .batch(nonzero!(8))
+                .batch(8)
                 .reply()
                 .to("confirmations")
                 .build(),
@@ -557,7 +552,7 @@ fn order_free_reply_axes() -> impl RouterDef<Bus> {
         // the declarative settings, before the reply declaration, after it, and after the seal
         .include(
             subscriber("orders", Confirm)
-                .workers(nonzero!(2))
+                .workers(2)
                 .reply()
                 .to("confirmations")
                 .build(),
@@ -568,7 +563,7 @@ fn order_free_reply_axes() -> impl RouterDef<Bus> {
             subscriber("orders", Confirm)
                 .reply()
                 .to("confirmations")
-                .workers(nonzero!(2))
+                .workers(2)
                 .on_failure(FailurePolicies::default())
                 .build(),
         )
@@ -579,7 +574,7 @@ fn order_free_reply_axes() -> impl RouterDef<Bus> {
                 .reply()
                 .to("confirmations")
                 .build()
-                .workers(nonzero!(2)),
+                .workers(2),
         )
         .out(Reply, MemoryPublish)
         .build()
@@ -682,9 +677,9 @@ async fn a_subscriber_dispatches_end_to_end() {
                 .await
         })
         .include(subscriber("orders", Audit).build())
-        .include(subscriber("orders", SettleBatch).batch(nonzero!(4)).build())
+        .include(subscriber("orders", SettleBatch).batch(4).build())
         .include(subscriber("frames", Inspect).build())
-        .include(subscriber("frames", Frames).batch(nonzero!(4)).build())
+        .include(subscriber("frames", Frames).batch(4).build())
         .include(subscriber("orders", Echo).reply().to("echoes").build())
         .out(Reply, MemoryPublish)
         .include(subscriber("frames", RawEcho).reply().to("echoes").build())
@@ -692,14 +687,14 @@ async fn a_subscriber_dispatches_end_to_end() {
             subscriber("orders", ConfirmBatchesInContext)
                 .reply()
                 .to("confirmations")
-                .batch(nonzero!(4))
+                .batch(4)
                 .build(),
         )
         .include(
             subscriber("orders", BatchGatewayInContext)
                 .reply()
                 .to("confirmations")
-                .batch(nonzero!(4))
+                .batch(4)
                 .build(),
         )
         .out(Analytics, MemoryPublish)

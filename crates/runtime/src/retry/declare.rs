@@ -15,7 +15,6 @@
 
 use core::fmt;
 use core::marker::PhantomData;
-use core::num::NonZeroU32;
 use ruststream_core::NameText;
 
 use crate::RetryDeclaration;
@@ -104,7 +103,7 @@ pub struct StepTaken;
              declaration",
     note = "a registration declares `max_attempts(n)` once, right after `include(..)` and before \
             `out_retry(policy)`: \
-            `b.include(reconcile).max_attempts(nonzero!(5)).dead_letter(\"orders.dead\")`"
+            `b.include(reconcile).max_attempts(5).dead_letter(\"orders.dead\")`"
 )]
 pub trait CapOpen {}
 
@@ -121,7 +120,7 @@ pub trait DeclareCap {
     type Out;
 
     /// Declares it.
-    fn declare_cap(self, attempts: NonZeroU32) -> Self::Out;
+    fn declare_cap(self, attempts: u32) -> Self::Out;
 }
 
 // The first step of a registration that has declared nothing: wrap what `include` produced.
@@ -129,7 +128,7 @@ impl<Rep, Slots> DeclareCap for (Rep, Slots) {
     type Step = StepOpen;
     type Out = Declaring<Self, Present, Absent>;
 
-    fn declare_cap(self, attempts: NonZeroU32) -> Self::Out {
+    fn declare_cap(self, attempts: u32) -> Self::Out {
         Declaring::new(self, RetryDeclaration::new().with_max_attempts(attempts))
     }
 }
@@ -139,7 +138,7 @@ impl<Under, Dead> DeclareCap for Declaring<Under, Absent, Dead> {
     type Step = StepOpen;
     type Out = Declaring<Under, Present, Dead>;
 
-    fn declare_cap(self, attempts: NonZeroU32) -> Self::Out {
+    fn declare_cap(self, attempts: u32) -> Self::Out {
         self.declare(|declaration| declaration.with_max_attempts(attempts))
     }
 }
@@ -150,7 +149,7 @@ impl<Under, Dead> DeclareCap for Declaring<Under, Present, Dead> {
     type Step = StepTaken;
     type Out = Self;
 
-    fn declare_cap(self, _attempts: NonZeroU32) -> Self {
+    fn declare_cap(self, _attempts: u32) -> Self {
         self
     }
 }
@@ -159,7 +158,7 @@ impl<Under, Attachment, Dest> DeclareCap for Retried<Under, Attachment, Dest> {
     type Step = StepTaken;
     type Out = Self;
 
-    fn declare_cap(self, _attempts: NonZeroU32) -> Self {
+    fn declare_cap(self, _attempts: u32) -> Self {
         self
     }
 }
@@ -173,7 +172,7 @@ impl<Under, Attachment, Dest> DeclareCap for Retried<Under, Attachment, Dest> {
              declaration",
     note = "a registration declares `dead_letter(name)` once, right after `include(..)` and \
             before `out_retry(policy)`: \
-            `b.include(reconcile).max_attempts(nonzero!(5)).dead_letter(\"orders.dead\")`"
+            `b.include(reconcile).max_attempts(5).dead_letter(\"orders.dead\")`"
 )]
 pub trait DeadLetterOpen {}
 

@@ -1,7 +1,7 @@
 error[E0277]: this subscriber's worker policy is already fixed
-  --> tests/ui/subscriber_workers_already_fixed.rs:19:27
+  --> tests/ui/subscriber_workers_already_fixed.rs:18:27
    |
-19 |     let _widened = handle.workers(nonzero!(4));
+18 |     let _widened = handle.workers(4);
    |                           ^^^^^^^ `workers(..)` or `threads(..)` is named in the `#[subscriber(..)]` attribute
    |
    = help: the trait `WorkersStep` is not implemented for `SubscriberBuilder<Sealed<HandleValue<Solo<Order>, (), (), (), FnBody<handle, for<'a, 'b, 'c, 'd> fn(BodyTag<handle>, &'a Order, &'b (), &'c mut ruststream::prelude::Context<'d, (), _>) -> impl Future<Output = Result<(), HandlerOutcome>> {handle::<_>}>, ruststream::runtime::Probed>>, Name, (Fixed, Open, Open, Open)>`
@@ -16,7 +16,7 @@ note: required by a bound in `workers`
    |
    | pub trait SubscriberSettings<Mk = AsDeclared>: IntoDeclared<Mk> {
 ...
-   |     fn workers(
-...
+   |     fn workers(self, count: usize) -> <<Self::Decl as Declared>::Settings as WorkersStep>::Out
+   |     where
    |         <Self::Decl as Declared>::Settings: WorkersStep,
    |                                             ^^^^^^^^^^^ required by this bound in `SubscriberSettings::workers`

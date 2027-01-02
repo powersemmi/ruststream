@@ -157,15 +157,15 @@ fn app() -> RustStream {
             // --8<-- [start:batch_mount]
             // The batch size is the one parameter a batch mount owes the broker: at most 64
             // orders per call, whatever the broker builds its batches out of.
-            .include(settle.batch(nonzero!(64)))
+            .include(settle.batch(64))
             // --8<-- [end:batch_mount]
-            .include(ingest.batch(nonzero!(32)))
-            .include(reconcile.batch(nonzero!(64)))
-            .include(drain.name("orders").batch(nonzero!(128)))
+            .include(ingest.batch(32))
+            .include(reconcile.batch(64))
+            .include(drain.name("orders").batch(128))
             // --8<-- [start:builder_settings]
             .include(
                 bill.name("orders")
-                    .workers(nonzero!(4))
+                    .workers(4)
                     .on_failure(FailurePolicies::default().with_decode(FailurePolicy::Skip)),
             )
             // --8<-- [end:builder_settings]

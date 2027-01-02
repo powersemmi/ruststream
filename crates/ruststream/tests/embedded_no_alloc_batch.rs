@@ -22,7 +22,7 @@ use ruststream::runtime::{
     EmbeddedApp, Failures, HandlerOutcome, MountSteps, Mounts, Outcomes, SubscriberSettings,
 };
 use ruststream::{
-    Broker, Deserialized, FromFramework, Outgoing, OutgoingMessage, Publisher, nonzero, subscriber,
+    Broker, Deserialized, FromFramework, Outgoing, OutgoingMessage, Publisher, subscriber,
 };
 use serde::{Deserialize, Serialize};
 
@@ -157,7 +157,7 @@ fn batch_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
             .include(on_errored.batch::<3>())
             .retry_capacity::<3>()
             .include(on_capped.batch::<3>())
-            .max_attempts(nonzero!(2u32))
+            .max_attempts(2)
             .dead_letter("capped.dead")
             .retry_capacity::<3>()
             .include(on_then.batch::<3>())

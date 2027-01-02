@@ -10,7 +10,6 @@
 
 use std::future::poll_fn;
 use std::iter::repeat_with;
-use std::num::NonZeroUsize;
 use std::pin::{Pin, pin};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -146,7 +145,7 @@ async fn work<Slot, Body, Cx, State, Retry>(
     inbox: Arc<Inbox<Slot>>,
     free: Arc<FreeList<Slot>>,
     index: usize,
-    batch_size: NonZeroUsize,
+    batch_size: usize,
     _watch: Watch,
 ) where
     Retry: RetryCopies<Cx>,
@@ -234,7 +233,7 @@ pub(super) async fn run<Sub, Body, Cx, State, Retry>(
     shared: Arc<Shared<Body, State, Cx, Retry>>,
     shutdown: &Shutdown,
     workers: Workers,
-    batch_size: NonZeroUsize,
+    batch_size: usize,
 ) where
     Retry: RetryCopies<Cx>,
     Sub: BatchSubscriber + Send + 'static,
@@ -243,7 +242,7 @@ pub(super) async fn run<Sub, Body, Cx, State, Retry>(
     Cx: Send + Sync + 'static,
     State: Send + Sync + 'static,
 {
-    let count = workers.count().get();
+    let count = workers.count();
     // Every worker is free at the start, so the queue of free ones is seeded with all of them;
     // it never holds more. Each worker's slot is the loop's until it hands it over.
     let free = Arc::new(FreeList::new(count));
@@ -275,7 +274,7 @@ pub(super) async fn run<Sub, Body, Cx, State, Retry>(
     // polled, and kept across a stream error that brought no batch.
     let mut held: Option<(usize, Sub::Batch)> = None;
     // Where a failed fill's leftovers go to be dropped, trading storage with the slot.
-    let mut spare = BatchVec::with_capacity(batch_size.get());
+    let mut spare = BatchVec::with_capacity(batch_size);
     loop {
         if shutdown.is_cancelled() {
             break;

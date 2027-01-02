@@ -7,7 +7,6 @@
 
 use std::convert::Infallible;
 use std::future::ready;
-use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -62,7 +61,7 @@ impl BatchSubscriber for Probed {
 
     fn batches(
         &mut self,
-        size: NonZeroUsize,
+        size: usize,
     ) -> impl BatchStream<Self::Batch, Error = Self::Error> + Send + '_ {
         Probing {
             inner: Box::pin(self.inner.batches(size)),
@@ -160,7 +159,7 @@ async fn threaded(_jobs: &[Job], ctx: &mut Context<'_, (), Arc<Semaphore>>) -> H
 /// Six jobs in the log before the subscription opens, which the opening replay delivers in batches
 /// of the size the mount asks for.
 async fn replayed() -> MemoryBroker<Retaining> {
-    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(32)));
+    let broker = MemoryBroker::retaining(Retention::Messages(32));
     let publisher = broker.publisher();
     for id in 1..=6u32 {
         publisher
@@ -185,7 +184,7 @@ async fn a_sequential_loop_fills_two_buffers_for_every_batch() {
     let app = RustStream::new(AppInfo::new("slots", "0.1.0")).with_broker(replayed().await, |b| {
         b.include(
             sequential
-                .batch(nonzero!(1))
+                .batch(1)
                 .map_source(|probe| Probe {
                     buffers: Arc::clone(&buffers),
                     ..probe
@@ -210,7 +209,7 @@ async fn a_pool_fills_two_buffers_per_worker() {
     let app = RustStream::new(AppInfo::new("slots", "0.1.0")).with_broker(replayed().await, |b| {
         b.include(
             pooled
-                .batch(nonzero!(1))
+                .batch(1)
                 .map_source(|probe| Probe {
                     buffers: Arc::clone(&buffers),
                     ..probe
@@ -241,7 +240,7 @@ async fn threads_settle_every_batch_and_return_its_slot() {
     // buffer each thread takes a batch into.
     const MOST: usize = 2 * (RING + 1) + 1 + 2;
 
-    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(64)));
+    let broker = MemoryBroker::retaining(Retention::Messages(64));
     let publisher = broker.publisher();
     for id in 1..=BATCHES {
         publisher
@@ -259,7 +258,7 @@ async fn threads_settle_every_batch_and_return_its_slot() {
         .with_broker(broker, |b| {
             b.include(
                 threaded
-                    .batch(nonzero!(1))
+                    .batch(1)
                     .map_source(|probe| Probe {
                         buffers: Arc::clone(&buffers),
                         ..probe
@@ -302,9 +301,7 @@ async fn panicky(_jobs: &[Job], ctx: &mut Context<'_, (), Tripped>) -> HandlerOu
 async fn a_batch_after_a_panicked_one_holds_only_its_own_deliveries() {
     let app = RustStream::new(AppInfo::new("slots", "0.1.0"))
         .on_startup(async move |()| Ok::<_, Infallible>(Tripped::default()))
-        .with_broker(MemoryBroker::new(), |b| {
-            b.include(panicky.batch(nonzero!(4)))
-        });
+        .with_broker(MemoryBroker::new(), |b| b.include(panicky.batch(4)));
     let tb = TestApp::start(app).await.expect("startup failed");
 
     timeout(Duration::from_secs(5), async {

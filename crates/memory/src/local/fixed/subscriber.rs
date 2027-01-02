@@ -3,7 +3,7 @@
 use core::convert::Infallible;
 use core::fmt;
 use core::future::ready;
-use core::num::{NonZeroU64, NonZeroUsize};
+use core::num::NonZeroU64;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 
@@ -329,7 +329,7 @@ impl<Message, const MESSAGES: usize> fmt::Debug for LocalMemoryBatch<Message, ME
 impl<Message, const MESSAGES: usize> BatchSlot for LocalMemoryBatch<Message, MESSAGES> {
     type Message = Message;
 
-    fn with_capacity(_size: NonZeroUsize) -> Self {
+    fn with_capacity(_size: usize) -> Self {
         Self(FixedVec::new())
     }
 
@@ -344,10 +344,7 @@ impl<const MESSAGES: usize, const PAYLOAD: usize, const SUBSCRIPTIONS: usize> Ba
 {
     type Batch = LocalMemoryBatch<LocalMemoryMessage<MESSAGES, PAYLOAD, SUBSCRIPTIONS>, MESSAGES>;
 
-    fn batches(
-        &mut self,
-        size: NonZeroUsize,
-    ) -> impl BatchStream<Self::Batch, Error = Self::Error> + '_ {
+    fn batches(&mut self, size: usize) -> impl BatchStream<Self::Batch, Error = Self::Error> + '_ {
         Batches {
             subscriber: self,
             size,
@@ -375,7 +372,7 @@ impl<const MESSAGES: usize, const PAYLOAD: usize, const SUBSCRIPTIONS: usize> St
 
 struct Batches<'a, const MESSAGES: usize, const PAYLOAD: usize, const SUBSCRIPTIONS: usize> {
     subscriber: &'a LocalMemorySubscriber<MESSAGES, PAYLOAD, SUBSCRIPTIONS>,
-    size: NonZeroUsize,
+    size: usize,
 }
 
 impl<const MESSAGES: usize, const PAYLOAD: usize, const SUBSCRIPTIONS: usize>
@@ -396,7 +393,7 @@ impl<const MESSAGES: usize, const PAYLOAD: usize, const SUBSCRIPTIONS: usize>
         let Some(first) = first else {
             return Poll::Ready(None);
         };
-        let limit = self.size.get().min(MESSAGES);
+        let limit = self.size.min(MESSAGES);
         // The slot is empty and holds at least one place, so the first push cannot be refused.
         let _ = slot.0.push(subscriber.message(first));
         while slot.0.len() < limit {

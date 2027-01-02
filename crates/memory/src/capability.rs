@@ -9,7 +9,6 @@
 #[cfg(feature = "testing")]
 use ruststream_runtime::testing::Coordinator;
 use std::{
-    num::NonZeroUsize,
     pin::Pin,
     task::{Context, Poll, ready},
 };
@@ -44,12 +43,12 @@ impl<Log: LogMode> BatchSubscriber for MemorySubscriber<Log> {
 
     fn batches(
         &mut self,
-        size: NonZeroUsize,
+        size: usize,
     ) -> impl BatchStream<Self::Batch, Error = <Self as Subscriber>::Error> + MaybeSend + '_ {
         Greedy {
             #[cfg(feature = "testing")]
             coordinator: self.coordinator(),
-            limit: size.get(),
+            limit: size,
             subscriber: self,
         }
     }
@@ -130,12 +129,12 @@ mod tests {
 
     use super::*;
     use crate::{MemoryBroker, Retaining, Retention};
-    use ruststream_core::{HeaderMap, OutgoingMessage, Publisher, nonzero};
+    use ruststream_core::{HeaderMap, OutgoingMessage, Publisher};
 
     /// A broker whose subscriptions can be repositioned. The window is wider than anything these
     /// tests publish, so what they assert is the seek machinery, never an eviction.
     pub(super) fn replaying() -> MemoryBroker<Retaining> {
-        MemoryBroker::retaining(Retention::Messages(nonzero!(64)))
+        MemoryBroker::retaining(Retention::Messages(64))
     }
 
     /// The next batch the stream fills a fresh slot with, or `None` where the subscription ended.
@@ -163,7 +162,7 @@ mod tests {
                 .unwrap();
         }
 
-        let mut stream = std::pin::pin!(sub.batches(nonzero!(64)));
+        let mut stream = std::pin::pin!(sub.batches(64));
         let batch = filled(&mut stream).await.unwrap();
         let payloads: Vec<u8> = batch.iter().map(|m| m.payload()[0]).collect();
         assert_eq!(payloads, [0, 1, 2, 3, 4]);
@@ -191,7 +190,7 @@ mod tests {
                 .unwrap();
         }
 
-        let mut stream = std::pin::pin!(sub.batches(nonzero!(8)));
+        let mut stream = std::pin::pin!(sub.batches(8));
         let mut slot = Vec::with_capacity(8);
         let storage = slot.as_ptr();
         poll_fn(|cx| stream.as_mut().poll_fill(cx, &mut slot))

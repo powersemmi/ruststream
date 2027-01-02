@@ -32,7 +32,7 @@ async fn consume(orders: &[Order], ctx: &mut Context<'_, (), Latch>) -> HandlerO
 }
 
 fn app(messages: usize) -> Pending {
-    common::pending(messages, 0, |b| b.include(consume.batch(nonzero!(64))))
+    common::pending(messages, 0, |b| b.include(consume.batch(64)))
 }
 
 #[library_benchmark(config = common::config(0, 30))]

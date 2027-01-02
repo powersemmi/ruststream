@@ -14,7 +14,6 @@ use core::convert::Infallible;
 use core::error::Error;
 use core::fmt;
 use core::future::ready;
-use core::num::NonZeroUsize;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 
@@ -161,10 +160,7 @@ impl Stream for Deliveries<'_> {
 impl BatchSubscriber for FrameSubscriber {
     type Batch = FrameBatch;
 
-    fn batches(
-        &mut self,
-        size: NonZeroUsize,
-    ) -> impl BatchStream<Self::Batch, Error = Infallible> + '_ {
+    fn batches(&mut self, size: usize) -> impl BatchStream<Self::Batch, Error = Infallible> + '_ {
         Bursts {
             subscriber: self,
             size,
@@ -180,7 +176,7 @@ pub struct FrameBatch(heapless::Vec<FrameDelivery, DEPTH>);
 impl BatchSlot for FrameBatch {
     type Message = FrameDelivery;
 
-    fn with_capacity(_size: NonZeroUsize) -> Self {
+    fn with_capacity(_size: usize) -> Self {
         Self::default()
     }
 
@@ -194,7 +190,7 @@ impl BatchSlot for FrameBatch {
 /// every frame already waiting behind it, up to the batch size.
 struct Bursts<'a> {
     subscriber: &'a FrameSubscriber,
-    size: NonZeroUsize,
+    size: usize,
 }
 
 impl BatchStream<FrameBatch> for Bursts<'_> {
@@ -206,7 +202,7 @@ impl BatchStream<FrameBatch> for Bursts<'_> {
         slot: &mut FrameBatch,
     ) -> Poll<Option<Result<(), Infallible>>> {
         let subscriber = self.subscriber;
-        let limit = self.size.get().min(DEPTH);
+        let limit = self.size.min(DEPTH);
         subscriber.receiver.poll_receive(cx).map(|first| {
             let mut next = Some(first);
             while let Some(frame) = next {

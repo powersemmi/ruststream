@@ -143,7 +143,7 @@ where
         fabric,
         &shared.name,
         DispatchUnit::of(workers.placement()),
-        &cores[..workers.count().get()],
+        &cores[..workers.count()],
         workers.by_key(),
         move || {
             let shared = Arc::clone(&for_workers);

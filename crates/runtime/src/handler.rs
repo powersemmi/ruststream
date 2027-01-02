@@ -200,7 +200,7 @@ impl HandlerResult {
 ///
 /// fn app() -> RustStream {
 ///     RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-///         b.include(reconcile.batch(nonzero!(64)))
+///         b.include(reconcile.batch(64))
 ///     })
 /// }
 /// # }
@@ -340,7 +340,7 @@ impl HandlerOutcome {
     /// fn app() -> RustStream {
     ///     RustStream::new(AppInfo::new("payments", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
     ///         b.include(reconcile)
-    ///             .max_attempts(nonzero!(5u32))
+    ///             .max_attempts(5)
     ///             .dead_letter("payments.dead")
     ///     })
     /// }

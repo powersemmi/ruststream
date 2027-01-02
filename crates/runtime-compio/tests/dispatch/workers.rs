@@ -11,9 +11,7 @@ use futures::channel::mpsc;
 use ruststream_runtime::{ShutdownWait, Workers};
 use ruststream_runtime_compio::dispatch::{DispatchUnit, Layout, Mount, spawn_dispatch_workers};
 
-use crate::support::{
-    Msg, Reporting, channel, collect, failure, hosted, nonzero, on_cores, reporting,
-};
+use crate::support::{Msg, Reporting, channel, collect, failure, hosted, on_cores, reporting};
 
 /// A barrier a handler awaits without blocking its core: it opens when `parties` handlers are in.
 struct Gate {
@@ -53,7 +51,7 @@ fn workers_three_have_three_deliveries_in_flight_at_once() {
             3,
             &[Mount {
                 name: "orders",
-                workers: Workers::pool(nonzero(3)),
+                workers: Workers::pool(3),
             }],
         )
         .expect("fits");
@@ -76,7 +74,7 @@ fn workers_three_have_three_deliveries_in_flight_at_once() {
             Arc::new(()),
             hosted(tasks),
             failure(&stop),
-            Workers::pool(nonzero(3)),
+            Workers::pool(3),
             &fabric,
             layout.cores(0),
         )
@@ -105,7 +103,7 @@ fn threads_two_on_three_cores_run_on_cores_one_and_two_only() {
             3,
             &[Mount {
                 name: "scans",
-                workers: Workers::threads(nonzero(2)),
+                workers: Workers::threads(2),
             }],
         )
         .expect("threads(2) fits on three cores");
@@ -119,7 +117,7 @@ fn threads_two_on_three_cores_run_on_cores_one_and_two_only() {
             Arc::new(()),
             hosted(tasks),
             failure(&stop),
-            Workers::threads(nonzero(2)),
+            Workers::threads(2),
             &fabric,
             layout.cores(0),
         )

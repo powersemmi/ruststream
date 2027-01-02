@@ -45,11 +45,7 @@
 //! # }
 //! ```
 
-use std::{
-    fmt,
-    num::{NonZeroU32, NonZeroU64},
-    time::Duration,
-};
+use std::{fmt, time::Duration};
 
 use futures::{Stream, StreamExt, stream};
 use tokio::time::{Instant, timeout, timeout_at};
@@ -595,10 +591,9 @@ fn assert_count<M: Settle>(msg: &M, expected: u64, which: &str) {
 /// # Examples
 ///
 /// ```
-/// use std::num::NonZeroU32;
 ///
 /// use ruststream::conformance::retry;
-/// use ruststream::{Broker, BrokerMoves, Connected, Publisher, SendBroker, SubscriptionSource, nonzero};
+/// use ruststream::{Broker, BrokerMoves, Connected, Publisher, SendBroker, SubscriptionSource};
 ///
 /// // A broker crate passes its production broker, its queue descriptor and its publisher.
 /// async fn check<B, Src, Pub>(
@@ -610,7 +605,7 @@ fn assert_count<M: Settle>(msg: &M, expected: u64, which: &str) {
 ///     Src: SubscriptionSource<Connected<B>, Copies = BrokerMoves> + Send,
 ///     Pub: Publisher,
 /// {
-///     let attempts: NonZeroU32 = nonzero!(2u32);
+///     let attempts: u32 = 2;
 ///     retry::broker_moves(make_broker, make_source, make_publisher, attempts).await;
 /// }
 /// ```
@@ -624,7 +619,7 @@ pub async fn broker_moves<B, MkBroker, Src, MkSrc, Pub, MkPub>(
     make_broker: MkBroker,
     make_source: MkSrc,
     make_publisher: MkPub,
-    attempts: NonZeroU32,
+    attempts: u32,
 ) where
     B: SendBroker,
     MkBroker: Fn() -> B,
@@ -700,7 +695,7 @@ pub async fn broker_moves<B, MkBroker, Src, MkSrc, Pub, MkPub>(
 }
 
 /// Each half of a dead-letter policy on its own, with what it leaves out.
-fn half_declarations(attempts: NonZeroU32) -> [(&'static str, RetryDeclaration); 2] {
+fn half_declarations(attempts: u32) -> [(&'static str, RetryDeclaration); 2] {
     [
         (
             "max_attempts(..) with no dead_letter(..)",
@@ -734,13 +729,13 @@ where
 
 /// Requeues every delivery until the cap is spent, then expects the message in the dead-letter
 /// destination once, and nothing after it.
-async fn moves_at_the_cap<S, M, E>(deliveries: &mut S, attempts: NonZeroU32)
+async fn moves_at_the_cap<S, M, E>(deliveries: &mut S, attempts: u32)
 where
     S: Stream<Item = (Place, Result<M, E>)> + Unpin,
     M: Settle,
     E: fmt::Debug,
 {
-    for delivery in 1..=NonZeroU64::from(attempts).get() {
+    for delivery in 1..=u64::from(attempts) {
         let (place, msg) = next_move(deliveries, "a delivery of the message").await;
         assert_eq!(
             place,
@@ -771,7 +766,7 @@ where
         Place::DeadLetter,
         "broker_moves: the message was delivered {} times; the registration declared \
          max_attempts({attempts}), after which it goes to the dead-letter destination",
-        u64::from(attempts.get()) + 1,
+        u64::from(attempts) + 1,
     );
     assert_eq!(
         moved.payload(),

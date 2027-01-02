@@ -285,7 +285,7 @@ async fn a_pair_input_reaches_every_batch_cell() {
         |b| {
             b.include(
                 subscriber("matrix.mirror-batch", MirrorPairBatch)
-                    .batch(nonzero!(8))
+                    .batch(8)
                     .build(),
             )
             .out(Analytics, Publish)
@@ -293,14 +293,14 @@ async fn a_pair_input_reaches_every_batch_cell() {
                 subscriber("matrix.confirm-batch", ConfirmPairBatch)
                     .reply()
                     .to("matrix.batch-confirmations")
-                    .batch(nonzero!(8))
+                    .batch(8)
                     .build(),
             )
             .include(
                 subscriber("matrix.gateway-batch", GatewayPairBatch)
                     .reply()
                     .to("matrix.gateway-batch-confirmations")
-                    .batch(nonzero!(8))
+                    .batch(8)
                     .build(),
             )
             .out(Analytics, Publish)

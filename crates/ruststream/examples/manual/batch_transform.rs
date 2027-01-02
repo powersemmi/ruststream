@@ -91,7 +91,7 @@ fn app(broker: MemoryBroker) -> impl App {
             subscriber("orders", Confirm)
                 .reply()
                 .to("receipts")
-                .batch(nonzero!(64))
+                .batch(64)
                 .build(),
         )
         .out_reply(Publish)

@@ -12,7 +12,7 @@ use ruststream::memory::ConnectedMemoryBroker;
 use ruststream::testing::TestApp;
 use ruststream::{
     AddressedCopies, RedeliveryAddress, RedeliveryAddressed, Subscribe, Subscriber,
-    SubscriptionSource, nonzero, subscriber,
+    SubscriptionSource, subscriber,
 };
 
 use super::error::{Job, ManagedQueue, RETRY_DELAY};
@@ -42,10 +42,10 @@ async fn startup_names_who_applies_each_retry_declaration() {
     let app =
         RustStream::new(AppInfo::new("declared", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(published_copies)
-                .max_attempts(nonzero!(3u32))
+                .max_attempts(3)
                 .dead_letter("published.dead")
                 .include(moved_by_the_broker)
-                .max_attempts(nonzero!(5u32))
+                .max_attempts(5)
                 .dead_letter("moved.dead")
         });
     let _tb = TestApp::start(app).await.expect("harness start");

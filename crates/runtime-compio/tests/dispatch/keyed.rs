@@ -7,7 +7,7 @@ use futures::channel::mpsc;
 use ruststream_runtime::{Workers, key_index};
 use ruststream_runtime_compio::dispatch::{Layout, Mount, spawn_dispatch_workers};
 
-use crate::support::{Msg, channel, collect, failure, hosted, nonzero, on_cores, reporting};
+use crate::support::{Msg, channel, collect, failure, hosted, on_cores, reporting};
 
 /// Two keys that map to different workers of two.
 fn keys_on_different_workers() -> (&'static str, &'static str) {
@@ -24,7 +24,7 @@ fn keys_on_different_workers() -> (&'static str, &'static str) {
 fn a_key_keeps_its_order_and_its_core_across_workers() {
     let (first, other) = keys_on_different_workers();
     let seen = on_cores(3, async |fabric, stop, tasks| {
-        let workers = Workers::keyed(nonzero(2));
+        let workers = Workers::keyed(2);
         let layout = Layout::plan(
             3,
             &[Mount {

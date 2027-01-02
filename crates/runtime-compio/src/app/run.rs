@@ -17,6 +17,7 @@ use ruststream_core::diag::{debug, info, warn};
 
 #[cfg(feature = "testing")]
 use crate::ConnectedLifecycle;
+use crate::CoresError;
 use crate::bindable::Bound;
 use crate::cores::build_runtime;
 use crate::dispatch::{Fabric, Layout};
@@ -51,14 +52,13 @@ impl<Layers: Send, State: Send + Sync + 'static, Pipeline: Send, Phase>
     /// # Examples
     ///
     /// ```no_run
-    /// use std::num::NonZeroUsize;
     ///
     /// use ruststream_memory::local::LocalMemoryBroker;
     /// use ruststream_runtime::AppInfo;
     /// use ruststream_runtime_compio::{Cores, RustStream, RustStreamError};
     ///
     /// fn main() -> Result<(), RustStreamError> {
-    ///     let cores = Cores::new(NonZeroUsize::MIN);
+    ///     let cores = Cores::new(1);
     ///     RustStream::new(AppInfo::new("orders", "0.1.0"))
     ///         .with_broker(LocalMemoryBroker::<4>::new(), |b| b)
     ///         .run(cores)
@@ -87,14 +87,13 @@ impl<Layers: Send, State: Send + Sync + 'static, Pipeline: Send, Phase>
     ///
     /// ```
     /// use std::future::ready;
-    /// use std::num::NonZeroUsize;
     ///
     /// use ruststream_memory::local::LocalMemoryBroker;
     /// use ruststream_runtime::AppInfo;
     /// use ruststream_runtime_compio::{Cores, RustStream, RustStreamError};
     ///
     /// # fn main() -> Result<(), RustStreamError> {
-    /// let cores = Cores::new(NonZeroUsize::MIN).without_signals();
+    /// let cores = Cores::new(1).without_signals();
     /// // The future that ends the run is anything: a channel, a deadline, a test's notification.
     /// RustStream::new(AppInfo::new("orders", "0.1.0"))
     ///     .with_broker(LocalMemoryBroker::<4>::new(), |b| b)
@@ -105,7 +104,11 @@ impl<Layers: Send, State: Send + Sync + 'static, Pipeline: Send, Phase>
     where
         Signal: Future<Output = ()> + Send,
     {
-        let count = cores.count().get();
+        let count = cores.count();
+        // Asked before the layout, which would report the mounts as not fitting instead.
+        if count == 0 {
+            return Err(CoresError::NoCores.into());
+        }
         // Placed before any thread starts, so a mount that does not fit is an error of the call.
         let layout = self.layout(count)?;
         let stop = Stop::new(self.subscription_end);

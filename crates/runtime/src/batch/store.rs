@@ -7,8 +7,6 @@
 #[cfg(ruststream_alloc)]
 use alloc::vec::{Drain, Vec};
 #[cfg(not(ruststream_alloc))]
-use core::num::NonZeroUsize;
-#[cfg(not(ruststream_alloc))]
 use core::ops::Deref;
 #[cfg(not(ruststream_alloc))]
 use heapless::vec::Drain;
@@ -180,14 +178,14 @@ pub struct BatchSize<const SIZE: usize>;
 )]
 pub trait FitsBatch {
     /// The size as the broker's slot is asked for it.
-    const SIZE: NonZeroUsize;
+    const SIZE: usize;
 }
 
 #[cfg(not(ruststream_alloc))]
 macro_rules! fits_batch {
     ($($size:literal)*) => {$(
         impl FitsBatch for BatchSize<$size> {
-            const SIZE: NonZeroUsize = NonZeroUsize::new($size).unwrap();
+            const SIZE: usize = $size;
         }
     )*};
 }
@@ -198,7 +196,7 @@ fits_batch!(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16);
 // The list above ends where the storage does.
 #[cfg(not(ruststream_alloc))]
 const _: () = assert!(
-    <BatchSize<BATCH_CAPACITY> as FitsBatch>::SIZE.get() == BATCH_CAPACITY,
+    <BatchSize<BATCH_CAPACITY> as FitsBatch>::SIZE == BATCH_CAPACITY,
     "the sizes a mount may name end at BATCH_CAPACITY"
 );
 

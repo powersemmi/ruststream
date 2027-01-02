@@ -118,7 +118,7 @@ fn pooled_across_threads() -> Started {
 // batch to a free worker and the worker reports itself idle again, wherever each task runs.
 fn batch_pooled_across_threads() -> Started {
     common::pending_on(common::worker_runtime(), MESSAGES, 0, |b| {
-        b.include(batched.batch(nonzero!(64)).workers(nonzero!(4)))
+        b.include(batched.batch(64).workers(4))
     })
     .started()
 }

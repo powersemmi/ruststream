@@ -50,8 +50,7 @@ async fn measure(frames: &[Frame<'_>], ctx: &mut Context<'_, (), Latch>) -> Vec<
 
 fn app(messages: usize) -> Pending {
     common::pending(messages, 0, |b| {
-        b.include(measure.batch(nonzero!(64)))
-            .out_reply(SinkPublish)
+        b.include(measure.batch(64)).out_reply(SinkPublish)
     })
 }
 

@@ -16,8 +16,8 @@ use ruststream::runtime::{
     PublishTransform, Reads, Router, RouterDef, RustStream, SubscriberSettings,
     layers::TracingLayer,
 };
+use ruststream::subscriber;
 use ruststream::testing::TestApp;
-use ruststream::{nonzero, subscriber};
 
 /// Publishes one order to each topic and asserts every one of them reached its handler exactly
 /// once. Nothing else is recorded: the subject is which registrations mount, not what they do.
@@ -54,7 +54,7 @@ async fn ri_batch(orders: &[Order]) -> HandlerOutcome {
 async fn router_includes_dispatch() {
     let router = Router::<MemoryBroker>::new()
         .include(ri_plain)
-        .include(ri_batch.batch(nonzero!(64)));
+        .include(ri_batch.batch(64));
 
     let app = RustStream::new(AppInfo::new("ri", "0.1.0"))
         .with_broker(MemoryBroker::new(), |b| b.include_router(router));
@@ -207,7 +207,7 @@ async fn a_returned_router_takes_more_mounts() {
         .include(rg_confirm)
         .out_reply(MemoryPublish)
         .transform(StampReply)
-        .include(ri_batch.batch(nonzero!(64)));
+        .include(ri_batch.batch(64));
 
     let app = RustStream::new(AppInfo::new("grow", "0.1.0"))
         .with_broker(MemoryBroker::new(), |b| b.include_router(router));

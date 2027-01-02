@@ -14,7 +14,7 @@ use ruststream::runtime::{
     AppInfo, HandlerOutcome, PublishError, PublishExt, RustStream, SubscriberSettings,
 };
 use ruststream::testing::{Outcome, TestApp, TestError};
-use ruststream::{Outgoing, Serialized, nonzero, subscriber};
+use ruststream::{Outgoing, Serialized, subscriber};
 use serde::{Deserialize, Serialize};
 
 #[derive(Outgoing, Serialize, Deserialize, PartialEq, Debug, Clone)]
@@ -87,9 +87,8 @@ async fn take_batch(orders: &[Order]) -> HandlerOutcome {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_batch_reaches_the_body_as_the_broker_built_it() {
-    let app = RustStream::new(AppInfo::new("svc", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-        b.include(take_batch.batch(nonzero!(8)))
-    });
+    let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
+        .with_broker(MemoryBroker::new(), |b| b.include(take_batch.batch(8)));
     let tb = TestApp::start(app).await.unwrap();
 
     tb.message(&Order { id: 1 })
@@ -250,7 +249,7 @@ async fn assert_not_called_fails_once_the_subscriber_was_called() {
 async fn a_single_payload_assertion_refuses_a_batch_of_several() {
     // Published before the subscription opens and replayed from the start of the log, so both
     // reach the handler in one batch.
-    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(8)));
+    let broker = MemoryBroker::retaining(Retention::Messages(8));
     let publisher = broker.publisher();
     for id in [1, 2] {
         publisher
@@ -261,11 +260,7 @@ async fn a_single_payload_assertion_refuses_a_batch_of_several() {
             .unwrap();
     }
     let app = RustStream::new(AppInfo::new("svc", "0.1.0")).with_broker(broker, |b| {
-        b.include(
-            take_batch
-                .batch(nonzero!(8))
-                .start_at(MemoryPosition::start()),
-        )
+        b.include(take_batch.batch(8).start_at(MemoryPosition::start()))
     });
     let tb = TestApp::start(app).await.unwrap();
     tb.settle().await.unwrap();

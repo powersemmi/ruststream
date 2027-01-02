@@ -536,7 +536,8 @@ where
         _pipeline: &Pipe,
     ) -> Result<OneTaskRoute<Self::Sub, Self::Body, Cx>, BoxError> {
         let (name, subscriber, delivery) =
-            open_local_subscription::<B, _, _>(self.source, connected, scope, declaration).await?;
+            open_local_subscription::<B, _, _>(self.source, connected, scope, declaration, None)
+                .await?;
         Ok(OneTaskRoute {
             subscriber,
             handler: self.handler,

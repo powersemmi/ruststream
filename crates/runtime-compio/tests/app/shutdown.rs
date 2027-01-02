@@ -7,7 +7,6 @@
 use std::convert::Infallible;
 use std::future::{pending, ready};
 use std::io;
-use std::num::NonZeroUsize;
 use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -309,13 +308,11 @@ fn the_brokers_close_only_after_a_worker_on_another_core_is_gone() {
                     )
                     .build(),
                 )
-                .workers(Workers::pool(NonZeroUsize::new(2).expect("two")))
+                .workers(Workers::pool(2))
             }
         });
 
-    let cores = Cores::new(NonZeroUsize::new(3).expect("three"))
-        .unpinned()
-        .without_signals();
+    let cores = Cores::new(3).unpinned().without_signals();
     run_guarded(cores, move |cores| {
         app.run_until(cores, async move {
             handling.reached(2).await;
@@ -374,14 +371,12 @@ fn a_worker_stuck_on_another_core_is_cancelled_at_the_cap_and_the_run_ends() {
                     )
                     .build(),
                 )
-                .workers(Workers::pool(NonZeroUsize::new(2).expect("two")))
+                .workers(Workers::pool(2))
             }
         });
 
     // Both workers hold a delivery - one runs on core 0, the other on core 1 - before the run ends.
-    let cores = Cores::new(NonZeroUsize::new(3).expect("three"))
-        .unpinned()
-        .without_signals();
+    let cores = Cores::new(3).unpinned().without_signals();
     run_guarded(cores, move |cores| {
         app.run_until(cores, async move {
             handling.reached(2).await;

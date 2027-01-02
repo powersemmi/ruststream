@@ -56,7 +56,7 @@ async fn plain(_jobs: &[Job]) -> HandlerOutcome {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_pool_hands_every_delivery_to_a_batch_once() {
     let app = RustStream::new(AppInfo::new("plain", "0.1.0"))
-        .with_broker(MemoryBroker::new(), |b| b.include(plain.batch(nonzero!(2))));
+        .with_broker(MemoryBroker::new(), |b| b.include(plain.batch(2)));
     let tb = TestApp::start(app).await.expect("startup failed");
 
     let jobs: Vec<Job> = (1..=8u32).map(|id| Job { id }).collect();
@@ -85,9 +85,7 @@ async fn a_pool_hands_every_delivery_to_a_batch_once() {
 async fn batches_overlap_on_the_pool() {
     let app = RustStream::new(AppInfo::new("overlap", "0.1.0"))
         .on_startup(async move |()| Ok::<_, Infallible>(Arc::new(Barrier::new(2))))
-        .with_broker(MemoryBroker::new(), |b| {
-            b.include(overlap.batch(nonzero!(1)))
-        });
+        .with_broker(MemoryBroker::new(), |b| b.include(overlap.batch(1)));
     let tb = TestApp::start(app).await.expect("startup failed");
 
     let jobs: Vec<Job> = (1..=2u32).map(|id| Job { id }).collect();
@@ -120,9 +118,7 @@ async fn a_batch_costs_no_task_of_its_own() {
             let seen = seen.clone();
             async move |()| Ok::<_, Infallible>(seen.clone())
         })
-        .with_broker(MemoryBroker::new(), |b| {
-            b.include(census.batch(nonzero!(1)))
-        });
+        .with_broker(MemoryBroker::new(), |b| b.include(census.batch(1)));
     let tb = TestApp::start(app).await.expect("startup failed");
 
     // The first batch has the loop start its crew; what the runtime holds once it settled is

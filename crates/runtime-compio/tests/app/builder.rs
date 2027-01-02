@@ -4,7 +4,6 @@
 use std::error::Error;
 use std::fmt;
 use std::future::ready;
-use std::num::NonZeroUsize;
 
 use ruststream_core::ServerSpec;
 use ruststream_memory::local::LocalMemoryBroker;
@@ -55,10 +54,6 @@ impl Handle<Reading<'_>> for Accept {
     }
 }
 
-fn nonzero(count: usize) -> NonZeroUsize {
-    NonZeroUsize::new(count).expect("a count")
-}
-
 fn orders() -> RustStream {
     RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
         b.include(subscriber(MemorySource::new("orders"), Accept).build())
@@ -69,9 +64,9 @@ fn pools() -> RustStream {
     RustStream::new(AppInfo::new("pools", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
         b.include(subscriber(MemorySource::new("audit"), Accept).build())
             .include(subscriber(MemorySource::new("ledger"), Accept).build())
-            .workers(Workers::threads(nonzero(2)))
+            .workers(Workers::threads(2))
             .include(subscriber(MemorySource::new("mail"), Accept).build())
-            .workers(Workers::threads(nonzero(2)))
+            .workers(Workers::threads(2))
     })
 }
 
@@ -143,10 +138,7 @@ fn local_app() -> impl App {
 
 /// Serves any app until its shutdown signal, the way a generic launcher holds it.
 fn serve_until_told<A: App>(app: A) -> Result<(), RustStreamError> {
-    app.run_until(
-        Cores::new(nonzero(1)).unpinned().without_signals(),
-        ready(()),
-    )
+    app.run_until(Cores::new(1).unpinned().without_signals(), ready(()))
 }
 
 #[test]

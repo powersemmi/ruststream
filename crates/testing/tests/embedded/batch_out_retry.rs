@@ -17,7 +17,6 @@ use std::time::Duration;
 
 use embassy_futures::block_on;
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemorySource};
-use ruststream::nonzero;
 use ruststream::runtime::{EmbeddedApp, HandlerOutcome, MountSteps, Mounts, SubscriberSettings};
 use ruststream::testing::embedded::TestApp;
 use ruststream::{Deserialized, Outgoing, Serialized, subscriber};
@@ -68,11 +67,11 @@ async fn on_each(jobs: &[Job<'_>]) -> Vec<HandlerOutcome> {
 #[ruststream::app(runtime = embassy)]
 fn app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
-        b.include(on_whole.batch(nonzero!(3)))
+        b.include(on_whole.batch(3))
             .out_retry(LocalMemoryPublish)
             .to("whole.later")
             .retry_capacity::<3>()
-            .include(on_each.batch(nonzero!(3)))
+            .include(on_each.batch(3))
             .out_retry(LocalMemoryPublish)
             .to("each.later")
             .retry_capacity::<3>()

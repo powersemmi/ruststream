@@ -9,7 +9,6 @@ use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::future::ready;
 use std::io;
-use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -21,9 +20,7 @@ use ruststream_runtime_compio::{Cores, HealthProbe, RustStream, RustStreamError,
 use super::support::{Log, On, on_runtime, wire};
 
 fn cores(count: usize) -> Cores {
-    Cores::new(NonZeroUsize::new(count).expect("a count"))
-        .unpinned()
-        .without_signals()
+    Cores::new(count).unpinned().without_signals()
 }
 
 fn active(probe: &Mutex<Option<HealthProbe>>) -> Option<usize> {
@@ -137,7 +134,7 @@ fn a_workers_mount_on_three_cores_delivers_through_the_fabric_and_acks() {
                 )
                 .build(),
             )
-            .workers(Workers::pool(NonZeroUsize::new(2).expect("two")))
+            .workers(Workers::pool(2))
         });
 
     let seen = Arc::new(Mutex::new(BTreeSet::new()));
@@ -159,10 +156,6 @@ fn a_workers_mount_on_three_cores_delivers_through_the_fabric_and_acks() {
     );
 }
 
-fn nonzero(count: usize) -> NonZeroUsize {
-    NonZeroUsize::new(count).expect("a count")
-}
-
 #[test]
 fn threads_past_the_cores_make_run_return_the_layout_error_before_anything_starts() {
     let log = Log::default();
@@ -171,7 +164,7 @@ fn threads_past_the_cores_make_run_return_the_layout_error_before_anything_start
         LocalMemoryBroker::<8>::new(),
         |b| {
             b.include(subscriber(source, On(|_| ready(Ok(())))).build())
-                .workers(Workers::threads(nonzero(2)))
+                .workers(Workers::threads(2))
         },
     );
 
@@ -192,7 +185,7 @@ fn a_threads_mount_is_refused_on_the_one_core_of_start() {
         LocalMemoryBroker::<8>::new(),
         |b| {
             b.include(subscriber(source, On(|_| ready(Ok(())))).build())
-                .workers(Workers::threads(nonzero(1)))
+                .workers(Workers::threads(1))
         },
     );
 

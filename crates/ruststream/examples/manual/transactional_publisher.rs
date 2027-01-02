@@ -150,16 +150,11 @@ where
 fn app(broker: MemoryBroker) -> impl App {
     RustStream::new(AppInfo::new("ledger", "0.1.0")).with_broker(broker, |b| {
         // One transaction per batch, committed before the batch is acked.
-        b.include(
-            subscriber("orders", Confirm)
-                .reply()
-                .batch(nonzero!(64))
-                .build(),
-        )
-        .out_reply(TransactionalPublish)
-        .transactional()
-        .include(subscriber("payments", Book).build())
-        .out(Ledger, TransactionalPublish)
+        b.include(subscriber("orders", Confirm).reply().batch(64).build())
+            .out_reply(TransactionalPublish)
+            .transactional()
+            .include(subscriber("payments", Book).build())
+            .out(Ledger, TransactionalPublish)
     })
 }
 // --8<-- [end:app]

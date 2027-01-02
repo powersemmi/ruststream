@@ -676,10 +676,10 @@ macro_rules! register_testable_broker {
 /// use std::time::Duration;
 /// use ruststream::memory::{MemoryBroker, Retention};
 /// use ruststream::testing::{InProcess, TestableBroker, expect_published};
-/// use ruststream::{OutgoingMessage, nonzero};
+/// use ruststream::OutgoingMessage;
 ///
 /// // Outside `TestApp` only a retaining broker keeps what was published to it.
-/// let connected = MemoryBroker::retaining(Retention::Messages(nonzero!(8))).connect_in_process().await?;
+/// let connected = MemoryBroker::retaining(Retention::Messages(8)).connect_in_process().await?;
 /// connected.inject(OutgoingMessage::new("out", b"x".as_slice()));
 /// let seen = expect_published(&connected, "out", 1, Duration::from_secs(1)).await;
 /// assert_eq!(seen.len(), 1);

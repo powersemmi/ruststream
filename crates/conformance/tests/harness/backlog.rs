@@ -13,7 +13,7 @@ use ruststream::memory::{
 use ruststream::testing::{Backlog, Coordinator, InProcess, TestableBroker};
 use ruststream::{
     AddressedCopies, Broker, ConnectedBroker, OutgoingMessage, RawMessage, Seekable, Seeker,
-    Subscribe, nonzero,
+    Subscribe,
 };
 
 /// Whether the transport keeps what reaches a name before a subscription to it opens.
@@ -34,7 +34,7 @@ struct Declaring {
 impl Declaring {
     fn new(transport: Transport, declares: Backlog) -> Self {
         Self {
-            bus: MemoryBroker::retaining(Retention::Messages(nonzero!(64))),
+            bus: MemoryBroker::retaining(Retention::Messages(64)),
             transport,
             declares,
         }

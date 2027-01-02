@@ -16,7 +16,6 @@
 
 use core::cell::Cell;
 use core::future::ready;
-use core::num::NonZeroUsize;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 use ruststream_core::MaybeSendSync;
@@ -528,7 +527,7 @@ pub trait RunsBatches<Batch, C, S> {
     type Taken;
 
     /// Allocates the loop's [`Taken`](Self::Taken) for batches of `size`.
-    fn taken(size: NonZeroUsize) -> Self::Taken;
+    fn taken(size: usize) -> Self::Taken;
 
     /// Empties `slot` after a failed fill, dropping whatever the broker left in it.
     fn discard_fill(slot: &mut Batch, taken: &mut Self::Taken);
@@ -560,7 +559,7 @@ where
     type Scratch = Handler::Scratch;
     type Taken = Handler::Taken;
 
-    fn taken(size: NonZeroUsize) -> Self::Taken {
+    fn taken(size: usize) -> Self::Taken {
         Handler::taken(size)
     }
 

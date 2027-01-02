@@ -15,7 +15,7 @@ use common::{Receipt, Wire};
 #[tokio::test]
 async fn a_bare_policy_pairs_into_a_live_publisher() {
     // What the publisher sent is read back off the log, so the broker keeps one.
-    let connected = MemoryBroker::retaining(Retention::Messages(nonzero!(8)))
+    let connected = MemoryBroker::retaining(Retention::Messages(8))
         .connect()
         .await
         .expect("memory connect is infallible");

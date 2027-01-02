@@ -2,7 +2,6 @@
 //! its dedicated threads, all driving the shared delivery body of `ruststream-runtime`.
 
 use std::future::poll_fn;
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::task::Poll;
 
@@ -140,7 +139,7 @@ where
     });
     let threads = Threads::start(
         &shared.name,
-        workers.count().get(),
+        workers.count(),
         workers.by_key(),
         &shutdown,
         |own| {
@@ -202,7 +201,7 @@ pub(crate) fn spawn_batch_dispatch<S, H, C, St, Retry>(
     hosted: Arc<Hosted<C, Retry>>,
     failure: DispatchFailure<Shutdown>,
     workers: Workers,
-    batch_size: NonZeroUsize,
+    batch_size: usize,
 ) -> Result<JoinHandle<()>, StartThreadError>
 where
     Retry: RetryCopies<C>,
@@ -246,7 +245,7 @@ async fn batch_loop<S, H, C, St, Retry>(
     mut subscriber: S,
     shared: &pool::Shared<H, St, C, Retry>,
     shutdown: &Shutdown,
-    batch_size: NonZeroUsize,
+    batch_size: usize,
 ) where
     Retry: RetryCopies<C>,
     S: BatchSubscriber + Send + 'static,
@@ -332,7 +331,7 @@ fn spawn_batch_threads<S, H, C, St, Retry>(
     hosted: Arc<Hosted<C, Retry>>,
     failure: DispatchFailure<Shutdown>,
     workers: Workers,
-    batch_size: NonZeroUsize,
+    batch_size: usize,
 ) -> Result<JoinHandle<()>, StartThreadError>
 where
     Retry: RetryCopies<C>,
@@ -350,7 +349,7 @@ where
         hosted,
         failure,
     });
-    let count = workers.count().get();
+    let count = workers.count();
     // A slot per place a batch can wait: a full ring and a batch in hand for each thread, and the
     // one being filled.
     let most = count * (RING + 1) + 1;

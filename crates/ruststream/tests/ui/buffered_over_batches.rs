@@ -1,7 +1,7 @@
 use ruststream::Buffered;
 use ruststream::memory::{MemoryBroker, MemorySource};
 use ruststream::runtime::{AppInfo, HandlerOutcome, RustStream, SubscriberSettings};
-use ruststream::{nonzero, subscriber};
+use ruststream::subscriber;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -19,6 +19,6 @@ async fn handle(orders: &[Order]) -> HandlerOutcome {
 fn main() {
     let _app = RustStream::new(AppInfo::new("app", "0.1.0"))
         .with_broker(MemoryBroker::new(), |b| {
-            b.include(handle.batch(nonzero!(64)))
+            b.include(handle.batch(64))
         });
 }

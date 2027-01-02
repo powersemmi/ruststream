@@ -1,4 +1,3 @@
-use ruststream::nonzero;
 use ruststream::runtime::{HandlerOutcome, SubscriberSettings};
 use ruststream::subscriber;
 use serde::Deserialize;
@@ -18,5 +17,5 @@ async fn handle(orders: &[Order]) -> HandlerOutcome {
 fn main() {
     // The size is the subscription's one batch parameter, so a second one has nothing left to
     // name.
-    let _twice = handle.batch(nonzero!(128)).batch(nonzero!(64));
+    let _twice = handle.batch(128).batch(64);
 }

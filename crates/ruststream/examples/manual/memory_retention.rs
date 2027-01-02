@@ -32,7 +32,7 @@ impl MessageHeaders for Entry {
 // --8<-- [start:app]
 /// Keeps the newest two messages of every name.
 fn broker() -> MemoryBroker<Retaining> {
-    MemoryBroker::retaining(Retention::Messages(nonzero!(2)))
+    MemoryBroker::retaining(Retention::Messages(2))
 }
 
 struct Record;

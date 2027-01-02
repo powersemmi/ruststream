@@ -106,7 +106,7 @@ impl SeekControl {
 ///
 /// fn app() -> RustStream {
 ///     // The last 1024 messages of every name stay replayable.
-///     let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(1024)));
+///     let broker = MemoryBroker::retaining(Retention::Messages(1024));
 ///     RustStream::new(AppInfo::new("audit", "0.1.0")).with_broker(broker, |b| {
 ///         b.include(rebuild)
 ///     })
@@ -182,7 +182,7 @@ impl MemoryPosition {
 /// }
 ///
 /// fn app() -> RustStream {
-///     let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(1024)));
+///     let broker = MemoryBroker::retaining(Retention::Messages(1024));
 ///     RustStream::new(AppInfo::new("jobs", "0.1.0")).with_broker(broker, |b| {
 ///         b.include(work)
 ///     })
@@ -454,7 +454,7 @@ mod tests {
     use ruststream_core::Subscribe;
     use ruststream_core::{
         BatchSubscriber, Broker, ConnectedBroker, FromFramework, IncomingMessage, OutgoingMessage,
-        Positioned, Publisher, StartAt, Subscriber, SubscriptionSource, nonzero,
+        Positioned, Publisher, StartAt, Subscriber, SubscriptionSource,
     };
     #[cfg(feature = "testing")]
     use ruststream_runtime::testing::TestableBroker;
@@ -509,7 +509,7 @@ mod tests {
     /// first messages.
     #[tokio::test]
     async fn seeking_to_an_evicted_position_reports_it() {
-        let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(2)));
+        let broker = MemoryBroker::retaining(Retention::Messages(2));
         let mut sub = broker.subscribe("seek.evicted");
         let seeker = sub.seeker();
         let publisher = broker.publisher();
@@ -539,6 +539,47 @@ mod tests {
         assert_eq!(replayed.payload(), b"c");
         assert_eq!(replayed.position(), MemoryPosition::sequence(2));
         replayed.ack().await.unwrap();
+    }
+
+    /// With nothing retained, the start replays nothing and waits for the next publish, and a
+    /// captured position is reported evicted.
+    #[tokio::test]
+    async fn a_zero_bound_replays_nothing() {
+        let broker = MemoryBroker::retaining(Retention::Messages(0));
+        let mut sub = broker.subscribe("seek.nothing");
+        let seeker = sub.seeker();
+        let publisher = broker.publisher();
+        publisher
+            .send(
+                OutgoingMessage::new("seek.nothing", b"a"),
+                None,
+                FromFramework::__VALUE,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            seeker.seek(MemoryPosition::sequence(0)).await,
+            Err(MemoryError::PositionEvicted {
+                requested: 0,
+                oldest: 1,
+            }),
+        );
+
+        seeker.seek(MemoryPosition::start()).await.unwrap();
+        let mut stream = std::pin::pin!(sub.stream());
+        assert!(stream.next().now_or_never().is_none(), "nothing to replay");
+        publisher
+            .send(
+                OutgoingMessage::new("seek.nothing", b"b"),
+                None,
+                FromFramework::__VALUE,
+            )
+            .await
+            .unwrap();
+        let next = stream.next().await.unwrap().unwrap();
+        assert_eq!(next.payload(), b"b");
+        next.ack().await.unwrap();
     }
 
     #[tokio::test]
@@ -717,7 +758,7 @@ mod tests {
                 .unwrap();
         }
 
-        let mut stream = std::pin::pin!(sub.batches(nonzero!(64)));
+        let mut stream = std::pin::pin!(sub.batches(64));
         let batch = filled(&mut stream).await.unwrap();
         assert_eq!(batch.len(), 3);
         for msg in batch {
@@ -803,7 +844,7 @@ mod tests {
                 .unwrap();
         }
 
-        let mut stream = std::pin::pin!(sub.batches(nonzero!(2)));
+        let mut stream = std::pin::pin!(sub.batches(2));
         let mut batch = filled(&mut stream).await.unwrap();
         assert_eq!(batch.len(), 2);
         let held_b = batch.pop().unwrap();

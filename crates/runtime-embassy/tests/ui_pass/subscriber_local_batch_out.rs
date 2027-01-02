@@ -2,7 +2,7 @@
 // handler of one message does.
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemorySource};
 use ruststream::runtime::{EmbeddedApp, HandlerOutcome, Mounts, Out, SubscriberSettings};
-use ruststream::{OutSlot, Outgoing, Publisher, Serialized, nonzero, subscriber};
+use ruststream::{OutSlot, Outgoing, Publisher, Serialized, subscriber};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -39,7 +39,7 @@ async fn on_readings(
 #[ruststream::app(runtime = embassy)]
 fn app(bus: LocalMemoryBroker<4>) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
-        b.include(on_readings.batch(nonzero!(3)))
+        b.include(on_readings.batch(3))
             .out(Audit, LocalMemoryPublish)
     })
 }

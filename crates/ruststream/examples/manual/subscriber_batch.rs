@@ -51,7 +51,7 @@ mod batch {
     fn app(broker: MemoryBroker) -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(broker, |b| {
             // At most 64 orders per call.
-            b.include(subscriber("orders", Store).batch(nonzero!(64)).build())
+            b.include(subscriber("orders", Store).batch(64).build())
         })
     }
     // --8<-- [end:batch]
@@ -129,11 +129,7 @@ mod per_element {
 
     fn app(broker: MemoryBroker) -> impl App {
         RustStream::new(AppInfo::new("payments", "0.1.0")).with_broker(broker, |b| {
-            b.include(
-                subscriber("payments", Reconcile)
-                    .batch(nonzero!(64))
-                    .build(),
-            )
+            b.include(subscriber("payments", Reconcile).batch(64).build())
         })
     }
     // --8<-- [end:per_element]
@@ -244,7 +240,7 @@ mod raw_slot {
 
     fn app(broker: MemoryBroker) -> impl App {
         RustStream::new(AppInfo::new("readings", "0.1.0")).with_broker(broker, |b| {
-            b.include(subscriber("readings", Measure).batch(nonzero!(64)).build())
+            b.include(subscriber("readings", Measure).batch(64).build())
                 .out(Sizes, Publish)
         })
     }

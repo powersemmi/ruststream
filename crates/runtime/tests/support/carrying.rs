@@ -26,7 +26,6 @@
 use std::convert::Infallible;
 use std::future::ready;
 use std::marker::PhantomData;
-use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::str;
 use std::sync::Arc;
@@ -255,11 +254,11 @@ impl<Log: LogMode> BatchSubscriber for RowSubscriber<Log> {
 
     fn batches(
         &mut self,
-        size: NonZeroUsize,
+        size: usize,
     ) -> impl BatchStream<RowBatch<Log>, Error = Self::Error> + Send + '_ {
         let fault = self.fault;
         let size = if matches!(fault, Fault::OnePerPage | Fault::OneInFlight) {
-            NonZeroUsize::MIN
+            1
         } else {
             size
         };
@@ -524,10 +523,10 @@ impl<Log> CarriesBatch<Row> for RowBatch<Log> {
 impl<Log: LogMode> BatchSlot for RowBatch<Log> {
     type Message = RowDelivery<Log>;
 
-    fn with_capacity(size: NonZeroUsize) -> Self {
+    fn with_capacity(size: usize) -> Self {
         Self {
-            rows: Vec::with_capacity(size.get()),
-            deliveries: Vec::with_capacity(size.get()),
+            rows: Vec::with_capacity(size),
+            deliveries: Vec::with_capacity(size),
         }
     }
 

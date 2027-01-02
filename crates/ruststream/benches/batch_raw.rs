@@ -37,7 +37,7 @@ async fn consume(frames: &[Frame<'_>], ctx: &mut Context<'_, (), Latch>) -> Hand
 }
 
 fn app(messages: usize) -> Pending {
-    common::pending(messages, 0, |b| b.include(consume.batch(nonzero!(64))))
+    common::pending(messages, 0, |b| b.include(consume.batch(64)))
 }
 
 // One allocation per batch: the vector of the values the batch constructs, which borrow its

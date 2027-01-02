@@ -155,7 +155,7 @@ mod batch {
             .with_broker(broker, |b| {
                 b.include(
                     subscriber("orders", Accept)
-                        .batch(nonzero!(3))
+                        .batch(3)
                         .start_at(MemoryPosition::start())
                         .build(),
                 )
@@ -166,7 +166,7 @@ mod batch {
     #[tokio::test]
     async fn only_the_acked_orders_are_announced() -> Result<(), Box<dyn Error>> {
         // The log already holds three orders, so the subscription reads them as one batch.
-        let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(16)));
+        let broker = MemoryBroker::retaining(Retention::Messages(16));
         let publisher = broker.publisher();
         for id in [1, 0, 2] {
             publisher.message(&Order { id }).publish().await?;

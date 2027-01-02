@@ -2,7 +2,6 @@
 //! dispatch of a parsed command onto a compio app.
 
 use std::env;
-use std::num::NonZeroUsize;
 use std::process::ExitCode;
 
 #[cfg(feature = "logging")]
@@ -41,19 +40,12 @@ where
     F: FnOnce() -> A,
 {
     let args: Vec<String> = env::args().skip(1).collect();
-    report(cores_of(cores).and_then(|cores| execute(&args, cores, build)))
+    report(execute(&args, cores_of(cores), build))
 }
 
 /// The launcher for the count the expansion names: open means every core available.
-fn cores_of(count: Option<usize>) -> Result<Cores, CliError> {
-    count.map_or_else(
-        || Ok(Cores::available()),
-        |count| {
-            NonZeroUsize::new(count)
-                .map(Cores::new)
-                .ok_or(CliError::NoCores)
-        },
-    )
+fn cores_of(count: Option<usize>) -> Cores {
+    count.map_or_else(Cores::available, Cores::new)
 }
 
 fn execute<A, F>(args: &[String], cores: Cores, build: F) -> Result<(), CliError>
@@ -81,7 +73,6 @@ where
 mod tests {
     use std::convert::Infallible;
     use std::io;
-    use std::num::NonZeroUsize;
     use std::process::{self, Command, ExitCode};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -105,7 +96,7 @@ mod tests {
     }
 
     fn one_core() -> Cores {
-        Cores::new(NonZeroUsize::MIN).unpinned()
+        Cores::new(1).unpinned()
     }
 
     fn demo_app() -> impl App {
@@ -231,8 +222,7 @@ mod tests {
 
     #[test]
     fn the_core_count_names_the_launcher() {
-        assert_eq!(cores_of(Some(3)).expect("three cores").count().get(), 3);
-        assert_eq!(cores_of(None).expect("every core"), Cores::available());
-        assert!(matches!(cores_of(Some(0)), Err(CliError::NoCores)));
+        assert_eq!(cores_of(Some(3)).count(), 3);
+        assert_eq!(cores_of(None), Cores::available());
     }
 }

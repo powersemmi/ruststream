@@ -15,7 +15,6 @@
 
 use core::iter::once;
 use core::mem;
-use core::num::NonZeroUsize;
 use core::pin::{Pin, pin};
 use core::task::{Context, Poll, ready};
 use core::time::Duration;
@@ -160,7 +159,7 @@ where
 
     fn batches(
         &mut self,
-        size: NonZeroUsize,
+        size: usize,
     ) -> impl BatchStream<Self::Batch, Error = <Self as Subscriber>::Error> + '_ {
         Pages {
             inner: &mut self.inner,
@@ -173,7 +172,7 @@ where
 /// The bus's pages, read as rows into the slot the runtime lends.
 struct Pages<'a, Inner: BatchSubscriber> {
     inner: &'a mut Inner,
-    size: NonZeroUsize,
+    size: usize,
     /// The bus's own slot, emptied into the page.
     lent: Inner::Batch,
 }
@@ -299,7 +298,7 @@ impl<Inner> CarriesBatch<Row> for RowBatch<Inner> {
 impl<Inner: IncomingMessage + MaybeSend> BatchSlot for RowBatch<Inner> {
     type Message = RowDelivery<Inner>;
 
-    fn with_capacity(_size: NonZeroUsize) -> Self {
+    fn with_capacity(_size: usize) -> Self {
         Self {
             rows: BatchVec::new(),
             deliveries: BatchVec::new(),

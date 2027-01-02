@@ -32,7 +32,7 @@ use ruststream::{
     AckError, AddressedCopies, Bare, BrokerMoves, ConnectedBroker, FromFramework, HEADER_ENTRIES,
     Headers, IncomingMessage, OutSlot, Outgoing, OutgoingFor, PairError, PublishMessageError,
     PublishOutcome, PublishPolicy, Publisher, RedeliveryAddress, RedeliveryAddressed, Serialized,
-    Settle, Subscriber, SubscriptionSource, nonzero, subscriber,
+    Settle, Subscriber, SubscriptionSource, subscriber,
 };
 use serde::Deserialize;
 
@@ -255,7 +255,7 @@ fn uncounted_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
         b.with_codec(PostcardCodec)
             .include(on_uncounted)
-            .max_attempts(nonzero!(3u32))
+            .max_attempts(3)
             .out_retry(ByNamePublish)
             .retry_capacity::<1>()
     })
@@ -314,7 +314,7 @@ fn layered_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
             .out_retry(ByNamePublish)
             .retry_capacity::<1>()
             .include(on_layered_capped)
-            .max_attempts(nonzero!(2u32))
+            .max_attempts(2)
             .dead_letter("bare.layered.dead")
             .out_retry(ByNamePublish)
             .retry_capacity::<1>()
@@ -620,11 +620,11 @@ fn once_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
             .out_retry(BarePublish)
             .retry_capacity::<1>()
             .include(on_once_cap)
-            .max_attempts(nonzero!(1u32))
+            .max_attempts(1)
             .out_retry(ByNamePublish)
             .retry_capacity::<1>()
             .include(on_once_both)
-            .max_attempts(nonzero!(1u32))
+            .max_attempts(1)
             .dead_letter("bare.once.dead")
             .out_retry(ByNamePublish)
             .retry_capacity::<1>()
@@ -643,7 +643,7 @@ fn twice_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
         b.with_codec(PostcardCodec)
             .include(on_twice)
-            .max_attempts(nonzero!(2u32))
+            .max_attempts(2)
             .retry_capacity::<1>()
     })
 }

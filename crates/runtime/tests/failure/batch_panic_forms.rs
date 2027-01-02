@@ -10,7 +10,6 @@ use super::policy::Strict;
 
 use std::convert::Infallible;
 use std::future::ready;
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -29,7 +28,7 @@ use tokio::time::timeout;
 /// A retaining bus that already holds `payloads` on `name`, so the opening replay delivers them
 /// as one batch.
 async fn holding(name: &str, payloads: &[&str]) -> MemoryBroker<Retaining> {
-    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(32)));
+    let broker = MemoryBroker::retaining(Retention::Messages(32));
     let publisher = broker.publisher();
     for payload in payloads {
         publisher
@@ -57,9 +56,7 @@ macro_rules! start {
 
 macro_rules! replay {
     ($handler:ident) => {
-        $handler
-            .batch(nonzero!(8))
-            .start_at(MemoryPosition::start())
+        $handler.batch(8).start_at(MemoryPosition::start())
     };
 }
 
@@ -429,7 +426,7 @@ impl BatchSubscriber for FaultySubscriber {
 
     fn batches(
         &mut self,
-        size: NonZeroUsize,
+        size: usize,
     ) -> impl BatchStream<Vec<FaultyDelivery>, Error = Infallible> + Send + '_ {
         let source = self.source.clone();
         common::Reading::new(self.inner.batches(size), move |inner| FaultyDelivery {
@@ -519,7 +516,7 @@ macro_rules! faulty {
     ($handler:ident, $fault:expr, $tripped:ident) => {{
         let tripped = Arc::clone(&$tripped);
         $handler
-            .batch(nonzero!(8))
+            .batch(8)
             .map_source(|_| Faulty {
                 fault: $fault,
                 tripped,
@@ -559,7 +556,7 @@ async fn a_panic_before_a_settle_takes_the_delivery_leaves_it_to_the_panic_polic
                 Fault::CountOnce(ORDERS[1]),
                 tripped
             ))
-            .max_attempts(nonzero!(5u32))
+            .max_attempts(5)
         });
     let tb = TestApp::start(app).await.expect("startup failed");
     tb.settle().await.expect("both calls settle");

@@ -22,7 +22,6 @@
 
 use core::fmt;
 use core::marker::PhantomData;
-use core::num::NonZeroU32;
 use ruststream_core::NameText;
 
 use crate::codec::ActiveCodec as Codec;
@@ -277,7 +276,7 @@ impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
     /// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// use ruststream::memory::MemoryBroker;
     /// use ruststream::runtime::{AppInfo, HandlerOutcome, Router, RouterDef, RustStream};
-    /// use ruststream::{nonzero, subscriber};
+    /// use ruststream::subscriber;
     /// use ruststream::testing::TestApp;
     /// # #[derive(ruststream::Outgoing, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
     /// # struct Order { id: u64 }
@@ -291,7 +290,7 @@ impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
     /// fn routes() -> impl RouterDef<MemoryBroker> {
     ///     Router::<MemoryBroker>::new()
     ///         .include(reconcile)
-    ///         .max_attempts(nonzero!(5u32))
+    ///         .max_attempts(5)
     ///         .dead_letter("orders.dead")
     ///         .build()
     /// }
@@ -314,10 +313,12 @@ impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
     /// # Ok(())
     /// # }
     /// ```
+    ///
+    /// A cap of zero is refused at startup.
     #[allow(clippy::type_complexity)] // the chain's own state; an alias would hide the position
     pub fn max_attempts(
         self,
-        attempts: NonZeroU32,
+        attempts: u32,
     ) -> RouterWith<Mount, R, Def, <Attach as DeclareCap>::Out, Last>
     where
         Attach: DeclareCap<Step: CapOpen>,
@@ -359,7 +360,7 @@ impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
     /// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// use ruststream::memory::MemoryBroker;
     /// use ruststream::runtime::{AppInfo, HandlerOutcome, Router, RouterDef, RustStream};
-    /// use ruststream::{nonzero, subscriber};
+    /// use ruststream::subscriber;
     /// use ruststream::testing::TestApp;
     /// # #[derive(ruststream::Outgoing, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
     /// # struct Order { id: u64 }
@@ -375,7 +376,7 @@ impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
     /// fn routes() -> impl RouterDef<MemoryBroker> {
     ///     Router::<MemoryBroker>::new()
     ///         .include(reconcile)
-    ///         .max_attempts(nonzero!(3u32))
+    ///         .max_attempts(3)
     ///         .dead_letter("orders.dead")
     ///         .build()
     /// }

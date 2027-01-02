@@ -270,7 +270,7 @@ pub trait SubscriptionSource<C: ConnectedBroker> {
     ///     }
     ///
     ///     fn declare_retry(mut self, declaration: &RetryDeclaration) -> Self {
-    ///         self.delivery_limit = declaration.max_attempts().map(|n| n.get());
+    ///         self.delivery_limit = declaration.max_attempts();
     ///         self.dead_letter = declaration.dead_letter().map(|d| Cow::Owned(d.to_owned()));
     ///         self
     ///     }

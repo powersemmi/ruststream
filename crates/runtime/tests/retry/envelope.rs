@@ -354,7 +354,7 @@ async fn dead_letter_from_a_counted_source(headers: HeaderMap) -> Vec<String> {
         .logger(TracingLogger)
         .with_broker(MemoryBroker::new(), |b| {
             b.include(counted)
-                .max_attempts(nonzero!(3u32))
+                .max_attempts(3)
                 .dead_letter("envelope.counted.dead")
                 .out_retry(BarePublish)
         });
@@ -521,7 +521,7 @@ async fn each_copy_a_cap_cannot_count_is_warned_about() {
             .logger(TracingLogger)
             .with_broker(MemoryBroker::new(), |b| {
                 b.include(named_per_delivery)
-                    .max_attempts(nonzero!(3u32))
+                    .max_attempts(3)
                     .out_retry(ByNamePublish)
                     .transform(ToBare)
             });
@@ -541,11 +541,11 @@ async fn a_counted_descriptor_is_warned_about_only_in_the_mode_that_keeps_no_cou
         .logger(TracingLogger)
         .with_broker(MemoryBroker::new(), |b| {
             b.include(counted_per_delivery)
-                .max_attempts(nonzero!(3u32))
+                .max_attempts(3)
                 .out_retry(ByNamePublish)
                 .transform(ToBare)
                 .include(uncounted_per_delivery)
-                .max_attempts(nonzero!(3u32))
+                .max_attempts(3)
                 .out_retry(ByNamePublish)
                 .transform(ToBare)
         });

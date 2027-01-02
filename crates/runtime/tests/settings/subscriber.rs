@@ -18,7 +18,7 @@ use ruststream::runtime::{
     AppInfo, DefaultSlot, HandlerOutcome, Out, PublishExt, RustStream, SubscriberSettings,
 };
 use ruststream::testing::TestApp;
-use ruststream::{Buffered, Deserialized, Name, Publisher, nonzero, subscriber};
+use ruststream::{Buffered, Deserialized, Name, Publisher, subscriber};
 
 /// The payload view the raw batch body below takes, one element per delivery in the batch.
 #[derive(Deserialized)]
@@ -27,7 +27,7 @@ struct Frame<'a>(&'a [u8]);
 /// A broker for the tests that open a subscription at a log position: `start_at(..)` replays
 /// what the broker kept, so it has to keep something.
 fn replaying() -> MemoryBroker<Retaining> {
-    MemoryBroker::retaining(Retention::Messages(nonzero!(32)))
+    MemoryBroker::retaining(Retention::Messages(32))
 }
 
 /// The shortest source form: the by-name source with its value left to the mount site.
@@ -125,7 +125,7 @@ async fn the_builder_supplies_the_batch_size() {
             paginate
                 .name("paginate")
                 .start_at(MemoryPosition::start())
-                .batch(nonzero!(2)),
+                .batch(2),
         )
     });
     let tb = TestApp::start(app).await.expect("startup failed");
@@ -173,7 +173,7 @@ async fn the_batch_size_reaches_a_replying_batch() {
             confirm_batches
                 .name("batch-cap-reply")
                 .start_at(MemoryPosition::start())
-                .batch(nonzero!(2)),
+                .batch(2),
         )
     });
     let tb = TestApp::start(app).await.expect("startup failed");
@@ -229,7 +229,7 @@ async fn the_batch_size_reaches_a_slot_carrying_batch() {
             fan_out_batches
                 .name("batch-cap-slots")
                 .start_at(MemoryPosition::start())
-                .batch(nonzero!(2)),
+                .batch(2),
         )
         .out(DefaultSlot, MemoryPublish)
     });
@@ -272,11 +272,7 @@ async fn the_buffer_composes_with_a_start_position() {
     }
 
     let app = RustStream::new(AppInfo::new("svc", "0.1.0")).with_broker(broker, |b| {
-        b.include(
-            replay_batches
-                .batch(nonzero!(8))
-                .start_at(MemoryPosition::start()),
-        )
+        b.include(replay_batches.batch(8).start_at(MemoryPosition::start()))
     });
     let tb = TestApp::start(app).await.expect("startup failed");
     tb.settle().await.expect("the replayed batches settle");
@@ -306,9 +302,8 @@ async fn ingest(frames: &[Frame<'_>]) -> HandlerOutcome {
 /// the call that carried them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_raw_batch_handler_borrows_the_payloads() {
-    let app = RustStream::new(AppInfo::new("svc", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-        b.include(ingest.batch(nonzero!(8)))
-    });
+    let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
+        .with_broker(MemoryBroker::new(), |b| b.include(ingest.batch(8)));
     let tb = TestApp::start(app).await.expect("startup failed");
 
     for frame in [b"one".as_slice(), b"two".as_slice()] {

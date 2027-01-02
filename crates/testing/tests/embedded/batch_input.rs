@@ -19,7 +19,6 @@ use std::time::Duration;
 
 use embassy_futures::block_on;
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};
-use ruststream::nonzero;
 use ruststream::runtime::{EmbeddedApp, HandlerOutcome, MountSteps, Mounts, SubscriberSettings};
 use ruststream::testing::embedded::TestApp;
 use ruststream::{Outgoing, subscriber};
@@ -73,8 +72,8 @@ async fn on_hot(readings: &[Reading], ctx: &mut Context<'_, (), Total>) -> Vec<H
 #[ruststream::app(runtime = embassy)]
 fn app(bus: Bus, total: Total) -> EmbeddedApp<impl Mounts<State = Total>> {
     EmbeddedApp::new().with_state(total).with_broker(bus, |b| {
-        b.include(on_sum.batch(nonzero!(3)))
-            .include(on_hot.batch(nonzero!(3)))
+        b.include(on_sum.batch(3))
+            .include(on_hot.batch(3))
             .retry_capacity::<3>()
     })
 }

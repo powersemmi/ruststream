@@ -13,7 +13,6 @@
 mod support;
 
 use core::cell::Cell;
-use core::num::NonZeroUsize;
 use core::pin::pin;
 use core::sync::atomic::{AtomicU32, Ordering};
 use std::rc::Rc;
@@ -189,7 +188,7 @@ async fn on_batch(readings: &[Reading<'_>]) -> HandlerOutcome {
 }
 
 /// The size the batch handler's subscription reads its batches at.
-const BATCH: NonZeroUsize = NonZeroUsize::new(2).expect("two is not zero");
+const BATCH: usize = 2;
 
 #[ruststream::app(runtime = embassy)]
 fn app(bus: Bus) -> EmbeddedApp<impl Mounts> {

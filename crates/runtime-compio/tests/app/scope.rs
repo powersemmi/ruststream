@@ -4,7 +4,6 @@
 use std::convert::Infallible;
 use std::future::{pending, ready};
 use std::io;
-use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -18,7 +17,7 @@ use ruststream_runtime_compio::{Cores, RustStream, RustStreamError};
 use super::support::{On, acks_of, direct, tapped, wire};
 
 fn one_core() -> Cores {
-    Cores::new(NonZeroUsize::MIN).unpinned().without_signals()
+    Cores::new(1).unpinned().without_signals()
 }
 
 /// Counts the deliveries the handlers it wraps are given.

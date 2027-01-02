@@ -12,8 +12,8 @@ use opentelemetry_sdk::trace::SdkTracerProvider;
 use ruststream::memory::{MemoryBroker, MemoryPosition, Retaining, Retention};
 use ruststream::otel::Otel;
 use ruststream::runtime::{AppInfo, HandlerOutcome, PublishExt, RustStream, SubscriberSettings};
+use ruststream::subscriber;
 use ruststream::testing::TestApp;
-use ruststream::{nonzero, subscriber};
 
 use common::Order;
 
@@ -66,7 +66,7 @@ async fn batch_dispatch_records_the_batch_size_histogram() {
         .expect("attached providers start");
 
     // Three orders wait in the log before the subscription opens, so they arrive as one batch.
-    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(8)));
+    let broker = MemoryBroker::retaining(Retention::Messages(8));
     let seed = broker.publisher();
     for id in 0..3u32 {
         seed.message(&Order { id })
@@ -76,7 +76,7 @@ async fn batch_dispatch_records_the_batch_size_histogram() {
             .expect("publish failed");
     }
     let app = RustStream::new(AppInfo::new("svc", "0.1.0")).with_broker(broker, |b| {
-        b.include(absorb.batch(nonzero!(8)).start_at(MemoryPosition::start()))
+        b.include(absorb.batch(8).start_at(MemoryPosition::start()))
     });
     let tb = TestApp::start(app).await.expect("startup failed");
     tb.settle().await.expect("the replayed batch settles");

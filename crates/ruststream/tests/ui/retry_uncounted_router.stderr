@@ -5,7 +5,7 @@ error[E0277]: `max_attempts(..)` cannot be applied to `Jobs`: nothing counts the
    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^ the publisher of its retry copies writes no headers, so the retry count has nowhere to travel
 21 | /     Router::<BareBroker>::new()
 22 | |         .include(work)
-23 | |         .max_attempts(nonzero!(3u32))
+23 | |         .max_attempts(3)
 24 | |         .build()
    | |________________- return type was inferred to be `Router<BareBroker, (ruststream_runtime::router::routes::DeclaredRoute<ruststream_runtime::router::routes::SubscribeRoute<Jobs, Typed<MemoryMessage, ruststream_runtime::input::Decoded<Order>, JsonCodec, ruststream_runtime::handle::eager::SoloBody<Solo<Order>, (), FnBody<work, for<'a, 'b, 'c, 'd> fn(BodyTag<work>, &'a Order, &'b (), &'c mut ruststream::prelude::Context<'d, (), _>) -> impl Future<Output = Result<(), HandlerOutcome>> {work::<_>}>>>>, ruststream::runtime::Present>, ())>` here
    |

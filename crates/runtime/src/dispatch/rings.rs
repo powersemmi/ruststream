@@ -72,7 +72,7 @@ const LONGEST_GAP: u32 = 64;
 
 /// The thread a partition `key` belongs to among `threads`: the same key always maps to the same one.
 ///
-/// `threads` is not zero.
+/// `threads` is not zero: a zero count is refused at startup, before a runner opens anything.
 #[must_use]
 pub fn key_index(key: &[u8], threads: usize) -> usize {
     let mut hasher = DefaultHasher::new();

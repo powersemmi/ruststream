@@ -300,7 +300,6 @@ pub struct SoloPair<H, P>(PhantomData<(H, P)>);
 /// # mod demo {
 /// # mod db_queue {
 /// #     // The broker crate's side: its broker, its descriptor, its deliveries and pages of rows.
-/// #     use std::num::NonZeroUsize;
 /// #     use std::pin::Pin;
 /// #     use std::task::{Context, Poll};
 /// #     use futures::Stream;
@@ -346,7 +345,7 @@ pub struct SoloPair<H, P>(PhantomData<(H, P)>);
 /// #     }
 /// #     impl BatchSubscriber for Claims {
 /// #         type Batch = Page;
-/// #         fn batches(&mut self, _: NonZeroUsize)
+/// #         fn batches(&mut self, _: usize)
 /// #             -> impl BatchStream<Page, Error = MemoryError> + Send + '_ {
 /// #             NoPages
 /// #         }
@@ -368,8 +367,8 @@ pub struct SoloPair<H, P>(PhantomData<(H, P)>);
 /// #     }
 /// #     impl BatchSlot for Page {
 /// #         type Message = Claimed;
-/// #         fn with_capacity(size: NonZeroUsize) -> Self {
-/// #             Page { rows: Vec::with_capacity(size.get()), claims: Vec::with_capacity(size.get()) }
+/// #         fn with_capacity(size: usize) -> Self {
+/// #             Page { rows: Vec::with_capacity(size), claims: Vec::with_capacity(size) }
 /// #         }
 /// #         fn hand_over(&mut self, taken: &mut Vec<Claimed>) {
 /// #             self.rows.clear();
@@ -412,7 +411,7 @@ pub struct SoloPair<H, P>(PhantomData<(H, P)>);
 /// fn app() -> RustStream {
 ///     RustStream::new(AppInfo::new("mailer", "0.1.0")).with_broker(QueueBroker::new(), |b| {
 ///         b.include(send)
-///         .include(send_newsletter.batch(nonzero!(64)))
+///         .include(send_newsletter.batch(64))
 ///     })
 /// }
 /// # }

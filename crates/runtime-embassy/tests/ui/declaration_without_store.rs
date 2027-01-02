@@ -1,6 +1,6 @@
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};
 use ruststream::runtime::{EmbeddedApp, HandlerOutcome, Mounts};
-use ruststream::{Deserialized, nonzero, subscriber};
+use ruststream::{Deserialized, subscriber};
 
 #[derive(Deserialized)]
 struct Job<'a>(&'a [u8]);
@@ -15,7 +15,7 @@ async fn on_job(job: &Job<'_>) -> HandlerOutcome {
 fn app(bus: LocalMemoryBroker<4>) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
         b.include(on_job)
-            .max_attempts(nonzero!(3u32))
+            .max_attempts(3)
             .dead_letter("bus/jobs.dead")
     })
 }

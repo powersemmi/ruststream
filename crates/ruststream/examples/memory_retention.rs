@@ -20,7 +20,7 @@ struct Entry {
 // --8<-- [start:app]
 /// Keeps the newest two messages of every name.
 fn broker() -> MemoryBroker<Retaining> {
-    MemoryBroker::retaining(Retention::Messages(nonzero!(2)))
+    MemoryBroker::retaining(Retention::Messages(2))
 }
 
 /// Opens at the oldest message still kept, so it reads what came before the service.

@@ -102,7 +102,7 @@ where
             ..
         } = self;
         let (name, subscriber, delivery) =
-            open_local_subscription::<B, _, _>(source, connected, scope, declaration).await?;
+            open_local_subscription::<B, _, _>(source, connected, scope, declaration, None).await?;
         warn_ignored_reply_name(
             &name,
             type_name::<Def::Reply>(),
@@ -193,7 +193,7 @@ where
             ..
         } = self;
         let (name, subscriber, delivery) =
-            open_local_subscription::<B, _, _>(source, connected, scope, declaration).await?;
+            open_local_subscription::<B, _, _>(source, connected, scope, declaration, None).await?;
         warn_ignored_reply_name(
             &name,
             type_name::<Def::Reply>(),
@@ -314,8 +314,14 @@ where
             batch_size,
             ..
         } = self;
-        let (name, subscriber, delivery) =
-            open_local_subscription::<B, _, _>(source, connected, scope, declaration).await?;
+        let (name, subscriber, delivery) = open_local_subscription::<B, _, _>(
+            source,
+            connected,
+            scope,
+            declaration,
+            Some(batch_size),
+        )
+        .await?;
         warn_ignored_reply_name(
             &name,
             type_name::<Def::Reply>(),

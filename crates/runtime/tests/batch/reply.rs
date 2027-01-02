@@ -52,7 +52,7 @@ async fn confirm(orders: &[Order]) -> Vec<Confirmation> {
 
 /// A bus that already holds `frames`, so the subscription's first batch carries all of them.
 async fn holding(frames: &[&[u8]]) -> MemoryBroker<Retaining> {
-    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(8)));
+    let broker = MemoryBroker::retaining(Retention::Messages(8));
     let publisher = broker.publisher();
     for frame in frames {
         publisher
@@ -73,7 +73,7 @@ async fn a_refused_batch_publishes_no_reply_and_is_redelivered() {
         .with_broker(broker, |b| {
             b.include(
                 confirm_on_the_second_call
-                    .batch(nonzero!(8))
+                    .batch(8)
                     .start_at(MemoryPosition::start()),
             )
         });
@@ -99,7 +99,7 @@ async fn a_refused_batch_publishes_no_reply_and_is_redelivered() {
 async fn a_batch_nothing_of_which_decodes_never_reaches_the_handler() {
     let broker = holding(&[b"not json", b"also not json"]).await;
     let app = RustStream::new(AppInfo::new("batch-reply", "0.1.0")).with_broker(broker, |b| {
-        b.include(confirm.batch(nonzero!(8)).start_at(MemoryPosition::start()))
+        b.include(confirm.batch(8).start_at(MemoryPosition::start()))
     });
     let tb = TestApp::start(app).await.expect("harness start");
     tb.settle()
@@ -141,7 +141,7 @@ async fn a_failed_reply_publish_acks_the_whole_batch_and_logs_it() {
     let app = RustStream::new(AppInfo::new("batch-reply", "0.1.0"))
         .publish_layer(RefusesSecond)
         .with_broker(broker, |b| {
-            b.include(confirm.batch(nonzero!(8)).start_at(MemoryPosition::start()))
+            b.include(confirm.batch(8).start_at(MemoryPosition::start()))
                 .out_reply(MemoryPublish)
         });
     let tb = TestApp::start(app).await.expect("harness start");

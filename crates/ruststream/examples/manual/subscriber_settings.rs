@@ -80,7 +80,7 @@ mod settings {
             b.include(
                 subscriber(Unnamed::<Name>::new(), Bill)
                     .name("orders")
-                    .workers(nonzero!(4))
+                    .workers(4)
                     // A payload that does not decode is acked and skipped, not dropped.
                     .on_failure(FailurePolicies::default().with_decode(FailurePolicy::Skip))
                     .build(),

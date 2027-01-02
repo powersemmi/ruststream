@@ -310,7 +310,7 @@ async fn publishing_decode_failure_is_dropped_and_continues() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn batch_decode_failure_drops_the_bad_element() {
     // A retaining bus replays what it holds, so the subscription's first batch carries all three.
-    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(8)));
+    let broker = MemoryBroker::retaining(Retention::Messages(8));
     let publisher = broker.publisher();
     for frame in [br#"{"id":1}"#.as_slice(), b"not json", br#"{"id":2}"#] {
         publisher
@@ -321,7 +321,7 @@ async fn batch_decode_failure_drops_the_bad_element() {
             .expect("publish");
     }
     let app = RustStream::new(AppInfo::new("bd", "0.1.0")).with_broker(broker, |b| {
-        b.include(bd.batch(nonzero!(64)).start_at(MemoryPosition::start()))
+        b.include(bd.batch(64).start_at(MemoryPosition::start()))
     });
     let tb = TestApp::start(app).await.expect("startup failed");
     tb.settle().await.expect("the replayed batch settles");
@@ -346,7 +346,7 @@ async fn batch_decode_failure_drops_the_bad_element() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn batch_publishing_decode_failure_is_dropped() {
     // A retaining bus replays what it holds, so the subscription's first batch carries all three.
-    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(8)));
+    let broker = MemoryBroker::retaining(Retention::Messages(8));
     let publisher = broker.publisher();
     for frame in [br#"{"id":1}"#.as_slice(), b"not json", br#"{"id":2}"#] {
         publisher
@@ -357,7 +357,7 @@ async fn batch_publishing_decode_failure_is_dropped() {
             .expect("publish");
     }
     let router = Router::<MemoryBroker<Retaining>>::new()
-        .include(bpd.batch(nonzero!(64)).start_at(MemoryPosition::start()))
+        .include(bpd.batch(64).start_at(MemoryPosition::start()))
         .out(Reply, Publish)
         .build();
     let app = RustStream::new(AppInfo::new("bpd", "0.1.0"))
@@ -388,9 +388,7 @@ async fn batch_publishing_decode_failure_is_dropped() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn batch_handler_panic_fails_fast() {
     let app = RustStream::new(AppInfo::new("batchboom", "0.1.0"))
-        .with_broker(MemoryBroker::new(), |b| {
-            b.include(batch_boom.batch(nonzero!(64)))
-        });
+        .with_broker(MemoryBroker::new(), |b| b.include(batch_boom.batch(64)));
     let tb = TestApp::start(app).await.expect("startup failed");
 
     tb.message(&Order { id: 1 })
@@ -442,7 +440,7 @@ async fn store(frames: &[Strict<'_>]) -> HandlerOutcome {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_self_deserializing_batch_is_recorded_around_a_refused_frame() {
     // A retaining bus replays what it holds, so the subscription's first batch carries all three.
-    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(8)));
+    let broker = MemoryBroker::retaining(Retention::Messages(8));
     let publisher = broker.publisher();
     for frame in [b"first".as_slice(), b"", b"third"] {
         publisher
@@ -453,7 +451,7 @@ async fn a_self_deserializing_batch_is_recorded_around_a_refused_frame() {
             .expect("publish");
     }
     let app = RustStream::new(AppInfo::new("strict", "0.1.0")).with_broker(broker, |b| {
-        b.include(store.batch(nonzero!(8)).start_at(MemoryPosition::start()))
+        b.include(store.batch(8).start_at(MemoryPosition::start()))
     });
     let tb = TestApp::start(app).await.expect("startup failed");
     tb.settle().await.expect("the replayed batch settles");
@@ -472,7 +470,7 @@ async fn a_self_deserializing_batch_is_recorded_around_a_refused_frame() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_self_deserializing_batch_of_refused_frames_records_no_call() {
     let app = RustStream::new(AppInfo::new("strict", "0.1.0"))
-        .with_broker(MemoryBroker::new(), |b| b.include(store.batch(nonzero!(8))));
+        .with_broker(MemoryBroker::new(), |b| b.include(store.batch(8)));
     let tb = TestApp::start(app).await.expect("startup failed");
 
     tb.message(&Wire::of(b""))

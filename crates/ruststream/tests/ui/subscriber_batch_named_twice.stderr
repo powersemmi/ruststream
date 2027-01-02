@@ -1,8 +1,8 @@
 error[E0277]: this subscriber's batch size is already named
-  --> tests/ui/subscriber_batch_named_twice.rs:21:46
+  --> tests/ui/subscriber_batch_named_twice.rs:20:36
    |
-21 |     let _twice = handle.batch(nonzero!(128)).batch(nonzero!(64));
-   |                                              ^^^^^ the batch size is named once
+20 |     let _twice = handle.batch(128).batch(64);
+   |                                    ^^^^^ the batch size is named once
    |
    = note: `batch(n)` is the one batching parameter the framework carries; the broker's own batching options ride its subscription source
 help: the trait `BatchStep` is not implemented for `SubscriberBuilder<Sealed<HandleValue<Batch<Order>, (), (), (), FnBody<handle, for<'a, 'b, 'c, 'd> fn(BodyTag<handle>, &'a [Order], &'b (), &'c mut Context<'d, (), _>) -> impl Future<Output = Result<(), Vec<HandlerOutcome>>> {handle::<_>}>, Probed>>, Name, (Open, Open, Open, Fixed), ()>`

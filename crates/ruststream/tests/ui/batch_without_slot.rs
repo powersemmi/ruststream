@@ -1,7 +1,6 @@
 //! A batching subscriber whose batch type is not a slot the runtime can lend: the error names the
 //! type and says what to implement.
 use std::convert::Infallible;
-use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
@@ -28,7 +27,7 @@ impl BatchSubscriber for Pages {
 
     fn batches(
         &mut self,
-        _size: NonZeroUsize,
+        _size: usize,
     ) -> impl BatchStream<Page, Error = Infallible> + Send + '_ {
         Ending
     }

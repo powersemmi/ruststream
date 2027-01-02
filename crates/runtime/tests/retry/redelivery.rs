@@ -35,7 +35,7 @@ use ruststream::testing::{Outcome, TestApp, TestError};
 use ruststream::{
     AddressedCopies, ConnectedBroker, HeaderMap, NamedCopies, OutSlot, OutgoingFor, PairError,
     PublishPolicy, Publisher, RedeliveryAddress, RedeliveryAddressed, Subscribe, Subscriber,
-    SubscriptionSource, nonzero, subscriber,
+    SubscriptionSource, subscriber,
 };
 use ruststream::{FromFramework, PublishOutcome};
 
@@ -628,7 +628,7 @@ async fn a_slot_carrying_registration_declares_and_replies_on_one_chain() {
         MemoryBroker::new(),
         |b| {
             b.include(ledger)
-                .max_attempts(nonzero!(1u32))
+                .max_attempts(1)
                 .dead_letter("ledger.dead")
                 .out_reply(MemoryPublish)
                 .out(Audit, MemoryPublish)
@@ -706,7 +706,7 @@ async fn the_declaration_reads_in_either_order_ahead_of_the_publisher() {
         |b| {
             b.include(settle_later)
                 .dead_letter("payments.dead")
-                .max_attempts(nonzero!(1u32))
+                .max_attempts(1)
                 .out_retry(MemoryPublish)
                 .to("payments")
         },
@@ -739,7 +739,7 @@ async fn a_router_chain_declares_and_names_the_destination_the_same_way() {
                 Router::<MemoryBroker>::new()
                     .include(settle_later)
                     .dead_letter("payments.dead")
-                    .max_attempts(nonzero!(1u32))
+                    .max_attempts(1)
                     .out_retry(MemoryPublish)
                     .to("payments")
                     .build(),
@@ -770,7 +770,7 @@ async fn a_router_chain_declares_and_names_the_destination_the_same_way() {
 fn a_router_lists_a_declared_registration_with_its_dead_letter_channel() {
     let router = Router::<MemoryBroker>::new()
         .include(settle_later::<()>)
-        .max_attempts(nonzero!(2u32))
+        .max_attempts(2)
         .dead_letter("payments.dead")
         .out_retry(MemoryPublish)
         .to("payments")

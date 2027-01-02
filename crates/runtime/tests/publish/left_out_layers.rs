@@ -23,7 +23,7 @@ use ruststream::runtime::{
 use ruststream::testing::TestApp;
 use ruststream::{
     AddressedCopies, FromFramework, OutgoingFor, PairError, PublishOutcome, RedeliveryAddress,
-    RedeliveryAddressed, Subscribe, SubscriptionSource, nonzero,
+    RedeliveryAddressed, Subscribe, SubscriptionSource,
 };
 
 use crate::bare_queue::BarePublish;
@@ -255,7 +255,7 @@ async fn a_header_layer_is_left_out_of_every_position_over_a_publisher_without_h
         .with_broker(MemoryBroker::new(), |b| {
             b.include(answer)
                 .out_reply(BarePublish)
-                .include(answer_batch.batch(nonzero!(8)))
+                .include(answer_batch.batch(8))
                 .out_reply(BarePublish)
                 .include(answer_ready)
                 .out_reply(BarePublish)
@@ -266,7 +266,7 @@ async fn a_header_layer_is_left_out_of_every_position_over_a_publisher_without_h
                 .include(copied)
                 .out_retry(BarePublish)
                 .include(spend)
-                .max_attempts(nonzero!(1u32))
+                .max_attempts(1)
                 .dead_letter("bare.dead")
                 .out_retry(BarePublish)
         });
@@ -313,9 +313,9 @@ async fn a_header_layer_runs_for_the_names_that_keep_headers_alone() {
                 .out_reply(UnbasedByNamePublish)
                 .include(answer_headered)
                 .out_reply(UnbasedByNamePublish)
-                .include(answer_batch.batch(nonzero!(8)))
+                .include(answer_batch.batch(8))
                 .out_reply(UnbasedByNamePublish)
-                .include(answer_batch_headered.batch(nonzero!(8)))
+                .include(answer_batch_headered.batch(8))
                 .out_reply(UnbasedByNamePublish)
                 .include(answer_ready)
                 .out_reply(UnbasedByNamePublish)
@@ -330,11 +330,11 @@ async fn a_header_layer_runs_for_the_names_that_keep_headers_alone() {
                 .include(copied_headered)
                 .out_retry(UnbasedByNamePublish)
                 .include(spend)
-                .max_attempts(nonzero!(1u32))
+                .max_attempts(1)
                 .dead_letter("bare.dead")
                 .out_retry(UnbasedByNamePublish)
                 .include(spend_headered)
-                .max_attempts(nonzero!(1u32))
+                .max_attempts(1)
                 .dead_letter("names.dead")
                 .out_retry(UnbasedByNamePublish)
         });
@@ -799,7 +799,7 @@ async fn the_startup_warns_once_of_each_layer_and_destination_left_out() {
                 .include(copied)
                 .out_retry(UnbasedByNamePublish)
                 .include(spend_headered)
-                .max_attempts(nonzero!(1u32))
+                .max_attempts(1)
                 .dead_letter("bare.dead")
                 .out_retry(UnbasedByNamePublish)
         });

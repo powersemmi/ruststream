@@ -9,7 +9,7 @@ use ruststream::memory::local::LocalMemorySource;
 use ruststream::runtime::HandlerOutcome;
 use ruststream::runtime::compio::{App, AppInfo, RustStream};
 use ruststream::testing::compio::TestApp;
-use ruststream::{Outgoing, nonzero, subscriber};
+use ruststream::{Outgoing, subscriber};
 use serde::{Deserialize, Serialize};
 
 use super::bare::{BarePublish, Bus, ByNamePublish, Raw};
@@ -35,7 +35,7 @@ fn uncapped() -> impl App {
 fn capped_by_name() -> impl App {
     RustStream::new(AppInfo::new("jobs", "0.1.0")).with_broker(Bus::new(), |b| {
         b.include(on_job)
-            .max_attempts(nonzero!(3u32))
+            .max_attempts(3)
             .out_retry(ByNamePublish)
             .to("bare.later")
     })
@@ -118,7 +118,7 @@ fn one_attempt_needs_no_count() -> Result<(), Box<dyn Error>> {
 
         let capped = RustStream::new(AppInfo::new("jobs", "0.1.0")).with_broker(Bus::new(), |b| {
             b.include(retries_raw)
-                .max_attempts(nonzero!(1u32))
+                .max_attempts(1)
                 .out_retry(ByNamePublish)
                 .to("bare.later")
                 .include(see_dead)
@@ -127,7 +127,7 @@ fn one_attempt_needs_no_count() -> Result<(), Box<dyn Error>> {
 
         let both = RustStream::new(AppInfo::new("jobs", "0.1.0")).with_broker(Bus::new(), |b| {
             b.include(retries_raw)
-                .max_attempts(nonzero!(1u32))
+                .max_attempts(1)
                 .dead_letter("jobs.dead")
                 .out_retry(ByNamePublish)
                 .to("bare.later")
@@ -140,9 +140,8 @@ fn one_attempt_needs_no_count() -> Result<(), Box<dyn Error>> {
 
 #[test]
 fn a_second_attempt_needs_a_count_the_subscription_reads() -> Result<(), Box<dyn Error>> {
-    let app = RustStream::new(AppInfo::new("jobs", "0.1.0")).with_broker(Bus::new(), |b| {
-        b.include(retries_raw).max_attempts(nonzero!(2u32))
-    });
+    let app = RustStream::new(AppInfo::new("jobs", "0.1.0"))
+        .with_broker(Bus::new(), |b| b.include(retries_raw).max_attempts(2));
     let error = Runtime::new()?
         .block_on(TestApp::start(app))
         .expect_err("nothing counts the attempts");

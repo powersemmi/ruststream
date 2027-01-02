@@ -8,7 +8,6 @@
 use crate::common;
 
 use std::future::ready;
-use std::num::NonZeroUsize;
 
 use common::Order;
 use ruststream::memory::{ConnectedMemoryBroker, MemorySource};
@@ -16,7 +15,7 @@ use ruststream::runtime::{
     AsDeclared, Context, Declared, Handle, HandlerOutcome, IntoDeclared, Placement,
     SubscriberBuilder, SubscriberSettings, subscriber,
 };
-use ruststream::{SubscriptionSource, nonzero, subscriber};
+use ruststream::{SubscriptionSource, subscriber};
 
 /// What the broker-like step refuses: the registration's pools need more connections than the
 /// database grants.
@@ -67,7 +66,7 @@ where
         let dispatch = self.dispatch();
         // A thread runs its own pool; deliveries on the app's runtime share one.
         let pools = if dispatch.placement() == Placement::Threads {
-            dispatch.count().get()
+            dispatch.count()
         } else {
             1
         };
@@ -82,7 +81,7 @@ where
     }
 
     fn apply_page_of(self, max_rows: usize) -> Result<Self, PoolLimitError> {
-        let rows = self.batch_size().map_or(1, NonZeroUsize::get);
+        let rows = self.batch_size().unwrap_or(1);
         if rows <= max_rows {
             return Ok(self);
         }
@@ -126,11 +125,7 @@ fn a_step_reads_the_threads_the_attribute_fixed() {
 
 #[test]
 fn a_step_reads_the_threads_the_mount_site_fixed() {
-    let refused = audit::<()>
-        .name("audits")
-        .threads(nonzero!(3))
-        .pools(2, 5)
-        .map(drop);
+    let refused = audit::<()>.name("audits").threads(3).pools(2, 5).map(drop);
     assert_eq!(
         refused,
         Err(PoolLimitError {
@@ -147,14 +142,14 @@ fn a_step_before_the_threads_sees_the_default() {
     let built = audit::<()>
         .name("audits")
         .pools(2, 2)
-        .map(|built| built.threads(nonzero!(4)));
+        .map(|built| built.threads(4));
     let built = built.expect("the default dispatch fits one pool");
-    assert_eq!(built.dispatch().count(), nonzero!(4));
+    assert_eq!(built.dispatch().count(), 4);
 }
 
 #[test]
 fn keyed_workers_stay_on_the_runtime() {
-    let built = audit::<()>.name("audits").workers_by_key(nonzero!(6));
+    let built = audit::<()>.name("audits").workers_by_key(6);
     let dispatch = built.dispatch();
     assert!(dispatch.by_key());
     assert_eq!(dispatch.placement(), Placement::Runtime);
@@ -166,11 +161,7 @@ fn a_step_reads_the_batch_size_once_named() {
     let unsized_batch = paginate::<()>.name("pages");
     assert_eq!(unsized_batch.batch_size(), None);
 
-    let refused = paginate::<()>
-        .name("pages")
-        .batch(nonzero!(16))
-        .page_of(10)
-        .map(drop);
+    let refused = paginate::<()>.name("pages").batch(16).page_of(10).map(drop);
     assert_eq!(
         refused,
         Err(PoolLimitError {
@@ -198,7 +189,7 @@ impl Handle<Order> for Audit {
 #[test]
 fn a_step_reads_a_hand_written_definition_alike() {
     let refused = subscriber(MemorySource::new("manual"), Audit)
-        .threads_by_key(nonzero!(5))
+        .threads_by_key(5)
         .build()
         .pools(1, 4)
         .map(drop);

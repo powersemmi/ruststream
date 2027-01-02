@@ -19,7 +19,7 @@ use ruststream::memory::local::{LocalMemoryBroker, LocalMemoryPublish, LocalMemo
 use ruststream::runtime::{
     ContextKind, EmbeddedApp, HandlerOutcome, MountSteps, Mounts, Outgoing, PublishTransform, Reads,
 };
-use ruststream::{Deserialized, nonzero, subscriber};
+use ruststream::{Deserialized, subscriber};
 use static_cell::StaticCell;
 use support::{advance, passed, publish, run, settle};
 
@@ -79,7 +79,7 @@ fn app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
         b.include(on_dead)
             .include(on_job)
-            .max_attempts(nonzero!(2u32))
+            .max_attempts(2)
             .dead_letter("bus/jobs.dead")
             .out_retry(LocalMemoryPublish)
             .transform(Rename)

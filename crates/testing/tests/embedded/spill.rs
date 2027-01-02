@@ -12,7 +12,6 @@ use std::time::Duration;
 use embassy_futures::block_on;
 use embassy_time::{Duration as EmbassyDuration, Timer};
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};
-use ruststream::nonzero;
 use ruststream::runtime::{
     EmbeddedApp, Failures, HandlerOutcome, MountSteps, Mounts, RETRY_COUNT_HEADER,
 };
@@ -119,7 +118,7 @@ fn capped_app(bus: TightBus, lost: Lost) -> EmbeddedApp<impl Mounts<State = Lost
     EmbeddedApp::new().with_state(lost).with_broker(bus, |b| {
         b.include(on_stuck)
             .include(on_capped)
-            .max_attempts(nonzero!(2u32))
+            .max_attempts(2)
             .dead_letter("capped.dead")
             .retry_capacity::<1>()
     })

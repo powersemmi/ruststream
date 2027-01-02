@@ -6,6 +6,7 @@ mod bare;
 mod batch;
 mod builder;
 mod connect;
+mod counts;
 mod harness;
 mod health;
 mod lifecycle;

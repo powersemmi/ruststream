@@ -12,7 +12,6 @@
 mod support;
 
 use core::cell::Cell;
-use core::num::NonZeroUsize;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use embassy_executor::Spawner;
@@ -74,7 +73,7 @@ async fn batch(readings: &[Raw<'_>]) -> HandlerOutcome {
 static BATCHES: AtomicU32 = AtomicU32::new(0);
 
 /// The size the batch subscription reads its batches at.
-const BATCH: NonZeroUsize = NonZeroUsize::new(2).expect("two is not zero");
+const BATCH: usize = 2;
 
 #[ruststream::app(runtime = embassy)]
 fn app(bus: Bus) -> EmbeddedApp<impl Mounts> {

@@ -1,7 +1,7 @@
 use bare_queue::PlainList;
 use ruststream::memory::{MemoryBroker, MemoryPublish};
 use ruststream::runtime::{AppInfo, HandlerOutcome, RustStream};
-use ruststream::{nonzero, subscriber};
+use ruststream::subscriber;
 use serde::Deserialize;
 
 #[path = "../support/bare_queue.rs"]
@@ -22,7 +22,7 @@ async fn work(order: &Order) -> HandlerOutcome {
 fn main() {
     RustStream::new(AppInfo::new("app", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
         b.include(work)
-            .max_attempts(nonzero!(3u32))
+            .max_attempts(3)
             .out_retry(MemoryPublish)
     });
 }

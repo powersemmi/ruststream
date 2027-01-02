@@ -87,7 +87,7 @@ async fn a_batch_element_with_a_lost_copy_runs_only_its_own_error() {
         .on_startup(async move |()| Ok::<_, Infallible>(startup))
         .publish_layer(Refuses(&[1]))
         .with_broker(MemoryBroker::new(), |b| {
-            b.include(per_element.batch(nonzero!(3))).out_retry(Publish)
+            b.include(per_element.batch(3)).out_retry(Publish)
         });
     let tb = TestApp::start(app).await.expect("harness start");
     // Published together, so they reach the subscription as one batch.
@@ -157,7 +157,7 @@ macro_rules! run_uniform {
             .on_startup(async move |()| Ok::<_, Infallible>(startup))
             .publish_layer(Refuses($refuses))
             .with_broker(MemoryBroker::new(), |b| {
-                b.include($handler.batch(nonzero!(3))).out_retry(Publish)
+                b.include($handler.batch(3)).out_retry(Publish)
             });
         let tb = TestApp::start(app).await.expect("harness start");
         let publishes = [
@@ -266,7 +266,7 @@ async fn a_failed_batch_reply_runs_the_context_error_with_the_lost_replies() {
         .on_startup(async move |()| Ok::<_, Infallible>(startup))
         .publish_layer(Refuses(&[1, 2, 3]))
         .with_broker(MemoryBroker::new(), |b| {
-            b.include(receipted.batch(nonzero!(2))).out_reply(Publish)
+            b.include(receipted.batch(2)).out_reply(Publish)
         });
     let tb = TestApp::start(app).await.expect("harness start");
     join_all([
@@ -348,8 +348,7 @@ async fn a_published_batch_reply_runs_the_context_then() {
     let app = RustStream::new(AppInfo::new("batch", "0.1.0"))
         .on_startup(async move |()| Ok::<_, Infallible>(startup))
         .with_broker(MemoryBroker::new(), |b| {
-            b.include(receipted_then.batch(nonzero!(2)))
-                .out_reply(MemoryPublish)
+            b.include(receipted_then.batch(2)).out_reply(MemoryPublish)
         });
     let tb = TestApp::start(app).await.expect("harness start");
     join_all([
@@ -395,7 +394,7 @@ async fn a_batch_reply_that_fails_midway_reports_the_failed_and_the_unsent_repli
         .on_startup(async move |()| Ok::<_, Infallible>(startup))
         .publish_layer(Refuses(&[2]))
         .with_broker(MemoryBroker::new(), |b| {
-            b.include(partial.batch(nonzero!(3))).out_reply(Publish)
+            b.include(partial.batch(3)).out_reply(Publish)
         });
     let tb = TestApp::start(app).await.expect("harness start");
     join_all([
@@ -444,7 +443,7 @@ async fn a_batch_reply_error_keeps_the_type_of_the_broker_error() {
         .on_startup(async move |()| Ok::<_, Infallible>(startup))
         .publish_layer(Refuses(&[1, 2, 3]))
         .with_broker(MemoryBroker::new(), |b| {
-            b.include(typed_cause.batch(nonzero!(3))).out_reply(Publish)
+            b.include(typed_cause.batch(3)).out_reply(Publish)
         });
     let tb = TestApp::start(app).await.expect("harness start");
     join_all([

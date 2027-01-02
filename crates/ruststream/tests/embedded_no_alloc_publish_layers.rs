@@ -40,7 +40,7 @@ use ruststream::runtime::{
 use ruststream::testing::embedded::TestApp;
 use ruststream::{
     Deserialized, FromFramework, Headers, OutSlot, Outgoing, OutgoingFor, PairError,
-    PublishMessageError, PublishOutcome, PublishPolicy, Publisher, Serialized, nonzero, subscriber,
+    PublishMessageError, PublishOutcome, PublishPolicy, Publisher, Serialized, subscriber,
 };
 use serde::{Deserialize, Serialize};
 
@@ -354,7 +354,7 @@ fn marked_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
                     .include(again)
                     .retry_capacity::<1>()
                     .include(spend)
-                    .max_attempts(nonzero!(1u32))
+                    .max_attempts(1)
                     .dead_letter("dead")
                     .retry_capacity::<1>(),
             )

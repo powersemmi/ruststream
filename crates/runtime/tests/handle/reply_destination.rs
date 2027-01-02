@@ -15,7 +15,6 @@ use std::future::ready;
 use ruststream::asyncapi;
 use ruststream::diagnostics::TracingLogger;
 use ruststream::memory::prelude::*;
-use ruststream::nonzero;
 use ruststream::testing::TestApp;
 use serde::{Deserialize, Serialize};
 
@@ -284,9 +283,7 @@ async fn confirm_all(orders: &[Order]) -> Vec<Confirmation> {
 async fn a_batch_reply_name_the_type_overrides_is_reported_at_startup() {
     let app = RustStream::new(AppInfo::new("reply-destination", "0.1.0"))
         .logger(TracingLogger)
-        .with_broker(MemoryBroker::new(), |b| {
-            b.include(confirm_all.batch(nonzero!(4)))
-        });
+        .with_broker(MemoryBroker::new(), |b| b.include(confirm_all.batch(4)));
 
     let log = startup_log(app).await;
 
@@ -436,7 +433,7 @@ async fn a_slot_carrying_batch_handler_reports_an_overridden_name_at_startup() {
     let app = RustStream::new(AppInfo::new("reply-destination", "0.1.0"))
         .logger(TracingLogger)
         .with_broker(MemoryBroker::new(), |b| {
-            b.include(confirm_and_audit_all.batch(nonzero!(4)))
+            b.include(confirm_and_audit_all.batch(4))
                 .out(Audit, Publish)
         });
 

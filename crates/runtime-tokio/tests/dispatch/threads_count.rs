@@ -123,7 +123,7 @@ async fn a_dedicated_thread_counts_by_the_header_where_the_mode_keeps_no_count()
     let broker = MemoryBroker::new();
     let app = RustStream::new(info()).with_broker(broker.clone(), |b| {
         b.include(single)
-            .max_attempts(nonzero!(3u32))
+            .max_attempts(3)
             .dead_letter("uncounted.dead")
     });
 
@@ -134,8 +134,8 @@ async fn a_dedicated_thread_counts_by_the_header_where_the_mode_keeps_no_count()
 async fn a_batch_on_a_dedicated_thread_counts_by_the_header_where_the_mode_keeps_no_count() {
     let broker = MemoryBroker::new();
     let app = RustStream::new(info()).with_broker(broker.clone(), |b| {
-        b.include(batched.batch(nonzero!(1)))
-            .max_attempts(nonzero!(3u32))
+        b.include(batched.batch(1))
+            .max_attempts(3)
             .dead_letter("uncounted.dead")
     });
 

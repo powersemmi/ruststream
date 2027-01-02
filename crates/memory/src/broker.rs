@@ -105,7 +105,7 @@ use crate::{
 ///
 /// /// A service that replays keeps the last 128 messages of every name.
 /// fn projection() -> RustStream {
-///     let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(128)));
+///     let broker = MemoryBroker::retaining(Retention::Messages(128));
 ///     RustStream::new(AppInfo::new("projection", "0.1.0")).with_broker(broker, |b| {
 ///         b.include(rebuild)
 ///     })
@@ -177,7 +177,7 @@ impl MemoryBroker<Retaining> {
     /// }
     ///
     /// fn app() -> RustStream {
-    ///     let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(8)));
+    ///     let broker = MemoryBroker::retaining(Retention::Messages(8));
     ///     RustStream::new(AppInfo::new("audit", "0.1.0")).with_broker(broker, |b| {
     ///         b.include(rebuild)
     ///     })

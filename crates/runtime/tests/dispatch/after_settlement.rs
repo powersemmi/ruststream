@@ -201,7 +201,7 @@ async fn the_continuation_of_a_batch_waits_for_the_ack_of_every_element() {
     };
     let app = service!(&log, |b| b.include(
         batch_continued
-            .batch(nonzero!(2))
+            .batch(2)
             .map_source(|_| Buffered::new(source))
     ));
     assert_eq!(

@@ -534,7 +534,7 @@ async fn a_batch_transform_sets_the_options_of_every_reply() {
     let app = RustStream::new(AppInfo::new("options-batch", "0.1.0")).with_broker(
         MemoryBroker::new(),
         |b| {
-            b.include(confirm_all.batch(nonzero!(8)))
+            b.include(confirm_all.batch(8))
                 .out_reply(PriorityPublish::default().priority(4).ttl(9))
                 .batch_transform(for_batch(Expedite))
         },
@@ -663,7 +663,7 @@ async fn the_options_of_a_reply_do_not_stand_for_the_tests_own_publish() {
 #[should_panic(expected = "the test published")]
 async fn the_options_of_an_evicted_reply_do_not_stand_for_the_tests_own_publish() {
     let app = RustStream::new(AppInfo::new("options-evicted", "0.1.0")).with_broker(
-        MemoryBroker::retaining(Retention::Messages(nonzero!(1))),
+        MemoryBroker::retaining(Retention::Messages(1)),
         |b| {
             b.include(acknowledge)
                 .out_reply(PriorityPublish::default().priority(4).ttl(9))

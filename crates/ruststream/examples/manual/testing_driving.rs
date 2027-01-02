@@ -71,10 +71,9 @@ mod broker {
             .with_broker(MemoryBroker::new(), |b| {
                 b.include(subscriber("orders", Accept).build())
             })
-            .with_broker(
-                MemoryBroker::retaining(Retention::Messages(nonzero!(1000))),
-                |b| b.include(subscriber("orders", Archive).build()),
-            )
+            .with_broker(MemoryBroker::retaining(Retention::Messages(1000)), |b| {
+                b.include(subscriber("orders", Archive).build())
+            })
     }
 
     // --8<-- [start:broker]
@@ -421,7 +420,7 @@ mod settle {
 
     fn app(broker: MemoryBroker) -> impl App {
         RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(broker, |b| {
-            b.include(subscriber("orders", AcceptAll).batch(nonzero!(8)).build())
+            b.include(subscriber("orders", AcceptAll).batch(8).build())
         })
     }
 

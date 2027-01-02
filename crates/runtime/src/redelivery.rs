@@ -18,8 +18,6 @@ use core::fmt;
 use core::future::ready;
 use core::marker::PhantomData;
 use core::mem;
-#[cfg(ruststream_alloc)]
-use core::num::NonZeroU32;
 #[cfg(not(ruststream_alloc))]
 use ruststream_core::Cause;
 use ruststream_core::NameText;
@@ -36,7 +34,8 @@ use thiserror::Error;
 use crate::CopyPath;
 use crate::Meta;
 use crate::copied::{CopiedName, NoRoom, diagnostic_name, form_of, lay_over};
-use crate::dispatch::Delivery;
+use crate::counts::{check_attempts, check_counts};
+use crate::dispatch::{Delivery, Workers};
 use crate::lifecycle::BoxError;
 #[cfg(ruststream_alloc)]
 use crate::metadata::PublishDescription;
@@ -970,6 +969,7 @@ where
         input,
         ..
     } = setup;
+    check_attempts(subscription, &declaration)?;
     // A descriptor takes the declaration into itself below; a bare name has nothing to take it
     // into, so the broker answers for it here, before anything subscribes.
     source
@@ -1064,7 +1064,7 @@ fn announce(subscription: &str, declaration: &RetryDeclaration, publishes_copies
     if declaration.declares_nothing() {
         return;
     }
-    let max_attempts = declaration.max_attempts().map(NonZeroU32::get);
+    let max_attempts = declaration.max_attempts();
     if publishes_copies {
         info!(
             target: "ruststream::retry",
@@ -1108,6 +1108,7 @@ pub(crate) async fn open_local_subscription<B, Source, Cx>(
     connected: &Connected<B>,
     scope: &ScopeDelivery,
     declaration: RetryDeclaration,
+    batch_size: Option<usize>,
 ) -> Result<(SubscriptionName, Source::Subscriber, Delivery<Cx>), BoxError>
 where
     B: Broker,
@@ -1119,6 +1120,9 @@ where
     #[cfg(not(ruststream_alloc))]
     let name = subscription_name_of::<Connected<B>, _>(&source)
         .map_err(|err| startup_failure("subscription name", source.name(), err))?;
+    // A route of the one task has no workers to declare: only its batch and the sampling.
+    check_counts(&name, Workers::sequential(), batch_size, scope)?;
+    check_attempts(&name, &declaration)?;
     source
         .declare_retry_on(connected, &declaration)
         .map_err(|err| {

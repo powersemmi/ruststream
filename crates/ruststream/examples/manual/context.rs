@@ -160,7 +160,7 @@ mod field {
 
     fn app() -> impl App {
         // A retaining broker numbers its messages; its deliveries carry the position.
-        let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(16)));
+        let broker = MemoryBroker::retaining(Retention::Messages(16));
         RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(broker, |b| {
             b.include(subscriber("orders", Locate).reply().build())
         })

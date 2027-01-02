@@ -7,7 +7,6 @@
 use std::convert::Infallible;
 use std::future::ready;
 use std::marker::PhantomData;
-use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -288,9 +287,7 @@ macro_rules! under_each_declaration {
         let app = RustStream::new(info())
             .on_startup(async move |()| Ok::<_, Infallible>(Calls::default()))
             .with_broker(MemoryBroker::new(), |b| {
-                b.include($handler)
-                    .max_attempts(nonzero!(1u32))
-                    .out_retry($publisher)
+                b.include($handler).max_attempts(1).out_retry($publisher)
             });
         let tb = TestApp::start(app).await.expect("startup failed");
         ends_after(&tb, $name, $garbled, $calls, 0).await;
@@ -307,7 +304,7 @@ macro_rules! under_each_declaration {
             .on_startup(async move |()| Ok::<_, Infallible>(Calls::default()))
             .with_broker(MemoryBroker::new(), |b| {
                 b.include($handler)
-                    .max_attempts(nonzero!(1u32))
+                    .max_attempts(1)
                     .dead_letter(DEAD)
                     .out_retry($publisher)
             });
@@ -360,21 +357,21 @@ ends_at_the_first_failure!(
 );
 ends_at_the_first_failure!(
     a_batch_retry_ends_it,
-    batch_retries.batch(nonzero!(1)),
+    batch_retries.batch(1),
     "bare.batch.retry",
     false,
     1
 );
 ends_at_the_first_failure!(
     a_delayed_batch_retry_ends_it,
-    batch_retries_later.batch(nonzero!(1)),
+    batch_retries_later.batch(1),
     "bare.batch.later",
     false,
     1
 );
 ends_at_the_first_failure!(
     a_batch_panic_retried_by_policy_ends_it,
-    batch_panics.batch(nonzero!(1)),
+    batch_panics.batch(1),
     "bare.batch.panic",
     false,
     1
@@ -382,7 +379,7 @@ ends_at_the_first_failure!(
 // A batch of which no element decodes never reaches the handler.
 ends_at_the_first_failure!(
     a_batch_decode_retried_by_policy_ends_it,
-    batch_decodes.batch(nonzero!(1)),
+    batch_decodes.batch(1),
     "bare.batch.decode",
     true,
     0
@@ -431,7 +428,7 @@ async fn a_cap_of_one_is_read_before_the_brokers_own_delay() {
         .on_startup(async move |()| Ok::<_, Infallible>(Calls::default()))
         .with_broker(MemoryBroker::new(), |b| {
             b.include(held_later)
-                .max_attempts(nonzero!(1u32))
+                .max_attempts(1)
                 .dead_letter(DEAD)
                 .out_retry(ByNamePublish)
         });
@@ -523,7 +520,7 @@ async fn a_second_attempt_needs_a_count_the_subscription_reads() {
             .on_startup(async move |()| Ok::<_, Infallible>(Calls::default()))
             .with_broker(MemoryBroker::new(), |b| {
                 b.include(retries)
-                    .max_attempts(NonZeroU32::new(cap).expect("a cap is not zero"))
+                    .max_attempts(cap)
                     .dead_letter(DEAD)
                     .out_retry(MemoryPublish)
             });
@@ -538,7 +535,7 @@ async fn a_transform_that_names_the_copies_does_not_help_a_subscription_that_rea
         .on_startup(async move |()| Ok::<_, Infallible>(Calls::default()))
         .with_broker(MemoryBroker::new(), |b| {
             b.include(named_copies)
-                .max_attempts(nonzero!(3u32))
+                .max_attempts(3)
                 .out_retry(ByNamePublish)
                 .transform(ToBare)
         });
@@ -551,8 +548,7 @@ async fn a_buffered_subscription_needs_a_count_its_inner_one_reads() {
     let app = RustStream::new(info())
         .on_startup(async move |()| Ok::<_, Infallible>(Calls::default()))
         .with_broker(MemoryBroker::new(), |b| {
-            b.include(batch_retries.batch(nonzero!(1)))
-                .max_attempts(nonzero!(3u32))
+            b.include(batch_retries.batch(1)).max_attempts(3)
         });
     assert_eq!(refusal(app).await, refused("bare.batch.retry", 3));
 }
@@ -563,14 +559,14 @@ async fn a_bare_name_is_judged_by_what_its_subscription_reads() {
     let app = RustStream::new(info())
         .on_startup(async move |()| Ok::<_, Infallible>(Calls::default()))
         .with_broker(Bus::<Frameless>::new(&declared), |b| {
-            b.include(named).max_attempts(nonzero!(3u32))
+            b.include(named).max_attempts(3)
         });
     assert_eq!(refusal(app).await, refused("bare.name", 3));
 
     let app = RustStream::new(info())
         .on_startup(async move |()| Ok::<_, Infallible>(Calls::default()))
         .with_broker(Bus::<Frameless>::new(&declared), |b| {
-            b.include(named).max_attempts(nonzero!(1u32))
+            b.include(named).max_attempts(1)
         });
     let tb = TestApp::start(app).await.expect("startup failed");
     let broker = tb.broker::<Bus<Frameless>>();

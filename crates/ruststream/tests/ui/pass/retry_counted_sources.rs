@@ -7,7 +7,7 @@ use ruststream::memory::{MemoryBroker, MemoryError, MemorySubscriber};
 use ruststream::runtime::{AppInfo, HandlerOutcome, Router, RouterDef, RustStream};
 use ruststream::{
     AddressedCopies, Bare, Broker, BrokerMoves, ConnectedBroker, Counted, RedeliveryAddress,
-    RedeliveryAddressed, Subscribe, SubscriptionSource, nonzero, subscriber, CountsDeliveries,
+    RedeliveryAddressed, Subscribe, SubscriptionSource, subscriber, CountsDeliveries,
 };
 use serde::Deserialize;
 
@@ -203,10 +203,10 @@ async fn managed(order: &Order) -> HandlerOutcome {
 fn replaced() -> impl RouterDef<BareBroker> {
     Router::<BareBroker>::new()
         .include(work)
-        .max_attempts(nonzero!(3u32))
+        .max_attempts(3)
         .out_retry(HeaderedPublish)
         .include(work)
-        .max_attempts(nonzero!(3u32))
+        .max_attempts(3)
         .dead_letter("jobs.dlq")
         .build()
         .out_retry(HeaderedPublish)
@@ -217,10 +217,10 @@ fn main() {
     let info = || AppInfo::new("app", "0.1.0");
     let _counted = RustStream::new(info()).with_broker(BareBroker::default(), |b| {
         b.include(grouped)
-            .max_attempts(nonzero!(3u32))
+            .max_attempts(3)
             .dead_letter("stream.dlq")
             .include(tailed)
-            .max_attempts(nonzero!(3u32))
+            .max_attempts(3)
             .dead_letter("stream.dlq")
     });
     let _replaced = RustStream::new(info()).with_broker(BareBroker::default(), |b| {
@@ -233,20 +233,20 @@ fn main() {
     // headers; the broker counts them, in one mode of the descriptor.
     let _bare_counted = RustStream::new(info()).with_broker(BareBroker::default(), |b| {
         b.include(grouped_bare)
-            .max_attempts(nonzero!(3u32))
+            .max_attempts(3)
             .dead_letter("entries.dlq")
             .include(tailed_bare)
-            .max_attempts(nonzero!(3u32))
+            .max_attempts(3)
             .out_retry(HeaderedPublish)
     });
     let _headers = RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
         b.include(orders)
-            .max_attempts(nonzero!(3u32))
+            .max_attempts(3)
             .dead_letter("orders.dlq")
     });
     let _managed = RustStream::new(info()).with_broker(SilentBroker, |b| {
         b.include(managed)
-            .max_attempts(nonzero!(3u32))
+            .max_attempts(3)
             .dead_letter("managed.dlq")
     });
 }

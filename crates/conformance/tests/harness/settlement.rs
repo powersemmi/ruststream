@@ -21,7 +21,6 @@ use ruststream::{
         ClosedMemoryBroker, ConnectedMemoryBroker, MemoryBroker, MemoryError, MemoryMessage,
         MemorySubscriber, Retaining, Retention,
     },
-    nonzero,
     testing::{Coordinator, InProcess, TestableBroker},
 };
 
@@ -76,7 +75,7 @@ impl<S> Standin<S> {
     fn new() -> Self {
         Self {
             // The routing suite reads the publish log back, which is the retaining form's job.
-            broker: MemoryBroker::retaining(Retention::Messages(nonzero!(64))),
+            broker: MemoryBroker::retaining(Retention::Messages(64)),
             settlement: PhantomData,
         }
     }

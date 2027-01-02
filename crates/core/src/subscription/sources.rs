@@ -286,7 +286,7 @@ impl<C: Subscribe<Copies: CountedPath>> CountsDeliveries<C> for Name {
 ///
 /// fn app() -> RustStream {
 ///     // Opening at a position replays what the broker kept, so this one keeps a window.
-///     let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(1024)));
+///     let broker = MemoryBroker::retaining(Retention::Messages(1024));
 ///     RustStream::new(AppInfo::new("audit", "0.1.0")).with_broker(broker, |b| {
 ///         // Wraps the descriptor in `StartAt`: every start replays the whole retained log.
 ///         b.include(rebuild.name("audit").start_at(MemoryPosition::start()))
@@ -395,7 +395,7 @@ impl<S, P> StartAt<S, P> {
     /// }
     ///
     /// fn app() -> RustStream {
-    ///     let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(1024)));
+    ///     let broker = MemoryBroker::retaining(Retention::Messages(1024));
     ///     RustStream::new(AppInfo::new("audit", "0.1.0")).with_broker(broker, |b| {
     ///         b.include(rebuild.start_at(MemoryPosition::start()).shard(3))
     ///     })

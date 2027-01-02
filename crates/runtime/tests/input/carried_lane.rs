@@ -370,7 +370,7 @@ async fn tally(rows: &[Row]) -> HandlerOutcome {
 /// A retaining bus that already holds `rows`: a subscription opened at the start of its log
 /// replays them, so the first batch carries all of them.
 async fn holding(rows: &[&str]) -> Result<MemoryBroker<Retaining>, Box<dyn error::Error>> {
-    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(32)));
+    let broker = MemoryBroker::retaining(Retention::Messages(32));
     let publisher = broker.publisher();
     for row in rows {
         publisher
@@ -386,7 +386,7 @@ async fn holding(rows: &[&str]) -> Result<MemoryBroker<Retaining>, Box<dyn error
 async fn a_batch_handler_reads_the_values_its_batch_lends() -> Result<(), Box<dyn error::Error>> {
     let broker = holding(&["1:ann", "2:bob", "3:cyd"]).await?;
     let app = RustStream::new(AppInfo::new("rows", "0.0.0")).with_broker(broker, |b| {
-        b.include(tally.batch(nonzero!(8)).start_at(MemoryPosition::start()))
+        b.include(tally.batch(8).start_at(MemoryPosition::start()))
     });
     let tb = TestApp::start(app).await?;
     tb.settle().await?;
@@ -410,7 +410,7 @@ async fn a_batch_delivery_without_a_value_is_dropped_by_default()
 -> Result<(), Box<dyn error::Error>> {
     let broker = holding(&["1:ann", "gone", "3:cyd"]).await?;
     let app = RustStream::new(AppInfo::new("rows", "0.0.0")).with_broker(broker, |b| {
-        b.include(tally.batch(nonzero!(8)).start_at(MemoryPosition::start()))
+        b.include(tally.batch(8).start_at(MemoryPosition::start()))
     });
     let tb = TestApp::start(app).await?;
     tb.settle().await?;
@@ -438,7 +438,7 @@ async fn a_batch_delivery_without_a_value_settles_by_the_decode_policy()
     let app = RustStream::new(AppInfo::new("rows", "0.0.0")).with_broker(broker, |b| {
         b.include(
             tally
-                .batch(nonzero!(8))
+                .batch(8)
                 .start_at(MemoryPosition::start())
                 .on_failure(FailurePolicies::default().with_decode(FailurePolicy::FailFast)),
         )
@@ -468,7 +468,7 @@ async fn a_carried_batch_whose_body_panics_is_recorded_with_its_values()
 -> Result<(), Box<dyn error::Error>> {
     let broker = holding(&["1:ann", "2:bob"]).await?;
     let app = RustStream::new(AppInfo::new("rows", "0.0.0")).with_broker(broker, |b| {
-        b.include(explode.batch(nonzero!(8)).start_at(MemoryPosition::start()))
+        b.include(explode.batch(8).start_at(MemoryPosition::start()))
     });
     let tb = TestApp::start(app).await?;
     tb.settle().await?;
@@ -497,7 +497,7 @@ async fn count(rows: &[Row], ctx: &mut Context<'_, PageContext>) -> HandlerOutco
 async fn a_carried_batch_builds_its_context_from_the_batch() -> Result<(), Box<dyn error::Error>> {
     let broker = holding(&["1:ann", "2:bob", "3:cyd"]).await?;
     let app = RustStream::new(AppInfo::new("rows", "0.0.0")).with_broker(broker, |b| {
-        b.include(count.batch(nonzero!(8)).start_at(MemoryPosition::start()))
+        b.include(count.batch(8).start_at(MemoryPosition::start()))
     });
     let tb = TestApp::start(app).await?;
     tb.settle().await?;
@@ -542,7 +542,7 @@ async fn a_carried_batch_settles_each_delivery_by_its_own_value()
             })
         })
         .with_broker(broker, |b| {
-            b.include(sift.batch(nonzero!(8)).start_at(MemoryPosition::start()))
+            b.include(sift.batch(8).start_at(MemoryPosition::start()))
         });
     let tb = TestApp::start(app).await?;
     tb.settle().await?;

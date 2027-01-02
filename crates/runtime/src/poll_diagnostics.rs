@@ -2,7 +2,6 @@
 //! computes between two `.await` points, sampled on every Nth poll.
 
 use alloc::vec::Vec;
-use core::num::NonZeroU32;
 use core::pin::Pin;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use core::task::{Context as TaskContext, Poll};
@@ -20,7 +19,7 @@ use ruststream_core::diag::warn;
 const DEFAULT_THRESHOLD: Duration = Duration::from_micros(100);
 
 /// One poll in 64 is timed by default.
-const DEFAULT_SAMPLE_EVERY: NonZeroU32 = NonZeroU32::new(64).expect("64 is not zero");
+const DEFAULT_SAMPLE_EVERY: u32 = 64;
 
 /// The weight of the moving average (each sample moves it by a sixteenth of the difference, the
 /// first ones by more, so it starts as their plain mean), and the samples it needs before it may
@@ -83,7 +82,6 @@ const BUCKETS: usize = BUCKET_BOUNDS_NS.len() + 1;
 /// ```
 /// use std::time::Duration;
 ///
-/// use ruststream::nonzero;
 /// use ruststream::runtime::{App, AppInfo, PollDiagnostics, RustStream};
 ///
 /// /// The app gets the settings, and the caller keeps a clone that reads the same reports.
@@ -91,7 +89,7 @@ const BUCKETS: usize = BUCKET_BOUNDS_NS.len() + 1;
 ///     let diagnostics = diagnostics
 ///         .clone()
 ///         .threshold(Duration::from_micros(250))
-///         .sample_every(nonzero!(16u32));
+///         .sample_every(16);
 ///     RustStream::new(AppInfo::new("svc", "0.1.0")).poll_diagnostics(diagnostics)
 /// }
 ///
@@ -108,7 +106,7 @@ const BUCKETS: usize = BUCKET_BOUNDS_NS.len() + 1;
 #[derive(Clone)]
 pub struct PollDiagnostics {
     threshold: Duration,
-    sample_every: NonZeroU32,
+    sample_every: u32,
     registry: Arc<Registry>,
 }
 
@@ -179,19 +177,24 @@ impl PollDiagnostics {
     /// # Examples
     ///
     /// ```
-    /// use ruststream::nonzero;
     /// use ruststream::runtime::{App, AppInfo, PollDiagnostics, RustStream};
     ///
     /// fn app() -> impl App {
     ///     // A hot subscription times one poll in eight for a finer average.
-    ///     let diagnostics = PollDiagnostics::new().sample_every(nonzero!(8u32));
+    ///     let diagnostics = PollDiagnostics::new().sample_every(8);
     ///     RustStream::new(AppInfo::new("svc", "0.1.0")).poll_diagnostics(diagnostics)
     /// }
     /// ```
+    ///
+    /// An interval of zero is refused at startup.
     #[must_use]
-    pub const fn sample_every(mut self, every: NonZeroU32) -> Self {
+    pub const fn sample_every(mut self, every: u32) -> Self {
         self.sample_every = every;
         self
+    }
+
+    pub(crate) const fn interval(&self) -> u32 {
+        self.sample_every
     }
 
     /// What has been measured on `subscription` so far, or `None` for a subscription that has not
@@ -559,11 +562,11 @@ pub(crate) struct PollSampler {
 }
 
 impl PollSampler {
-    fn new(stats: Arc<PollStats>, every: NonZeroU32) -> Self {
+    fn new(stats: Arc<PollStats>, every: u32) -> Self {
         Self {
             stats,
-            every: every.get(),
-            countdown: AtomicU32::new(every.get()),
+            every,
+            countdown: AtomicU32::new(every),
             on_threads: AtomicBool::new(false),
         }
     }
@@ -693,7 +696,7 @@ mod tests {
     fn the_defaults_are_a_hundred_microseconds_and_one_poll_in_64() {
         for diagnostics in [PollDiagnostics::new(), PollDiagnostics::default()] {
             assert_eq!(diagnostics.threshold, Duration::from_micros(100));
-            assert_eq!(diagnostics.sample_every.get(), 64);
+            assert_eq!(diagnostics.sample_every, 64);
         }
     }
 
@@ -704,7 +707,7 @@ mod tests {
     fn the_diagnostics_and_a_sampler_render_their_settings() {
         let diagnostics = PollDiagnostics::new()
             .threshold(Duration::from_micros(250))
-            .sample_every(NonZeroU32::new(16).expect("16 is nonzero"));
+            .sample_every(16);
         let sampler = diagnostics.register("orders");
         assert_eq!(
             format!("{diagnostics:?}"),

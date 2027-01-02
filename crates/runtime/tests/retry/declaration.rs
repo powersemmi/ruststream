@@ -37,7 +37,7 @@ use ruststream::testing::TestApp;
 use ruststream::{
     AckError, AddressedCopies, BrokerMoves, FromFramework, FromRef, HeaderMap, IncomingMessage,
     OutgoingMessage, Publisher, RedeliveryAddress, RedeliveryAddressed, RetryDeclaration,
-    Subscribe, Subscriber, SubscriptionSource, nonzero, subscriber,
+    Subscribe, Subscriber, SubscriptionSource, subscriber,
 };
 use serde::Serialize;
 
@@ -81,7 +81,7 @@ async fn the_brokers_own_delivery_count_drives_the_cap() {
     let app =
         RustStream::new(AppInfo::new("declared", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(never_ready_counted)
-                .max_attempts(nonzero!(3u32))
+                .max_attempts(3)
                 .dead_letter("shipments.dead")
         });
     let tb = TestApp::start(app).await.expect("startup failed");
@@ -108,7 +108,7 @@ async fn a_first_delivery_the_broker_counts_stays_below_the_cap() {
     let app =
         RustStream::new(AppInfo::new("declared", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(never_ready_counted)
-                .max_attempts(nonzero!(3u32))
+                .max_attempts(3)
                 .dead_letter("shipments.dead")
         });
     let tb = TestApp::start(app).await.expect("startup failed");
@@ -179,7 +179,7 @@ async fn the_cap_sends_the_last_delivery_to_the_dead_letter_destination() {
     let app =
         RustStream::new(AppInfo::new("declared", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(never_ready)
-                .max_attempts(nonzero!(3u32))
+                .max_attempts(3)
                 .dead_letter("orders.dead")
         });
     let tb = TestApp::start(app).await.expect("startup failed");
@@ -217,7 +217,7 @@ async fn the_cap_sends_the_last_delivery_to_the_dead_letter_destination() {
 async fn a_cap_without_a_destination_rejects_the_last_delivery() {
     let app = RustStream::new(AppInfo::new("declared", "0.1.0"))
         .with_broker(MemoryBroker::new(), |b| {
-            b.include(never_ready).max_attempts(nonzero!(2u32))
+            b.include(never_ready).max_attempts(2)
         });
     let tb = TestApp::start(app).await.expect("startup failed");
 
@@ -274,7 +274,7 @@ async fn an_immediate_retry_counts_through_the_header() {
     let app =
         RustStream::new(AppInfo::new("declared", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(never_ready_now)
-                .max_attempts(nonzero!(3u32))
+                .max_attempts(3)
                 .dead_letter("jobs.dead")
         });
     let tb = TestApp::start(app).await.expect("startup failed");
@@ -301,7 +301,7 @@ async fn an_immediate_retry_counts_through_the_header() {
 async fn an_immediate_retry_at_the_cap_without_a_destination_is_rejected() {
     let app = RustStream::new(AppInfo::new("declared", "0.1.0"))
         .with_broker(MemoryBroker::new(), |b| {
-            b.include(never_ready_now).max_attempts(nonzero!(2u32))
+            b.include(never_ready_now).max_attempts(2)
         });
     let tb = TestApp::start(app).await.expect("startup failed");
 
@@ -350,7 +350,7 @@ async fn the_declaration_composes_with_the_named_publisher() {
     let app =
         RustStream::new(AppInfo::new("declared", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(never_ready)
-                .max_attempts(nonzero!(2u32))
+                .max_attempts(2)
                 .dead_letter("orders.dead")
                 .out_retry(MemoryPublish)
                 .transform(StampSource)
@@ -438,7 +438,7 @@ async fn a_broker_moved_immediate_retry_is_never_capped() {
         .on_startup(async move |()| Ok::<_, Infallible>(deliveries))
         .with_broker(MemoryBroker::new(), |b| {
             b.include(moved_retry)
-                .max_attempts(nonzero!(1u32))
+                .max_attempts(1)
                 .dead_letter("managed.dead")
         });
     let tb = TestApp::start(app).await.expect("startup failed");
@@ -603,7 +603,7 @@ async fn the_cap_applies_where_a_native_delay_counts_through_the_header() {
     let app =
         RustStream::new(AppInfo::new("declared", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(never_ready_in_the_wait_queue)
-                .max_attempts(nonzero!(3u32))
+                .max_attempts(3)
                 .dead_letter("returns.dead")
         });
     let tb = TestApp::start(app).await.expect("startup failed");
@@ -736,7 +736,7 @@ async fn the_cap_is_spent_on_the_reference_brokers_native_redelivery() {
     let app =
         RustStream::new(AppInfo::new("declared", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(never_ready_in_memory)
-                .max_attempts(nonzero!(3u32))
+                .max_attempts(3)
                 .dead_letter("crates.dead")
         });
     let tb = TestApp::start(app).await.expect("startup failed");
@@ -768,10 +768,9 @@ async fn the_cap_is_spent_on_the_reference_brokers_native_redelivery() {
 /// the broker holds nothing back.
 #[tokio::test(start_paused = true)]
 async fn a_cap_without_a_destination_terminates_on_the_reference_broker() {
-    let app =
-        RustStream::new(AppInfo::new("declared", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-            b.include(never_ready_in_memory)
-                .max_attempts(nonzero!(2u32))
+    let app = RustStream::new(AppInfo::new("declared", "0.1.0"))
+        .with_broker(MemoryBroker::new(), |b| {
+            b.include(never_ready_in_memory).max_attempts(2)
         });
     let tb = TestApp::start(app).await.expect("startup failed");
 
@@ -799,7 +798,7 @@ async fn a_native_count_is_the_only_count() {
     let app =
         RustStream::new(AppInfo::new("declared", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(never_ready_in_memory)
-                .max_attempts(nonzero!(3u32))
+                .max_attempts(3)
                 .dead_letter("crates.dead")
         });
     let tb = TestApp::start(app).await.expect("startup failed");
@@ -838,7 +837,7 @@ async fn an_immediate_retry_is_requeued_natively_and_still_capped() {
     let app =
         RustStream::new(AppInfo::new("declared", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(never_ready_now_in_memory)
-                .max_attempts(nonzero!(3u32))
+                .max_attempts(3)
                 .dead_letter("tarballs.dead")
         });
     let tb = TestApp::start(app).await.expect("startup failed");

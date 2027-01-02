@@ -18,7 +18,7 @@ use ruststream::testing::compio::TestApp;
 use ruststream::{
     AddressesCopies, Broker, Connected, DefaultPublish, FromFramework, HeaderMap, OutSlot,
     Outgoing, OutgoingFor, PairError, PublishMessageError, PublishOutcome, PublishPolicy,
-    Publisher, Serialized, Subscribe, nonzero, subscriber,
+    Publisher, Serialized, Subscribe, subscriber,
 };
 use serde::{Deserialize, Serialize};
 
@@ -511,7 +511,7 @@ fn a_retry_copy_and_a_dead_letter_leave_without_the_header_of_the_app_layer()
             b.include(bare_again)
                 .out_retry(ByNamePublish)
                 .include(capped)
-                .max_attempts(nonzero!(2u32))
+                .max_attempts(2)
                 .dead_letter("bare.layers.dead")
                 .out_retry(ByNamePublish)
         });

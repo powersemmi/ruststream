@@ -244,7 +244,7 @@ fn attempt_of<M: Settle>(msg: &M, attempts: AttemptCount) -> u64 {
 fn redelivery_of<'d, M: Settle, C>(msg: &M, delivery: &'d Delivery<C>) -> Redelivery<'d> {
     let declaration = &delivery.declaration;
     match (declaration.max_attempts(), declaration.dead_letter()) {
-        (Some(cap), destination) if attempt_of(msg, delivery.attempts) >= u64::from(cap.get()) => {
+        (Some(cap), destination) if attempt_of(msg, delivery.attempts) >= u64::from(cap) => {
             destination.map_or(Redelivery::Reject, |destination| Redelivery::DeadLetter {
                 destination,
                 at_cap: true,
@@ -1312,8 +1312,7 @@ mod tests {
     /// declaration on it is the broker's to apply: an immediate retry stays the broker's requeue.
     #[tokio::test]
     async fn a_broker_moved_subscription_keeps_its_own_requeue_under_a_cap() {
-        let delivery = Delivery::empty()
-            .declaring(RetryDeclaration::new().with_max_attempts(crate::nonzero!(3u32)));
+        let delivery = Delivery::empty().declaring(RetryDeclaration::new().with_max_attempts(3));
         let host = Tracked(TaskTracker::new());
         let settled = Arc::new(AtomicU8::new(0));
         settle_outcome(
@@ -1335,7 +1334,7 @@ mod tests {
     async fn a_broker_moved_spent_delivery_stays_the_brokers_requeue() {
         let delivery = Delivery::empty().declaring(
             RetryDeclaration::new()
-                .with_max_attempts(crate::nonzero!(1u32))
+                .with_max_attempts(1)
                 .with_dead_letter("orders.dead"),
         );
         let host = Tracked(TaskTracker::new());

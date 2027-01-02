@@ -75,7 +75,6 @@ impl Drop for Watch {
 #[cfg(test)]
 mod tests {
     use std::future::ready;
-    use std::num::NonZeroUsize;
     use std::sync::Arc;
     use std::task::Poll;
     use std::time::Duration;
@@ -117,7 +116,7 @@ mod tests {
 
         fn batches(
             &mut self,
-            size: NonZeroUsize,
+            size: usize,
         ) -> impl BatchStream<Vec<PlainMessage>, Error = StreamFault> + Send + '_ {
             batched(self.stream(), size)
         }
@@ -146,7 +145,7 @@ mod tests {
 
         fn batches(
             &mut self,
-            size: NonZeroUsize,
+            size: usize,
         ) -> impl BatchStream<Vec<PlainMessage>, Error = StreamFault> + Send + '_ {
             batched(self.stream(), size)
         }
@@ -173,8 +172,8 @@ mod tests {
         type Scratch = ();
         type Taken = PlainBatch;
 
-        fn taken(size: NonZeroUsize) -> PlainBatch {
-            PlainBatch(Vec::with_capacity(size.get()))
+        fn taken(size: usize) -> PlainBatch {
+            PlainBatch(Vec::with_capacity(size))
         }
 
         fn load(_taken: &mut PlainBatch, _slot: &mut Vec<PlainMessage>) {
@@ -250,7 +249,7 @@ mod tests {
                 Arc::new(Hosted::empty()),
                 failure,
                 form,
-                crate::nonzero!(1usize),
+                1,
             )
             .expect("the dispatch starts")
         }
@@ -260,26 +259,17 @@ mod tests {
     /// the loop itself, a worker of its pool, or the first of its dedicated threads.
     const FORMS: [(Workers, &str); 5] = [
         (Workers::sequential(), "its dispatch loop"),
-        (Workers::pool(crate::nonzero!(2usize)), "a worker"),
-        (Workers::keyed(crate::nonzero!(2usize)), "a worker"),
-        (
-            Workers::threads(crate::nonzero!(2usize)),
-            "its dedicated thread 0",
-        ),
-        (
-            Workers::threads_keyed(crate::nonzero!(2usize)),
-            "its dedicated thread 0",
-        ),
+        (Workers::pool(2), "a worker"),
+        (Workers::keyed(2), "a worker"),
+        (Workers::threads(2), "its dedicated thread 0"),
+        (Workers::threads_keyed(2), "its dedicated thread 0"),
     ];
 
     /// The batch counterpart of [`FORMS`]: keyed workers do not apply to batches.
     const BATCH_FORMS: [(Workers, &str); 3] = [
         (Workers::sequential(), "its dispatch loop"),
-        (Workers::pool(crate::nonzero!(2usize)), "a worker"),
-        (
-            Workers::threads(crate::nonzero!(2usize)),
-            "its dedicated thread 0",
-        ),
+        (Workers::pool(2), "a worker"),
+        (Workers::threads(2), "its dedicated thread 0"),
     ];
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

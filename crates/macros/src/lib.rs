@@ -191,7 +191,7 @@ use parse::SubscriberArgs;
 ///
 /// fn app() -> impl App {
 ///     RustStream::new(AppInfo::new("billing", "0.1.0"))
-///         .with_broker(MemoryBroker::new(), |b| b.include(bill.batch(nonzero!(16))))
+///         .with_broker(MemoryBroker::new(), |b| b.include(bill.batch(16)))
 /// }
 /// ```
 ///
@@ -252,7 +252,7 @@ use parse::SubscriberArgs;
 ///
 /// fn app() -> impl App {
 ///     RustStream::new(AppInfo::new("frames", "0.1.0"))
-///         .with_broker(MemoryBroker::new(), |b| b.include(ingest.batch(nonzero!(16))))
+///         .with_broker(MemoryBroker::new(), |b| b.include(ingest.batch(16)))
 /// }
 /// ```
 ///
@@ -278,7 +278,7 @@ use parse::SubscriberArgs;
 ///
 /// fn app(subject: String) -> impl App {
 ///     RustStream::new(AppInfo::new("audit", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-///         b.include(audit.name(subject).workers(nonzero!(4)))
+///         b.include(audit.name(subject).workers(4))
 ///     })
 /// }
 /// ```
@@ -377,10 +377,10 @@ use parse::SubscriberArgs;
 /// }
 /// ```
 ///
-/// Clause values need not be literals: `workers(..)` and `threads(..)` take any `usize` expression (a constant,
-/// a static, a function call - an integer literal keeps the compile-time zero rejection, a
-/// runtime value of zero panics at registration), `reply(..)` takes a `&'static str`
-/// expression, and `on_failure(..)` keys accept a `FailurePolicy` expression next to the keyword
+/// Clause values need not be literals: `workers(..)` and `threads(..)` take any `usize` expression
+/// (a constant, a static, a function call; a literal zero does not compile), `reply(..)` takes a
+/// `&'static str` expression, and `on_failure(..)` keys accept a `FailurePolicy` expression next
+/// to the keyword
 /// vocabulary.
 ///
 /// An `Out(out): Out<P>` parameter injects a live publisher, paired at startup from the
@@ -428,7 +428,7 @@ use parse::SubscriberArgs;
 ///
 /// fn app() -> impl App {
 ///     // Only a broker that keeps a log can be sought.
-///     let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(64)));
+///     let broker = MemoryBroker::retaining(Retention::Messages(64));
 ///     RustStream::new(AppInfo::new("audit", "0.1.0")).with_broker(broker, |b| b.include(record))
 /// }
 /// ```
@@ -539,7 +539,7 @@ use parse::SubscriberArgs;
 /// fn app<P: Ports>(state: AppState<P>) -> impl App {
 ///     RustStream::new(AppInfo::new("media-router", "0.1.0"))
 ///         .on_startup(async move |()| Ok::<_, Infallible>(state))
-///         .with_broker(MemoryBroker::new(), |b| b.include(split::<P>.workers(nonzero!(2))))
+///         .with_broker(MemoryBroker::new(), |b| b.include(split::<P>.workers(2)))
 /// }
 ///
 /// # #[derive(Clone)]

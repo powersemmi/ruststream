@@ -4,7 +4,6 @@ use std::convert::Infallible;
 #[cfg(target_os = "linux")]
 use std::fs;
 use std::io;
-use std::num::NonZeroUsize;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,7 +15,7 @@ use ruststream_runtime::{Core, ShutdownWait};
 use ruststream_runtime_compio::{Cores, CoresError, Stop};
 
 fn cores(count: usize) -> Cores {
-    Cores::new(NonZeroUsize::new(count).expect("a core count")).without_signals()
+    Cores::new(count).without_signals()
 }
 
 /// What a core reports about itself.
@@ -49,7 +48,7 @@ fn report_all(launcher: Cores) -> Vec<Seen> {
             report
                 .unbounded_send(Seen {
                     index: core.index(),
-                    count: core.count().get(),
+                    count: core.count(),
                     current: Core::current(),
                     thread: thread::current().id(),
                     #[cfg(target_os = "linux")]
@@ -66,7 +65,7 @@ fn report_all(launcher: Cores) -> Vec<Seen> {
                 return Ok::<_, Infallible>(Vec::new());
             };
             let mut seen = Vec::new();
-            while seen.len() < core.count().get() {
+            while seen.len() < core.count() {
                 seen.push(collector.next().await.expect("every core reports"));
             }
             stop.cancel();
@@ -76,6 +75,22 @@ fn report_all(launcher: Cores) -> Vec<Seen> {
         .into_iter()
         .flatten()
         .collect()
+}
+
+#[test]
+fn no_core_is_an_error_and_nothing_runs() {
+    let ran = AtomicBool::new(false);
+    let error = cores(0)
+        .run(&Stop::default(), async |_core, _stop| {
+            ran.store(true, Ordering::SeqCst);
+            Ok::<_, Infallible>(())
+        })
+        .expect_err("there is no core to run on");
+    assert_eq!(
+        error.to_string(),
+        "no core to run on: name at least one core, or take `Cores::available()`"
+    );
+    assert!(!ran.load(Ordering::SeqCst));
 }
 
 #[test]
@@ -96,7 +111,7 @@ fn every_core_runs_on_a_thread_of_its_own_and_knows_its_place() {
             one.index,
             "Core::current is the core's own"
         );
-        assert_eq!(one.current.count().get(), 3);
+        assert_eq!(one.current.count(), 3);
     }
     assert_eq!(seen[0].thread, caller, "core 0 is the calling thread");
     assert_ne!(seen[1].thread, caller);
@@ -212,7 +227,9 @@ fn the_cores_are_as_many_as_the_process_may_use() {
     let available = Cores::available();
     assert_eq!(
         available.count(),
-        thread::available_parallelism().expect("the host reports its CPUs")
+        thread::available_parallelism()
+            .expect("the host reports its CPUs")
+            .get()
     );
 }
 

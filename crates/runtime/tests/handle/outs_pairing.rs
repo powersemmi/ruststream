@@ -164,7 +164,7 @@ async fn a_transactional_slot_keeps_the_error_of_the_broker() {
 async fn a_slot_of_a_batch_keeps_the_error_of_the_broker() {
     let chains = startup_chains(|| {
         RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
-            b.include(batched.batch(nonzero!(8)))
+            b.include(batched.batch(8))
                 .out(First, Refusing::<Publish>::default())
         })
     })

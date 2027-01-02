@@ -22,7 +22,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};
 use ruststream::runtime::{EmbeddedApp, HandlerOutcome, MountSteps, Mounts};
-use ruststream::{Deserialized, nonzero, subscriber};
+use ruststream::{Deserialized, subscriber};
 use static_cell::StaticCell;
 use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
 use support::{advance, passed, publish, run, settle};
@@ -93,7 +93,7 @@ fn app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
         b.include(on_dead)
             .include(on_job)
-            .max_attempts(nonzero!(2u32))
+            .max_attempts(2)
             .dead_letter("bus/jobs.dead")
             .retry_capacity::<1>()
     })

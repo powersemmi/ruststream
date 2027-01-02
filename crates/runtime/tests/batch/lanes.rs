@@ -41,7 +41,7 @@ async fn holding(
     subject: &str,
     payloads: &[&str],
 ) -> Result<MemoryBroker<Retaining>, Box<dyn error::Error>> {
-    let broker = MemoryBroker::retaining(Retention::Messages(nonzero!(32)));
+    let broker = MemoryBroker::retaining(Retention::Messages(32));
     let publisher = broker.publisher();
     for payload in payloads {
         publisher
@@ -77,12 +77,8 @@ async fn a_batch_of_deserialized_frames_publishes_through_a_slot()
 -> Result<(), Box<dyn error::Error>> {
     let broker = holding("frames", &["a", "bb", "ccc"]).await?;
     let app = RustStream::new(AppInfo::new("frames", "0.0.0")).with_broker(broker, |b| {
-        b.include(
-            audit_frames
-                .batch(nonzero!(8))
-                .start_at(MemoryPosition::start()),
-        )
-        .out(Audit, Publish)
+        b.include(audit_frames.batch(8).start_at(MemoryPosition::start()))
+            .out(Audit, Publish)
     });
     let tb = TestApp::start(app).await?;
     tb.settle().await?;
@@ -123,12 +119,8 @@ async fn audit_rows(rows: &[Row], Out(audit): Out<impl Publisher, Audit>) -> Han
 async fn a_batch_of_carried_rows_publishes_through_a_slot() -> Result<(), Box<dyn error::Error>> {
     let broker = holding("rows", &["1:al", "2:bea", "3:carl"]).await?;
     let app = RustStream::new(AppInfo::new("rows", "0.0.0")).with_broker(broker, |b| {
-        b.include(
-            audit_rows
-                .batch(nonzero!(8))
-                .start_at(MemoryPosition::start()),
-        )
-        .out(Audit, Publish)
+        b.include(audit_rows.batch(8).start_at(MemoryPosition::start()))
+            .out(Audit, Publish)
     });
     let tb = TestApp::start(app).await?;
     tb.settle().await?;
@@ -165,11 +157,7 @@ async fn echo_frames(frames: &[Frame<'_>]) -> Vec<Echo> {
 async fn a_batch_of_deserialized_frames_replies_per_element() -> Result<(), Box<dyn error::Error>> {
     let broker = holding("frames", &["a", "bb"]).await?;
     let app = RustStream::new(AppInfo::new("frames", "0.0.0")).with_broker(broker, |b| {
-        b.include(
-            echo_frames
-                .batch(nonzero!(8))
-                .start_at(MemoryPosition::start()),
-        )
+        b.include(echo_frames.batch(8).start_at(MemoryPosition::start()))
     });
     let tb = TestApp::start(app).await?;
     tb.settle().await?;
@@ -203,11 +191,7 @@ async fn echo_rows(rows: &[Row]) -> Vec<Echo> {
 async fn a_batch_of_carried_rows_replies_per_element() -> Result<(), Box<dyn error::Error>> {
     let broker = holding("rows", &["1:al", "2:bea"]).await?;
     let app = RustStream::new(AppInfo::new("rows", "0.0.0")).with_broker(broker, |b| {
-        b.include(
-            echo_rows
-                .batch(nonzero!(8))
-                .start_at(MemoryPosition::start()),
-        )
+        b.include(echo_rows.batch(8).start_at(MemoryPosition::start()))
     });
     let tb = TestApp::start(app).await?;
     tb.settle().await?;
@@ -256,7 +240,7 @@ async fn a_batch_of_deserialized_frames_replies_and_publishes_through_a_slot()
     let app = RustStream::new(AppInfo::new("frames", "0.0.0")).with_broker(broker, |b| {
         b.include(
             echo_and_audit_frames
-                .batch(nonzero!(8))
+                .batch(8)
                 .start_at(MemoryPosition::start()),
         )
         .out(Audit, Publish)
@@ -319,7 +303,7 @@ async fn a_batch_of_carried_rows_replies_and_publishes_through_a_slot()
     let app = RustStream::new(AppInfo::new("rows", "0.0.0")).with_broker(broker, |b| {
         b.include(
             echo_and_audit_rows
-                .batch(nonzero!(8))
+                .batch(8)
                 .start_at(MemoryPosition::start()),
         )
         .out(Audit, Publish)

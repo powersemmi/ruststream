@@ -57,10 +57,6 @@ pub enum CliError {
     #[cfg(feature = "compio")]
     #[error(transparent)]
     RunCompio(#[from] CompioRunError),
-    /// A compio app was asked to run on zero cores.
-    #[cfg(feature = "compio")]
-    #[error("a compio service needs at least one core")]
-    NoCores,
     /// The first argument was not a recognized command.
     #[error("unknown command {0:?}; expected `run`, `asyncapi gen` or `help`")]
     UnknownCommand(String),

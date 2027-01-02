@@ -137,7 +137,7 @@ fn app() -> impl App {
             .out(Pricing, Request)
             // The cap and the dead-letter destination reach the document with the registration.
             .include(charge)
-            .max_attempts(nonzero!(3u32))
+            .max_attempts(3)
             .dead_letter("payments.dead")
     })
 }

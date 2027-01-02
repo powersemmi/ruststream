@@ -15,7 +15,7 @@ use ruststream::runtime::{EmbeddedApp, HandlerOutcome, IntoSource, MountSteps, M
 use ruststream::testing::embedded::TestApp;
 use ruststream::{
     AddressedCopies, DeclareRetryError, Deserialized, RedeliveryAddress, RedeliveryAddressed,
-    RetryDeclaration, SubscriptionSource, nonzero, subscriber,
+    RetryDeclaration, SubscriptionSource, subscriber,
 };
 
 /// The board's bus.
@@ -106,9 +106,7 @@ async fn on_addressed(job: &Job<'_>) -> HandlerOutcome {
 #[ruststream::app(runtime = embassy)]
 fn declared_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
-        b.include(on_declared)
-            .max_attempts(nonzero!(3u32))
-            .retry_capacity::<1>()
+        b.include(on_declared).max_attempts(3).retry_capacity::<1>()
     })
 }
 

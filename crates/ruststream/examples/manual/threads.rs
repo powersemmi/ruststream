@@ -83,7 +83,7 @@ fn app() -> impl App {
     RustStream::new(AppInfo::new("images", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
         b.include(
             subscriber("images.resize", ResizeImage)
-                .threads(nonzero!(8))
+                .threads(8)
                 .reply()
                 .build(),
         )

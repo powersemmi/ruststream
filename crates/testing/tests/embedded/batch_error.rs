@@ -18,7 +18,6 @@ use std::time::Duration;
 
 use embassy_futures::block_on;
 use ruststream::memory::local::{LocalMemoryBroker, LocalMemorySource};
-use ruststream::nonzero;
 use ruststream::runtime::{
     EmbeddedApp, Failures, HandlerOutcome, MountSteps, Mounts, RETRY_COUNT_HEADER,
     SubscriberSettings,
@@ -96,9 +95,9 @@ async fn on_fan(jobs: &[Job<'_>], ctx: &mut Context<'_, (), Tally>) -> HandlerOu
 
 #[ruststream::app(runtime = embassy)]
 fn fan_app(bus: Bus, tally: Tally) -> EmbeddedApp<impl Mounts<State = Tally>> {
-    EmbeddedApp::new().with_state(tally).with_broker(bus, |b| {
-        b.include(on_fan.batch(nonzero!(3))).retry_capacity::<3>()
-    })
+    EmbeddedApp::new()
+        .with_state(tally)
+        .with_broker(bus, |b| b.include(on_fan.batch(3)).retry_capacity::<3>())
 }
 
 /// Starts the app with a tally the test keeps a handle to.

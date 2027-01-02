@@ -6,7 +6,6 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt;
 use core::marker::PhantomData;
-use core::num::NonZeroUsize;
 use ruststream_core::NameText;
 #[cfg(ruststream_alloc)]
 use ruststream_core::{MaybeSend, MaybeSendSync};
@@ -100,7 +99,7 @@ pub struct BatchRoute<S, H, Cx = (), Size = ()> {
     pub(super) policies: FailurePolicies,
     pub(super) workers: Workers,
     /// The size the subscription opens its batches at, from the registration's `batch(n)`.
-    pub(super) batch_size: NonZeroUsize,
+    pub(super) batch_size: usize,
     pub(super) _context: PhantomData<fn() -> Cx>,
     /// The size as a type: `BatchSize<N>` without `alloc`, `()` with it.
     pub(super) _size: PhantomData<fn() -> Size>,

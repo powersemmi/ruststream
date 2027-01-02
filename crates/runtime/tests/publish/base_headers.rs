@@ -561,9 +561,9 @@ async fn a_single_reply_takes_the_constants_only_where_headers_are_kept() {
 async fn a_batch_reply_takes_the_constants_only_where_headers_are_kept() {
     let asked = Arc::default();
     let app = RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
-        b.include(batch_bare.batch(nonzero!(8)))
+        b.include(batch_bare.batch(8))
             .out(Reply, TenantedPolicy::based(&asked))
-            .include(batch_kept.batch(nonzero!(8)))
+            .include(batch_kept.batch(8))
             .out(Reply, TenantedPolicy::based(&asked))
     });
     let tb = started(app).await;
@@ -580,10 +580,10 @@ async fn a_batch_reply_takes_the_constants_only_where_headers_are_kept() {
 async fn a_transactional_batch_reply_takes_the_constants_only_where_headers_are_kept() {
     let asked = Arc::default();
     let app = RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
-        b.include(batch_bare.batch(nonzero!(8)))
+        b.include(batch_bare.batch(8))
             .out(Reply, TenantedPolicy::based(&asked))
             .transactional()
-            .include(batch_kept.batch(nonzero!(8)))
+            .include(batch_kept.batch(8))
             .out(Reply, TenantedPolicy::based(&asked))
             .transactional()
     });
@@ -962,7 +962,7 @@ async fn a_reply_a_transform_reads_the_envelope_of_is_asked_about_once() {
         b.include(single_kept)
             .out(Reply, TenantedPolicy::based(&asked))
             .transform(ReadsEnvelope)
-            .include(batch_kept.batch(nonzero!(8)))
+            .include(batch_kept.batch(8))
             .out(Reply, TenantedPolicy::based(&asked))
             .batch_transform(for_batch(ReadsEnvelope))
     });

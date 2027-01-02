@@ -33,6 +33,9 @@ const SIGTERM: i32 = 15;
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum CoresError {
+    /// The service was given no core to run on.
+    #[error("no core to run on: name at least one core, or take `Cores::available()`")]
+    NoCores,
     /// The runtime of a core could not be built.
     #[error("core {core}: the runtime could not be built")]
     Runtime {
@@ -117,13 +120,12 @@ impl Pinning {
 ///
 /// ```
 /// use std::convert::Infallible;
-/// use std::num::NonZeroUsize;
 ///
 /// use ruststream_runtime::ShutdownWait;
 /// use ruststream_runtime_compio::{Cores, Stop};
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// let cores = Cores::new(NonZeroUsize::new(2).ok_or("no cores")?).without_signals();
+/// let cores = Cores::new(2).without_signals();
 /// let ends = cores.run(&Stop::default(), async |core, stop| {
 ///     if core.is_main() {
 ///         // The main core serves, then stops the others.
@@ -139,15 +141,17 @@ impl Pinning {
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cores {
-    count: NonZeroUsize,
+    count: usize,
     pinned: bool,
     signals: bool,
 }
 
 impl Cores {
     /// `count` cores, pinned, with the process's termination signals ending the run.
+    ///
+    /// A count of zero is refused when the cores start.
     #[must_use]
-    pub const fn new(count: NonZeroUsize) -> Self {
+    pub const fn new(count: usize) -> Self {
         Self {
             count,
             pinned: true,
@@ -158,12 +162,12 @@ impl Cores {
     /// One core per CPU the process may use.
     #[must_use]
     pub fn available() -> Self {
-        Self::new(thread::available_parallelism().unwrap_or(NonZeroUsize::MIN))
+        Self::new(thread::available_parallelism().map_or(1, NonZeroUsize::get))
     }
 
     /// How many cores run.
     #[must_use]
-    pub const fn count(self) -> NonZeroUsize {
+    pub const fn count(self) -> usize {
         self.count
     }
 
@@ -224,7 +228,10 @@ impl Cores {
         Out: Send,
         Failure: Into<BoxError>,
     {
-        let count = self.count.get();
+        let count = self.count;
+        if count == 0 {
+            return Err(CoresError::NoCores);
+        }
         let pinning = if self.pinned {
             let allowed: Option<Vec<usize>> =
                 core_affinity::get_core_ids().map(|ids| ids.into_iter().map(|id| id.id).collect());
@@ -448,7 +455,6 @@ async fn raise_on_signal(stop: Stop) {
 #[cfg(test)]
 mod tests {
     use std::io;
-    use std::num::NonZeroUsize;
     use std::sync::mpsc;
     use std::thread;
     use std::time::Duration;
@@ -537,16 +543,18 @@ mod tests {
                     build_runtime(core, cpu)
                 }
             };
-            let result = Cores::new(NonZeroUsize::new(3).expect("three"))
-                .unpinned()
-                .without_signals()
-                .run_with(&stop, Some(&released), &failing, async |core, stop| {
+            let result = Cores::new(3).unpinned().without_signals().run_with(
+                &stop,
+                Some(&released),
+                &failing,
+                async |core, stop| {
                     if !core.is_main() {
                         stop.cancelled().await;
                         released.cancelled().await;
                     }
                     Ok::<_, io::Error>(())
-                });
+                },
+            );
             done.send(result).expect("the test listens");
         });
         let result = ended

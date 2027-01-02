@@ -6,7 +6,6 @@
 
 use core::fmt;
 use core::marker::PhantomData;
-use core::num::NonZeroU32;
 
 use ruststream_core::diag::warn;
 use thiserror::Error;
@@ -250,7 +249,7 @@ impl fmt::Display for Why {
 )]
 pub(crate) struct UncountedRetryError {
     subscription: CopiedName,
-    attempts: NonZeroU32,
+    attempts: u32,
     why: Why,
 }
 
@@ -279,7 +278,7 @@ pub(crate) fn require_count<Path: CopyPath, Sub: Subscriber>(
     destination: Option<&str>,
     keeps_headers: bool,
 ) -> Result<(), UncountedRetryError> {
-    let Some(attempts) = declaration.max_attempts().filter(|cap| cap.get() > 1) else {
+    let Some(attempts) = declaration.max_attempts().filter(|cap| *cap > 1) else {
         return Ok(());
     };
     let counted_by_header = Path::READS_HEADERS && Sub::READS_HEADERS && keeps_headers;

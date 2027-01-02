@@ -22,6 +22,7 @@ mod priority_broker;
 mod batch;
 mod codec;
 mod context;
+mod counts;
 mod debug_forms;
 mod dispatch;
 mod extract;

@@ -58,7 +58,7 @@ mod diagnostics {
         let diagnostics = diagnostics
             .clone()
             .threshold(Duration::from_millis(1))
-            .sample_every(nonzero!(8u32));
+            .sample_every(8);
         RustStream::new(AppInfo::new("orders", "0.1.0"))
             .poll_diagnostics(diagnostics)
             .with_broker(MemoryBroker::new(), |b| {

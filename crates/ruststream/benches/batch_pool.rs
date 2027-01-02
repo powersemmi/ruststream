@@ -33,9 +33,7 @@ async fn consume(orders: &[Order], ctx: &mut Context<'_, (), Latch>) -> HandlerO
 }
 
 fn app(messages: usize) -> Pending {
-    common::pending(messages, 0, |b| {
-        b.include(consume.batch(nonzero!(64)).workers(nonzero!(4)))
-    })
+    common::pending(messages, 0, |b| b.include(consume.batch(64).workers(4)))
 }
 
 // #718 added one cold block: the loop's spare batch, where a failed fill's leftovers are dropped.

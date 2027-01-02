@@ -59,7 +59,7 @@ async fn audit(
 
 fn app(messages: usize) -> Pending {
     common::pending(messages, 0, |b| {
-        b.include(audit.batch(nonzero!(64))).out(Audit, SinkPublish)
+        b.include(audit.batch(64)).out(Audit, SinkPublish)
     })
 }
 
