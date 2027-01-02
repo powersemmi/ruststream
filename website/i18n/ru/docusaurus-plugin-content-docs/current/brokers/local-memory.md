@@ -40,10 +40,12 @@ ruststream = { version = "0.8", default-features = false, features = ["embassy",
 | Аллокации | шина и её каналы | нет: сборке не нужен аллокатор |
 
 Фиксированная шина работает внутри критической секции, поэтому реализацию `critical-section`
-предоставляет бинарный крейт. На ядре без атомарного сравнения с обменом, например на Cortex-M0+,
+предоставляет бинарный крейт. Рядом с `compio` бинарный крейт зависит от `critical-section` с
+фичей `std`. На ядре без атомарного сравнения с обменом, например на Cortex-M0+,
 прошивка ещё включает у `portable-atomic` фичу `critical-section`. Шина, в которой нет места ни
 для одного сообщения, байта или подписки, не собирается.
 
-Как с ней работать, описано в компоненте [Local memory broker](../components/runtimes/embassy/memory/local.md), на
+Как с ней работать, описано в компоненте [Local memory broker](../components/runtimes/embassy/memory/local.md), в компоненте
+[Local memory broker на compio](../components/runtimes/compio/memory/local.md), на
 странице [Embedded runtime](../components/runtimes/embassy/index.md) и на странице
 [встроенного `TestApp`](../components/runtimes/embassy/application/testing.md).

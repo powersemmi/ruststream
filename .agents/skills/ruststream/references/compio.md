@@ -32,6 +32,8 @@ The memory prelude belongs to the tokio runner. A compio service names its items
 `ruststream::runtime::compio::{App, AppInfo, RustStream}`, `ruststream::runtime::HandlerOutcome`,
 and the broker's own types. On `compio` alone the in-process bus is
 `ruststream::memory::local::LocalMemoryBroker<N>` with `LocalMemorySource` and `LocalMemoryPublish`.
+The bus locks through a critical section, so the binary also depends on
+`critical-section = { version = "1.1", features = ["std"] }`.
 
 ## Tests
 
