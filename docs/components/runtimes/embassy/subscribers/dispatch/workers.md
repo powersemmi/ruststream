@@ -27,7 +27,7 @@ Keyed workers pick the worker of a delivery by its `partition_key`:
 The count is above zero.
 
 A delivery without a key takes the workers in turn.
-The local bus reports no key.
+On the local bus every delivery is without a key, so `.keyed` hands them out in turn; a broker that reports a key keeps the deliveries of one key in order.
 
 The workers are futures of the app's one task.
 They overlap where a handler awaits.
