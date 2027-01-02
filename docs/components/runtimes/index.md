@@ -16,3 +16,26 @@ A service runs on tokio, on compio or on embassy, and the app picks its runtime 
 Take tokio unless you have a reason for another one.
 Take compio for a Linux service that wants `io_uring` and a runtime on each core.
 Take embassy for a device.
+
+## Example
+
+### Turning one on
+
+A feature of the facade turns each runtime on.
+
+```toml
+# A server: tokio is in the default features.
+ruststream = "0.8"
+
+# A server with one single-threaded runtime per core, on io_uring where the kernel has it.
+ruststream = { version = "0.8", default-features = false, features = ["compio", "memory", "macros", "json"] }
+
+# A device with a heap and no operating system: embassy alone, tokio never enters the build.
+ruststream = { version = "0.8", default-features = false, features = ["embassy", "macros", "json"] }
+
+# A device with no heap: the build allocates nothing, at startup or per message.
+ruststream = { version = "0.8", default-features = false, features = ["embassy", "memory", "macros", "postcard"] }
+
+# A broker crate on tokio, which turns the defaults off.
+ruststream = { version = "0.8", default-features = false, features = ["tokio"] }
+```
