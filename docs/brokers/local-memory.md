@@ -40,10 +40,12 @@ The bus has a form for each build of the framework:
 | Allocations | the bus and its channels | none: the build needs no allocator |
 
 The fixed bus sits behind a critical section, so the binary supplies the `critical-section`
-implementation. On a core without compare-and-swap, such as a Cortex-M0+, the firmware also gives
+implementation. Next to `compio` the binary depends on
+`critical-section` with the `std` feature. On a core without compare-and-swap, such as a Cortex-M0+, the firmware also gives
 `portable-atomic` its `critical-section` feature. A bus that holds no message, no byte or no
 subscription does not build.
 
 How to use it is in the [Local memory broker](../components/runtimes/embassy/memory/local.md) component, the
+[Local memory broker on compio](../components/runtimes/compio/memory/local.md) component, the
 [Embedded runtime](../components/runtimes/embassy/index.md) page and the
 [embedded `TestApp`](../components/runtimes/embassy/application/testing.md).

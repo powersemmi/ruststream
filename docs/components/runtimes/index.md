@@ -29,6 +29,8 @@ ruststream = "0.8"
 
 # A server with one single-threaded runtime per core, on io_uring where the kernel has it.
 ruststream = { version = "0.8", default-features = false, features = ["compio", "memory", "macros", "json"] }
+# The in-process bus locks through it.
+critical-section = { version = "1.1", features = ["std"] }
 
 # A device with a heap and no operating system: embassy alone, tokio never enters the build.
 ruststream = { version = "0.8", default-features = false, features = ["embassy", "macros", "json"] }
