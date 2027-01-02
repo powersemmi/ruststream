@@ -11,7 +11,7 @@ import TabItem from '@theme/TabItem';
 Плата с термометром запускает сервис RustStream на рантайме embassy без кучи, а тесты на хосте идут под аллокатором, который проваливает тест при любой аллокации фреймворка.
 
 Магазин из прошлых глав работает на `MemoryBroker` и рантайме tokio.
-У прошивки своя пара: [встраиваемый рантайм](../../components/application/embedded-runtime/index.md) и [локальный in-memory брокер](../../brokers/local-memory.md), очередь между частями одной платы.
+У прошивки своя пара: [встраиваемый рантайм](../../components/runtimes/embassy/index.md) и [локальный in-memory брокер](../../brokers/local-memory.md), очередь между частями одной платы.
 Подписчики выглядят так же, а монтирование строится той же цепочкой.
 Эта глава строит небольшую плату: датчик публикует показания, плата пересчитывает их в градусы и поднимает тревогу, когда показание слишком высокое.
 
@@ -133,11 +133,11 @@ serde = { version = "1", default-features = false, features = ["derive"] }
 </Tabs>
 
 На устройстве `#[ruststream::app(runtime = embassy)]` ставит эту функцию перед исполнителем платы.
-Остальную поверхность для устройства показывают страницы раздела [встраиваемого рантайма](../../components/application/embedded-runtime/index.md): [повторы](../../components/application/embedded-runtime/retries.md) по часам платы, продолжения и [пакеты](../../components/application/embedded-runtime/batches.md).
+Остальную поверхность для устройства показывают страницы раздела [встраиваемого рантайма](../../components/runtimes/embassy/index.md): [повторы](../../components/runtimes/embassy/subscribers/messages/retry-after.md) по часам платы, продолжения и [пакеты](../../components/runtimes/embassy/subscribers/batches.md).
 
 ## Тестирование на хосте
 
-Тесты запускаются на хосте, с `std`, через встроенный [`TestApp`](../../components/application/testing/embedded-app.md).
+Тесты запускаются на хосте, с `std`, через встроенный [`TestApp`](../../components/runtimes/embassy/application/testing.md).
 Он запускает то же приложение, что и плата, без изменений, а шина сама служит внутрипроцессным режимом, поэтому подставной брокер не нужен.
 Обвязка хранит свой учёт (что получила каждая подписка и что опубликовал каждый слот) в куче хоста.
 Фреймворк под ней остаётся в форме устройства: тестовая сборка не включает `alloc`, и приложение опрашивается в фиксированной форме.

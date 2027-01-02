@@ -6,7 +6,7 @@ description: "A device service runs on embassy as one task, with the handlers a 
 
 A device service runs on embassy as one task, with the handlers a server runs, with a heap or without one.
 
-[`#[ruststream::app(runtime = embassy)]`](../app-macro.md) turns the builder function into an [`EmbeddedApp`](api:ruststream::runtime::EmbeddedApp) and a task, `app::task`, for the board's `main` to spawn.
+[`#[ruststream::app(runtime = embassy)]`](../../application/app-macro.md) turns the builder function into an [`EmbeddedApp`](api:ruststream::runtime::EmbeddedApp) and a task, `app::task`, for the board's `main` to spawn.
 
 ## Example
 
@@ -61,10 +61,10 @@ The service's code differs in these places.
 
 Read [Capacities](./capacities.md) to learn how big something is and where to set it.
 
-Read [Retries](./retries.md) when a handler asks for a message again later, or runs work after the ack.
+Read [Retries](./subscribers/messages/retry-after.md) when a handler asks for a message again later, or runs work after the ack.
 
-Read [Batches](./batches.md) when a handler takes several messages at once.
+Read [Batches](./subscribers/batches.md) when a handler takes several messages at once.
 
 The app selects a logger with `.logger(LogLogger)` or `.logger(DefmtLogger)`, and nothing is reported until it does: see [Logging](../../observability/logging/index.md).
 
-The embedded `TestApp` runs the service on the host: see [Testing an embedded app](../testing/embedded-app.md).
+The embedded `TestApp` runs the service on the host: see [Testing an embedded app](./application/testing.md).

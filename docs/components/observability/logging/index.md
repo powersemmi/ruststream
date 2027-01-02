@@ -41,7 +41,7 @@ Each logger is compiled by a feature:
 | [`DefmtLogger`](api:ruststream::diagnostics::DefmtLogger) | `defmt` | defmt lines, filtered by defmt's level |
 
 `tracing` needs `alloc`: the tokio runner turns it on, and an embassy app with a heap turns it on itself.
-A build without a heap selects `LogLogger` or `DefmtLogger`, as on the [embedded runtime](../../application/embedded-runtime/index.md).
+A build without a heap selects `LogLogger` or `DefmtLogger`, as on the [embedded runtime](../../runtimes/embassy/index.md).
 
 To see the events of `TracingLogger` in a terminal, take the [console logger](./console.md).
 

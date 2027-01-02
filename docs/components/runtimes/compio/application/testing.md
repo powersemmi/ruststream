@@ -10,8 +10,8 @@ import TabItem from '@theme/TabItem';
 # Testing a compio app
 
 `testing::compio::TestApp` runs a compio service's app on the test's own compio runtime, with every broker connected in process.
-The test hands it the production app, unchanged, and drives it with the calls a tokio test makes: [`broker`](./driving/broker.md), [`broker_named`](./driving/broker-named.md), [`settle`](./driving/settle.md), [`advance`](./driving/advance.md) and `shutdown`.
-[`with`](./stand-ins.md) starts it beside [stand-ins](./stand-ins.md) that respond in place of other services.
+The test hands it the production app, unchanged, and drives it with the calls a tokio test makes: [`broker`](../../../application/testing/driving/broker.md), [`broker_named`](../../../application/testing/driving/broker-named.md), [`settle`](../../../application/testing/driving/settle.md), [`advance`](../../../application/testing/driving/advance.md) and `shutdown`.
+[`with`](../../../application/testing/stand-ins.md) starts it beside [stand-ins](../../../application/testing/stand-ins.md) that respond in place of other services.
 The logger the app selects with `.logger(..)` is applied at `start`, so a test reads the diagnostics the production app emits.
 The test is a plain `#[test]` that blocks on one future of a `compio::runtime::Runtime`.
 
@@ -99,7 +99,7 @@ A reply is recorded on its destination, and `published::<M>(name)` reads it:
 
 ### Out slots
 
-`tb.out::<M>()` opens the record of the `Out` slot marked `M`, as the [`out`](./records/out.md) page describes:
+`tb.out::<M>()` opens the record of the `Out` slot marked `M`, as the [`out`](../../../application/testing/records/out.md) page describes:
 
 <Tabs groupId="api">
 <TabItem value="macros" label="Macros">

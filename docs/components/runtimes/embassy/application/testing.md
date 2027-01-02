@@ -11,7 +11,7 @@ import TabItem from '@theme/TabItem';
 
 [`TestApp`](api:ruststream::testing::embedded::TestApp) runs a device service's `EmbeddedApp` on the host, with every broker in process and the clock in the test's hands.
 
-The test hands the app function its brokers, then drives the app with [`broker`](./driving/broker.md), [`settle`](./driving/settle.md), [`advance`](./driving/advance.md) and `shutdown`, in a plain `#[test]` that blocks on one future.
+The test hands the app function its brokers, then drives the app with [`broker`](../../../application/testing/driving/broker.md), [`settle`](../../../application/testing/driving/settle.md), [`advance`](../../../application/testing/driving/advance.md) and `shutdown`, in a plain `#[test]` that blocks on one future.
 
 ## Example
 
@@ -30,8 +30,8 @@ The test hands the app function its brokers, then drives the app with [`broker`]
 </TabItem>
 </Tabs>
 
-[`tb.out::<M>()`](./records/out.md) opens the record of the `Out` slot marked `M`.
-A slot publish is also recorded on its destination, where [`published::<T>(name)`](./records/published.md) sees it.
+[`tb.out::<M>()`](../../../application/testing/records/out.md) opens the record of the `Out` slot marked `M`.
+A slot publish is also recorded on its destination, where [`published::<T>(name)`](../../../application/testing/records/published.md) sees it.
 
 ## Hooks
 
@@ -50,7 +50,7 @@ A slot publish is also recorded on its destination, where [`published::<T>(name)
 </TabItem>
 </Tabs>
 
-[`on_call`](./hooks/on-call.md) and [`on_publish`](./hooks/on-publish.md) take the same async closures as on tokio.
+[`on_call`](../../../application/testing/hooks/on-call.md) and [`on_publish`](../../../application/testing/hooks/on-publish.md) take the same async closures as on tokio.
 The step that drives the app polls a hook beside the app.
 A panic inside a hook, a failed assertion included, fails that step.
 
@@ -72,11 +72,11 @@ A panic inside a hook, a failed assertion included, fails that step.
 </Tabs>
 
 The app function takes dependencies as a parameter, such as the `limits` of `tank(bus, limits)`.
-A test hands it its own, as on [tokio](./starting-and-stopping/other-dependencies.md).
+A test hands it its own, as on [tokio](../../../application/testing/starting-and-stopping/other-dependencies.md).
 
 ## A build without a heap
 
-The allocator of the test binary, and a test of a [retry](../embedded-runtime/retries.md) on the mock clock:
+The allocator of the test binary, and a test of a [retry](../subscribers/messages/retry-after.md) on the mock clock:
 
 ```rust reference="crates/ruststream/tests/doc_device.rs#allocator"
 ```
@@ -101,7 +101,7 @@ Work that nothing wakes makes `start` or `shutdown` return `TestError::Stalled`.
 
 One `TestApp` runs at a time in a process: a second test waits for the first, and a second `TestApp` on the same thread panics.
 
-[`TestApp::with`](api:ruststream::testing::embedded::TestApp::with) starts the app beside [stand-ins](./stand-ins.md).
+[`TestApp::with`](api:ruststream::testing::embedded::TestApp::with) starts the app beside [stand-ins](../../../application/testing/stand-ins.md).
 Each stand-in takes one of its broker's subscriptions, so the bus needs room for the app's and the test's.
 
 embassy-time's `mock-driver` cannot be on beside the harness, because a build links only one clock driver.

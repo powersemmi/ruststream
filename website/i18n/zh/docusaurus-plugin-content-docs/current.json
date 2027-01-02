@@ -222,5 +222,45 @@
   "sidebar.guides.category.Build a service, step by step": {
     "message": "逐步构建一个服务",
     "description": "The label for category 'Build a service, step by step' in sidebar 'guides'"
+  },
+  "sidebar.components.category.Runtimes": {
+    "message": "运行时",
+    "description": "The label for category 'Runtimes' in sidebar 'components'"
+  },
+  "sidebar.components.category.Compio": {
+    "message": "Compio",
+    "description": "The label for category 'Compio' in sidebar 'components'"
+  },
+  "sidebar.components.category.Embassy": {
+    "message": "Embassy",
+    "description": "The label for category 'Embassy' in sidebar 'components'"
+  },
+  "sidebar.components.category.runtimes-compio-application": {
+    "message": "应用",
+    "description": "The label for category 'Application' in sidebar 'components'"
+  },
+  "sidebar.components.category.runtimes-compio-subscribers": {
+    "message": "订阅者",
+    "description": "The label for category 'Subscribers' in sidebar 'components'"
+  },
+  "sidebar.components.category.runtimes-compio-dispatch": {
+    "message": "调度",
+    "description": "The label for category 'Dispatch' in sidebar 'components'"
+  },
+  "sidebar.components.category.runtimes-embassy-application": {
+    "message": "应用",
+    "description": "The label for category 'Application' in sidebar 'components'"
+  },
+  "sidebar.components.category.runtimes-embassy-subscribers": {
+    "message": "订阅者",
+    "description": "The label for category 'Subscribers' in sidebar 'components'"
+  },
+  "sidebar.components.category.runtimes-embassy-messages": {
+    "message": "消息",
+    "description": "The label for category 'Messages' in sidebar 'components'"
+  },
+  "sidebar.components.category.runtimes-embassy-memory": {
+    "message": "内存 Broker",
+    "description": "The label for category 'Memory broker' in sidebar 'components'"
   }
 }

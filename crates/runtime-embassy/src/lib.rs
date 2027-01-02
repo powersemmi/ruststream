@@ -23,7 +23,7 @@
 //! - [`frames`]: a broker stand-in over an embassy-sync channel, for the runner's host tests.
 //!
 //! How a device service is built is taught on the site's
-//! [embedded runtime page](https://powersemmi.github.io/ruststream/latest/components/application/embedded-runtime/).
+//! [embedded runtime page](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/).
 //!
 
 // The embedded runner runs on one thread; its futures are never sent.

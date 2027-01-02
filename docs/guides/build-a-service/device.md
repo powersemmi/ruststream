@@ -11,7 +11,7 @@ import TabItem from '@theme/TabItem';
 A thermometer board runs a RustStream service on the embassy runtime with no heap, and tests it on the host under an allocator that fails on any allocation the framework makes.
 
 The shop of the earlier chapters runs on `MemoryBroker` and the tokio runtime.
-A firmware has its own pair: the [embedded runtime](../../components/application/embedded-runtime/index.md) and the [local memory broker](../../brokers/local-memory.md), a queue between the parts of one board.
+A firmware has its own pair: the [embedded runtime](../../components/runtimes/embassy/index.md) and the [local memory broker](../../brokers/local-memory.md), a queue between the parts of one board.
 The subscribers read the same, and the mounts have the same chain form.
 This chapter builds a small board: a sensor publishes readings, the board reports them in degrees and raises an alert when one is hot.
 
@@ -133,11 +133,11 @@ The mount adds the handler and names the publisher behind the slot.
 </Tabs>
 
 On the device, `#[ruststream::app(runtime = embassy)]` puts this function in front of the board's executor.
-The pages under the [embedded runtime](../../components/application/embedded-runtime/index.md) show the rest of the device surface: [retries](../../components/application/embedded-runtime/retries.md) on the board's clock, continuations and [batches](../../components/application/embedded-runtime/batches.md).
+The pages under the [embedded runtime](../../components/runtimes/embassy/index.md) show the rest of the device surface: [retries](../../components/runtimes/embassy/subscribers/messages/retry-after.md) on the board's clock, continuations and [batches](../../components/runtimes/embassy/subscribers/batches.md).
 
 ## Testing it on the host
 
-The tests run on the host, with `std`, through the embedded [`TestApp`](../../components/application/testing/embedded-app.md).
+The tests run on the host, with `std`, through the embedded [`TestApp`](../../components/runtimes/embassy/application/testing.md).
 It starts the app that the board runs, unchanged, and the bus is its own in-process mode, so no stand-in broker is needed.
 The harness keeps its own bookkeeping (the record of what each subscription received and what each slot published) on the host's heap.
 The framework under it stays in the form of the device: the test build does not turn `alloc` on, and the app is polled in its fixed form.

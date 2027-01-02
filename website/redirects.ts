@@ -40,6 +40,22 @@ const pages: Record<string, string> = {
   // The page of the deprecated `with_state` became the page of the app function's parameter.
   'components/application/testing/starting-and-stopping/with-state':
     '/components/application/testing/starting-and-stopping/other-dependencies/',
+  // The runtimes got a category of their own, laid out like the rest of the components.
+  'components/application/compio-runtime': '/components/runtimes/compio/',
+  'components/application/compio-runtime/placement':
+    '/components/runtimes/compio/subscribers/dispatch/threads/',
+  'components/application/testing/compio-app':
+    '/components/runtimes/compio/application/testing/',
+  'components/application/embedded-runtime': '/components/runtimes/embassy/',
+  'components/application/embedded-runtime/capacities':
+    '/components/runtimes/embassy/capacities/',
+  'components/application/embedded-runtime/retries':
+    '/components/runtimes/embassy/subscribers/messages/retry-after/',
+  'components/application/embedded-runtime/batches':
+    '/components/runtimes/embassy/subscribers/batches/',
+  'components/application/testing/embedded-app':
+    '/components/runtimes/embassy/application/testing/',
+  'components/memory/local': '/components/runtimes/embassy/memory/local/',
 };
 
 // A broker author reads the contract next to the code: each page lands on the rustdoc that took

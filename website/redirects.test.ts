@@ -29,6 +29,26 @@ describe('redirects', () => {
     expect(moved['components/application/app']).toBe('/components/application/');
   });
 
+  it('sends the runtime pages to the Runtimes category', () => {
+    const application = 'components/application';
+    const compio = '/components/runtimes/compio';
+    const embassy = '/components/runtimes/embassy';
+    const runtimePages: Record<string, string> = {
+      [`${application}/compio-runtime`]: `${compio}/`,
+      [`${application}/compio-runtime/placement`]: `${compio}/subscribers/dispatch/threads/`,
+      [`${application}/testing/compio-app`]: `${compio}/application/testing/`,
+      [`${application}/embedded-runtime`]: `${embassy}/`,
+      [`${application}/embedded-runtime/capacities`]: `${embassy}/capacities/`,
+      [`${application}/embedded-runtime/retries`]: `${embassy}/subscribers/messages/retry-after/`,
+      [`${application}/embedded-runtime/batches`]: `${embassy}/subscribers/batches/`,
+      [`${application}/testing/embedded-app`]: `${embassy}/application/testing/`,
+      'components/memory/local': `${embassy}/memory/local/`,
+    };
+    for (const [from, to] of Object.entries(runtimePages)) {
+      expect(moved[from], from).toBe(to);
+    }
+  });
+
   it('sends the API reference page to the rustdoc of the version built', () => {
     expect(moved.reference).toBe('https://docs.rs/ruststream/0.8/ruststream/');
   });
