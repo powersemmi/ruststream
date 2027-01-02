@@ -466,7 +466,7 @@ fn capped(broker: MemoryBroker, handler: RetryOnce) -> RustStream {
     rules.reword = true;
     RustStream::new(AppInfo::new("jobs", "0.1.0")).with_broker(broker, |b| {
         b.include(subscription(rules, handler).undocumented().build())
-            .max_attempts(3)
+            .max_retries(2)
     })
 }
 
@@ -528,7 +528,7 @@ async fn a_copy_that_carries_no_count_is_still_a_copy() -> Result<(), Box<dyn Er
                 .undocumented()
                 .build(),
         )
-        .max_attempts(3)
+        .max_retries(2)
         .out_retry(MemoryPublish)
         .transform(Uncounted)
     });
@@ -554,7 +554,7 @@ async fn a_dead_letter_copy_settles_without_a_quiet_second() -> Result<(), Box<d
                     .undocumented()
                     .build(),
             )
-            .max_attempts(1)
+            .max_retries(0)
             .dead_letter("jobs.dead")
             .include(
                 subscription("jobs.dead", RetryOnce::of(None))

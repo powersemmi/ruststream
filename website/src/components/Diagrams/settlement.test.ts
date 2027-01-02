@@ -5,7 +5,7 @@ import type {Words} from './words';
 // Every word is its own key, so the test reads the layout and never a page's wording.
 const words = new Proxy({}, {get: (_, key) => String(key)}) as Words;
 
-it('decides on the attempt cap before a retry goes anywhere', () => {
+it('decides on the retry cap before a retry goes anywhere', () => {
   const {links} = settlement(words);
   const from = (id: string): string[] =>
     links.filter((link) => link.from === id).map((link) => link.to);

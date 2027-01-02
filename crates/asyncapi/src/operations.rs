@@ -214,7 +214,7 @@ fn retry_extension(handler: &HandlerMetadata) -> Option<RetryExtension> {
         return None;
     }
     Some(RetryExtension {
-        max_attempts: declaration.max_attempts(),
+        max_retries: declaration.max_retries(),
         dead_letter: declaration.dead_letter().map(str::to_owned),
         retry_destination,
     })

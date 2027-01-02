@@ -70,7 +70,7 @@ pub(crate) mod rings;
 /// The runtime increments it on every copy of a delivery it publishes, and reads it back where the
 /// transport counts nothing of its own
 /// ([`IncomingMessage::redelivery_count`](crate::IncomingMessage::redelivery_count)): that is what
-/// a registration's [`max_attempts`](super::RouterWith::max_attempts) cap counts there, on the
+/// a registration's [`max_retries`](super::RouterWith::max_retries) cap counts there, on the
 /// runtime's copy path and on a delay a broker crate honours by publishing a copy of its own
 /// alike. A handler can read it too, to tell a first delivery from a redelivery.
 ///
@@ -101,7 +101,7 @@ pub(crate) mod rings;
 /// fn app() -> impl App {
 ///     RustStream::new(AppInfo::new("ledger", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
 ///         b.include(reconcile)
-///             .max_attempts(3)
+///             .max_retries(2)
 ///             .out_retry(Publish)
 ///     })
 /// }

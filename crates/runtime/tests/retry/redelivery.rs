@@ -628,7 +628,7 @@ async fn a_slot_carrying_registration_declares_and_replies_on_one_chain() {
         MemoryBroker::new(),
         |b| {
             b.include(ledger)
-                .max_attempts(1)
+                .max_retries(0)
                 .dead_letter("ledger.dead")
                 .out_reply(MemoryPublish)
                 .out(Audit, MemoryPublish)
@@ -698,7 +698,7 @@ async fn a_slot_carrying_registration_names_where_its_copies_go() {
 }
 
 /// The two declaration steps read in either order, and the publisher with its destination
-/// follows them: a cap of one leaves the first delivery no copy to come back as.
+/// follows them: no retry leaves the first delivery no copy to come back as.
 #[tokio::test(start_paused = true)]
 async fn the_declaration_reads_in_either_order_ahead_of_the_publisher() {
     let app = RustStream::new(AppInfo::new("redelivery", "0.1.0")).with_broker(
@@ -706,7 +706,7 @@ async fn the_declaration_reads_in_either_order_ahead_of_the_publisher() {
         |b| {
             b.include(settle_later)
                 .dead_letter("payments.dead")
-                .max_attempts(1)
+                .max_retries(0)
                 .out_retry(MemoryPublish)
                 .to("payments")
         },
@@ -739,7 +739,7 @@ async fn a_router_chain_declares_and_names_the_destination_the_same_way() {
                 Router::<MemoryBroker>::new()
                     .include(settle_later)
                     .dead_letter("payments.dead")
-                    .max_attempts(1)
+                    .max_retries(0)
                     .out_retry(MemoryPublish)
                     .to("payments")
                     .build(),
@@ -770,7 +770,7 @@ async fn a_router_chain_declares_and_names_the_destination_the_same_way() {
 fn a_router_lists_a_declared_registration_with_its_dead_letter_channel() {
     let router = Router::<MemoryBroker>::new()
         .include(settle_later::<()>)
-        .max_attempts(2)
+        .max_retries(1)
         .dead_letter("payments.dead")
         .out_retry(MemoryPublish)
         .to("payments")

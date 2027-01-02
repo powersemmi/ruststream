@@ -69,7 +69,7 @@ async fn on_job(job: &Job<'_>) -> HandlerOutcome {
 
 #[ruststream::app(runtime = embassy)]
 fn app(bus: Bus) -> EmbeddedApp<impl Mounts> {
-    EmbeddedApp::new().with_broker(bus, |b| b.include(on_job).max_attempts(3))
+    EmbeddedApp::new().with_broker(bus, |b| b.include(on_job).max_retries(2))
 }
 
 #[test]

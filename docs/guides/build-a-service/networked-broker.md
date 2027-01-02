@@ -74,7 +74,7 @@ fn main() -> ExitCode {
 The other files change in two ways.
 Each imports `ruststream_nats::prelude::*` in place of `ruststream::memory::prelude::*`.
 Each router returns `RouterDef<NatsBroker, Shop<G>>`, and `shop` takes a broker whose type is `NatsBroker`.
-The codecs, the slots, the attempt cap and the dead-letter topic stay as they are.
+The codecs, the slots, the retry cap and the dead-letter topic stay as they are.
 `http.rs` binds its publisher token on `NatsBroker::new(..).bindable()` the same way.
 Its `serve` function takes a `ruststream_nats::NatsPublisher` in place of `MemoryPublisher`.
 
@@ -105,6 +105,6 @@ cargo run -- run
 
 A topic name is a subject on Core NATS.
 Core NATS keeps no messages: one published while no subscriber listens is gone, and a delivery has no acknowledgement.
-A `retry` or a `retry_after` publishes a copy back to the subject, and the attempt cap counts the copies.
+A `retry` or a `retry_after` publishes a copy back to the subject, and the retry cap counts the copies.
 A topic whose messages must survive a restart reads a JetStream stream instead: [`JetStreamSubject`](https://docs.rs/ruststream-nats/latest/ruststream_nats/struct.JetStreamSubject.html) in the attribute, with a durable consumer.
 The crate's [`nats_jetstream`](https://github.com/powersemmi/ruststream-nats/blob/main/crates/ruststream-nats/examples/nats_jetstream.rs) example shows one, and [`nats_retry`](https://github.com/powersemmi/ruststream-nats/blob/main/crates/ruststream-nats/examples/nats_retry.rs) shows how each kind of subscription retries.

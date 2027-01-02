@@ -21,7 +21,7 @@ async fn on_job(job: &Job<'_>) -> HandlerOutcome {
 fn app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
         b.include(on_job)
-            .max_attempts(3)
+            .max_retries(2)
             .out_retry(BarePublish)
             .retry_capacity::<1>()
     })

@@ -666,37 +666,35 @@ impl<B, Head, Tail, RouteCodec, RouteLayers, RoutePipe>
 impl<B, Head, Tail, RouteCodec, RouteLayers, RoutePipe>
     Router<B, (Head, Tail), RouteCodec, RouteLayers, RoutePipe>
 {
-    /// Caps the deliveries one message of the registration just added gets, counting the first.
+    /// Caps how many times a failed delivery of the registration just added is tried again, on
+    /// top of the first attempt.
     ///
-    /// See [`RouterWith::max_attempts`]: the declaration is the same on every form, and this is
+    /// See [`RouterWith::max_retries`]: the declaration is the same on every form, and this is
     /// the call for a registration that was a finished route the moment `include` returned. It
     /// opens a mount chain, so `.dead_letter(..)`, `.out_retry(..)` and `.build()` follow it.
     ///
     /// Over a subscription or a publisher whose type keeps no count ([`Bare`](crate::Bare)) a cap
-    /// does not compile, `max_attempts(1)` included, while a lone
+    /// does not compile, `max_retries(0)` included, while a lone
     /// [`dead_letter`](Self::dead_letter) does. Where only a value rules the count out, a cap
-    /// above one is refused at startup.
-    ///
-    /// A cap of zero is refused at startup.
+    /// above zero is refused at startup.
     #[allow(clippy::type_complexity)] // the chain's own state; an alias would hide the position
-    pub fn max_attempts(
+    pub fn max_retries(
         self,
-        attempts: u32,
+        retries: u32,
     ) -> RouterWith<DeclareMount, Self, (), RouteDeclaring<Present, Absent>>
     where
         Head: RetryOpen,
     {
-        RouterWith::new((), (NoReply, ()).declare_cap(attempts), self)
+        RouterWith::new((), (NoReply, ()).declare_cap(retries), self)
     }
 
-    /// Names where a delivery of the registration just added goes once its attempts run out.
+    /// Names where a delivery of the registration just added goes once no retry is left.
     ///
     /// See [`RouterWith::dead_letter`].
     ///
-    /// A dead letter alone allows one attempt, so it compiles and starts where nothing counts,
-    /// over [`Bare`](crate::Bare) included, while [`max_attempts`](Self::max_attempts) does not
-    /// compile there. A `retry_after` on a broker that holds a delay itself still goes back to the
-    /// broker, not to the destination.
+    /// A dead letter alone allows no retry, so it compiles and starts where nothing counts,
+    /// over [`Bare`](crate::Bare) included, while [`max_retries`](Self::max_retries) does not
+    /// compile there.
     #[allow(clippy::type_complexity)] // the chain's own state; an alias would hide the position
     pub fn dead_letter(
         self,
@@ -910,7 +908,7 @@ where
 }
 
 /// Wires the registration's retry declaration onto the route a router grew last: the tail of
-/// `.max_attempts(..)` and `.dead_letter(..)` on a mount chain, after the chain committed its
+/// `.max_retries(..)` and `.dead_letter(..)` on a mount chain, after the chain committed its
 /// registration.
 ///
 /// The declaration reaches two places from here. The generated document gains a channel the

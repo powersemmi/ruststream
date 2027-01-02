@@ -354,7 +354,7 @@ fn marked_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
                     .include(again)
                     .retry_capacity::<1>()
                     .include(spend)
-                    .max_attempts(1)
+                    .max_retries(0)
                     .dead_letter("dead")
                     .retry_capacity::<1>(),
             )

@@ -444,8 +444,8 @@ impl WireForm for Take {}
 ///
 /// For a retry, a publisher that declares it sends the copy of a delivery as the payload alone.
 /// A subscription that declares it never reads a count written on a copy, so no publisher gives it
-/// one, and `max_attempts` needs the broker to count its deliveries
-/// ([`Counted`](crate::Counted)). A lone `dead_letter` allows one attempt and needs no count: it
+/// one, and `max_retries` needs the broker to count its deliveries
+/// ([`Counted`](crate::Counted)). A lone `dead_letter` allows no retry and needs no count: it
 /// mounts over such a subscription, and through a publisher that declares this.
 ///
 /// # Examples

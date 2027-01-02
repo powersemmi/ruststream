@@ -1,5 +1,5 @@
 //! Redelivery on request: `retry_after` brings a delivery back after a delay, per element on a
-//! batch, and `max_attempts` with `dead_letter` ends a message that keeps coming back. Each
+//! batch, and `max_retries` with `dead_letter` ends a message that keeps coming back. Each
 //! scenario is a test.
 //!
 //! ```text
@@ -181,7 +181,7 @@ mod declaration {
         RustStream::new(AppInfo::new("payments", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             // Three deliveries, then the payment goes to the dead-letter subject.
             b.include(charge)
-                .max_attempts(3)
+                .max_retries(2)
                 .dead_letter("payments.dead")
         })
     }

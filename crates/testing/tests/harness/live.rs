@@ -372,7 +372,7 @@ async fn a_capped_retry_is_settled_to_its_dead_letter() -> Result<(), Box<dyn Er
     let app =
         RustStream::new(AppInfo::new("jobs", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(refuse)
-                .max_attempts(5)
+                .max_retries(4)
                 .dead_letter("jobs.dead")
                 .include(bury)
         });
@@ -691,7 +691,7 @@ async fn a_retried_rejected_element_is_waited_for_live() -> Result<(), Box<dyn E
                     .batch(1)
                     .on_failure(FailurePolicies::default().with_decode(FailurePolicy::Retry)),
             )
-            .max_attempts(3)
+            .max_retries(2)
             .dead_letter("orders.dead")
             .include(bury_garbled)
         });

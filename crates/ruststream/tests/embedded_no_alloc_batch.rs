@@ -157,7 +157,7 @@ fn batch_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
             .include(on_errored.batch::<3>())
             .retry_capacity::<3>()
             .include(on_capped.batch::<3>())
-            .max_attempts(2)
+            .max_retries(1)
             .dead_letter("capped.dead")
             .retry_capacity::<3>()
             .include(on_then.batch::<3>())

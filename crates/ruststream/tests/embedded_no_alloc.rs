@@ -815,7 +815,7 @@ fn dead_letter_app(bus: Bus, counter: Counter) -> EmbeddedApp<impl Mounts<State 
         .with_broker(bus, |b| {
             b.include(on_dead_letter)
                 .include(on_dead_jobs.batch::<3>())
-                .max_attempts(2)
+                .max_retries(1)
                 .dead_letter("bdeadletter")
                 .retry_capacity::<3>()
         })

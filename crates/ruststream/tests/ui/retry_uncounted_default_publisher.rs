@@ -20,6 +20,6 @@ async fn work(order: &Order) -> HandlerOutcome {
 // The default publisher has no headers and nothing counts, so a cap has nothing to count.
 fn main() {
     RustStream::new(AppInfo::new("app", "0.1.0")).with_broker(BareBroker::default(), |b| {
-        b.include(work).max_attempts(3)
+        b.include(work).max_retries(2)
     });
 }

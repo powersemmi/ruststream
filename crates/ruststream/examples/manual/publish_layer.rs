@@ -215,7 +215,6 @@ mod service {
             .publish_layer(Origin { service: "billing" })
             .with_broker(MemoryBroker::new(), |b| {
                 b.include(subscriber("orders", Reject).build())
-                    .max_attempts(1)
                     .dead_letter("orders.dead")
             });
         let tb = TestApp::start(app).await?;

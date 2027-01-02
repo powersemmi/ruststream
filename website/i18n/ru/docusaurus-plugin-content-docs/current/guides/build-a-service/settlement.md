@@ -13,8 +13,8 @@ import TabItem from '@theme/TabItem';
 Каждая доставка завершается одним [исходом](../../components/subscribers/messages/handler-outcome.md).
 [`ack`](api:ruststream::runtime::HandlerOutcome::ack) завершает её, [`drop`](api:ruststream::runtime::HandlerOutcome::drop) отбрасывает, а [`retry`](api:ruststream::runtime::HandlerOutcome::retry) просит брокер доставить сообщение повторно.
 [`retry_after`](../../components/subscribers/messages/retry-after.md) доставляет его повторно после задержки и не задерживает доставки, идущие следом.
-Переобработка, которая никогда не завершается успехом, повторялась бы бесконечно, поэтому точка монтирования ограничивает число попыток.
-Когда попытки [исчерпаны](../../components/subscribers/retry-cap/index.md), доставка уходит в тему для недоставленных сообщений (dead letter), где её может изучить оператор или другой сервис.
+Переобработка, которая никогда не завершается успехом, повторялась бы бесконечно, поэтому точка монтирования ограничивает число повторов.
+Когда повторы [исчерпаны](../../components/subscribers/retry-cap/index.md), доставка уходит в тему для недоставленных сообщений (dead letter), где её может изучить оператор или другой сервис.
 
 ## Подписчик
 
@@ -39,10 +39,10 @@ import TabItem from '@theme/TabItem';
 </TabItem>
 </Tabs>
 
-## Ограничение попыток и тема недоставленных сообщений
+## Ограничение повторов и тема недоставленных сообщений
 
-[`max_attempts`](api:ruststream::runtime::RouterWith::max_attempts) считает все доставки одного сообщения, включая первую.
-Пятая доставка не переобрабатывается: [`dead_letter`](api:ruststream::runtime::RouterWith::dead_letter) публикует её в `payments.dead` с полезной нагрузкой и заголовками в том виде, в каком они пришли.
+[`max_retries(4)`](api:ruststream::runtime::RouterWith::max_retries) даёт одному сообщению четыре повтора сверх первой доставки.
+У пятой доставки повторов не осталось: [`dead_letter`](api:ruststream::runtime::RouterWith::dead_letter) публикует её в `payments.dead` с полезной нагрузкой и заголовками в том виде, в каком они пришли.
 Роутер декодирует запросы из CBOR и так же кодирует ответ.
 
 <Tabs groupId="api">

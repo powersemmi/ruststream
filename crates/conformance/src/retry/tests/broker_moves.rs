@@ -22,12 +22,12 @@ use ruststream_core::{
 #[allow(clippy::redundant_closure_for_method_calls)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_broker_that_moves_at_the_cap_passes() {
-    for attempts in [1, 2, 3] {
+    for retries in [0, 1, 2] {
         broker_moves(
             MemoryBroker::new,
             |name| Moves::new(name, Moving::AtCap),
             |connected| connected.publisher(),
-            attempts,
+            retries,
         )
         .await;
     }
@@ -41,7 +41,7 @@ async fn a_broker_that_ignores_the_declaration_fails() {
         MemoryBroker::new,
         |name| Moves::new(name, Moving::Never),
         |connected| connected.publisher(),
-        2,
+        1,
     )
     .await;
 }
@@ -54,7 +54,7 @@ async fn a_broker_that_moves_one_delivery_late_fails() {
         MemoryBroker::new,
         |name| Moves::new(name, Moving::PastCap),
         |connected| connected.publisher(),
-        2,
+        1,
     )
     .await;
 }
@@ -67,7 +67,45 @@ async fn a_broker_that_accepts_half_a_declaration_fails() {
         MemoryBroker::new,
         |name| Moves::new(name, Moving::AcceptsHalves),
         |connected| connected.publisher(),
-        2,
+        1,
+    )
+    .await;
+}
+
+#[allow(clippy::redundant_closure_for_method_calls)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_broker_that_refuses_a_lone_dead_letter_passes() {
+    broker_moves(
+        MemoryBroker::new,
+        |name| Moves::new(name, Moving::RefusesLone),
+        |connected| connected.publisher(),
+        1,
+    )
+    .await;
+}
+
+#[allow(clippy::redundant_closure_for_method_calls)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[should_panic(expected = "the message came back to the subscription after nack(true)")]
+async fn a_broker_that_ignores_a_lone_dead_letter_fails() {
+    broker_moves(
+        MemoryBroker::new,
+        |name| Moves::new(name, Moving::IgnoresLone),
+        |connected| connected.publisher(),
+        1,
+    )
+    .await;
+}
+
+#[allow(clippy::redundant_closure_for_method_calls)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[should_panic(expected = "the message came back to the subscription after nack_after")]
+async fn a_broker_that_brings_a_delayed_lone_dead_letter_back_fails() {
+    broker_moves(
+        MemoryBroker::new,
+        |name| Moves::new(name, Moving::DelaysLone),
+        |connected| connected.publisher(),
+        1,
     )
     .await;
 }
@@ -80,7 +118,7 @@ async fn a_broker_without_requeue_passes() {
         MemoryBroker::new,
         |name| Moves::new(name, Moving::NoRequeue),
         |connected| connected.publisher(),
-        2,
+        1,
     )
     .await;
 }
@@ -93,7 +131,7 @@ async fn a_broker_whose_requeue_fails_fails() {
         MemoryBroker::new,
         |name| Moves::new(name, Moving::RequeueFails),
         |connected| connected.publisher(),
-        2,
+        1,
     )
     .await;
 }
@@ -108,7 +146,7 @@ async fn a_broker_that_counts_from_zero_fails() {
         MemoryBroker::new,
         |name| Moves::new(name, Moving::CountsFromZero),
         |connected| connected.publisher(),
-        2,
+        1,
     )
     .await;
 }
@@ -121,7 +159,7 @@ async fn a_broker_that_refuses_the_full_declaration_fails() {
         MemoryBroker::new,
         |name| Moves::new(name, Moving::RefusesDeclaration),
         |connected| connected.publisher(),
-        2,
+        1,
     )
     .await;
 }
@@ -134,7 +172,7 @@ async fn a_broker_that_refuses_the_declared_subscription_fails() {
         MemoryBroker::new,
         |name| Moves::new(name, Moving::RefusesSubscription),
         |connected| connected.publisher(),
-        2,
+        1,
     )
     .await;
 }
@@ -147,7 +185,7 @@ async fn a_broker_that_moves_one_delivery_early_fails() {
         MemoryBroker::new,
         |name| Moves::new(name, Moving::BeforeCap),
         |connected| connected.publisher(),
-        2,
+        1,
     )
     .await;
 }
@@ -160,7 +198,7 @@ async fn a_broker_that_moves_twice_fails() {
         MemoryBroker::new,
         |name| Moves::new(name, Moving::MovesTwice),
         |connected| connected.publisher(),
-        2,
+        1,
     )
     .await;
 }
@@ -173,7 +211,7 @@ async fn a_broker_that_delivers_a_moved_message_again_fails() {
         MemoryBroker::new,
         |name| Moves::new(name, Moving::MovesAndRedelivers),
         |connected| connected.publisher(),
-        2,
+        1,
     )
     .await;
 }
@@ -205,6 +243,12 @@ enum Moving {
     MovesTwice,
     /// Moves at the cap, and delivers the message on the subscription again soon after.
     MovesAndRedelivers,
+    /// Moves at the cap, and refuses a dead letter that allows no retry.
+    RefusesLone,
+    /// Takes a dead letter that allows no retry and applies none of it.
+    IgnoresLone,
+    /// Moves a requeue under such a dead letter, and holds a delayed retry of it instead.
+    DelaysLone,
 }
 
 /// A descriptor over the in-memory bus whose broker moves a spent delivery itself.
@@ -237,14 +281,16 @@ impl SubscriptionSource<ConnectedMemoryBroker> for Moves {
         self,
         connected: &ConnectedMemoryBroker,
     ) -> Result<MovesSubscriber, MemoryError> {
-        let full = self.declared.max_attempts().is_some() && self.declared.dead_letter().is_some();
+        let full = self.declared.max_retries().is_some() && self.declared.dead_letter().is_some();
         if full && self.moving == Moving::RefusesSubscription {
             return Err(MemoryError::ShutDown);
         }
         let inner = Subscribe::subscribe(connected, &self.name).await?;
-        let rule = match (self.declared.max_attempts(), self.declared.dead_letter()) {
-            (Some(cap), Some(dead)) if self.moving != Moving::Never => {
-                Some((u64::from(cap), dead.to_owned()))
+        // The rule is a delivery limit, which counts the first delivery.
+        let rule = match (self.declared.max_retries(), self.declared.dead_letter()) {
+            (Some(0), Some(_)) if self.moving == Moving::IgnoresLone => None,
+            (Some(retries), Some(dead)) if self.moving != Moving::Never => {
+                Some((u64::from(retries) + 1, dead.to_owned()))
             }
             _ => None,
         };
@@ -266,8 +312,10 @@ impl SubscriptionSource<ConnectedMemoryBroker> for Moves {
         _connected: &ConnectedMemoryBroker,
         declaration: &RetryDeclaration,
     ) -> Result<(), DeclareRetryError> {
-        let half = declaration.max_attempts().is_some() != declaration.dead_letter().is_some();
+        let half = declaration.max_retries().is_some() && declaration.dead_letter().is_none();
+        let lone = declaration.max_retries() == Some(0) && declaration.dead_letter().is_some();
         if (half && self.moving != Moving::AcceptsHalves)
+            || (lone && self.moving == Moving::RefusesLone)
             || self.moving == Moving::RefusesDeclaration
         {
             return Err(DeclareRetryError::Broker(
@@ -347,12 +395,12 @@ impl Settle for MovesMessage {
             }
             _ => {}
         }
-        if requeue && let Some((cap, dead)) = &self.rule {
+        if requeue && let Some((limit, dead)) = &self.rule {
             let count = self.inner.redelivery_count().unwrap_or(1);
             let spent = match self.moving {
-                Moving::PastCap => count > *cap,
-                Moving::BeforeCap => count + 1 >= *cap,
-                _ => count >= *cap,
+                Moving::PastCap => count > *limit,
+                Moving::BeforeCap => count + 1 >= *limit,
+                _ => count >= *limit,
             };
             if spent {
                 let moves = if self.moving == Moving::MovesTwice {
@@ -379,5 +427,23 @@ impl Settle for MovesMessage {
             }
         }
         self.inner.nack(requeue).await
+    }
+
+    fn supports_nack_after(&self) -> bool {
+        self.inner.supports_nack_after()
+    }
+
+    /// A delayed retry of a spent delivery moves it at once, as a requeue does.
+    async fn nack_after(self, delay: Duration) -> Result<(), AckError> {
+        let spent = self
+            .rule
+            .as_ref()
+            .is_some_and(|(limit, _)| self.inner.redelivery_count().unwrap_or(1) >= *limit);
+        let held = self.moving == Moving::DelaysLone
+            && self.rule.as_ref().is_some_and(|(limit, _)| *limit == 1);
+        if spent && !held {
+            return self.nack(true).await;
+        }
+        self.inner.nack_after(delay).await
     }
 }

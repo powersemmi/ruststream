@@ -33,9 +33,9 @@ below shows its attribute form and its manual form ([`subscriber`], [`Handle`]) 
 - [Failures](https://powersemmi.github.io/ruststream/latest/components/subscribers/failure-policy/):
   what a panic or a payload that does not decode settles as, [`FailurePolicies`] and
   [`FailurePolicy`].
-- [Attempts](https://powersemmi.github.io/ruststream/latest/components/subscribers/retry-cap/):
-  `max_attempts(n)` and `dead_letter(name)` end a message that keeps coming back. A cap above one
-  needs something that counts the attempts:
+- [Retry cap](https://powersemmi.github.io/ruststream/latest/components/subscribers/retry-cap/):
+  `max_retries(n)` and `dead_letter(name)` end a message that keeps coming back. A cap above zero
+  needs something that counts the deliveries:
   [source of the count](https://powersemmi.github.io/ruststream/latest/components/subscribers/retry-cap/count-source/).
 - [Retry](https://powersemmi.github.io/ruststream/latest/components/subscribers/retry-destination/):
   the [`Retry`] slot a `retry_after` copy leaves through, and where it goes

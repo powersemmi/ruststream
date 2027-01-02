@@ -365,7 +365,7 @@ impl<const CAP: usize> BatchStream<Vec<LocalMemoryMessage<CAP>>> for Batches<'_,
 /// `nack(true)` would bring it. A requeue after the bus shut down is refused with an error.
 ///
 /// The bus delays nothing itself, so a `retry_after` is a copy the runtime publishes. The copy
-/// continues the delivery count its retry header carries, and a `max_attempts` cap counts the
+/// continues the delivery count its retry header carries, and a `max_retries` cap counts the
 /// copies and the requeues alike.
 ///
 /// # Examples

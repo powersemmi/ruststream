@@ -213,7 +213,7 @@ impl_plain_route!(
 impl<Route, Cap> RetryDestinationsDeclared for DeclaredRoute<Route, Cap> {}
 
 // The presence of a cap is in the type and its number is not, so the two forms are judged apart.
-// With a cap the copy path must count. A dead letter alone allows one attempt: no copy goes back to
+// With a cap the copy path must count. A dead letter alone allows no retry: no copy goes back to
 // the subscription, so nothing asks for a count, and neither a subscription nor a publisher is
 // ruled out by its type.
 impl<Route, B, Via> AttemptsCounted<B, Via> for DeclaredRoute<Route, Present>

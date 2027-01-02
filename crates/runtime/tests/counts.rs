@@ -113,8 +113,6 @@ const WORKERS: &str = "at least one worker handles the deliveries; leave the ste
                        one at a time";
 const THREADS: &str = "at least one thread handles the deliveries; leave the step out to handle \
                        one at a time";
-const ATTEMPTS: &str =
-    "a message is delivered at least once; write 1 to deliver it once and no more";
 
 macro_rules! app_of {
     ($def:expr) => {
@@ -152,14 +150,6 @@ async fn every_zero_count_is_refused_by_name() {
         (
             refusal(app_of!(call_threads)).await,
             expected("counts.call", "threads", THREADS),
-        ),
-        (
-            refusal(
-                RustStream::new(info())
-                    .with_broker(MemoryBroker::new(), |b| b.include(single).max_attempts(0)),
-            )
-            .await,
-            expected("counts.single", "max_attempts", ATTEMPTS),
         ),
         (
             refusal(

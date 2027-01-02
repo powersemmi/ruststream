@@ -15,7 +15,7 @@ async fn on_job(job: &Job<'_>) -> HandlerOutcome {
 fn app(bus: LocalMemoryBroker<4>) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
         b.include(on_job)
-            .max_attempts(3)
+            .max_retries(2)
             .dead_letter("bus/jobs.dead")
     })
 }

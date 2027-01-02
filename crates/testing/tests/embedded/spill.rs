@@ -118,7 +118,7 @@ fn capped_app(bus: TightBus, lost: Lost) -> EmbeddedApp<impl Mounts<State = Lost
     EmbeddedApp::new().with_state(lost).with_broker(bus, |b| {
         b.include(on_stuck)
             .include(on_capped)
-            .max_attempts(2)
+            .max_retries(1)
             .dead_letter("capped.dead")
             .retry_capacity::<1>()
     })

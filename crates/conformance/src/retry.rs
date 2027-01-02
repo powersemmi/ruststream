@@ -12,10 +12,10 @@
 //!   descriptor, and a second time with the bare [`Name`](ruststream_core::Name) source where the connected
 //!   form declares `Subscribe::Copies = AddressedCopies`: that is how `#[subscriber("orders")]`
 //!   retries.
-//! * [`BrokerMoves`]: the broker applies the registration's `max_attempts(..)` and
-//!   `dead_letter(..)` itself. [`broker_moves`] declares both, requeues a message until the cap
-//!   runs out and expects it in the dead-letter destination, and holds the broker to refusing a
-//!   declaration it cannot map.
+//! * [`BrokerMoves`]: the broker applies the registration's `max_retries(..)` and
+//!   `dead_letter(..)` itself. [`broker_moves`] declares both, requeues a message until no retry is
+//!   left and expects it in the dead-letter destination, and holds the broker to refusing a
+//!   declaration it cannot map and to honouring a dead letter declared alone.
 //! * [`NamedCopies`](ruststream_core::NamedCopies): the mount site names the destination, so the broker has
 //!   no address to answer for and nothing here to run.
 //! * [`Counted`](ruststream_core::Counted) over either of the first and the third: the broker counts
@@ -89,6 +89,9 @@ const CONTROL: &[u8] = b"control";
 const COPY: &[u8] = b"copy";
 const POISON: &[u8] = b"poison";
 
+/// The delay a retry asks for under a dead letter declared alone: long enough to need a timer.
+const LONE_DELAY: Duration = Duration::from_millis(200);
+
 /// What a descriptor that addresses its own retry copies promises.
 ///
 /// A copy published to the address it reports reaches the subscription that reported it, once per
@@ -127,18 +130,17 @@ const POISON: &[u8] = b"poison";
 /// [`Subscriber::READS_HEADERS`]: their deliveries owe
 /// no header whatever the publisher writes, and may not carry the count either.
 ///
-/// The copy is then requeued twice with `nack(true)`. Each redelivery keeps both headers, and
-/// where the delivery reports a [`redelivery_count`](ruststream_core::IncomingMessage::redelivery_count), it
-/// continues the count the copy's header carries and grows by one on each redelivery: a broker
-/// that delays natively
-/// ([`supports_nack_after`](Settle::supports_nack_after)) counts the copy as a new
-/// message and answers `1`, and a broker that leaves the delay to the runtime answers one more
-/// than the header holds, so a cap never meets a count that restarts on a copy (a copy sent or
-/// read as payload alone holds nothing and counts from one). A
-/// [`Counted`](ruststream_core::Counted) descriptor is not held to a count here: a mode it names
-/// uncounted may report one that starts over on a copy, which a cap never reads, and [`counted()`]
-/// checks the count of the others. `None` is the
-/// honest answer of a transport that counts nothing, and a requeue the transport reports as [`AckError::Unsupported`] ends the cycle.
+/// The copy is then requeued twice with `nack(true)`. Each redelivery keeps both headers, and where
+/// the delivery reports a [`redelivery_count`](ruststream_core::IncomingMessage::redelivery_count),
+/// it continues the count the copy's header carries and grows by one on each redelivery: a broker
+/// that delays natively ([`supports_nack_after`](Settle::supports_nack_after)) counts the copy as a
+/// new message and answers `1`, and a broker that leaves the delay to the runtime answers one more
+/// than the header holds, so a cap never meets a count that restarts on a copy (a copy sent or read
+/// as payload alone holds nothing and counts from one). A [`Counted`](ruststream_core::Counted)
+/// descriptor is not held to a count here: a mode it names uncounted may report one that starts
+/// over on a copy, which a cap never reads, and [`counted()`] checks the count of the others.
+/// `None` is the honest answer of a transport that counts nothing, and a requeue the transport
+/// reports as [`AckError::Unsupported`] ends the cycle.
 ///
 /// Run it with the broker's own descriptor, and again with the bare [`Name`](ruststream_core::Name) source
 /// where the connected form's `Subscribe::Copies` is [`AddressedCopies`](ruststream_core::AddressedCopies):
@@ -449,7 +451,7 @@ async fn count_across_requeues<S, M, E>(
     // A broker that holds a delay back itself is never handed the runtime's copies, so a copy it
     // is given is a new message to it. A broker that leaves the delay to the runtime is handed the
     // copies, and its count continues the one the copy's header carries; a count that restarts at
-    // one would never reach a registration's `max_attempts`.
+    // one would never reach a registration's `max_retries`.
     let first = if count == CopyCount::ContinuesHeader && !msg.supports_nack_after() {
         1 + FIRST_COPY_RETRIES
     } else {
@@ -549,7 +551,7 @@ fn assert_count<M: Settle>(msg: &M, expected: u64, which: &str) {
         assert_eq!(
             count, expected,
             "redelivery_count on {which} must be {expected}: it counts the deliveries of one \
-             message, the first one included, and a registration's max_attempts is spent against \
+             message, the first one included, and a registration's max_retries is spent against \
              it",
         );
     }
@@ -560,29 +562,34 @@ fn assert_count<M: Settle>(msg: &M, expected: u64, which: &str) {
 /// at startup.
 ///
 /// On a [`BrokerMoves`] descriptor nothing in the service counts attempts or publishes a copy:
-/// the registration's `max_attempts(..)` and `dead_letter(..)` reach the descriptor, and the broker
-/// alone keeps the message from circling forever. The check declares `attempts` and a
+/// the registration's `max_retries(..)` and `dead_letter(..)` reach the descriptor, and the broker
+/// alone keeps the message from circling forever. The check declares `retries` and a
 /// dead-letter destination the way the runtime does
 /// ([`declare_retry`](SubscriptionSource::declare_retry), then
 /// [`declare_retry_on`](SubscriptionSource::declare_retry_on), then `subscribe`), publishes one
-/// message and requeues every delivery of it with `nack(true)`. It expects exactly `attempts`
+/// message and requeues every delivery of it with `nack(true)`. It expects exactly `retries + 1`
 /// deliveries on the subscription, then the message in the dead-letter destination, once, and
-/// nowhere after that. Where a delivery reports a
+/// nowhere after that. `retries` may be zero. Where a delivery reports a
 /// [`redelivery_count`](ruststream_core::IncomingMessage::redelivery_count) it is the delivery's number, from `1`.
 /// A requeue the transport reports as [`AckError::Unsupported`] ends the cycle: such a transport
 /// redelivers nothing to count.
 ///
 /// A native dead-letter policy needs the cap and the destination together, so the check also
-/// declares each half alone and expects the broker to refuse it at startup, from
-/// `declare_retry_on` or from `subscribe`: a half that opens a subscription honours neither half,
-/// and a service counting on it loses the messages it thinks are capped.
+/// declares a cap alone and expects the broker to refuse it at startup, from `declare_retry_on` or
+/// from `subscribe`: a cap that opens a subscription is honoured nowhere, and a service counting on
+/// it loses the messages it thinks are capped.
 ///
-/// `make_source(name)` builds the descriptor that reads what a publish to `name` delivers,
-/// creating whatever the broker needs for that. The check calls it for the dead-letter
-/// destination too, before it declares the cap, so the destination exists and is read from the
-/// start. Pass `attempts` within what the broker accepts (a Pub/Sub dead-letter policy takes 5
-/// to 100). The names the check makes contain letters, digits and `-` only, which every broker's
-/// queue, topic and subject grammar admits.
+/// A dead letter declared alone is a whole declaration: it allows no retry. A broker may refuse it
+/// at startup. One that opens the subscription moves the message after its first failure, which the
+/// check holds it to twice: with `nack(true)`, and with `nack_after` where the delivery takes a
+/// delay.
+///
+/// `make_source(name)` builds the descriptor that reads what a publish to `name` delivers, creating
+/// whatever the broker needs for that. The check calls it for the dead-letter destination too,
+/// before it declares the cap, so the destination exists and is read from the start. Pass `retries`
+/// within what the broker accepts (a Pub/Sub dead-letter policy takes 5 to 100 deliveries, so 4 to
+/// 99 retries). The names the check makes contain letters, digits and `-` only, which every
+/// broker's queue, topic and subject grammar admits.
 ///
 /// Run it with the broker's descriptor, and with the bare [`Name`](ruststream_core::Name) source where the
 /// connected form's `Subscribe::Copies` is [`BrokerMoves`]: the name then carries the declaration
@@ -605,21 +612,22 @@ fn assert_count<M: Settle>(msg: &M, expected: u64, which: &str) {
 ///     Src: SubscriptionSource<Connected<B>, Copies = BrokerMoves> + Send,
 ///     Pub: Publisher,
 /// {
-///     let attempts: u32 = 2;
-///     retry::broker_moves(make_broker, make_source, make_publisher, attempts).await;
+///     let retries: u32 = 1;
+///     retry::broker_moves(make_broker, make_source, make_publisher, retries).await;
 /// }
 /// ```
 ///
 /// # Panics
 ///
-/// Panics with a descriptive message if a half declaration opens a subscription, the full one is
-/// refused, the message is delivered more or fewer than `attempts` times, it does not reach the
-/// dead-letter destination or reaches it more than once, or a reported delivery count is off.
+/// Panics with a descriptive message if a cap alone opens a subscription, the full declaration is
+/// refused, the message is delivered more or fewer than `retries + 1` times, it does not reach the
+/// dead-letter destination or reaches it more than once, a reported delivery count is off, or a
+/// message under a dead letter declared alone comes back to its subscription.
 pub async fn broker_moves<B, MkBroker, Src, MkSrc, Pub, MkPub>(
     make_broker: MkBroker,
     make_source: MkSrc,
     make_publisher: MkPub,
-    attempts: u32,
+    retries: u32,
 ) where
     B: SendBroker,
     MkBroker: Fn() -> B,
@@ -628,18 +636,17 @@ pub async fn broker_moves<B, MkBroker, Src, MkSrc, Pub, MkPub>(
     Pub: Publisher,
     MkPub: Fn(&Connected<B>) -> Pub,
 {
-    for (what, half) in half_declarations(attempts) {
-        let connected = make_broker()
-            .connect()
-            .await
-            .expect("broker must connect after synchronous construction");
-        let source = make_source(&dashed("conformance-half")).declare_retry(&half);
-        refuses_at_startup(source, &connected, &half, what).await;
-        let _closed = connected
-            .shutdown()
-            .await
-            .expect("broker must shut down cleanly");
-    }
+    let connected = make_broker()
+        .connect()
+        .await
+        .expect("broker must connect after synchronous construction");
+    let cap_alone = RetryDeclaration::new().with_max_retries(retries);
+    let source = make_source(&dashed("conformance-half")).declare_retry(&cap_alone);
+    refuses_at_startup(source, &connected, &cap_alone).await;
+    let _closed = connected
+        .shutdown()
+        .await
+        .expect("broker must shut down cleanly");
 
     let connected = make_broker()
         .connect()
@@ -652,20 +659,20 @@ pub async fn broker_moves<B, MkBroker, Src, MkSrc, Pub, MkPub>(
         .await
         .expect("the dead-letter destination must open as a subscription of its own");
     let declared = RetryDeclaration::new()
-        .with_max_attempts(attempts)
+        .with_max_retries(retries)
         .with_dead_letter(dead.clone());
     let source = make_source(&subject).declare_retry(&declared);
     source
         .declare_retry_on(&connected, &declared)
         .unwrap_or_else(|err| {
             panic!(
-                "broker_moves: a declaration of max_attempts({attempts}) and dead_letter({dead:?}) \
+                "broker_moves: a declaration of max_retries({retries}) and dead_letter({dead:?}) \
                  was refused: {err}"
             )
         });
     let mut subscription = source.subscribe(&connected).await.unwrap_or_else(|err| {
         panic!(
-            "broker_moves: the subscription declaring max_attempts({attempts}) and \
+            "broker_moves: the subscription declaring max_retries({retries}) and \
              dead_letter({dead:?}) did not open: {err:?}"
         )
     });
@@ -686,31 +693,134 @@ pub async fn broker_moves<B, MkBroker, Src, MkSrc, Pub, MkPub>(
             .map(|item| (Place::Subscription, item)),
         dead_letters.stream().map(|item| (Place::DeadLetter, item)),
     ));
-    moves_at_the_cap(&mut deliveries, attempts).await;
+    moves_at_the_cap(&mut deliveries, retries).await;
 
+    let _closed = connected
+        .shutdown()
+        .await
+        .expect("broker must shut down cleanly");
+
+    for failure in [Failure::Requeued, Failure::Delayed] {
+        a_lone_dead_letter_moves(&make_broker, &make_source, &make_publisher, failure).await;
+    }
+}
+
+/// How the first delivery fails under a dead letter declared alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Failure {
+    Requeued,
+    Delayed,
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Requeued => "nack(true)",
+            Self::Delayed => "nack_after",
+        })
+    }
+}
+
+/// A broker that opens a subscription under a dead letter alone moves the message after its first
+/// failure; refusing the declaration at startup is an answer too.
+async fn a_lone_dead_letter_moves<B, MkBroker, Src, MkSrc, Pub, MkPub>(
+    make_broker: &MkBroker,
+    make_source: &MkSrc,
+    make_publisher: &MkPub,
+    failure: Failure,
+) where
+    B: SendBroker,
+    MkBroker: Fn() -> B,
+    Src: SubscriptionSource<Connected<B>, Copies = BrokerMoves> + Send,
+    MkSrc: Fn(&str) -> Src,
+    Pub: Publisher,
+    MkPub: Fn(&Connected<B>) -> Pub,
+{
+    let connected = make_broker()
+        .connect()
+        .await
+        .expect("broker must connect after synchronous construction");
+    let subject = dashed("conformance-lone");
+    let dead = dashed("conformance-lone-dead");
+    let mut dead_letters = make_source(&dead)
+        .subscribe(&connected)
+        .await
+        .expect("the dead-letter destination must open as a subscription of its own");
+    let declared = RetryDeclaration::new().with_dead_letter(dead.clone());
+    let source = make_source(&subject).declare_retry(&declared);
+    let opened = match source.declare_retry_on(&connected, &declared) {
+        Ok(()) => source.subscribe(&connected).await.ok(),
+        Err(_) => None,
+    };
+    if let Some(mut subscription) = opened {
+        make_publisher(&connected)
+            .send(
+                OutgoingMessage::new(&subject, POISON),
+                None,
+                FromFramework::__VALUE,
+            )
+            .await
+            .expect("broker_moves: publish to the subscription's name failed");
+        let mut deliveries = std::pin::pin!(stream::select(
+            subscription
+                .stream()
+                .map(|item| (Place::Subscription, item)),
+            dead_letters.stream().map(|item| (Place::DeadLetter, item)),
+        ));
+        moves_after_the_first_failure(&mut deliveries, failure).await;
+    }
     let _closed = connected
         .shutdown()
         .await
         .expect("broker must shut down cleanly");
 }
 
-/// Each half of a dead-letter policy on its own, with what it leaves out.
-fn half_declarations(attempts: u32) -> [(&'static str, RetryDeclaration); 2] {
-    [
-        (
-            "max_attempts(..) with no dead_letter(..)",
-            RetryDeclaration::new().with_max_attempts(attempts),
+/// Fails the first delivery the way `failure` says and expects the message in the dead-letter
+/// destination once, and nothing after it.
+async fn moves_after_the_first_failure<S, M, E>(deliveries: &mut S, failure: Failure)
+where
+    S: Stream<Item = (Place, Result<M, E>)> + Unpin,
+    M: Settle,
+    E: fmt::Debug,
+{
+    let (place, msg) = next_move(deliveries, "a delivery of the message").await;
+    assert_eq!(
+        place,
+        Place::Subscription,
+        "broker_moves: the message reached the dead-letter destination before it was delivered",
+    );
+    assert_eq!(msg.payload(), POISON, "broker_moves: an unexpected message");
+    let failed = match failure {
+        Failure::Requeued => msg.nack(true).await,
+        Failure::Delayed if msg.supports_nack_after() => msg.nack_after(LONE_DELAY).await,
+        // On a `BrokerMoves` descriptor the runtime requeues such a delivery at once, which the
+        // first pass has checked.
+        Failure::Delayed => {
+            settle_ack(msg, "broker_moves delivery without a delay").await;
+            return;
+        }
+    };
+    match failed {
+        Ok(()) => {}
+        Err(AckError::Unsupported) => return,
+        Err(other) => panic!(
+            "broker_moves: {failure} under a dead letter declared alone must succeed or be \
+             unsupported, got: {other:?}"
         ),
-        (
-            "dead_letter(..) with no max_attempts(..)",
-            RetryDeclaration::new().with_dead_letter(dashed("conformance-dead")),
-        ),
-    ]
+    }
+    let (place, moved) = next_move(deliveries, "the dead-lettered message").await;
+    assert_eq!(
+        place,
+        Place::DeadLetter,
+        "broker_moves: a dead letter declared alone allows no retry, and the message came back to \
+         the subscription after {failure}",
+    );
+    dead_lettered_once(deliveries, moved).await;
 }
 
 /// A declaration the broker cannot map fails the registration at startup: from
 /// `declare_retry_on`, or from `subscribe`.
-async fn refuses_at_startup<C, Src>(source: Src, connected: &C, half: &RetryDeclaration, what: &str)
+async fn refuses_at_startup<C, Src>(source: Src, connected: &C, half: &RetryDeclaration)
 where
     C: ConnectedBroker,
     Src: SubscriptionSource<C> + Send,
@@ -721,27 +831,29 @@ where
     let opened = source.subscribe(connected).await;
     assert!(
         opened.is_err(),
-        "broker_moves: a registration declaring {what} opened its subscription; a broker that \
-         moves spent deliveries itself maps the cap and the destination together, and refuses a \
-         declaration it cannot map at startup instead of ignoring it",
+        "broker_moves: a registration declaring max_retries(..) with no dead_letter(..) opened \
+         its subscription; a broker that moves spent deliveries itself maps the cap and the \
+         destination together, and refuses a declaration it cannot map at startup instead of \
+         ignoring it",
     );
 }
 
-/// Requeues every delivery until the cap is spent, then expects the message in the dead-letter
+/// Requeues every delivery until no retry is left, then expects the message in the dead-letter
 /// destination once, and nothing after it.
-async fn moves_at_the_cap<S, M, E>(deliveries: &mut S, attempts: u32)
+async fn moves_at_the_cap<S, M, E>(deliveries: &mut S, retries: u32)
 where
     S: Stream<Item = (Place, Result<M, E>)> + Unpin,
     M: Settle,
     E: fmt::Debug,
 {
-    for delivery in 1..=u64::from(attempts) {
+    let last = u64::from(retries) + 1;
+    for delivery in 1..=last {
         let (place, msg) = next_move(deliveries, "a delivery of the message").await;
         assert_eq!(
             place,
             Place::Subscription,
             "broker_moves: the message reached the dead-letter destination after {} deliveries; \
-             the registration declared max_attempts({attempts})",
+             the registration declared max_retries({retries})",
             delivery - 1,
         );
         assert_eq!(msg.payload(), POISON, "broker_moves: an unexpected message");
@@ -756,7 +868,7 @@ where
             Err(AckError::Unsupported) => return,
             Err(other) => panic!(
                 "broker_moves: nack(requeue = true) on delivery {delivery} of \
-                 max_attempts({attempts}) must succeed or be unsupported, got: {other:?}"
+                 max_retries({retries}) must succeed or be unsupported, got: {other:?}"
             ),
         }
     }
@@ -765,9 +877,19 @@ where
         place,
         Place::DeadLetter,
         "broker_moves: the message was delivered {} times; the registration declared \
-         max_attempts({attempts}), after which it goes to the dead-letter destination",
-        u64::from(attempts) + 1,
+         max_retries({retries}), after which it goes to the dead-letter destination",
+        last + 1,
     );
+    dead_lettered_once(deliveries, moved).await;
+}
+
+/// The dead letter is the published message, and nothing arrives after it.
+async fn dead_lettered_once<S, M, E>(deliveries: &mut S, moved: M)
+where
+    S: Stream<Item = (Place, Result<M, E>)> + Unpin,
+    M: Settle,
+    E: fmt::Debug,
+{
     assert_eq!(
         moved.payload(),
         POISON,

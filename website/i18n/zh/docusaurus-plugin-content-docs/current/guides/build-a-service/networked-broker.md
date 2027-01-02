@@ -74,7 +74,7 @@ fn main() -> ExitCode {
 其他文件有两处改动。
 每个文件导入 `ruststream_nats::prelude::*`，代替 `ruststream::memory::prelude::*`。
 每个路由器返回 `RouterDef<NatsBroker, Shop<G>>`，`shop` 接收类型为 `NatsBroker` 的 Broker。
-编解码器、槽位、尝试上限和死信主题保持不变。
+编解码器、槽位、重试上限和死信主题保持不变。
 `http.rs` 以同样的方式在 `NatsBroker::new(..).bindable()` 上绑定它的发布者令牌。
 它的 `serve` 函数接收 `ruststream_nats::NatsPublisher`，代替 `MemoryPublisher`。
 
@@ -105,6 +105,6 @@ cargo run -- run
 
 在 Core NATS 上，主题名就是 subject。
 Core NATS 不保存消息：在没有订阅者监听时发布的消息就此消失，投递也没有确认。
-`retry` 或 `retry_after` 把一份副本发布回该 subject，尝试上限统计这些副本。
+`retry` 或 `retry_after` 把一份副本发布回该 subject，重试上限统计这些副本。
 如果主题的消息必须在重启后保留，就改为读取 JetStream 流：在属性中使用 [`JetStreamSubject`](https://docs.rs/ruststream-nats/latest/ruststream_nats/struct.JetStreamSubject.html)，并配一个持久消费者。
 该 crate 的 [`nats_jetstream`](https://github.com/powersemmi/ruststream-nats/blob/main/crates/ruststream-nats/examples/nats_jetstream.rs) 示例展示了这样的用法，[`nats_retry`](https://github.com/powersemmi/ruststream-nats/blob/main/crates/ruststream-nats/examples/nats_retry.rs) 展示了每种订阅如何重试。

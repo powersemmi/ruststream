@@ -372,6 +372,10 @@ impl FromName for MySubscribeOptions {
 Users then write the descriptor straight into the attribute, builder chain and all:
 `#[subscriber(MySubscribeOptions::new("orders.*").durable("worker"))]`.
 
+A `BrokerMoves` descriptor reads the cap from `declare_retry`. A lone `dead_letter(..)` reads as
+zero retries, so let it through where your server can move a failed delivery away by itself; a
+server that counts deliveries takes `max_retries.saturating_add(1)`.
+
 ## Counted deliveries and envelopes without headers
 
 A stream whose broker counts the deliveries in one of its two read modes:

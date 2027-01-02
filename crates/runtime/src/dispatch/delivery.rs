@@ -31,7 +31,7 @@ use crate::{IncomingMessage, RetryDeclaration};
 /// [`Detach`](crate::host::Detach), which the loop carries beside it.
 #[doc(hidden)]
 pub struct Delivery<C = ()> {
-    /// What the mount site declared with `max_attempts(..)` and `dead_letter(..)`. Read only
+    /// What the mount site declared with `max_retries(..)` and `dead_letter(..)`. Read only
     /// where the runtime is the one moving the delivery.
     pub(crate) declaration: RetryDeclaration,
     /// Which count that cap reads, settled where the subscription opens.
@@ -125,7 +125,7 @@ impl<C> Delivery<C> {
         }
     }
 
-    /// The same context with a declaration on it, as a mount site's `max_attempts(..)` and
+    /// The same context with a declaration on it, as a mount site's `max_retries(..)` and
     /// `dead_letter(..)` leave it. For tests.
     #[cfg(test)]
     #[cfg(ruststream_alloc)]

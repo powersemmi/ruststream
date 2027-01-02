@@ -134,7 +134,7 @@ async fn wrapped(order: &Order) -> HandlerOutcome {
 fn main() {
     let _ =
         RustStream::new(AppInfo::new("app", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-            b.include(plain).max_attempts(3)
+            b.include(plain).max_retries(2)
         });
     let _ =
         RustStream::new(AppInfo::new("app", "0.1.0")).with_broker(MemoryBroker::new(), |b| {

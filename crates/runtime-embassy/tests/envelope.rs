@@ -127,7 +127,7 @@ fn layered_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
             .out_retry(ByNamePublish)
             .retry_capacity::<1>()
             .include(on_capped)
-            .max_attempts(2)
+            .max_retries(1)
             .dead_letter("bare.dead")
             .out_retry(ByNamePublish)
             .retry_capacity::<1>()

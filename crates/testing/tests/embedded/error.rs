@@ -119,7 +119,7 @@ fn dead_letter_app(bus: TightBus, lost: Lost) -> EmbeddedApp<impl Mounts<State =
     EmbeddedApp::new().with_state(lost).with_broker(bus, |b| {
         b.include(on_stuck)
             .include(on_job)
-            .max_attempts(2)
+            .max_retries(1)
             .dead_letter("jobs.dead")
             .retry_capacity::<1>()
     })

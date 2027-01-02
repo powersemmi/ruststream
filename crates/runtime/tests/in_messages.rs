@@ -675,7 +675,7 @@ mod document {
             .logger(TracingLogger)
             .with_broker(MemoryBroker::new(), |b| {
                 b.include(record_returns)
-                    .max_attempts(2)
+                    .max_retries(1)
                     .dead_letter("doc.returns.dlq")
             });
         let spec = build_spec(&app);

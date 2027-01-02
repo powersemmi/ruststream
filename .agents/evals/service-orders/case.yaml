@@ -26,7 +26,7 @@ graders:
   - name: capped-retries
     type: regex
     target: files
-    pattern: 'max_attempts\(5'
+    pattern: 'max_retries\(4'
     match: contains
   - name: dead-letter-by-name
     type: regex

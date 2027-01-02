@@ -1,4 +1,4 @@
-//! A declaration that allows one attempt (`max_attempts(1)`, a lone `dead_letter(..)`, both) ends
+//! A registration that declares no retry (`max_retries(0)`, a lone `dead_letter(..)`, both) ends
 //! a message at its first failure: no copy goes back to the subscription, so it needs no count.
 
 // A test drives the app on its own task; the app's cold path carries no Send.
@@ -24,6 +24,7 @@ use ruststream::{
 
 use crate::bare_queue::BarePublish;
 use crate::common::Order;
+use crate::log_capture::Captured;
 use crate::retry::declaration_bare_name::{Bus, ConnectedBus, Declared};
 use crate::retry::envelope::{ByNamePublish, ToBare};
 
@@ -241,7 +242,7 @@ async fn held_now(_order: &Order, State(seen): State<Arc<AtomicU32>>) -> Handler
 const DEAD: &str = "bare.one.dead";
 
 fn info() -> AppInfo {
-    AppInfo::new("one-attempt", "0.1.0")
+    AppInfo::new("no-retry", "0.1.0")
 }
 
 /// Publishes one order (a body that does not decode where `garbled`), lets every delay pass, and
@@ -281,13 +282,13 @@ fn payload_alone(letters: &[HeaderMap]) {
     assert!(letters.iter().all(HeaderMap::is_empty), "the payload alone");
 }
 
-/// Runs `handler` under each declaration that allows one attempt.
+/// Runs `handler` under each declaration that allows no retry.
 macro_rules! under_each_declaration {
     ($handler:expr, $name:literal, $garbled:literal, $publisher:expr, $letters:expr, $calls:literal) => {
         let app = RustStream::new(info())
             .on_startup(async move |()| Ok::<_, Infallible>(Calls::default()))
             .with_broker(MemoryBroker::new(), |b| {
-                b.include($handler).max_attempts(1).out_retry($publisher)
+                b.include($handler).max_retries(0).out_retry($publisher)
             });
         let tb = TestApp::start(app).await.expect("startup failed");
         ends_after(&tb, $name, $garbled, $calls, 0).await;
@@ -304,7 +305,7 @@ macro_rules! under_each_declaration {
             .on_startup(async move |()| Ok::<_, Infallible>(Calls::default()))
             .with_broker(MemoryBroker::new(), |b| {
                 b.include($handler)
-                    .max_attempts(1)
+                    .max_retries(0)
                     .dead_letter(DEAD)
                     .out_retry($publisher)
             });
@@ -395,7 +396,7 @@ async fn typed_bare_retries(_order: &Order, State(seen): State<Arc<AtomicU32>>) 
     three_times(&seen, HandlerOutcome::retry())
 }
 
-// A lone dead letter declares one attempt in its type, so nothing in the types asks for a count:
+// A lone dead letter declares no retry in its type, so nothing in the types asks for a count:
 // neither of a subscription that reads the payload alone nor of a publisher that writes it alone.
 #[tokio::test(start_paused = true)]
 async fn a_lone_dead_letter_mounts_where_the_types_rule_out_a_count() {
@@ -421,14 +422,24 @@ async fn a_lone_dead_letter_mounts_where_the_types_rule_out_a_count() {
     payload_alone(&ends_after(&tb, "bare.one.retry", false, 1, 1).await);
 }
 
-/// A cap of one is read before the delay a broker would hold.
+/// No retry is read before the delay a broker would hold, whichever step declares it.
 #[tokio::test(start_paused = true)]
-async fn a_cap_of_one_is_read_before_the_brokers_own_delay() {
+async fn no_retry_is_read_before_the_brokers_own_delay() {
     let app = RustStream::new(info())
         .on_startup(async move |()| Ok::<_, Infallible>(Calls::default()))
         .with_broker(MemoryBroker::new(), |b| {
             b.include(held_later)
-                .max_attempts(1)
+                .max_retries(0)
+                .dead_letter(DEAD)
+                .out_retry(ByNamePublish)
+        });
+    let tb = TestApp::start(app).await.expect("startup failed");
+    ends_after(&tb, "bare.held.later", false, 1, 1).await;
+
+    let app = RustStream::new(info())
+        .on_startup(async move |()| Ok::<_, Infallible>(Calls::default()))
+        .with_broker(MemoryBroker::new(), |b| {
+            b.include(held_later)
                 .dead_letter(DEAD)
                 .out_retry(ByNamePublish)
         });
@@ -436,20 +447,120 @@ async fn a_cap_of_one_is_read_before_the_brokers_own_delay() {
     ends_after(&tb, "bare.held.later", false, 1, 1).await;
 }
 
-// Not intended behaviour, only the behaviour of 0.8: under a lone dead letter `retry_after` goes
-// back through the broker's own delay, because only a cap reads the dead letter there. #985
-// changes it (0.9).
+#[subscriber("held.memory.later")]
+async fn memory_later(_order: &Order) -> HandlerOutcome {
+    HandlerOutcome::retry_after(DELAY)
+}
+
+#[subscriber("held.memory.now")]
+async fn memory_now(_order: &Order) -> HandlerOutcome {
+    HandlerOutcome::retry()
+}
+
+#[subscriber("held.memory.batch")]
+async fn memory_batch_later(orders: &[Order]) -> HandlerOutcome {
+    let _ = orders;
+    HandlerOutcome::retry_after(DELAY)
+}
+
+/// Runs `handler` over the in-memory broker, which holds a delay itself, under a lone dead
+/// letter, under no retry beside one, and under no retry alone.
+macro_rules! ends_on_the_memory_broker {
+    ($test:ident, $handler:expr, $name:literal) => {
+        #[tokio::test(start_paused = true)]
+        async fn $test() {
+            let app = RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
+                b.include($handler).dead_letter(DEAD)
+            });
+            let tb = TestApp::start(app).await.expect("startup failed");
+            ends_after(&tb, $name, false, 1, 1).await;
+
+            let app = RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
+                b.include($handler).max_retries(0).dead_letter(DEAD)
+            });
+            let tb = TestApp::start(app).await.expect("startup failed");
+            ends_after(&tb, $name, false, 1, 1).await;
+
+            let app = RustStream::new(info())
+                .with_broker(MemoryBroker::new(), |b| b.include($handler).max_retries(0));
+            let tb = TestApp::start(app).await.expect("startup failed");
+            ends_after(&tb, $name, false, 1, 0).await;
+        }
+    };
+}
+
+ends_on_the_memory_broker!(
+    a_held_delay_gets_no_retry,
+    memory_later,
+    "held.memory.later"
+);
+ends_on_the_memory_broker!(a_held_requeue_gets_no_retry, memory_now, "held.memory.now");
+ends_on_the_memory_broker!(
+    a_held_batch_delay_gets_no_retry,
+    memory_batch_later.batch(1),
+    "held.memory.batch"
+);
+
+#[subscriber("held.memory.logged")]
+async fn memory_logged(_order: &Order) -> HandlerOutcome {
+    HandlerOutcome::retry_after(DELAY)
+}
+
+/// Runs one delivery of [`memory_logged`] under `$mount` and expects `$line` in the log.
+macro_rules! logs {
+    ($mount:expr, $calls:literal, $dead:literal, $line:expr) => {{
+        let captured = Captured::default();
+        let _logs = captured.install();
+        let app = RustStream::new(info()).with_broker(MemoryBroker::new(), $mount);
+        let tb = TestApp::start(app).await.expect("startup failed");
+        ends_after(&tb, "held.memory.logged", false, $calls, $dead).await;
+        assert_eq!(captured.lines_with($line).len(), 1, "{}", captured.text());
+    }};
+}
+
+// An operator reads why a message stopped: "exhausted" says retries were spent, so a
+// registration that declared none must not say it.
 #[tokio::test(start_paused = true)]
-async fn a_lone_dead_letter_leaves_a_delayed_retry_to_the_brokers_own_delay() {
-    let app = RustStream::new(info())
-        .on_startup(async move |()| Ok::<_, Infallible>(Calls::default()))
-        .with_broker(MemoryBroker::new(), |b| {
-            b.include(held_later)
-                .dead_letter(DEAD)
-                .out_retry(ByNamePublish)
-        });
-    let tb = TestApp::start(app).await.expect("startup failed");
-    ends_after(&tb, "bare.held.later", false, 4, 0).await;
+async fn the_log_says_exhausted_only_where_a_retry_was_declared() {
+    const NONE_TO_DEAD: &str = "the delivery failed and no retry is declared; publishing it to \
+                                the dead-letter destination";
+    const NONE_REJECTED: &str = "the delivery failed and no retry is declared; rejecting it, no \
+                                 dead-letter destination is declared";
+    const SPENT_TO_DEAD: &str =
+        "retry attempts exhausted; publishing the delivery to the dead-letter destination";
+    const SPENT_REJECTED: &str = "retry attempts exhausted and no dead-letter destination is \
+                                  declared; rejecting the delivery";
+
+    logs!(
+        |b| b.include(memory_logged).dead_letter(DEAD),
+        1,
+        1,
+        NONE_TO_DEAD
+    );
+    logs!(
+        |b| b.include(memory_logged).max_retries(0).dead_letter(DEAD),
+        1,
+        1,
+        NONE_TO_DEAD
+    );
+    logs!(
+        |b| b.include(memory_logged).max_retries(0),
+        1,
+        0,
+        NONE_REJECTED
+    );
+    logs!(
+        |b| b.include(memory_logged).max_retries(1).dead_letter(DEAD),
+        2,
+        1,
+        SPENT_TO_DEAD
+    );
+    logs!(
+        |b| b.include(memory_logged).max_retries(1),
+        2,
+        0,
+        SPENT_REJECTED
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -497,11 +608,11 @@ const PAYLOAD_ALONE: &str = "The broker's count: this subscription does not decl
                              `.out_retry(..)` helps here. ";
 
 /// The whole text of the refusal of a cap on a subscription that reads the payload alone.
-fn refused(subscription: &str, cap: u32) -> String {
+fn refused(subscription: &str, retries: u32) -> String {
     format!(
-        "subscription failed: subscription `{subscription}`: `max_attempts({cap})` cannot be \
-         applied: nothing counts the attempts. {PAYLOAD_ALONE}Or declare `max_attempts(1)`, which \
-         ends a message at its first failure and needs no count, or remove `.max_attempts(..)`"
+        "subscription failed: subscription `{subscription}`: `max_retries({retries})` cannot be \
+         applied: nothing counts the attempts. {PAYLOAD_ALONE}Or declare `max_retries(0)`, which \
+         ends a message at its first failure and needs no count, or remove `.max_retries(..)`"
     )
 }
 
@@ -514,17 +625,17 @@ async fn refusal(app: RustStream<Identity, Calls>) -> String {
 }
 
 #[tokio::test]
-async fn a_second_attempt_needs_a_count_the_subscription_reads() {
-    for cap in [2, 3] {
+async fn a_retry_needs_a_count_the_subscription_reads() {
+    for count in [1, 2] {
         let app = RustStream::new(info())
             .on_startup(async move |()| Ok::<_, Infallible>(Calls::default()))
             .with_broker(MemoryBroker::new(), |b| {
                 b.include(retries)
-                    .max_attempts(cap)
+                    .max_retries(count)
                     .dead_letter(DEAD)
                     .out_retry(MemoryPublish)
             });
-        assert_eq!(refusal(app).await, refused("bare.one.retry", cap));
+        assert_eq!(refusal(app).await, refused("bare.one.retry", count));
     }
 }
 
@@ -535,11 +646,11 @@ async fn a_transform_that_names_the_copies_does_not_help_a_subscription_that_rea
         .on_startup(async move |()| Ok::<_, Infallible>(Calls::default()))
         .with_broker(MemoryBroker::new(), |b| {
             b.include(named_copies)
-                .max_attempts(3)
+                .max_retries(2)
                 .out_retry(ByNamePublish)
                 .transform(ToBare)
         });
-    assert_eq!(refusal(app).await, refused("bare.named.retry", 3));
+    assert_eq!(refusal(app).await, refused("bare.named.retry", 2));
 }
 
 // A buffered subscription is the one wrapper startup asks: it reads what its inner one reads.
@@ -548,9 +659,9 @@ async fn a_buffered_subscription_needs_a_count_its_inner_one_reads() {
     let app = RustStream::new(info())
         .on_startup(async move |()| Ok::<_, Infallible>(Calls::default()))
         .with_broker(MemoryBroker::new(), |b| {
-            b.include(batch_retries.batch(1)).max_attempts(3)
+            b.include(batch_retries.batch(1)).max_retries(2)
         });
-    assert_eq!(refusal(app).await, refused("bare.batch.retry", 3));
+    assert_eq!(refusal(app).await, refused("bare.batch.retry", 2));
 }
 
 #[tokio::test]
@@ -559,14 +670,14 @@ async fn a_bare_name_is_judged_by_what_its_subscription_reads() {
     let app = RustStream::new(info())
         .on_startup(async move |()| Ok::<_, Infallible>(Calls::default()))
         .with_broker(Bus::<Frameless>::new(&declared), |b| {
-            b.include(named).max_attempts(3)
+            b.include(named).max_retries(2)
         });
-    assert_eq!(refusal(app).await, refused("bare.name", 3));
+    assert_eq!(refusal(app).await, refused("bare.name", 2));
 
     let app = RustStream::new(info())
         .on_startup(async move |()| Ok::<_, Infallible>(Calls::default()))
         .with_broker(Bus::<Frameless>::new(&declared), |b| {
-            b.include(named).max_attempts(1)
+            b.include(named).max_retries(0)
         });
     let tb = TestApp::start(app).await.expect("startup failed");
     let broker = tb.broker::<Bus<Frameless>>();

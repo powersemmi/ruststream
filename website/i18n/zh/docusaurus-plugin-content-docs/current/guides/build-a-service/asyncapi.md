@@ -13,7 +13,7 @@ import TabItem from '@theme/TabItem';
 文档由应用本身构建，所以它不可能描述代码没有使用的主题。
 每个订阅是一个 `receive` 操作，每个回复和槽位是一个 `send` 操作。
 载荷的 schema 来自它的 [`JsonSchema`](../../components/asyncapi/index.md) derive，文档注释成为描述。
-`max_attempts` 和 `dead_letter` 出现在操作上，读者能看到失败的消息最终去了哪里。
+`max_retries` 和 `dead_letter` 出现在操作上，读者能看到失败的消息最终去了哪里。
 [AsyncAPI](../../components/asyncapi/index.md) 讲解服务器、安全方案，以及通过 HTTP 提供文档。
 文档需要 crate 的 `asyncapi` feature。
 
@@ -78,7 +78,7 @@ receive_payments_requested:
     messages:
     - $ref: '#/channels/payments.settled/messages/Paid'
   x-ruststream-retry:
-    maxAttempts: 5
+    maxRetries: 4
     deadLetter: payments.dead
 ```
 

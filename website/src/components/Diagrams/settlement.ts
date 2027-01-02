@@ -4,7 +4,7 @@ import {lines, word, type Words} from './words';
 /*
  * Settlement: what decides how a delivery is settled, from its decode to the dead letter. The
  * main column is the delivery's way and the right column holds the failure policies, so every
- * policy leaves the main way sideways. Under the outcomes the two retries meet the attempt cap,
+ * policy leaves the main way sideways. Under the outcomes the two retries meet the retry cap,
  * whose three answers are alternatives side by side.
  */
 export function settlement(words: Words): {boxes: Box[]; links: Link[]} {

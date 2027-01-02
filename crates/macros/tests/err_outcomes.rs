@@ -201,7 +201,7 @@ async fn the_error_continuation_of_an_outcome_in_err_runs() {
         .publish_layer(BrokerDown)
         .with_broker(MemoryBroker::new(), |b| {
             b.include(lost)
-                .max_attempts(1)
+                .max_retries(0)
                 .dead_letter("err.lost.dead")
                 .out_retry(Publish)
         });
@@ -223,7 +223,7 @@ async fn capped(_ticket: &Ticket) -> Result<(), HandlerOutcome> {
 async fn the_cap_and_the_dead_letter_count_a_retry_in_err() {
     let tb = TestApp::start(service!((), |b| b
         .include(capped)
-        .max_attempts(2)
+        .max_retries(1)
         .dead_letter("err.capped.dead")
         .out_retry(Publish)))
     .await

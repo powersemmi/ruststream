@@ -59,7 +59,7 @@ use crate::slot::{
 /// [`DefaultPublish`](crate::DefaultPublish) policy, and this call replaces it. On a descriptor
 /// that declares [`BrokerMoves`](crate::BrokerMoves) the call does not compile: the broker moves
 /// the delivery itself and there is nothing of this process's to publish. It comes after the
-/// registration's declaration, [`max_attempts`](super::RouterWith::max_attempts) and
+/// registration's declaration, [`max_retries`](super::RouterWith::max_retries) and
 /// [`dead_letter`](super::RouterWith::dead_letter).
 ///
 /// Where a copy goes is the subscription's own answer, read at startup from

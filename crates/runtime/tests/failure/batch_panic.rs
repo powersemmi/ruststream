@@ -168,12 +168,12 @@ async fn a_delayed_batch_comes_back_after_its_delay() {
 }
 
 #[tokio::test]
-async fn the_attempts_cap_sends_a_panicking_batch_to_the_dead_letter() {
+async fn the_retry_cap_sends_a_panicking_batch_to_the_dead_letter() {
     let app = RustStream::new(AppInfo::new("poisoned", "0.1.0")).with_broker(
         three_orders("poisoned").await,
         |b| {
             b.include(poisoned.batch(8).start_at(MemoryPosition::start()))
-                .max_attempts(2)
+                .max_retries(1)
                 .dead_letter("dead")
         },
     );

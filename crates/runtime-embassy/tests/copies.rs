@@ -93,7 +93,7 @@ fn app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
         b.include(on_dead)
             .include(on_job)
-            .max_attempts(2)
+            .max_retries(1)
             .dead_letter("bus/jobs.dead")
             .retry_capacity::<1>()
     })

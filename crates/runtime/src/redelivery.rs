@@ -34,7 +34,7 @@ use thiserror::Error;
 use crate::CopyPath;
 use crate::Meta;
 use crate::copied::{CopiedName, NoRoom, diagnostic_name, form_of, lay_over};
-use crate::counts::{check_attempts, check_counts};
+use crate::counts::check_counts;
 use crate::dispatch::{Delivery, Workers};
 use crate::lifecycle::BoxError;
 #[cfg(ruststream_alloc)]
@@ -267,7 +267,7 @@ where
                 subscription = %cx.name(),
                 destination = %out.name(),
                 "this destination takes no headers, so the retry count is lost: the copy is sent, \
-                 and `max_attempts` / `dead_letter` may never apply to it; name a destination \
+                 and `max_retries` / `dead_letter` may never apply to it; name a destination \
                  that takes headers, or remove the declaration",
             );
         }
@@ -333,7 +333,7 @@ where
             the delivery itself (a delivery limit with a dead-letter exchange, a subscription's \
             dead-letter policy, a redrive policy), so nothing of this process's is published for \
             it and a publish policy has nothing to shape",
-    note = "declare the cap and the destination instead - `.max_attempts(n).dead_letter(\"dlq\")` \
+    note = "declare the cap and the destination instead - `.max_retries(n).dead_letter(\"dlq\")` \
             - and that descriptor maps them onto the broker's own mechanism"
 )]
 pub trait PublishesCopiesHere<Source> {}
@@ -582,7 +582,7 @@ impl<B: Broker + 'static, Cx, Slot> RetrySetup<B, Cx, Slot> {
         }
     }
 
-    /// Records what `max_attempts(..)` and `dead_letter(..)` declared.
+    /// Records what `max_retries(..)` and `dead_letter(..)` declared.
     #[cfg(ruststream_alloc)]
     pub(crate) fn with_declaration(mut self, declaration: RetryDeclaration) -> Self {
         self.declaration = declaration;
@@ -943,7 +943,7 @@ pub(crate) fn startup_failure(
 ///
 /// Returns the broker's error when the address lookup or the subscription fails,
 /// [`RetryPairError`] when the bound retry policy fails to pair, and [`UncountedRetryError`](counted::UncountedRetryError)
-/// when the registration declared a cap above one attempt that nothing counts.
+/// when the registration declared a cap above zero that nothing counts.
 pub(crate) async fn open_subscription<B, Source, Cx, Pairing, Pipe>(
     source: Source,
     connected: &Connected<B>,
@@ -969,7 +969,6 @@ where
         input,
         ..
     } = setup;
-    check_attempts(subscription, &declaration)?;
     // A descriptor takes the declaration into itself below; a bare name has nothing to take it
     // into, so the broker answers for it here, before anything subscribes.
     source
@@ -1064,12 +1063,12 @@ fn announce(subscription: &str, declaration: &RetryDeclaration, publishes_copies
     if declaration.declares_nothing() {
         return;
     }
-    let max_attempts = declaration.max_attempts();
+    let max_retries = declaration.max_retries();
     if publishes_copies {
         info!(
             target: "ruststream::retry",
             subscription = %subscription,
-            max_attempts = ?max_attempts,
+            max_retries = ?max_retries,
             dead_letter = ?declaration.dead_letter(),
             applied_by = "runtime",
             "retry declaration; a cap applies to the copies this process publishes, and to a \
@@ -1080,7 +1079,7 @@ fn announce(subscription: &str, declaration: &RetryDeclaration, publishes_copies
         info!(
             target: "ruststream::retry",
             subscription = %subscription,
-            max_attempts = ?max_attempts,
+            max_retries = ?max_retries,
             dead_letter = ?declaration.dead_letter(),
             applied_by = "broker",
             "retry declaration; the broker moves a spent delivery itself and applies it",
@@ -1122,7 +1121,6 @@ where
         .map_err(|err| startup_failure("subscription name", source.name(), err))?;
     // A route of the one task has no workers to declare: only its batch and the sampling.
     check_counts(&name, Workers::sequential(), batch_size, scope)?;
-    check_attempts(&name, &declaration)?;
     source
         .declare_retry_on(connected, &declaration)
         .map_err(|err| {

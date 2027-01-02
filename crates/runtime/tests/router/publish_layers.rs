@@ -666,7 +666,7 @@ fn capped_copies() -> impl RouterDef<MemoryBroker> {
     Router::new()
         .publish_layer(Tag("r"))
         .include(capped)
-        .max_attempts(2)
+        .max_retries(1)
         .dead_letter("layers.capped.dead")
         .out_retry(Publish)
         .build()

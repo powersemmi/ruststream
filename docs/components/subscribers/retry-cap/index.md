@@ -1,18 +1,19 @@
 ---
-description: "max_attempts(n) ends a message that keeps coming back, and dead_letter(name) is where it goes then."
+description: "max_retries(n) says how many more times a failed message is tried, and dead_letter(name) is where it goes when no retry is left."
 ---
 
 import Tabs from '@theme/Tabs';
 import TabItem from '@theme/TabItem';
 
-# Attempts
+# Retry cap
 
-[`max_attempts(n)`](api:ruststream::runtime::RouterWith::max_attempts) ends a message that keeps coming back, and [`dead_letter(name)`](api:ruststream::runtime::RouterWith::dead_letter) is where it goes then.
+[`max_retries(n)`](api:ruststream::runtime::RouterWith::max_retries) says how many more times a failed message is tried, and [`dead_letter(name)`](api:ruststream::runtime::RouterWith::dead_letter) is where it goes when no retry is left.
 
-`max_attempts(n)` counts the deliveries one message gets, the first one included.
-A delivery that reaches the cap and asks for a retry goes to the `dead_letter` destination instead, with its payload and headers.
+`max_retries(n)` counts the retries on top of the first attempt: `max_retries(2)` allows three deliveries in all.
+A delivery with no retry left that asks for one goes to the `dead_letter` destination, with its payload and headers.
 A destination that takes no headers gets the payload alone.
 A cap without a destination rejects that delivery, and a warning names the subscription.
+With neither step a message is retried without a limit.
 
 ## Example
 
@@ -35,15 +36,19 @@ The two steps come right after `include`, before [`.out_retry(..)`](../retry-des
 The cap holds for [`retry()`](../messages/handler-outcome.md), for [`retry_after(delay)`](../messages/retry-after.md), and for a [failure policy](../failure-policy.md) that retries after a panic or a decode failure.
 Where the broker moves a spent delivery itself (a queue with a delivery limit and a dead-letter exchange), it gets the declaration at startup and applies it.
 
-## One attempt
+## A cap from the configuration
 
-`max_attempts(1)`, a `dead_letter(..)` on its own, or both allow one attempt: the first failure is the last.
-One attempt needs no count.
-A dead letter alone takes the first `retry()`, from the handler or a failure policy.
-A `retry_after` may [still go back to the broker](../messages/retry-after.md#a-broker-that-delays-by-itself).
+Zero is a value like any other, so an optional number from the configuration needs no branch.
+Write `.dead_letter("payments.dead").max_retries(retries.unwrap_or(0))` on the mount.
 
-## More than one attempt
+## No retry
 
-A cap above one needs something that counts the attempts.
+A `dead_letter(..)` alone allows no retry, and `max_retries(0)` beside it says the same aloud.
+The first `retry()` or `retry_after(..)` sends the message to the dead letter, on every broker.
+Without a retry there is nothing to count.
+
+## One retry or more
+
+A cap above zero needs something that counts the deliveries.
 On the in-memory broker the broker counts.
 Read [where the count comes from](./count-source.md) when another broker is in use or the service refuses to start with a cap.

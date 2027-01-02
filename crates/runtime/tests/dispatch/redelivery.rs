@@ -42,18 +42,18 @@ async fn startup_names_who_applies_each_retry_declaration() {
     let app =
         RustStream::new(AppInfo::new("declared", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(published_copies)
-                .max_attempts(3)
+                .max_retries(2)
                 .dead_letter("published.dead")
                 .include(moved_by_the_broker)
-                .max_attempts(5)
+                .max_retries(4)
                 .dead_letter("moved.dead")
         });
     let _tb = TestApp::start(app).await.expect("harness start");
 
     let lines = captured.lines_with("retry declaration;");
-    for (subscription, applied_by, max_attempts, dead_letter) in [
-        ("published", "runtime", 3, "published.dead"),
-        ("moved", "broker", 5, "moved.dead"),
+    for (subscription, applied_by, max_retries, dead_letter) in [
+        ("published", "runtime", 2, "published.dead"),
+        ("moved", "broker", 4, "moved.dead"),
     ] {
         let subscription = format!("subscription={subscription}");
         let line = lines
@@ -62,7 +62,7 @@ async fn startup_names_who_applies_each_retry_declaration() {
             .unwrap_or_else(|| panic!("{subscription}: {lines:?}"));
         for needle in [
             format!("applied_by=\"{applied_by}\""),
-            format!("max_attempts=Some({max_attempts})"),
+            format!("max_retries=Some({max_retries})"),
             dead_letter.to_owned(),
         ] {
             assert!(line.contains(&needle), "{needle}: {line}");
