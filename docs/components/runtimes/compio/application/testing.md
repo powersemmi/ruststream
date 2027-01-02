@@ -9,29 +9,14 @@ import TabItem from '@theme/TabItem';
 
 # Testing a compio app
 
-`testing::compio::TestApp` runs a compio service's app on the test's own compio runtime, with every broker connected in process.
-The test hands it the production app, unchanged, and drives it with the calls a tokio test makes: [`broker`](../../../application/testing/driving/broker.md), [`broker_named`](../../../application/testing/driving/broker-named.md), [`settle`](../../../application/testing/driving/settle.md), [`advance`](../../../application/testing/driving/advance.md) and `shutdown`.
-[`with`](../../../application/testing/stand-ins.md) starts it beside [stand-ins](../../../application/testing/stand-ins.md) that respond in place of other services.
-The logger the app selects with `.logger(..)` is applied at `start`, so a test reads the diagnostics the production app emits.
-The test is a plain `#[test]` that blocks on one future of a `compio::runtime::Runtime`.
+`testing::compio::TestApp` runs a compio service's app on the test's own compio runtime, in a plain `#[test]` that blocks on one future.
 
-The harness runs the app as the one core of the test's runtime: it drives every subscription and worker there, a `threads(n)` mount as `n` workers of it, and does not reproduce the cores, the pinning or the hand-off between cores.
-`Core::current()` is core 0 of 1 in a test.
-
-One `TestApp` runs at a time on a thread, because the clock it holds is one per thread.
-
-## Time
-
-The harness holds the runner's virtual clock from `start` until it is dropped.
-Retries, batch deadlines and [`ruststream::runtime::compio::time::sleep`](api:ruststream::runtime::compio::time::sleep) wait until `advance` moves the clock, and the app then handles what fell due.
-A handler that calls `compio::time::sleep` directly waits on compio's own timers, and `advance` does not reach it.
-
-`settle` returns once everything delivered is handled, up to what waits on the clock.
-A publish through a broker handle settles on its own.
+[Testing](../../../application/testing/index.md) describes the harness on tokio.
+The calls are the same: [`broker`](../../../application/testing/driving/broker.md), [`broker_named`](../../../application/testing/driving/broker-named.md), [`settle`](../../../application/testing/driving/settle.md), [`advance`](../../../application/testing/driving/advance.md), [`with`](../../../application/testing/stand-ins.md) and `shutdown`.
 
 ## Example
 
-A service with one handler, and the test that publishes to it and reads what it received:
+A service with one handler, and its test:
 
 <Tabs groupId="api">
 <TabItem value="macros" label="Macros">
@@ -63,58 +48,26 @@ A service with one handler, and the test that publishes to it and reads what it 
 </TabItem>
 </Tabs>
 
-### Replies
+## The differences
 
-A reply is recorded on its destination, and `published::<M>(name)` reads it:
+The harness runs the app as the one core of the test's runtime: every subscription and worker runs there, and a `threads(n)` mount runs as `n` workers.
+The cores, the pinning and the hand-off between cores are left out.
+`Core::current()` is core 0 of 1.
 
-<Tabs groupId="api">
-<TabItem value="macros" label="Macros">
+Messages go through `tb.broker::<B>().message(..)`.
+`settle` returns once everything delivered is handled, continuations included, up to what waits on the clock.
 
-```rust reference="crates/testing/tests/compio_reply.rs#service"
-```
+One `TestApp` runs at a time on a thread.
 
-</TabItem>
-<TabItem value="manual" label="Manual">
+<span id="replies" /><span id="out-slots" />
 
-```rust reference="crates/testing/tests/compio_manual.rs#reply-service"
-```
+[`published`](../../../application/testing/records/published.md) reads a reply, and [`out`](../../../application/testing/records/out.md) reads an `Out` slot, as on tokio.
 
-</TabItem>
-</Tabs>
+## Time
 
-<Tabs groupId="api">
-<TabItem value="macros" label="Macros">
-
-```rust reference="crates/testing/tests/compio_reply.rs#published"
-```
-
-</TabItem>
-<TabItem value="manual" label="Manual">
-
-```rust reference="crates/testing/tests/compio_manual.rs#published"
-```
-
-</TabItem>
-</Tabs>
-
-### Out slots
-
-`tb.out::<M>()` opens the record of the `Out` slot marked `M`, as the [`out`](../../../application/testing/records/out.md) page describes:
-
-<Tabs groupId="api">
-<TabItem value="macros" label="Macros">
-
-```rust reference="crates/testing/tests/compio_reply.rs#out"
-```
-
-</TabItem>
-<TabItem value="manual" label="Manual">
-
-```rust reference="crates/testing/tests/compio_manual.rs#out"
-```
-
-</TabItem>
-</Tabs>
+The harness holds the runner's virtual clock from `start` until it is dropped.
+Retries, batch deadlines and [`ruststream::runtime::compio::time::sleep`](api:ruststream::runtime::compio::time::sleep) wait until `advance` moves the clock, and the app then handles what fell due.
+A handler that calls `compio::time::sleep` directly waits on compio's own timers, and `advance` does not reach it.
 
 ### A retry on the virtual clock
 

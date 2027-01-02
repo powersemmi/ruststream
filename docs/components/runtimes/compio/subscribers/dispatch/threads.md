@@ -1,17 +1,21 @@
 ---
 sidebar_position: 1
-title: Placement
+title: Threads on compio
+sidebar_label: Threads
 description: "Core 0 receives every subscription and runs the sequential ones, while workers(n) and threads(n) put handling on other cores."
 ---
 
 import Tabs from '@theme/Tabs';
 import TabItem from '@theme/TabItem';
 
-# Placement
+# Threads
 
 Core 0 receives every subscription and runs the sequential ones, while `workers(n)` and `threads(n)` put handling on other cores.
 
 Take `workers(n)` to share cores with the rest of the service, and `threads(n)` to give a subscription cores of its own.
+`cores = n` sizes the service.
+
+[Threads](../../../../subscribers/dispatch/threads.md) describes the setting on tokio.
 
 ## Example
 
@@ -52,5 +56,5 @@ Every further core runs on a thread of its own, pinned to a CPU the process may 
 ## The core a handler runs on
 
 A handler reads its core with the `Ctx<Core>` extractor, or with `Core::current()` in the manual form.
-[`Core`](api:ruststream::runtime::compio::Core) tells a handler or a hook where it runs: `index()`, `count()` and `is_main()`.
-A hook that does one-time work acts on core 0 and lets the other cores reuse the result.
+[`Core`](api:ruststream::runtime::compio::Core) tells a handler where it runs: `index()`, `count()` and `is_main()`.
+Lifecycle hooks run once, on core 0.
