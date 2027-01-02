@@ -136,7 +136,7 @@ export const CRATE_TABS: CrateTab[] = [CORE, ...BROKERS].map((broker) => ({
 }));
 
 const REPO = 'https://github.com/powersemmi/';
-const PAGE = '/blob/main/docs/benchmarks.md';
+const PAGE = '/blob/main/docs/architecture/benchmarks/index.md';
 // Schema 2 added the `code` section and schema 3 reports each loop as three rounds. A future
 // revision may reorder or retype fields, and rendering it as one of these would print wrong
 // numbers rather than none.
