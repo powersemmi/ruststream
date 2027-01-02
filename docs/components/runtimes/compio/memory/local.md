@@ -34,7 +34,7 @@ import TabItem from '@theme/TabItem';
 ## The differences
 
 The bus lives in `ruststream::memory::local` and comes with the `memory` and `compio` features.
-A compio service uses it with the `tokio` feature on as well.
+It does not need the `tokio` feature, and it works the same when `tokio` is on.
 
 `LocalMemoryBroker::<N>::new()` builds it: each subscription holds `N` messages, waiting or in hand.
 A publish to a full subscription fails with `LocalMemoryError::Full`.
