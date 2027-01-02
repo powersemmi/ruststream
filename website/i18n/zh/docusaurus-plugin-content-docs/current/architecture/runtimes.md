@@ -5,25 +5,8 @@ description: "服务只写一次，可以在 tokio、compio 或 embassy 上运�
 
 # 运行时
 
-服务只写一次，处理器和挂载链都相同。它在三种运行器之一上运行：tokio 上的多线程运行器、每个核心一个运行时的 compio 运行器，或用于设备的 embassy 上的单任务运行器。
+服务只写一次，处理器和挂载链都相同。它在[三种运行器](../components/runtimes/index.md)之一上运行：tokio 上的多线程运行器、每个核心一个运行时的 compio 运行器，或用于设备的 embassy 上的单任务运行器。
 门面 crate 为每种运行器提供一个 feature：`tokio`、`compio` 和 `embassy`。它们可以叠加，`tokio` 可以与另外两个中的任何一个同时启用。
-
-```toml
-# 服务器：tokio 在默认 feature 中。
-ruststream = "0.8"
-
-# 每个核心一个单线程运行时的服务器，内核支持时使用 io_uring。
-ruststream = { version = "0.8", default-features = false, features = ["compio", "memory", "macros", "json"] }
-
-# 有堆、没有操作系统的设备：只用 embassy，构建中不会出现 tokio。
-ruststream = { version = "0.8", default-features = false, features = ["embassy", "macros", "json"] }
-
-# 没有堆的设备：构建在启动时和处理每条消息时都不分配内存。
-ruststream = { version = "0.8", default-features = false, features = ["embassy", "memory", "macros", "postcard"] }
-
-# 运行在 tokio 上的 broker crate，它关闭默认 feature。
-ruststream = { version = "0.8", default-features = false, features = ["tokio"] }
-```
 
 ## 由应用选择运行器
 
@@ -51,11 +34,7 @@ broker 的选项步骤以 `PublishSink<Options = ..>` 为界，在任一运行�
 
 ## 各运行器提供的能力
 
-tokio 运行器提供 `workers(n)`、`threads(n)` 和 `by_key`、信号处理、优雅关闭、健康状态、指标、OpenTelemetry 和 CLI。
-compio 运行器提供按核心放置的 `workers(n)`、`threads(n)` 和 `by_key`，告诉处理器自己在哪个核心上运行的 `Core`，信号处理、优雅关闭、健康状态，以及经由 `run_main` 的 `asyncapi gen`。
-核心 0 接收所有订阅，`threads(n)` 挂载从核心 1 起独占 `n` 个核心。
-组件页面[Compio 运行时](../components/runtimes/compio/index.md)展示了一个服务，[放置](../components/runtimes/compio/subscribers/dispatch/threads.md)页面说明订阅在哪个核心上运行。
-embassy 运行器提供固定数量的 worker（`.pool::<N>()` 和 `.keyed::<N>()`）、容量在挂载处声明的重试存储（`.retry_capacity::<CAP>()`）、存放被拒绝发布的消息的位置（`.refusal_capacity::<N>()`）、确认之后运行的后续任务，以及通过 `Control` 和 `Health` 进行的关闭与健康状态。
+tokio 运行器面向服务器，compio 运行器面向需要 `io_uring` 和每核一个运行时的 Linux 服务，embassy 运行器面向设备，[选择运行时](../components/runtimes/index.md)页面对三者作了比较。
 某个运行器没有提供的条目，在它上面使用就是编译错误。
 
 当延迟重试发现 embassy 的存储已满时，副本无处等待。
@@ -70,18 +49,7 @@ embassy 运行器有两种构建形态，一次构建只含其中一种。
 `tokio`、`json`、`cbor` 和 `msgpack` 会打开 `alloc`，依赖图中任何请求它的 crate 也会：feature 只会叠加，打开了 `alloc` 的依赖图整体都是带堆的形态。
 
 两种形态下服务的写法相同：`#[subscriber]`、`#[ruststream::app(runtime = embassy)]`、`.then`、`.error`、`Out` 槽位和类型化头部。
-不同的是那些大小原本由堆决定的部分：
-
-| 部分 | 有 `alloc` | 无 `alloc` |
-|---|---|---|
-| 消息的头部 | `HeaderMap`，由 `OutgoingMessage` 持有 | `FixedHeaders`：8 个条目和 256 字节，装满后 `insert` 返回错误；`OutgoingMessage` 在构建它的地方借用它 |
-| 编解码器 | `Codec`：`json`、`cbor`、`msgpack` | `SliceCodec`：`postcard` 和 `json-core`，编码到切片中 |
-| 后续任务（`and_after`、`.then`、`.error`） | 放在堆上 | 放在 128 字节的空间里；更大的捕获无法编译 |
-| `.error` 读取的失败信息 | 按值传入 | 从订阅的固定缓冲区借用 |
-| `ctx.after(..)` | 登记 | 返回 `Result`，因为一次投递只有四个登记名额 |
-| 批 | 结果的 `Vec` | 最多 16 条，在挂载处用 `.batch::<N>()` 指定；结果放在 `Outcomes<HandlerOutcome, N>` 中，重试、回复和 `Out` 槽位的行为与有 `alloc` 时一致 |
-| 本地总线 | `LocalMemoryBroker::new()` | 由开发板声明为 `static` 的 `LocalMemoryBus` |
-| 应用选定的日志器 | `TracingLogger`、`LogLogger` 或 `DefmtLogger` | `LogLogger` 或 `DefmtLogger`，取决于启用了哪个 feature |
+不同的是那些大小原本由堆决定的部分，[无堆构建](../components/runtimes/embassy/without-a-heap.md)页面逐一列出。
 
 形态由构建选定，所以处理器不会按它分支。
 带堆形态的类型在固定形态中无法解析，超出的容量是点名该容量的编译错误。
@@ -89,8 +57,4 @@ embassy 运行器有两种构建形态，一次构建只含其中一种。
 
 ## 测试
 
-`TestApp` 运行 tokio 应用，`testing::compio::TestApp` 在测试自己的 compio 运行时上用运行器的虚拟时钟运行 compio 应用，`testing::embedded::TestApp` 在主机上用 embassy-time 的模拟时钟运行嵌入式应用。
-启用 `testing` 和相应运行器的 feature 时，它们同时位于门面中。
-参见[测试 compio 应用](../components/runtimes/compio/application/testing.md)。
-启用 `testing` 时，嵌入式应用注册的每个 broker 都实现进程内模式 `InProcess`。
-嵌入式的 `TestApp` 跟随构建的形态：没有 `alloc` 时它驱动固定形态，测试程序可以装上一个对框架的任何内存分配都报错的分配器。
+`TestApp` 运行 [tokio 应用](../components/application/testing/index.md)，`testing::compio::TestApp` 运行 [compio 应用](../components/runtimes/compio/application/testing.md)，`testing::embedded::TestApp` 在主机上运行[嵌入式应用](../components/runtimes/embassy/application/testing.md)。

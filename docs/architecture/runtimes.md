@@ -5,25 +5,8 @@ description: "A service is written once and runs on tokio, on compio or on embas
 
 # Runtimes
 
-A service is written once, with the same handlers and the same mount chain, and it runs on one of three runners: the multi-thread runner on tokio, the runner on compio with one runtime per core, or the one-task runner on embassy for a device.
+A service is written once, with the same handlers and the same mount chain, and it runs on one of [three runners](../components/runtimes/index.md): the multi-thread runner on tokio, the runner on compio with one runtime per core, or the one-task runner on embassy for a device.
 The facade has a feature for each, `tokio`, `compio` and `embassy`, and they add up: a build can enable `tokio` beside either of the others.
-
-```toml
-# A server: tokio is in the default features.
-ruststream = "0.8"
-
-# A server with one single-threaded runtime per core, on io_uring where the kernel has it.
-ruststream = { version = "0.8", default-features = false, features = ["compio", "memory", "macros", "json"] }
-
-# A device with a heap and no operating system: embassy alone, tokio never enters the build.
-ruststream = { version = "0.8", default-features = false, features = ["embassy", "macros", "json"] }
-
-# A device with no heap: the build allocates nothing, at startup or per message.
-ruststream = { version = "0.8", default-features = false, features = ["embassy", "memory", "macros", "postcard"] }
-
-# A broker crate on tokio, which turns the defaults off.
-ruststream = { version = "0.8", default-features = false, features = ["tokio"] }
-```
 
 ## The app picks the runner
 
@@ -51,11 +34,7 @@ A build with `embassy` beside `tokio` or `compio` takes the stricter bound: a br
 
 ## What each runner offers
 
-The tokio runner offers `workers(n)`, `threads(n)` and `by_key`, the signals, graceful shutdown, health, metrics, OpenTelemetry and the CLI.
-The compio runner offers `workers(n)`, `threads(n)` and `by_key` placed across the cores, `Core` to tell a handler where it runs, the signals, graceful shutdown, health and `asyncapi gen` through `run_main`.
-Core 0 receives every subscription, and a `threads(n)` mount holds `n` cores of its own from core 1 up.
-The component page [Compio runtime](../components/runtimes/compio/index.md) shows a service, and [Placement](../components/runtimes/compio/subscribers/dispatch/threads.md) says which core runs a subscription.
-The embassy runner offers constant-count workers (`.pool::<N>()` and `.keyed::<N>()`), a retry store with a capacity declared at the mount site (`.retry_capacity::<CAP>()`), places for the messages of refused publishes (`.refusal_capacity::<N>()`), continuations after the settlement, and shutdown and health through `Control` and `Health`.
+The tokio runner is for servers, the compio runner for a Linux service that wants `io_uring` and a runtime on each core, and the embassy runner for a device, as [Choosing a runtime](../components/runtimes/index.md) lays out.
 An item a runner does not offer is a compile error on it.
 
 When a delayed retry finds the embassy store full, the copy has nowhere to wait.
@@ -70,18 +49,7 @@ Without it the same runner keeps them in storage of a fixed size and allocates n
 The `tokio`, `json`, `cbor` and `msgpack` features turn `alloc` on, and so does any crate of the dependency graph that asks for it: features add up, and a graph with `alloc` on is the heap form throughout.
 
 A service is written the same way in both forms: `#[subscriber]`, `#[ruststream::app(runtime = embassy)]`, `.then`, `.error`, `Out` slots and typed headers.
-What differs is the form of the parts whose size the heap would decide:
-
-| Part | With `alloc` | Without `alloc` |
-|---|---|---|
-| Headers of a message | `HeaderMap`, which an `OutgoingMessage` owns | `FixedHeaders`: 8 entries and 256 bytes, and `insert` returns an error when it is full; an `OutgoingMessage` borrows it where it was built |
-| Codec | `Codec`: `json`, `cbor`, `msgpack` | `SliceCodec`: `postcard` and `json-core`, which encode into a slice |
-| Continuation (`and_after`, `.then`, `.error`) | boxed | held in a room of 128 bytes; a larger capture does not compile |
-| Failures that `.error` reads | passed by value | borrowed from the subscription's fixed buffer |
-| `ctx.after(..)` | registers | returns a `Result`, because a delivery holds four registrations |
-| Batch | `Vec` of outcomes | a size up to 16, named at the mount with `.batch::<N>()`; the outcomes are `Outcomes<HandlerOutcome, N>`, and retries, replies and `Out` slots work as with `alloc` |
-| Local bus | `LocalMemoryBroker::new()` | a `LocalMemoryBus` that the board declares as a `static` |
-| Logger the app selects | `TracingLogger`, `LogLogger` or `DefmtLogger` | `LogLogger` or `DefmtLogger`, whichever the build enables |
+What differs is the form of the parts whose size the heap would decide, and [Without a heap](../components/runtimes/embassy/without-a-heap.md) lists them.
 
 The form is chosen by the build, so a handler never branches on it.
 A heap type used in the fixed form does not resolve, and a capacity that is exceeded is a compile error that names it.
@@ -89,8 +57,4 @@ The component page [Embedded runtime](../components/runtimes/embassy/index.md) s
 
 ## Testing
 
-`TestApp` runs a tokio app, `testing::compio::TestApp` runs a compio app on the test's own compio runtime with the runner's virtual clock, and `testing::embedded::TestApp` runs an embedded app on the host with embassy-time's mock clock.
-Each is in the facade when `testing` and its runner's feature are on, beside the others.
-See [Testing a compio app](../components/runtimes/compio/application/testing.md).
-With `testing` on, every broker an embedded app registers implements the in-process mode, `InProcess`.
-The embedded `TestApp` follows the form of the build: without `alloc` it drives the fixed form, and a test binary can install an allocator that fails every allocation the framework makes.
+`TestApp` runs a [tokio app](../components/application/testing/index.md), `testing::compio::TestApp` a [compio app](../components/runtimes/compio/application/testing.md), and `testing::embedded::TestApp` an [embedded app](../components/runtimes/embassy/application/testing.md) on the host.
