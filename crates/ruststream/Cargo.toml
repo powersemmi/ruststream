@@ -310,6 +310,10 @@ path = "examples/manual/compio_runtime.rs"
 required-features = ["compio", "testing", "memory", "json"]
 
 [[example]]
+name = "compio_running"
+required-features = ["compio", "testing", "macros", "memory", "json"]
+
+[[example]]
 name = "memory_broker"
 required-features = ["testing", "macros", "memory", "json"]
 
