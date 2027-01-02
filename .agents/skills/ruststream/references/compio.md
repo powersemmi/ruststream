@@ -6,7 +6,7 @@ without `cores` it runs on every core the process may use. Component pages:
 [Choosing a runtime](https://powersemmi.github.io/ruststream/latest/components/runtimes/),
 [Compio runtime](https://powersemmi.github.io/ruststream/latest/components/runtimes/compio/),
 [Running a compio app](https://powersemmi.github.io/ruststream/latest/components/runtimes/compio/application/running/),
-[Placement](https://powersemmi.github.io/ruststream/latest/components/runtimes/compio/subscribers/dispatch/threads/),
+[Threads on compio](https://powersemmi.github.io/ruststream/latest/components/runtimes/compio/subscribers/dispatch/threads/),
 [Local memory broker on compio](https://powersemmi.github.io/ruststream/latest/components/runtimes/compio/memory/local/) and
 [Testing a compio app](https://powersemmi.github.io/ruststream/latest/components/runtimes/compio/application/testing/).
 
