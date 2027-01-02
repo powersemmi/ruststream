@@ -1,28 +1,33 @@
 ---
 sidebar_position: 3
 title: Local memory broker
-description: "LocalMemoryBroker is the in-process bus of the embassy runtime: a queue between the parts of one firmware, with types that are not Send on embassy alone."
+description: "LocalMemoryBroker is the in-process bus of a device: a queue between the parts of one firmware, sized when the board declares it."
 ---
 
 # Local memory broker
 
-`LocalMemoryBroker` is the in-process bus of the embassy runtime: a queue between the parts of one firmware, with types that are not `Send` on embassy alone.
+`LocalMemoryBroker` is the in-process bus of a device: a queue between the parts of one firmware.
 
-It lives in `ruststream::memory::local`, comes with the `memory` and `embassy` features, and reads no clock.
+[The memory broker](../../../memory/index.md) is the bus of a server.
 
 ## Example
 
-The bus of a device with no heap, and a service mounted on it:
+The board declares the bus as a `static`:
 
 ```rust reference="crates/ruststream/tests/doc_device.rs#bus"
 ```
 
+A service mounted on it:
+
 ```rust reference="crates/ruststream/tests/doc_device.rs#service"
 ```
 
-Both forms of the broker take `MESSAGES`, which has no default.
-With `alloc` it is the broker's only number: `LocalMemoryBroker::<4>::new()`.
+## The differences
+
+The bus lives in `ruststream::memory::local`, comes with the `memory` and `embassy` features, and reads no clock.
+
 Without `alloc` the board declares a `static` `LocalMemoryBus<MESSAGES, PAYLOAD, SUBSCRIPTIONS>` and passes it as `LocalMemoryBroker::new(&BUS)`.
+With `alloc` the broker takes `MESSAGES` alone: `LocalMemoryBroker::<4>::new()`.
 
 | Number | Meaning | Default without `alloc` |
 |---|---|---|
@@ -37,5 +42,3 @@ A subscription receives what is published after it opened, and a bus that was sh
 
 The binary supplies the `critical-section` implementation.
 On a core without compare-and-swap, such as a Cortex-M0+, it also gives `portable-atomic` its `critical-section` feature.
-
-The [Embedded runtime](../index.md) page teaches the service, and the [embedded `TestApp`](../application/testing.md) tests it.

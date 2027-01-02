@@ -8,9 +8,7 @@ description: "On a device without a heap a batch handler takes a slice, and the 
 
 On a device without a heap a batch handler takes a slice, and the mount names how many messages it holds, from 1 to 16.
 
-With a heap the size has no such limit, and a [batch handler](../../../subscribers/batches.md) is written as on a server: `batch(n)`, with a `Vec` in place of `Outcomes`.
-
-The messages deserialize themselves, are decoded by the mount's codec, or are values the subscription already carries.
+[Batches](../../../subscribers/batches.md) describes them on tokio, and a device with a heap writes them the same way.
 
 ## Example
 
@@ -21,38 +19,35 @@ The messages deserialize themselves, are decoded by the mount's codec, or are va
 
 ## One outcome per message
 
-Return `Outcomes<HandlerOutcome, N>` to settle each message on its own, one entry per message in the order of the slice, with `N` the size the mount names.
+Return `Outcomes<HandlerOutcome, N>`, one entry per message in the order of the slice, with `N` the size of the mount.
 
 ```rust reference="crates/ruststream/tests/doc_device.rs#batch-each"
 ```
 
-An outcome for one element carries its own `.then` and `.error`.
-The continuations of the elements run one after another, in the order of the batch.
+Each element carries its own `.then` and `.error`, and their continuations run one after another.
 
 ## Retries and dead letters
 
-`retry_after` and dead letters work for each element, with one outcome for the batch or one per message.
+`retry_after` and dead letters work for each element.
 
 ```rust reference="crates/ruststream/tests/doc_device.rs#batch-retry"
 ```
 
-A batch mount takes `.retry_capacity::<CAP>()`, `.max_attempts(n).dead_letter(..)` and `.out_retry(..)`.
-The retry store keeps one record for each element a batch retries at once, so `CAP` is at least `N`.
+The retry store keeps one record for each element retried at once, so `.retry_capacity::<CAP>()` is at least `N`.
 
-With an `.error` on the outcome for the whole batch, a second such batch waits until the first has run its closure.
+An `.error` on the outcome for the whole batch holds back a second such batch until the closure has run.
 With `retry_after` it waits for the whole delay of the first batch's copies.
 
 ## Replies
 
-A handler mounted with `reply` returns `Outcomes<Reply, N>` and publishes one reply for each element, in the order of the slice.
+A handler mounted with `reply` returns `Outcomes<Reply, N>` and publishes one reply for each element.
 
 ```rust reference="crates/ruststream/tests/doc_device.rs#batch-reply"
 ```
 
 The batch is acknowledged even when the bus refuses a reply.
-That reply and the replies behind it are not sent: the `.error` registered on the context receives them, and without one they are lost.
+That reply and those behind it are not sent: the `.error` registered on the context receives them, and without one they are lost.
 
 ## Out slots
 
-A batch handler may publish through `Out` slots instead of replying, as a single-message handler does.
-A slot encodes a typed value with the codec its mount names, or with the default codec of the build.
+A batch handler may publish through `Out` slots, as a single-message handler does.

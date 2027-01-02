@@ -161,7 +161,6 @@ fn an_alarm_goes_through_its_slot() -> Result<(), Box<dyn Error>> {
 }
 // --8<-- [end:out]
 
-// --8<-- [start:on-publish]
 #[test]
 fn a_hook_checks_each_alarm_as_it_goes_out() -> Result<(), Box<dyn Error>> {
     block_on(async {
@@ -183,7 +182,6 @@ fn a_hook_checks_each_alarm_as_it_goes_out() -> Result<(), Box<dyn Error>> {
         Ok(())
     })
 }
-// --8<-- [end:on-publish]
 
 // The deprecated `with_state` still replaces the state until it is removed.
 #[allow(
@@ -216,7 +214,6 @@ fn with_state_replaces_the_apps_state() -> Result<(), Box<dyn Error>> {
     })
 }
 
-// --8<-- [start:other-dependencies]
 #[test]
 fn the_board_alarms_from_the_tests_limit() -> Result<(), Box<dyn Error>> {
     block_on(async {
@@ -240,4 +237,3 @@ fn the_board_alarms_from_the_tests_limit() -> Result<(), Box<dyn Error>> {
         Ok(())
     })
 }
-// --8<-- [end:other-dependencies]

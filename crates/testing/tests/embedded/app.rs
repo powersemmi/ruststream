@@ -483,7 +483,6 @@ fn a_call_hook_runs_in_the_publish_that_caused_the_call() -> Result<(), Box<dyn 
     })
 }
 
-// --8<-- [start:on-publish]
 #[test]
 fn a_slot_publish_hook_runs_in_the_publish_that_caused_it() -> Result<(), Box<dyn Error>> {
     block_on(async {
@@ -505,7 +504,6 @@ fn a_slot_publish_hook_runs_in_the_publish_that_caused_it() -> Result<(), Box<dy
         Ok(())
     })
 }
-// --8<-- [end:on-publish]
 
 #[test]
 fn a_hook_waiting_on_the_clock_finishes_once_it_is_advanced() -> Result<(), Box<dyn Error>> {
@@ -781,7 +779,6 @@ fn tank(bus: Bus, limits: Limits) -> EmbeddedApp<impl Mounts<State = Limits>> {
         .with_broker(bus, |b| b.include(on_tank).out(Alerts, LocalMemoryPublish))
 }
 
-// --8<-- [start:other-dependencies]
 #[test]
 fn the_test_hands_the_app_its_state() -> Result<(), Box<dyn Error>> {
     block_on(async {
@@ -797,7 +794,6 @@ fn the_test_hands_the_app_its_state() -> Result<(), Box<dyn Error>> {
         Ok(())
     })
 }
-// --8<-- [end:other-dependencies]
 
 #[test]
 fn without_a_state_of_its_own_the_test_runs_the_apps() -> Result<(), Box<dyn Error>> {

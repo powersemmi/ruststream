@@ -17,6 +17,14 @@ A mount that keeps two delayed retries waiting:
 ```rust reference="crates/ruststream/tests/doc_device.rs#retry-mount"
 ```
 
+A mount that keeps two places for refused publishes:
+
+```rust reference="crates/ruststream/tests/doc_device.rs#refusal"
+```
+
+A mount keeps one place by default, and a refused publish that finds none still reports its error but loses its message.
+A place is about 700 bytes of the app.
+
 ## Every capacity
 
 | What it sizes | Where it is named | Default | Limit |
