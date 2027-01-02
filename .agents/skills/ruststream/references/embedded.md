@@ -3,7 +3,16 @@
 A device service is written with the same handlers as a server: `#[subscriber]`, `.then`,
 `.error`, `Out` slots and typed headers. The app is built by
 `#[ruststream::app(runtime = embassy)]` as an `EmbeddedApp` and an embassy task, `app::task`,
-that the board's `main` spawns.
+that the board's `main` spawns. Component pages:
+[Embedded runtime](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/),
+[Without a heap](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/without-a-heap/),
+[Capacities](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/capacities/),
+[Running a device app](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/application/running/),
+[Testing an embedded app](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/application/testing/),
+[Workers](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/subscribers/dispatch/workers/),
+[Batches](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/subscribers/batches/),
+[Retries](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/subscribers/messages/retry-after/) and
+[Local memory broker](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/memory/local/).
 
 ## Pick the form of the build
 

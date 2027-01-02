@@ -3,8 +3,11 @@
 A compio service is written with the same handlers as a tokio one: `#[subscriber]`, replies, `Out`
 slots, retries and `workers(n)`. The app is built by `#[ruststream::app(runtime = compio, cores = n)]`;
 without `cores` it runs on every core the process may use. Component pages:
+[Choosing a runtime](https://powersemmi.github.io/ruststream/latest/components/runtimes/),
 [Compio runtime](https://powersemmi.github.io/ruststream/latest/components/runtimes/compio/),
-[Placement](https://powersemmi.github.io/ruststream/latest/components/runtimes/compio/subscribers/dispatch/threads/) and
+[Running a compio app](https://powersemmi.github.io/ruststream/latest/components/runtimes/compio/application/running/),
+[Placement](https://powersemmi.github.io/ruststream/latest/components/runtimes/compio/subscribers/dispatch/threads/),
+[Local memory broker on compio](https://powersemmi.github.io/ruststream/latest/components/runtimes/compio/memory/local/) and
 [Testing a compio app](https://powersemmi.github.io/ruststream/latest/components/runtimes/compio/application/testing/).
 
 ## What the runner does

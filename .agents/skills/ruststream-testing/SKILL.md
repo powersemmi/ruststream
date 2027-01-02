@@ -222,6 +222,7 @@ one core, with the same `start`, `broker::<B>()`,
 `broker_named(label)`, `settle`, `advance` and `out::<M>()`. The test is a
 plain `#[test]` that blocks on `compio::runtime::Runtime::new()?.block_on(..)`. `advance` moves the
 runner's virtual clock, which a handler reads through `ruststream::runtime::compio::time::sleep`.
+Component page: [Testing a compio app](https://powersemmi.github.io/ruststream/latest/components/runtimes/compio/application/testing/).
 See the `ruststream` skill, `references/compio.md`.
 
 ### A device service rides the embedded `TestApp`
@@ -231,7 +232,8 @@ mock clock, and `tb.advance(d)` moves it. It follows the form of the build: with
 drives the fixed form (`FixedHeaders`, slice codecs, the board's `static` bus), and a test binary
 that installs `assert_no_alloc::AllocDisabler` as its global allocator fails on an allocation of
 the framework. A state with a heap type frees it inside the app's poll, so a device test keeps its
-state in `static` counters. See the `ruststream` skill, `references/embedded.md`.
+state in `static` counters. Component page: [Testing an embedded app](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/application/testing/).
+See the `ruststream` skill, `references/embedded.md`.
 
 ## Quick reference
 

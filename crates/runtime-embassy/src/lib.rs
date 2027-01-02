@@ -23,7 +23,15 @@
 //! - [`frames`]: a broker stand-in over an embassy-sync channel, for the runner's host tests.
 //!
 //! How a device service is built is taught on the site's
-//! [embedded runtime page](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/).
+//! [embedded runtime page](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/), and beside it:
+//! [running the app](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/application/running/),
+//! [testing it](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/application/testing/),
+//! [a build without a heap](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/without-a-heap/),
+//! [capacities](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/capacities/),
+//! [workers](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/subscribers/dispatch/workers/),
+//! [batches](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/subscribers/batches/),
+//! [retries](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/subscribers/messages/retry-after/) and
+//! [the local bus](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/memory/local/).
 //!
 
 // The embedded runner runs on one thread; its futures are never sent.

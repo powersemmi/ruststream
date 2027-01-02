@@ -241,7 +241,11 @@ tokio runner and everything above. `compio` provides the compio runner, one runt
 `#[ruststream::app(runtime = compio)]` (`runtime::compio` is its module), and its
 delivery body is the shared one above. `embassy` provides the embedded runner on embassy's executor
 and clock; an app picks it with `#[ruststream::app(runtime = embassy)]`, and the handlers are the
-same for every runner. The embedded runner's items: its application object, `EmbeddedApp`, with the mount steps `MountSteps`, its
+same for every runner. [Choosing a runtime](https://powersemmi.github.io/ruststream/latest/components/runtimes/) sets the three side by side, and the compio
+pages cover [the start of a service](https://powersemmi.github.io/ruststream/latest/components/runtimes/compio/),
+[running it](https://powersemmi.github.io/ruststream/latest/components/runtimes/compio/application/running/) and
+[placement](https://powersemmi.github.io/ruststream/latest/components/runtimes/compio/subscribers/dispatch/threads/).
+The embedded runner's items: its application object, `EmbeddedApp`, with the mount steps `MountSteps`, its
 shutdown and health, `Control`, `Health` and `Stopping`, and its clock, `EmbassyClock`, are
 re-exported in this module. A delayed retry waits in a store the mount sizes with
 `retry_capacity`; a retry that finds the store full is a failed publish like any other, with its
@@ -261,8 +265,9 @@ their fixed form: `FixedHeaders` for the headers, slice codecs for the payloads,
 room of 128 bytes, a `Result` from `ctx.after(..)`, and a batch size named with `.batch::<N>()`.
 The [Embedded runtime](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/)
 page shows a device service in the fixed form.
-Its pages list
+The pages beside it cover [a build without a heap](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/without-a-heap/) and
 [every capacity](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/capacities/),
-and cover
+[running the app](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/application/running/),
+[workers](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/subscribers/dispatch/workers/),
 [retries](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/subscribers/messages/retry-after/)
 and [batches](https://powersemmi.github.io/ruststream/latest/components/runtimes/embassy/subscribers/batches/).
