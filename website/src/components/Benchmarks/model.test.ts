@@ -10,6 +10,7 @@ import {
   codePanels,
   codeRows,
   comparisonGroups,
+  detailsUrl,
   niceAxis,
   machineLine,
   overheadCell,
@@ -488,5 +489,13 @@ describe('the tabs of the results', () => {
     expect(content.comparison).toEqual([]);
     expect(content.code).toBeNull();
     expect(content.pending).toBe('No results published yet: Kafka.');
+  });
+});
+
+describe('detailsUrl', () => {
+  it('points at the benchmarks page of the crate on main', () => {
+    expect(detailsUrl(BROKERS[0]!)).toBe(
+      'https://github.com/powersemmi/ruststream-nats/blob/main/docs/architecture/benchmarks/index.md',
+    );
   });
 });
