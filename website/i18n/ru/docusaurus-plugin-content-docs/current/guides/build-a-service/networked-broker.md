@@ -74,7 +74,7 @@ fn main() -> ExitCode {
 Остальные файлы меняются в двух местах.
 Каждый импортирует `ruststream_nats::prelude::*` вместо `ruststream::memory::prelude::*`.
 Каждый роутер возвращает `RouterDef<NatsBroker, Shop<G>>`, а `shop` принимает брокер типа `NatsBroker`.
-Кодеки, слоты, ограничение попыток и тема недоставленных сообщений остаются прежними.
+Кодеки, слоты, ограничение повторов и тема недоставленных сообщений остаются прежними.
 `http.rs` так же получает токен издателя через `NatsBroker::new(..).bindable()`.
 Его функция `serve` принимает `ruststream_nats::NatsPublisher` вместо `MemoryPublisher`.
 
@@ -105,6 +105,6 @@ cargo run -- run
 
 В Core NATS имя темы - это субъект.
 Core NATS не хранит сообщения: сообщение, опубликованное, когда никто не подписан, пропадает, а у доставки нет подтверждения.
-`retry` и `retry_after` публикуют копию обратно в субъект, а ограничение попыток считает эти копии.
+`retry` и `retry_after` публикуют копию обратно в субъект, а ограничение повторов считает эти копии.
 Если сообщения темы должны пережить перезапуск, подписка читает вместо субъекта стрим JetStream: [`JetStreamSubject`](https://docs.rs/ruststream-nats/latest/ruststream_nats/struct.JetStreamSubject.html) в атрибуте и долговременный консьюмер.
 Пример крейта [`nats_jetstream`](https://github.com/powersemmi/ruststream-nats/blob/main/crates/ruststream-nats/examples/nats_jetstream.rs) показывает такую подписку, а [`nats_retry`](https://github.com/powersemmi/ruststream-nats/blob/main/crates/ruststream-nats/examples/nats_retry.rs) - как переобрабатывает сообщения подписка каждого вида.

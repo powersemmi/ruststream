@@ -68,12 +68,13 @@ impl SubscriptionSource<ConnectedMemoryBroker> for MovedQueue {
         self,
         connected: &ConnectedMemoryBroker,
     ) -> Result<MovedSubscriber, MemoryError> {
-        // A dead-letter policy of this kind takes the cap and the destination together.
+        // A dead-letter policy of this kind takes a delivery limit, with the first delivery in it,
+        // and the destination together.
         let rule = self
             .declared
-            .max_attempts()
+            .max_retries()
             .zip(self.declared.dead_letter())
-            .map(|(cap, dead)| (u64::from(cap), dead.to_owned()));
+            .map(|(retries, dead)| (u64::from(retries) + 1, dead.to_owned()));
         Ok(MovedSubscriber {
             inner: connected.subscribe(self.name).await?,
             publisher: connected.publisher(),
@@ -140,11 +141,11 @@ impl Settle for MovedMessage {
     /// instead of bringing it back.
     async fn nack(self, requeue: bool) -> Result<(), AckError> {
         if requeue
-            && let Some((cap, dead)) = &self.rule
+            && let Some((limit, dead)) = &self.rule
             && self
                 .inner
                 .redelivery_count()
-                .is_some_and(|count| count >= *cap)
+                .is_some_and(|count| count >= *limit)
         {
             self.publisher
                 .send(
@@ -202,7 +203,7 @@ async fn a_spent_delivery_is_moved_without_a_dropped_delay_warning() {
         .logger(TracingLogger)
         .with_broker(MemoryBroker::new(), |b| {
             b.include(not_ready)
-                .max_attempts(1)
+                .max_retries(0)
                 .dead_letter("orders.dead")
         });
     let tb = TestApp::start(app).await.expect("startup failed");
@@ -239,7 +240,7 @@ async fn a_delivery_with_attempts_left_warns_that_its_delay_is_dropped() {
         .on_startup(async move |()| Ok::<_, Infallible>(deliveries))
         .with_broker(MemoryBroker::new(), |b| {
             b.include(ready_on_return)
-                .max_attempts(2)
+                .max_retries(1)
                 .dead_letter("invoices.dead")
         });
     let tb = TestApp::start(app).await.expect("startup failed");

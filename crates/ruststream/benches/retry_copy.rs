@@ -50,7 +50,7 @@ impl Retrying {
 ///
 /// Reading the retry count off the delivery would be the natural way to write this, and it does
 /// not work here: the in-memory broker redelivers natively (`nack_after`) and counts nothing, so
-/// neither the framework's retry header nor a `max_attempts` cap ever sees the redelivery.
+/// neither the framework's retry header nor a `max_retries` cap ever sees the redelivery.
 #[subscriber("orders")]
 async fn consume(order: &Order, ctx: &mut Context<'_, (), Retrying>) -> HandlerOutcome {
     black_box((order.id, order.quantity));

@@ -464,7 +464,7 @@ impl<Log: LogMode> IncomingMessage for MemoryMessage<Log> {
             .map_or_else(|| EMPTY.get_or_init(HeaderMap::new), |d| &d.shared.headers)
     }
 
-    /// This broker counts what it delivers, so a registration's `max_attempts(..)` is spent on
+    /// This broker counts what it delivers, so a registration's `max_retries(..)` is spent on
     /// its own requeues and delayed redeliveries rather than only on the copies the runtime
     /// publishes. The first delivery of a message answers one.
     fn redelivery_count(&self) -> Option<u64> {

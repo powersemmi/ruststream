@@ -34,7 +34,7 @@ const RETRIES: [Retry; 3] = [Retry::Immediate, Retry::Delayed, Retry::Immediate]
 /// What a descriptor that declares [`Counted`](ruststream_core::Counted) promises.
 ///
 /// The broker counts the deliveries of one message itself, through an immediate retry and through a
-/// delayed one, so a registration's `max_attempts(..)` holds with nothing on the message.
+/// delayed one, so a registration's `max_retries(..)` holds with nothing on the message.
 ///
 /// The check publishes one message, without headers, to the name the descriptor was built from.
 /// Its first delivery must report a

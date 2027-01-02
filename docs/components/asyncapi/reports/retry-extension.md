@@ -2,7 +2,7 @@
 title: Retry in AsyncAPI
 sidebar_label: Retry
 sidebar_position: 5
-description: "The attempt cap and the dead-letter destination of a registration appear on its receive operation as the x-ruststream-retry extension."
+description: "The retry cap and the dead-letter destination of a registration appear on its receive operation as the x-ruststream-retry extension."
 ---
 
 import Tabs from '@theme/Tabs';
@@ -10,10 +10,11 @@ import TabItem from '@theme/TabItem';
 
 # Retry
 
-The attempt cap and the dead-letter destination of a registration appear on its `receive` operation as the `x-ruststream-retry` extension.
+The retry cap and the dead-letter destination of a registration appear on its `receive` operation as the `x-ruststream-retry` extension.
 
-[`max_attempts(n)`](../../subscribers/retry-cap/index.md) is `maxAttempts`, and `dead_letter(name)` is `deadLetter`.
-AsyncAPI has a field for neither: a binding models a dead-letter queue only for SQS and SNS, and nothing models an attempt cap.
+[`max_retries(n)`](../../subscribers/retry-cap/index.md) is `maxRetries`, and `dead_letter(name)` is `deadLetter`.
+A `dead_letter(..)` alone allows no retry, so it reads as `maxRetries: 0`.
+AsyncAPI has a field for neither: a binding models a dead-letter queue only for SQS and SNS, and nothing models a retry cap.
 So the document carries them as an [extension](api:ruststream::asyncapi::RetryExtension) of the operation.
 The dead-letter destination is a channel of its own, with a `send` operation, since the registration publishes there.
 Retry copies sent to a named destination add `retryDestination`, with its channel (see [Retry slot](../../subscribers/retry-destination.md)).

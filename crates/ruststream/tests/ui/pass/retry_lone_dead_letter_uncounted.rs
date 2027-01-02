@@ -1,4 +1,4 @@
-//! A lone `dead_letter(..)` allows one attempt, so nothing counts and nothing has to: it mounts on
+//! A lone `dead_letter(..)` allows no retry, so nothing counts and nothing has to: it mounts on
 //! a subscription that reads the payload alone and through a publisher that writes it alone.
 
 use ruststream::runtime::{AppInfo, HandlerOutcome, Router, RustStream};

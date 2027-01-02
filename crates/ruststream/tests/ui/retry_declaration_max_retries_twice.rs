@@ -14,11 +14,11 @@ async fn reconcile(order: &Order) -> HandlerOutcome {
     HandlerOutcome::ack()
 }
 
-// A registration caps its deliveries once: the second `max_attempts(..)` has nothing to declare.
+// A registration caps its retries once: the second `max_retries(..)` has nothing to declare.
 fn main() {
     RustStream::new(AppInfo::new("app", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
         b.include(reconcile)
-            .max_attempts(3)
-            .max_attempts(5)
+            .max_retries(2)
+            .max_retries(4)
     });
 }

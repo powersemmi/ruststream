@@ -48,7 +48,7 @@ async fn the_cap_dead_letters_under_the_declared_name() {
             b.include_router(
                 Router::<MemoryBroker>::new()
                     .include(never_ready_later)
-                    .max_attempts(3)
+                    .max_retries(2)
                     .dead_letter("gauges.dead")
                     .out_retry(MemoryPublish)
                     .transform(ToOriginalTopic)

@@ -170,7 +170,7 @@ impl Subscribe for ConnectedBus<Mapped> {
         name: &str,
         declaration: &RetryDeclaration,
     ) -> Result<(), DeclareRetryError> {
-        if declaration.max_attempts().is_none() || declaration.dead_letter().is_none() {
+        if declaration.max_retries().is_none() || declaration.dead_letter().is_none() {
             return Err(DeclareRetryError::Broker(Box::new(io::Error::other(
                 format!("subscription `{name}` needs the cap and the destination together"),
             ))));
@@ -205,7 +205,7 @@ async fn a_declaration_a_bare_name_carries_nowhere_refuses_to_start() {
     let declared = Declared::default();
     let app = RustStream::new(AppInfo::new("declared", "0.1.0"))
         .with_broker(Bus::<Moved>::new(&declared), |b| {
-            b.include(moved).max_attempts(3).dead_letter("orders.dead")
+            b.include(moved).max_retries(2).dead_letter("orders.dead")
         });
 
     let failed = TestApp::start(app)
@@ -234,14 +234,14 @@ async fn a_broker_that_maps_a_bare_name_takes_both_halves() {
     let declared = Declared::default();
     let app = RustStream::new(AppInfo::new("declared", "0.1.0"))
         .with_broker(Bus::<Mapped>::new(&declared), |b| {
-            b.include(moved).max_attempts(5).dead_letter("orders.dead")
+            b.include(moved).max_retries(4).dead_letter("orders.dead")
         });
     let _tb = TestApp::start(app).await.expect("startup failed");
 
     let recorded = declared.lock().expect("declaration mutex poisoned").clone();
     assert_eq!(recorded.len(), 1, "{recorded:?}");
     assert_eq!(recorded[0].0, "orders-workers");
-    assert_eq!(recorded[0].1.max_attempts(), Some(5));
+    assert_eq!(recorded[0].1.max_retries(), Some(4));
     assert_eq!(recorded[0].1.dead_letter(), Some("orders.dead"));
 }
 
@@ -252,7 +252,7 @@ async fn a_broker_that_refuses_half_a_declaration_refuses_to_start() {
     let declared = Declared::default();
     let app = RustStream::new(AppInfo::new("declared", "0.1.0"))
         .with_broker(Bus::<Mapped>::new(&declared), |b| {
-            b.include(moved).max_attempts(5)
+            b.include(moved).max_retries(4)
         });
 
     let failed = TestApp::start(app)
@@ -276,7 +276,7 @@ async fn a_bare_name_on_an_unaddressed_broker_declares_with_a_named_destination(
         Bus::<Unaddressed>::new(&declared),
         |b| {
             b.include(refused)
-                .max_attempts(1)
+                .max_retries(0)
                 .dead_letter("orders.dead")
                 .out_retry(BusPublish)
                 .to("orders.retry")

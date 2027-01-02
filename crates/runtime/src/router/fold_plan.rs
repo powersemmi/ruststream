@@ -568,7 +568,7 @@ pub(super) fn tell_kept_left_out<Path: CopyPublisher>(
     }
 }
 
-/// Refuses a registration that allows a second attempt which nothing counts, where its copies wait
+/// Refuses a registration that allows a retry which nothing counts, where its copies wait
 /// in the mount's store. Asked once the subscription is open: a broker may learn the
 /// envelope of a name by subscribing.
 ///

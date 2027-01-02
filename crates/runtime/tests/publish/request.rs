@@ -1016,7 +1016,7 @@ async fn the_mount_site_names_the_codec_of_the_responses() -> Result<(), Box<dyn
     reads_cbor(layered.with_broker(MemoryBroker::new(), |b| {
         b.include_router(quotes())
             .include(price_wherever)
-            .max_attempts(3)
+            .max_retries(2)
             .out_retry(Publish)
             .out(Pricing, Request)
             .response_codec(CborCodec)

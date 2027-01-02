@@ -1,4 +1,4 @@
-//! `max_attempts` and `dead_letter` on the embedded runner: a device service whose handler
+//! `max_retries` and `dead_letter` on the embedded runner: a device service whose handler
 //! always asks for a retry, until the cap sends the delivery to the dead-letter destination
 //! through the mount's store.
 //!
@@ -79,7 +79,7 @@ fn app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
         b.include(on_dead)
             .include(on_job)
-            .max_attempts(2)
+            .max_retries(1)
             .dead_letter("bus/jobs.dead")
             .out_retry(LocalMemoryPublish)
             .transform(Rename)
@@ -133,7 +133,7 @@ async fn check_dead_letter(spawner: Spawner, stand: &'static Stand) {
         (4, 2),
         "(tries, dead letters) once the wait ends: its copy arrives and spends the cap"
     );
-    passed("max_attempts stops after the cap and sends the delivery to the dead letter");
+    passed("max_retries stops after the cap and sends the delivery to the dead letter");
 }
 
 #[embassy_executor::task]

@@ -21,7 +21,7 @@ async fn on_job(job: &Job<'_>) -> HandlerOutcome {
 fn main() {
     let _app = RustStream::new(AppInfo::new("jobs", "0.1.0")).with_broker(Bus::new(), |b| {
         b.include(on_job)
-            .max_attempts(3)
+            .max_retries(2)
             .out_retry(BarePublish)
     });
 }

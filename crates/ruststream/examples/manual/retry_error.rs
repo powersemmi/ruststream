@@ -135,9 +135,8 @@ mod error_continuation {
             .on_startup(async move |()| Ok::<_, Infallible>(alerts))
             .publish_layer(BrokerDown)
             .with_broker(MemoryBroker::new(), |b| {
-                // The first attempt is the cap, so this retry becomes a dead letter.
+                // A dead letter alone allows no retry, so this retry becomes a dead letter.
                 b.include(subscriber("payments", Reconcile).build())
-                    .max_attempts(1)
                     .dead_letter("payments.dead")
                     .out_retry(Publish)
             })
@@ -320,9 +319,8 @@ mod batch_error {
             .on_startup(async move |()| Ok::<_, Infallible>(lost))
             .publish_layer(BrokerDown)
             .with_broker(broker, |b| {
-                // The first attempt is the cap, so each retry becomes a dead letter.
+                // A dead letter alone allows no retry, so each retry becomes a dead letter.
                 b.include(subscriber("payments", ReconcileAll).batch(2).build())
-                    .max_attempts(1)
                     .dead_letter("payments.dead")
                     .out_retry(Publish)
             })

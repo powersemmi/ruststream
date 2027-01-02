@@ -492,7 +492,7 @@ fn app(bus: Bus, framed: Bus) -> EmbeddedApp<impl Mounts> {
                 .to("bus/named.later")
                 .retry_capacity::<1>()
                 .include(spent)
-                .max_attempts(2)
+                .max_retries(1)
                 .dead_letter("bus/dead")
                 .retry_capacity::<1>()
                 .include(lose)

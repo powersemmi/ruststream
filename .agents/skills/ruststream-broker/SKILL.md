@@ -110,12 +110,12 @@ and the policy is `Default`.
 `impl RedeliveryAddressed<Connected> for MyOptions`, whose async `redelivery_address` answers the
 name a publish uses to reach the subscription again. `BrokerMoves` is for a server that moves
 the delivery itself (a dead-letter exchange, a redrive policy). `declare_retry` hands every
-descriptor the registration's `max_attempts` and `dead_letter` before it subscribes; apply them
-where the server has a mechanism for both.
+descriptor the registration's `max_retries` and `dead_letter` before it subscribes; apply them
+where the server has a mechanism for both. A lone `dead_letter` reads as `max_retries(0)`.
 
-### A cap above one needs a source of the count
+### A cap above zero needs a source of the count
 
-A service's `max_attempts(n)` above one rests on the broker's own count or on a header the
+A service's `max_retries(n)` above zero rests on the broker's own count or on a header the
 subscription reads back. Say which your crate gives:
 
 - A publisher without headers declares `type Payload = Bare<Take>` or `Bare<Lend>`. One that picks

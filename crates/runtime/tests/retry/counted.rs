@@ -132,7 +132,7 @@ async fn a_counted_descriptor_retries_and_dead_letters_as_an_addressed_one() {
     let app =
         RustStream::new(AppInfo::new("counted", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(never_ready)
-                .max_attempts(3)
+                .max_retries(2)
                 .dead_letter("parcels.dead")
         });
     let tb = TestApp::start(app).await.expect("startup failed");
@@ -278,18 +278,17 @@ fn retaining() -> MemoryBroker<Retaining> {
 async fn a_wrapping_descriptor_is_refused_in_the_uncounted_mode_of_the_wrapped_one() {
     let info = || AppInfo::new("counted", "0.1.0");
     let buffered = RustStream::new(info())
-        .with_broker(retaining(), |b| b.include(batched.batch(8)).max_attempts(3));
+        .with_broker(retaining(), |b| b.include(batched.batch(8)).max_retries(2));
     let start_at =
-        RustStream::new(info()).with_broker(retaining(), |b| b.include(replayed).max_attempts(3));
+        RustStream::new(info()).with_broker(retaining(), |b| b.include(replayed).max_retries(2));
 
     for (wrapper, app) in [("Buffered", buffered), ("StartAt", start_at)] {
         let error = refusal(app).await;
         assert!(error.contains(FRESH), "{wrapper}: {error}");
     }
 
-    let app = RustStream::new(info()).with_broker(retaining(), |b| {
-        b.include(counting.batch(8)).max_attempts(3)
-    });
+    let app = RustStream::new(info())
+        .with_broker(retaining(), |b| b.include(counting.batch(8)).max_retries(2));
     TestApp::start(app).await.expect("startup failed");
 }
 
@@ -299,11 +298,11 @@ async fn a_cap_on_the_memory_broker_holds_with_no_header_anywhere() {
     let app =
         RustStream::new(AppInfo::new("counted", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(not_yet)
-                .max_attempts(3)
+                .max_retries(2)
                 .dead_letter("bins.now.dead")
                 .out_retry(BarePublish)
                 .include(not_yet_later)
-                .max_attempts(3)
+                .max_retries(2)
                 .dead_letter("bins.later.dead")
                 .out_retry(BarePublish)
         });

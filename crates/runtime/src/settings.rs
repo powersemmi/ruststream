@@ -806,7 +806,7 @@ pub trait SubscriberSettings<Mk = AsDeclared>: IntoDeclared<Mk> {
     /// past it does not compile. The rest is as the build with `alloc` has it: the broker builds
     /// the batch, and a batch body (`&[T]` and friends) mounts only after this step.
     ///
-    /// On the embedded runner the mount then takes `retry_capacity`, `max_attempts` with
+    /// On the embedded runner the mount then takes `retry_capacity`, `max_retries` with
     /// `dead_letter`, and `out_retry`, and the body returns its outcomes as `Outcomes<_, SIZE>`.
     #[cfg(not(ruststream_alloc))]
     fn batch<const SIZE: usize>(

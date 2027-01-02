@@ -13,8 +13,8 @@ import TabItem from '@theme/TabItem';
 Every delivery ends in one [outcome](../../components/subscribers/messages/handler-outcome.md).
 [`ack`](api:ruststream::runtime::HandlerOutcome::ack) finishes it, [`drop`](api:ruststream::runtime::HandlerOutcome::drop) discards it, and [`retry`](api:ruststream::runtime::HandlerOutcome::retry) asks the broker to deliver it again.
 [`retry_after`](../../components/subscribers/messages/retry-after.md) delivers it again after a delay, without holding up the deliveries behind it.
-A retry that never succeeds would come back forever, so the mount site caps the attempts.
-Past the [cap](../../components/subscribers/retry-cap/index.md), the delivery goes to a dead-letter topic, where an operator or another service can look at it.
+A retry that never succeeds would come back forever, so the mount site caps the retries.
+When no retry is left under the [cap](../../components/subscribers/retry-cap/index.md), the delivery goes to a dead-letter topic, where an operator or another service can look at it.
 
 ## The subscriber
 
@@ -41,8 +41,8 @@ The provider's client comes from the app's state, which chapter 7 opens.
 
 ## The cap and the dead-letter topic
 
-[`max_attempts`](api:ruststream::runtime::RouterWith::max_attempts) counts every delivery of one message, the first included.
-The fifth delivery is not retried: [`dead_letter`](api:ruststream::runtime::RouterWith::dead_letter) publishes it to `payments.dead`, payload and headers as they arrived.
+[`max_retries(4)`](api:ruststream::runtime::RouterWith::max_retries) allows four retries of one message on top of its first delivery.
+The fifth delivery has no retry left: [`dead_letter`](api:ruststream::runtime::RouterWith::dead_letter) publishes it to `payments.dead`, payload and headers as they arrived.
 The router decodes the requests as CBOR and encodes the reply the same way.
 
 <Tabs groupId="api">

@@ -1,8 +1,8 @@
-//! The two declaration steps of a mount chain: `max_attempts(n)` and `dead_letter(name)`.
+//! The two declaration steps of a mount chain: `max_retries(n)` and `dead_letter(name)`.
 //!
-//! They are the registration's own statement about its retries - how many deliveries one message
-//! gets, and where it goes when they run out - and they are the same two words on every broker.
-//! The declaration reaches the subscription descriptor at startup
+//! They are the registration's own statement about its retries - how many times a failed delivery
+//! is tried again, and where it goes when no retry is left - and they are the same two words on
+//! every broker. The declaration reaches the subscription descriptor at startup
 //! ([`SubscriptionSource::declare_retry`](crate::SubscriptionSource::declare_retry)), so a broker
 //! that applies a delivery limit and a dead-letter destination itself configures its queue with
 //! them; everywhere else the runtime applies them on the retry path.
@@ -98,19 +98,19 @@ pub struct StepTaken;
 /// Whether the chain can still be capped. Machinery; the guidance a mount site reads lives here.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "`max_attempts(..)` has nothing to declare here",
+    message = "`max_retries(..)` has nothing to declare here",
     label = "`{Self}`: the cap was declared already, or the chain has moved past the \
              declaration",
-    note = "a registration declares `max_attempts(n)` once, right after `include(..)` and before \
+    note = "a registration declares `max_retries(n)` once, right after `include(..)` and before \
             `out_retry(policy)`: \
-            `b.include(reconcile).max_attempts(5).dead_letter(\"orders.dead\")`"
+            `b.include(reconcile).max_retries(4).dead_letter(\"orders.dead\")`"
 )]
 pub trait CapOpen {}
 
 impl CapOpen for StepOpen {}
 
-/// Declares how many deliveries one message of this registration gets. Machinery; never named
-/// directly.
+/// Declares how many times a failed delivery of this registration is tried again. Machinery;
+/// never named directly.
 #[doc(hidden)]
 pub trait DeclareCap {
     /// Whether this chain can still be capped; where the guidance lives.
@@ -120,7 +120,7 @@ pub trait DeclareCap {
     type Out;
 
     /// Declares it.
-    fn declare_cap(self, attempts: u32) -> Self::Out;
+    fn declare_cap(self, retries: u32) -> Self::Out;
 }
 
 // The first step of a registration that has declared nothing: wrap what `include` produced.
@@ -128,8 +128,8 @@ impl<Rep, Slots> DeclareCap for (Rep, Slots) {
     type Step = StepOpen;
     type Out = Declaring<Self, Present, Absent>;
 
-    fn declare_cap(self, attempts: u32) -> Self::Out {
-        Declaring::new(self, RetryDeclaration::new().with_max_attempts(attempts))
+    fn declare_cap(self, retries: u32) -> Self::Out {
+        Declaring::new(self, RetryDeclaration::new().with_max_retries(retries))
     }
 }
 
@@ -138,8 +138,8 @@ impl<Under, Dead> DeclareCap for Declaring<Under, Absent, Dead> {
     type Step = StepOpen;
     type Out = Declaring<Under, Present, Dead>;
 
-    fn declare_cap(self, attempts: u32) -> Self::Out {
-        self.declare(|declaration| declaration.with_max_attempts(attempts))
+    fn declare_cap(self, retries: u32) -> Self::Out {
+        self.declare(|declaration| declaration.with_max_retries(retries))
     }
 }
 
@@ -149,7 +149,7 @@ impl<Under, Dead> DeclareCap for Declaring<Under, Present, Dead> {
     type Step = StepTaken;
     type Out = Self;
 
-    fn declare_cap(self, _attempts: u32) -> Self {
+    fn declare_cap(self, _retries: u32) -> Self {
         self
     }
 }
@@ -158,7 +158,7 @@ impl<Under, Attachment, Dest> DeclareCap for Retried<Under, Attachment, Dest> {
     type Step = StepTaken;
     type Out = Self;
 
-    fn declare_cap(self, _attempts: u32) -> Self {
+    fn declare_cap(self, _retries: u32) -> Self {
         self
     }
 }
@@ -172,13 +172,13 @@ impl<Under, Attachment, Dest> DeclareCap for Retried<Under, Attachment, Dest> {
              declaration",
     note = "a registration declares `dead_letter(name)` once, right after `include(..)` and \
             before `out_retry(policy)`: \
-            `b.include(reconcile).max_attempts(5).dead_letter(\"orders.dead\")`"
+            `b.include(reconcile).max_retries(4).dead_letter(\"orders.dead\")`"
 )]
 pub trait DeadLetterOpen {}
 
 impl DeadLetterOpen for StepOpen {}
 
-/// Declares where a delivery of this registration goes once its attempts run out. Machinery;
+/// Declares where a delivery of this registration goes once no retry is left. Machinery;
 /// never named directly.
 #[doc(hidden)]
 pub trait DeclareDeadLetter {

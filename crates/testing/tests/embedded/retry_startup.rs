@@ -106,7 +106,7 @@ async fn on_addressed(job: &Job<'_>) -> HandlerOutcome {
 #[ruststream::app(runtime = embassy)]
 fn declared_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
-        b.include(on_declared).max_attempts(3).retry_capacity::<1>()
+        b.include(on_declared).max_retries(2).retry_capacity::<1>()
     })
 }
 

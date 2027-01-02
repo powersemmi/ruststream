@@ -44,7 +44,7 @@ pub enum OutgoingKind {
     /// The reply of a `reply(..)` registration: the value the handler returns, answering the
     /// delivery it was given.
     Answer,
-    /// The destination a `dead_letter(..)` declaration names: a delivery out of attempts leaves
+    /// The destination a `dead_letter(..)` declaration names: a delivery with no retry left leaves
     /// the service there.
     DeadLetter,
     /// The destination a `.to(name)` after `out_retry(policy)` names: every deferred copy of a
@@ -544,7 +544,7 @@ pub struct HandlerMetadata {
     /// at all ([`Codec::CONTENT_TYPE`](crate::codec::Codec::CONTENT_TYPE)). `None` on the
     /// self-deserializing lane, whose bytes are their own wire format.
     pub content_type: Option<&'static str>,
-    /// What the registration declared about retrying a failed delivery: the attempt cap and the
+    /// What the registration declared about retrying a failed delivery: the retry cap and the
     /// dead-letter destination. Empty unless the mount site declared one.
     pub retry: RetryDeclaration,
     /// What the subscription descriptor adds to the generated document at each level. Empty

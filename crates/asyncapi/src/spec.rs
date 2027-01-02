@@ -286,7 +286,7 @@ pub struct Operation {
     /// destination.
     ///
     /// It is an extension because no binding carries it: the specification models a dead-letter
-    /// queue only for `sqs` and `sns`, and nothing at all for the attempt cap.
+    /// queue only for `sqs` and `sns`, and nothing at all for the retry cap.
     #[serde(rename = "x-ruststream-retry", skip_serializing_if = "Option::is_none")]
     pub retry: Option<RetryExtension>,
     /// What the broker says about this operation in its own protocol's vocabulary.
@@ -372,10 +372,10 @@ impl ReplyAddress {
 #[derive(Debug, Clone, Serialize)]
 #[non_exhaustive]
 pub struct RetryExtension {
-    /// How many times a delivery is handed to the handler before it is given up on.
-    #[serde(rename = "maxAttempts", skip_serializing_if = "Option::is_none")]
-    pub max_attempts: Option<u32>,
-    /// Where a delivery out of attempts goes. The channel is in the document too, with a `send`
+    /// How many times a failed delivery is tried again. A dead letter declared alone is zero.
+    #[serde(rename = "maxRetries", skip_serializing_if = "Option::is_none")]
+    pub max_retries: Option<u32>,
+    /// Where a delivery with no retry left goes. The channel is in the document too, with a `send`
     /// operation: the traffic is real.
     #[serde(rename = "deadLetter", skip_serializing_if = "Option::is_none")]
     pub dead_letter: Option<String>,

@@ -42,7 +42,7 @@ async fn a_failed_dead_letter_copy_reaches_the_error_continuation() {
         .publish_layer(RefuseNamed(&["jobs.dead"]))
         .with_broker(MemoryBroker::new(), |b| {
             b.include(on_job)
-                .max_attempts(2)
+                .max_retries(1)
                 .dead_letter("jobs.dead")
                 .out_retry(Publish)
         });

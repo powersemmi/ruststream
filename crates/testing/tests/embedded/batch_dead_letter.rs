@@ -1,4 +1,4 @@
-//! `max_attempts` over the delayed retries of a batch handler: the copies the runtime publishes
+//! `max_retries` over the delayed retries of a batch handler: the copies the runtime publishes
 //! spend the cap per element, and the element that reaches it goes to the dead-letter destination
 //! while its batch-mates retry. Driven through `TestApp` on embassy-time's mock clock.
 
@@ -67,11 +67,11 @@ fn app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
         b.include(on_dead)
             .include(on_jobs.batch(3))
-            .max_attempts(2)
+            .max_retries(1)
             .dead_letter("dead")
             .retry_capacity::<3>()
             .include(on_whole.batch(3))
-            .max_attempts(2)
+            .max_retries(1)
             .dead_letter("dead")
             .retry_capacity::<3>()
     })

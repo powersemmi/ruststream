@@ -1,7 +1,6 @@
 //! The counts a registration declares that make no sense at zero, refused once, at startup, before
 //! anything subscribes.
 
-use ruststream_core::RetryDeclaration;
 use thiserror::Error;
 
 use crate::copied::{CopiedName, diagnostic_name};
@@ -16,8 +15,6 @@ const THREADS: &str =
     "at least one thread handles the deliveries; leave the step out to handle one at a time";
 #[cfg(feature = "poll-diagnostics")]
 const SAMPLING: &str = "one poll in at least one is timed; write 1 to time every poll";
-const ATTEMPTS: &str =
-    "a message is delivered at least once; write 1 to deliver it once and no more";
 
 #[derive(Debug, Error)]
 #[error("subscription `{subscription}`: `{step}(0)` cannot be applied: {reason}")]
@@ -70,17 +67,6 @@ pub fn check_counts(
     #[cfg(feature = "poll-diagnostics")]
     if scope.poll().interval() == 0 {
         return Err(refused(subscription, "sample_every", SAMPLING));
-    }
-    Ok(())
-}
-
-/// Refuses a declaration of no delivery at all.
-pub(crate) fn check_attempts(
-    subscription: &str,
-    declaration: &RetryDeclaration,
-) -> Result<(), BoxError> {
-    if declaration.max_attempts() == Some(0) {
-        return Err(refused(subscription, "max_attempts", ATTEMPTS));
     }
     Ok(())
 }

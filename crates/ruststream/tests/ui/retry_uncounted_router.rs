@@ -20,7 +20,7 @@ async fn work(order: &Order) -> HandlerOutcome {
 fn orders() -> impl RouterDef<BareBroker> {
     Router::<BareBroker>::new()
         .include(work)
-        .max_attempts(3)
+        .max_retries(2)
         .build()
 }
 

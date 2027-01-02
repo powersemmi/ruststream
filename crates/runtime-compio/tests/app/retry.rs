@@ -35,7 +35,7 @@ fn uncapped() -> impl App {
 fn capped_by_name() -> impl App {
     RustStream::new(AppInfo::new("jobs", "0.1.0")).with_broker(Bus::new(), |b| {
         b.include(on_job)
-            .max_attempts(3)
+            .max_retries(2)
             .out_retry(ByNamePublish)
             .to("bare.later")
     })
@@ -67,14 +67,14 @@ fn a_cap_nothing_counts_is_refused_at_startup() -> Result<(), Box<dyn Error>> {
 
     assert_eq!(
         error.to_string(),
-        "subscription failed: subscription `jobs`: `max_attempts(3)` cannot be applied: nothing \
+        "subscription failed: subscription `jobs`: `max_retries(2)` cannot be applied: nothing \
          counts the attempts. The broker's count: this subscription does not declare that the \
          broker counts its deliveries. The retry header: a retry copy to `bare.later` is sent \
          without headers. Name a publisher that writes headers with `.out_retry(policy)` after \
          the declaration, remove the `.out_retry(..)` that names one without them, or subscribe \
          in a mode in which the broker counts the deliveries itself, if the subscription has \
-         one. Or declare `max_attempts(1)`, which ends a message at its first failure and needs \
-         no count, or remove `.max_attempts(..)`"
+         one. Or declare `max_retries(0)`, which ends a message at its first failure and needs \
+         no count, or remove `.max_retries(..)`"
     );
     Ok(())
 }
@@ -103,10 +103,10 @@ async fn ends_at_once(app: impl App, dead: usize) -> Result<(), Box<dyn Error>> 
     Ok(())
 }
 
-// Each declaration allows one attempt, so it needs no count of a subscription that reads the
+// Each declaration allows no retry, so it needs no count of a subscription that reads the
 // payload alone. The publisher of the dead letter refuses a header, so what arrives has none.
 #[test]
-fn one_attempt_needs_no_count() -> Result<(), Box<dyn Error>> {
+fn no_retry_needs_no_count() -> Result<(), Box<dyn Error>> {
     Runtime::new()?.block_on(async {
         let lone = RustStream::new(AppInfo::new("jobs", "0.1.0")).with_broker(Bus::new(), |b| {
             b.include(retries_raw)
@@ -118,7 +118,7 @@ fn one_attempt_needs_no_count() -> Result<(), Box<dyn Error>> {
 
         let capped = RustStream::new(AppInfo::new("jobs", "0.1.0")).with_broker(Bus::new(), |b| {
             b.include(retries_raw)
-                .max_attempts(1)
+                .max_retries(0)
                 .out_retry(ByNamePublish)
                 .to("bare.later")
                 .include(see_dead)
@@ -127,7 +127,7 @@ fn one_attempt_needs_no_count() -> Result<(), Box<dyn Error>> {
 
         let both = RustStream::new(AppInfo::new("jobs", "0.1.0")).with_broker(Bus::new(), |b| {
             b.include(retries_raw)
-                .max_attempts(1)
+                .max_retries(0)
                 .dead_letter("jobs.dead")
                 .out_retry(ByNamePublish)
                 .to("bare.later")
@@ -139,23 +139,36 @@ fn one_attempt_needs_no_count() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn a_second_attempt_needs_a_count_the_subscription_reads() -> Result<(), Box<dyn Error>> {
+fn a_retry_needs_a_count_the_subscription_reads() -> Result<(), Box<dyn Error>> {
     let app = RustStream::new(AppInfo::new("jobs", "0.1.0"))
-        .with_broker(Bus::new(), |b| b.include(retries_raw).max_attempts(2));
+        .with_broker(Bus::new(), |b| b.include(retries_raw).max_retries(1));
     let error = Runtime::new()?
         .block_on(TestApp::start(app))
         .expect_err("nothing counts the attempts");
 
     assert_eq!(
         error.to_string(),
-        "subscription failed: subscription `jobs`: `max_attempts(2)` cannot be applied: nothing \
+        "subscription failed: subscription `jobs`: `max_retries(1)` cannot be applied: nothing \
          counts the attempts. The broker's count: this subscription does not declare that the \
          broker counts its deliveries. The retry header: this subscription reads the payload \
          alone, so a count on a copy never comes back to it. Subscribe in a mode in which the \
          broker counts the deliveries itself, if the subscription has one, or read it in a \
          format with headers, if the broker offers one; no publisher named with \
-         `.out_retry(..)` helps here. Or declare `max_attempts(1)`, which ends a message at its \
-         first failure and needs no count, or remove `.max_attempts(..)`"
+         `.out_retry(..)` helps here. Or declare `max_retries(0)`, which ends a message at its \
+         first failure and needs no count, or remove `.max_retries(..)`"
     );
     Ok(())
+}
+
+#[test]
+fn a_delayed_retry_under_a_lone_dead_letter_goes_there_at_once() -> Result<(), Box<dyn Error>> {
+    Runtime::new()?.block_on(async {
+        let app = RustStream::new(AppInfo::new("jobs", "0.1.0")).with_broker(Bus::new(), |b| {
+            b.include(on_job)
+                .dead_letter("jobs.dead")
+                .out_retry(BarePublish)
+                .include(see_dead)
+        });
+        ends_at_once(app, 1).await
+    })
 }

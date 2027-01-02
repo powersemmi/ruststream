@@ -511,7 +511,7 @@ fn a_retry_copy_and_a_dead_letter_leave_without_the_header_of_the_app_layer()
             b.include(bare_again)
                 .out_retry(ByNamePublish)
                 .include(capped)
-                .max_attempts(2)
+                .max_retries(1)
                 .dead_letter("bare.layers.dead")
                 .out_retry(ByNamePublish)
         });

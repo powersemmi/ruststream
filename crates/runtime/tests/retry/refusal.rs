@@ -1,6 +1,6 @@
-//! A cap above one that nothing counts stops the app at startup, where only a value could tell:
-//! the publisher's envelope by name, or the mode of a counted descriptor. Where the app starts,
-//! the cap holds, and it reads one count. One attempt needs no count.
+//! A cap above zero that nothing counts stops the app at startup, where only a value could tell:
+//! the publisher's envelope by name, or the mode of a counted descriptor. Where the app starts, the
+//! cap holds, and it reads one count. Without a retry there is nothing to count.
 
 // A test drives the app on its own task; the app's cold path carries no Send.
 #![allow(clippy::future_not_send)]
@@ -46,8 +46,8 @@ const LIST: &str = "Redis keeps no count of how often a list element was deliver
                     `NoOp`). Give it an envelope with headers, which its producers write too";
 
 /// The way out every refusal ends with.
-const WAY_OUT: &str = "Or declare `max_attempts(1)`, which ends a message at its first failure \
-                       and needs no count, or remove `.max_attempts(..)`";
+const WAY_OUT: &str = "Or declare `max_retries(0)`, which ends a message at its first failure \
+                       and needs no count, or remove `.max_retries(..)`";
 
 /// What a refusal says where the source gives no reason, before the header's side.
 const UNEXPLAINED: &str = "The broker's count: this subscription does not declare that the broker \
@@ -310,7 +310,7 @@ async fn a_cap_is_refused_where_the_publisher_keeps_no_headers_at_the_destinatio
     let error = refusal(
         RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
             b.include(bare_name)
-                .max_attempts(3)
+                .max_retries(2)
                 .dead_letter("refusal.dead")
                 .out_retry(ByNamePublish)
         }),
@@ -321,7 +321,7 @@ async fn a_cap_is_refused_where_the_publisher_keeps_no_headers_at_the_destinatio
         error,
         refused(
             "bare.refusal",
-            "`max_attempts(3)`",
+            "`max_retries(2)`",
             &format!(
                 "{UNEXPLAINED}a retry copy to `bare.refusal` is sent without headers. \
                  {PUBLISHER_WAYS}"
@@ -330,14 +330,12 @@ async fn a_cap_is_refused_where_the_publisher_keeps_no_headers_at_the_destinatio
     );
 }
 
-/// One attempt is not asked about: no copy goes back to the subscription.
+/// No retry is not asked about: no copy goes back to the subscription.
 #[tokio::test]
-async fn one_attempt_starts_where_nothing_counts() {
+async fn no_retry_starts_where_nothing_counts() {
     starts(
         RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
-            b.include(bare_name)
-                .max_attempts(1)
-                .out_retry(ByNamePublish)
+            b.include(bare_name).max_retries(0).out_retry(ByNamePublish)
         }),
     )
     .await;
@@ -355,14 +353,14 @@ async fn one_attempt_starts_where_nothing_counts() {
 async fn a_counted_descriptor_in_a_mode_that_keeps_no_count_is_refused_with_its_reason() {
     let error = refusal(
         RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
-            b.include(fresh).max_attempts(3).out_retry(BarePublish)
+            b.include(fresh).max_retries(2).out_retry(BarePublish)
         }),
     )
     .await;
 
     assert_eq!(
         error,
-        refused("refusal.fresh", "`max_attempts(3)`", &format!("{FRESH}. "))
+        refused("refusal.fresh", "`max_retries(2)`", &format!("{FRESH}. "))
     );
 }
 
@@ -371,7 +369,7 @@ async fn a_subscription_that_reads_the_payload_alone_is_refused_whatever_publish
     let error = refusal(
         RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
             b.include(fresh_alone)
-                .max_attempts(3)
+                .max_retries(2)
                 .out_retry(MemoryPublish)
         }),
     )
@@ -379,7 +377,7 @@ async fn a_subscription_that_reads_the_payload_alone_is_refused_whatever_publish
 
     assert_eq!(
         error,
-        refused("refusal.alone", "`max_attempts(3)`", &format!("{FRESH}. "))
+        refused("refusal.alone", "`max_retries(2)`", &format!("{FRESH}. "))
     );
 }
 
@@ -387,19 +385,19 @@ async fn a_subscription_that_reads_the_payload_alone_is_refused_whatever_publish
 async fn a_reason_is_printed_with_no_general_advice_after_it() {
     let error = refusal(
         RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
-            b.include(list_alone).max_attempts(3)
+            b.include(list_alone).max_retries(2)
         }),
     )
     .await;
 
     assert_eq!(
         error,
-        "subscription failed: subscription `jobs`: `max_attempts(3)` cannot be applied: \
+        "subscription failed: subscription `jobs`: `max_retries(2)` cannot be applied: \
          nothing counts the attempts. Redis keeps no count of how often a list element was \
          delivered, and this subscription reads the payload alone (an envelope without headers, \
          such as `NoOp`). Give it an envelope with headers, which its producers write too. Or \
-         declare `max_attempts(1)`, which ends a message at its first failure and needs no \
-         count, or remove `.max_attempts(..)`"
+         declare `max_retries(0)`, which ends a message at its first failure and needs no \
+         count, or remove `.max_retries(..)`"
     );
 }
 
@@ -408,7 +406,7 @@ async fn the_destination_the_mount_site_names_is_the_one_asked_about() {
     let error = refusal(
         RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
             b.include(many_queues)
-                .max_attempts(3)
+                .max_retries(2)
                 .out_retry(ByNamePublish)
                 .to("bare.elsewhere")
         }),
@@ -427,7 +425,7 @@ async fn a_destination_a_transform_names_is_judged_by_the_payload_form() {
     starts(
         RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
             b.include(many_queues)
-                .max_attempts(3)
+                .max_retries(2)
                 .out_retry(ByNamePublish)
                 .transform(ToBare)
         }),
@@ -437,7 +435,7 @@ async fn a_destination_a_transform_names_is_judged_by_the_payload_form() {
     let error = refusal(
         RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
             b.include(fresh_many)
-                .max_attempts(3)
+                .max_retries(2)
                 .out_retry(BarePublish)
                 .transform(ToBare)
         }),
@@ -445,7 +443,7 @@ async fn a_destination_a_transform_names_is_judged_by_the_payload_form() {
     .await;
     assert_eq!(
         error,
-        refused("refusal.many", "`max_attempts(3)`", &format!("{FRESH}. "))
+        refused("refusal.many", "`max_retries(2)`", &format!("{FRESH}. "))
     );
 }
 
@@ -454,7 +452,7 @@ async fn the_dead_letter_destination_plays_no_part() {
     starts(
         RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
             b.include(headed_name)
-                .max_attempts(3)
+                .max_retries(2)
                 .dead_letter("bare.refusal.dead")
                 .out_retry(ByNamePublish)
         }),
@@ -496,7 +494,7 @@ async fn holds_the_cap(tb: &TestApp<impl Send + Sync + 'static>, name: &str, dea
 async fn a_counted_descriptor_holds_its_cap_with_no_header_anywhere() {
     let app = RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
         b.include(counting)
-            .max_attempts(3)
+            .max_retries(2)
             .dead_letter("refusal.counting.dead")
             .out_retry(BarePublish)
     });
@@ -510,7 +508,7 @@ async fn a_counted_descriptor_holds_its_cap_with_no_header_anywhere() {
 async fn a_publisher_with_headers_counts_for_a_mode_that_does_not() {
     let app = RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
         b.include(fresh)
-            .max_attempts(3)
+            .max_retries(2)
             .dead_letter("refusal.fresh.dead")
     });
 
@@ -604,9 +602,7 @@ async fn learning(_order: &Order) -> HandlerOutcome {
 async fn the_publisher_is_asked_after_the_subscription_opens() {
     let error = refusal(
         RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
-            b.include(learning)
-                .max_attempts(3)
-                .out_retry(LearnedPublish)
+            b.include(learning).max_retries(2).out_retry(LearnedPublish)
         }),
     )
     .await;
@@ -621,7 +617,7 @@ async fn the_publisher_is_asked_after_the_subscription_opens() {
 async fn a_delayed_retry_is_counted_by_the_header_where_the_broker_count_starts_over() {
     let app = RustStream::new(info()).with_broker(MemoryBroker::new(), |b| {
         b.include(restarting)
-            .max_attempts(3)
+            .max_retries(2)
             .dead_letter("refusal.restarting.dead")
     });
     let tb = TestApp::start(app).await.expect("startup failed");
@@ -635,7 +631,7 @@ async fn an_immediate_retry_is_a_copy_where_the_broker_count_starts_over() {
         .on_startup(async move |()| Ok::<_, Infallible>(Calls::default()))
         .with_broker(MemoryBroker::new(), |b| {
             b.include(restarting_now)
-                .max_attempts(3)
+                .max_retries(2)
                 .dead_letter("refusal.restarting.now.dead")
         });
     let tb = TestApp::start(app).await.expect("startup failed");
@@ -654,7 +650,7 @@ async fn an_immediate_retry_stays_the_brokers_requeue_where_the_broker_counts() 
         .on_startup(async move |()| Ok::<_, Infallible>(Calls::default()))
         .with_broker(MemoryBroker::new(), |b| {
             b.include(counting_now)
-                .max_attempts(3)
+                .max_retries(2)
                 .dead_letter("refusal.counting.now.dead")
         });
     let tb = TestApp::start(app).await.expect("startup failed");

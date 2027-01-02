@@ -279,7 +279,7 @@ impl HandlerOutcome {
 
     /// Negatively acknowledge the message, asking the broker to redeliver it.
     ///
-    /// Under a registration's [`max_attempts`](super::RouterWith::max_attempts) cap this obeys
+    /// Under a registration's [`max_retries`](super::RouterWith::max_retries) cap this obeys
     /// the cap as `retry_after` does. Where the transport counts its own redeliveries
     /// ([`redelivery_count`](crate::IncomingMessage::redelivery_count)) it stays the broker's
     /// requeue and that count is read; where it counts none the runtime republishes the delivery
@@ -308,9 +308,9 @@ impl HandlerOutcome {
     /// cannot delay them, there is no copy: the delivery is requeued at once, and a warning says
     /// the delay is dropped.
     ///
-    /// How many times a message comes back, and where it goes when the attempts run out, is the
+    /// How many times a message comes back, and where it goes when no retry is left, is the
     /// registration's own declaration: see
-    /// [`max_attempts`](super::RouterWith::max_attempts).
+    /// [`max_retries`](super::RouterWith::max_retries).
     ///
     /// # Examples
     ///
@@ -340,7 +340,7 @@ impl HandlerOutcome {
     /// fn app() -> RustStream {
     ///     RustStream::new(AppInfo::new("payments", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
     ///         b.include(reconcile)
-    ///             .max_attempts(5)
+    ///             .max_retries(4)
     ///             .dead_letter("payments.dead")
     ///     })
     /// }
@@ -421,7 +421,7 @@ impl HandlerOutcome {
 
     /// Reacts to a failed publish the runtime makes for this outcome: the delayed retry copy of a
     /// [`retry_after`](Self::retry_after), and the dead-letter copy the mount's
-    /// `max_attempts(..).dead_letter(..)` turns this retry into at the cap.
+    /// `max_retries(..).dead_letter(..)` turns this retry into at the cap.
     ///
     /// The continuation receives the [`Failures`]: one [`Failed`](crate::Failed) per message that
     /// failed to go out, each with its error and the very message the runtime tried to send

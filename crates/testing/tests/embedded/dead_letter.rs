@@ -1,4 +1,4 @@
-//! `max_attempts` over delayed retries of a device service's handler: the copies the runtime
+//! `max_retries` over delayed retries of a device service's handler: the copies the runtime
 //! publishes spend the cap, and the delivery that reaches it goes to the dead-letter destination.
 //! Driven through `TestApp` on embassy-time's mock clock.
 
@@ -47,7 +47,7 @@ fn app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
         b.include(on_dead)
             .include(on_job)
-            .max_attempts(2)
+            .max_retries(1)
             .dead_letter("jobs.dead")
             .retry_capacity::<1>()
     })

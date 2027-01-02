@@ -309,7 +309,7 @@ fn app() -> impl App {
         .out(Pricing, Request)
         // The cap and the dead-letter destination reach the document with the registration.
         .include(subscriber("payments", Charge).build())
-        .max_attempts(3)
+        .max_retries(2)
         .dead_letter("payments.dead")
     })
 }
@@ -405,7 +405,7 @@ mod tests {
 
         assert_eq!(
             spec["operations"]["receive_payments"]["x-ruststream-retry"],
-            json!({ "maxAttempts": 3, "deadLetter": "payments.dead" })
+            json!({ "maxRetries": 2, "deadLetter": "payments.dead" })
         );
         assert_eq!(
             spec["channels"]["payments.dead"]["address"],

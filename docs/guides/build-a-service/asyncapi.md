@@ -13,7 +13,7 @@ import TabItem from '@theme/TabItem';
 The document is built from the app itself, so it cannot describe a topic the code does not use.
 Each subscription is a `receive` operation, each reply and slot a `send` operation.
 A payload's schema comes from its [`JsonSchema`](../../components/asyncapi/index.md) derive, and a doc comment becomes a description.
-`max_attempts` and `dead_letter` appear on the operation, so a reader sees where a failing message ends up.
+`max_retries` and `dead_letter` appear on the operation, so a reader sees where a failing message ends up.
 [AsyncAPI](../../components/asyncapi/index.md) covers servers, security schemes and serving the document over HTTP.
 The document needs the crate's `asyncapi` feature.
 
@@ -78,7 +78,7 @@ receive_payments_requested:
     messages:
     - $ref: '#/channels/payments.settled/messages/Paid'
   x-ruststream-retry:
-    maxAttempts: 5
+    maxRetries: 4
     deadLetter: payments.dead
 ```
 

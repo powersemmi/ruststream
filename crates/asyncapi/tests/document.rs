@@ -712,7 +712,7 @@ fn every_handler_on_a_shared_channel_gets_its_own_receive_operation() {
     }
 }
 
-/// A registration that names where a delivery goes - out of attempts, or back after a delay -
+/// A registration that names where a delivery goes - with no retry left, or back after a delay -
 /// publishes there, so the generated document reports it as a channel of the service rather than
 /// leaving it to a runbook.
 mod dead_letter {
@@ -736,7 +736,7 @@ mod dead_letter {
             MemoryBroker::new(),
             |b| {
                 b.include(reconcile)
-                    .max_attempts(5)
+                    .max_retries(4)
                     .dead_letter("orders.dead")
             },
         );
@@ -749,14 +749,27 @@ mod dead_letter {
         assert_eq!(spec.operations["send_orders_orders_dead"].action, "send");
     }
 
+    #[test]
+    fn a_dead_letter_declared_alone_is_reported_as_no_retry() {
+        let app = RustStream::new(AppInfo::new("orders", "0.1.0"))
+            .with_broker(MemoryBroker::new(), |b| {
+                b.include(reconcile).dead_letter("orders.dead")
+            });
+        let spec = build_spec(&app);
+
+        let retry = spec.operations["receive_orders"]
+            .retry
+            .as_ref()
+            .expect("the declaration reaches the document");
+        assert_eq!(retry.max_retries, Some(0));
+    }
+
     /// A registration that names none says nothing: the document reports what the service
     /// declared, not every destination it might reach.
     #[test]
     fn a_cap_without_a_destination_adds_no_channel() {
         let app = RustStream::new(AppInfo::new("orders", "0.1.0"))
-            .with_broker(MemoryBroker::new(), |b| {
-                b.include(reconcile).max_attempts(5)
-            });
+            .with_broker(MemoryBroker::new(), |b| b.include(reconcile).max_retries(4));
         let spec = build_spec(&app);
 
         assert!(!spec.channels.contains_key("orders.dead"));
@@ -801,14 +814,14 @@ mod dead_letter {
     }
 
     /// The two destinations of one registration are two channels: a delivery coming back after a
-    /// delay and a delivery out of attempts do not go to the same place.
+    /// delay and a delivery with no retry left do not go to the same place.
     #[test]
     fn a_dead_letter_and_a_named_retry_destination_are_two_channels() {
         let app = RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(
             MemoryBroker::new(),
             |b| {
                 b.include(reconcile)
-                    .max_attempts(5)
+                    .max_retries(4)
                     .dead_letter("orders.dead")
                     .out_retry(Publish)
                     .to("orders.retry")
@@ -1058,7 +1071,7 @@ mod document_surface {
             MemoryBroker::new(),
             |b| {
                 b.include(reconcile)
-                    .max_attempts(5)
+                    .max_retries(4)
                     .dead_letter("orders.dead")
             },
         );
@@ -1068,7 +1081,7 @@ mod document_surface {
             .retry
             .as_ref()
             .expect("a declared cap reaches the document");
-        assert_eq!(retry.max_attempts, Some(5));
+        assert_eq!(retry.max_retries, Some(4));
         assert_eq!(retry.dead_letter.as_deref(), Some("orders.dead"));
 
         let json = spec.to_json().unwrap();

@@ -221,10 +221,11 @@ pub trait SubscriptionSource<C: ConnectedBroker> {
     /// Takes the registration's retry declaration into the descriptor, before the subscription
     /// opens.
     ///
-    /// Called once per registration, with what the mount site declared with `max_attempts(..)`
+    /// Called once per registration, with what the mount site declared with `max_retries(..)`
     /// and `dead_letter(..)`. A broker that applies a delivery limit and a dead-letter
     /// destination itself reads them here and configures the subscription with them - and only
-    /// when both are declared, because a native dead-letter policy needs both. The default
+    /// when both are declared, because a native dead-letter policy needs both (a dead letter
+    /// declared alone reads as a cap of zero). The default
     /// keeps the descriptor as it was, which leaves the declaration to the runtime.
     ///
     /// # Examples
@@ -270,7 +271,9 @@ pub trait SubscriptionSource<C: ConnectedBroker> {
     ///     }
     ///
     ///     fn declare_retry(mut self, declaration: &RetryDeclaration) -> Self {
-    ///         self.delivery_limit = declaration.max_attempts();
+    ///         // The queue's limit counts deliveries, the first one included.
+    ///         self.delivery_limit =
+    ///             declaration.max_retries().map(|retries| retries.saturating_add(1));
     ///         self.dead_letter = declaration.dead_letter().map(|d| Cow::Owned(d.to_owned()));
     ///         self
     ///     }
@@ -547,7 +550,7 @@ pub trait RedeliveryAddressed<C: ConnectedBroker>:
 /// A [`Counted`] descriptor that says which of its values count their deliveries.
 ///
 /// [`Copies`](SubscriptionSource::Copies) speaks for the descriptor type, and one type may have
-/// modes that keep no count. So a `max_attempts(..)` cap or a dead letter mounts over `Counted<..>`
+/// modes that keep no count. So a `max_retries(..)` cap or a dead letter mounts over `Counted<..>`
 /// only where the descriptor implements this trait, a descriptor with no modes included. A
 /// registration that declares neither does not ask, and mounts without it.
 ///
@@ -627,12 +630,12 @@ pub trait CountsDeliveries<C: ConnectedBroker>: SubscriptionSource<C, Copies: Co
     /// Why this value of the descriptor keeps no count of its deliveries, although
     /// [`Copies`](SubscriptionSource::Copies) is [`Counted`]; `None` where this value counts.
     ///
-    /// The startup error of a cap above one that nothing counts prints this text after
-    /// `nothing counts the attempts.`, in place of the runtime's own advice about publishers and
-    /// modes. A single attempt needs no count, so neither `max_attempts(1)` nor a lone dead letter
-    /// prints it. So the text names the mode, why it keeps no count, and the way out. Where the
-    /// subscription reads the payload alone ([`Bare`](crate::Bare)), no publisher helps: the way
-    /// out is a mode the broker counts, or an envelope with headers, which the producers write
+    /// The startup error of a cap above zero that nothing counts prints this text after `nothing
+    /// counts the attempts.`, in place of the runtime's own advice about publishers and modes.
+    /// Without a retry there is nothing to count, so neither `max_retries(0)` nor a lone dead
+    /// letter prints it. So the text names the mode, why it keeps no count, and the way out. Where
+    /// the subscription reads the payload alone ([`Bare`](crate::Bare)), no publisher helps: the
+    /// way out is a mode the broker counts, or an envelope with headers, which the producers write
     /// too. Where the subscription reads headers and the copies leave through a publisher without
     /// them, it is a publisher that writes them, named with `.out_retry(policy)`. Write whole
     /// sentences, capitalized, without the final period. For such a value a retry header is the

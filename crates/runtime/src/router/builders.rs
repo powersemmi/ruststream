@@ -199,7 +199,7 @@ impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
     ///
     /// The position is filled already, from the broker's own
     /// [`DefaultPublish`](crate::DefaultPublish) policy, so this call is a customisation and not a
-    /// requirement. It comes after [`max_attempts`](Self::max_attempts) and
+    /// requirement. It comes after [`max_retries`](Self::max_retries) and
     /// [`dead_letter`](Self::dead_letter). The position is an `Out` slot like any other, so the
     /// steps after it are the slot steps: [`codec`](Self::codec), [`transform`](Self::transform)
     /// and a broker's own [`map_publisher`](MapPublisher::map_publisher) settings.
@@ -221,32 +221,34 @@ impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
         self.out(Retry, policy)
     }
 
-    /// Caps the deliveries one message of this registration gets, counting the first.
+    /// Caps how many times a failed delivery of this registration is tried again, on top of the
+    /// first attempt. Zero is a value like any other: no attempt but the first.
     ///
-    /// A delivery that has used them up is not retried: it goes to the destination
+    /// A delivery with no retry left goes to the destination
     /// [`dead_letter`](Self::dead_letter) names, and where the registration names none it is
     /// rejected, which keeps the broker's own dead-letter policy in play where one is configured.
+    /// A registration with neither step retries a message without a limit.
     /// The count is the broker's own where the transport keeps one
     /// ([`IncomingMessage::redelivery_count`](crate::IncomingMessage::redelivery_count)) and the
     /// framework's `x-ruststream-retry-count` header otherwise, never both. A subscription mode
     /// whose [`CountsDeliveries::uncounted`](crate::CountsDeliveries::uncounted) says it keeps no
     /// count is read by the header alone.
     ///
-    /// A cap needs a source of the count: the broker counts the deliveries of the subscription
-    /// and its descriptor declares [`Counted`](crate::Counted), or the retry copy carries a header
-    /// the subscription reads back. Where the types at the mount site rule out both
-    /// ([`Bare`](crate::Bare)), the registration does not compile, `max_attempts(1)` included;
+    /// A cap above zero needs a source of the count: the broker counts the deliveries of the
+    /// subscription and its descriptor declares [`Counted`](crate::Counted), or the retry copy
+    /// carries a header the subscription reads back. Where the types at the mount site rule out
+    /// both ([`Bare`](crate::Bare)), the registration does not compile, `max_retries(0)` included;
     /// a lone [`dead_letter`](Self::dead_letter) does. Where only a value rules both out, the
     /// destination's name or the subscription's mode, the service refuses to start a cap above
-    /// one: a single attempt needs no count.
+    /// zero: with no retry there is nothing to count.
     ///
     /// Declared once per registration, before `out_retry(policy)` names the publisher the copies
     /// leave through. Where the broker applies a delivery limit itself, the subscription
     /// descriptor takes the declaration into its own topology and this process publishes nothing.
     ///
-    /// A broker with native delayed redelivery gets a `retry_after` delay only while the delivery
-    /// is below the cap: the count is read first, and a delivery at the cap goes to the
-    /// dead-letter destination or is rejected rather than coming back. The same one count is read
+    /// A broker with native delayed redelivery gets a `retry_after` delay only while a retry is
+    /// left: the count is read first, and a delivery with none goes to the dead-letter
+    /// destination or is rejected rather than coming back. The same one count is read
     /// there, so the cap holds where the broker holds the message back itself and where its crate
     /// honours the delay by publishing a copy that carries the framework's header.
     ///
@@ -290,7 +292,7 @@ impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
     /// fn routes() -> impl RouterDef<MemoryBroker> {
     ///     Router::<MemoryBroker>::new()
     ///         .include(reconcile)
-    ///         .max_attempts(5)
+    ///         .max_retries(4)
     ///         .dead_letter("orders.dead")
     ///         .build()
     /// }
@@ -303,7 +305,7 @@ impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
     /// broker.message(&order).to("orders").publish().await?;
     /// tb.settle().await?;
     ///
-    /// // Five attempts in all, then the dead-letter destination.
+    /// // The first attempt and four retries, then the dead-letter destination.
     /// tb.broker::<MemoryBroker>()
     ///     .subscriber("orders")
     ///     .assert_called(5);
@@ -313,20 +315,18 @@ impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
     /// # Ok(())
     /// # }
     /// ```
-    ///
-    /// A cap of zero is refused at startup.
     #[allow(clippy::type_complexity)] // the chain's own state; an alias would hide the position
-    pub fn max_attempts(
+    pub fn max_retries(
         self,
-        attempts: u32,
+        retries: u32,
     ) -> RouterWith<Mount, R, Def, <Attach as DeclareCap>::Out, Last>
     where
         Attach: DeclareCap<Step: CapOpen>,
     {
-        RouterWith::new(self.def, self.attach.declare_cap(attempts), self.router)
+        RouterWith::new(self.def, self.attach.declare_cap(retries), self.router)
     }
 
-    /// Names where a delivery of this registration goes once its attempts run out.
+    /// Names where a delivery of this registration goes once no retry is left.
     ///
     /// A plain destination, the way a reply's is: a name template does not resolve here, because
     /// nothing binds its placeholders. The delivery is republished there as it arrived - payload
@@ -335,14 +335,13 @@ impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
     /// alone. The generated `AsyncAPI` document reports it as a channel this registration
     /// publishes to.
     ///
-    /// Declared on its own, without [`max_attempts`](Self::max_attempts), it takes over every
-    /// copy: a handler that asks for a retry has its delivery sent there instead of back to the
-    /// subscription. The exception is a `retry_after` on a broker that holds a delay itself: the
-    /// delivery goes back to the broker.
+    /// Declared on its own, without [`max_retries`](Self::max_retries), it allows no retry: the
+    /// first failure sends the delivery there, whether the handler asked for a retry at once or
+    /// after a delay.
     ///
-    /// So a lone dead letter allows one attempt and needs no count. It compiles and starts where
+    /// So a lone dead letter needs no count. It compiles and starts where
     /// nothing counts, over [`Bare`](crate::Bare) included, while
-    /// [`max_attempts`](Self::max_attempts) does not compile there. Beside a cap, the cap's rules
+    /// [`max_retries`](Self::max_retries) does not compile there. Beside a cap, the cap's rules
     /// hold.
     ///
     /// Declared once per registration, before `out_retry(policy)`. Where the broker applies a
@@ -368,7 +367,7 @@ impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
     /// #[subscriber("orders")]
     /// async fn reconcile(order: &Order) -> HandlerOutcome {
     ///     // The ledger cannot be reached yet, so a later delivery may find it. The cap ends the
-    ///     // attempts, and the order goes to the dead-letter destination.
+    ///     // retries, and the order goes to the dead-letter destination.
     ///     let _ = order.id;
     ///     HandlerOutcome::retry()
     /// }
@@ -376,7 +375,7 @@ impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
     /// fn routes() -> impl RouterDef<MemoryBroker> {
     ///     Router::<MemoryBroker>::new()
     ///         .include(reconcile)
-    ///         .max_attempts(3)
+    ///         .max_retries(2)
     ///         .dead_letter("orders.dead")
     ///         .build()
     /// }

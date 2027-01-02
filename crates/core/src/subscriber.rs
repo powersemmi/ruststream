@@ -38,7 +38,7 @@ pub trait Subscriber: MaybeSend {
     ///
     /// A subscriber whose format has no headers sets it to `false`, by a constant of that format.
     /// The framework's retry count travels in a header, so a subscription that answers `false`
-    /// takes a `max_attempts` above one only where the broker counts the deliveries itself:
+    /// takes a `max_retries` above zero only where the broker counts the deliveries itself:
     /// anywhere else the service does not start. A wrapper over a subscriber passes the answer of
     /// the one it wraps on.
     ///

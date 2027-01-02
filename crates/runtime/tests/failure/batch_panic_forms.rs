@@ -556,7 +556,7 @@ async fn a_panic_before_a_settle_takes_the_delivery_leaves_it_to_the_panic_polic
                 Fault::CountOnce(ORDERS[1]),
                 tripped
             ))
-            .max_attempts(5)
+            .max_retries(4)
         });
     let tb = TestApp::start(app).await.expect("startup failed");
     tb.settle().await.expect("both calls settle");

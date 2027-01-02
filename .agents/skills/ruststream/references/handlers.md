@@ -39,12 +39,12 @@ own bytes, so nothing re-encodes it.
 
 A panic in a batch handler is settled by `on_failure(panic = ..)` for the whole batch. `drop` and
 `skip` settle every message for good, `retry` and `retry_after` bring every message back. Beside
-`retry`, declare `max_attempts` or use `retry_after`, or a batch that always panics comes back at
+`retry`, declare `max_retries` or use `retry_after`, or a batch that always panics comes back at
 once. A body answers for one message with `Vec<HandlerOutcome>`; a vector of the wrong length is a
 panic.
 
 A registration caps its retries at the mount site, right after `include` and before
-`out_retry(..)`: `b.include(reconcile).max_attempts(5).dead_letter("orders.dead")`.
+`out_retry(..)`: `b.include(reconcile).max_retries(4).dead_letter("orders.dead")`.
 Where the subscription's descriptor addresses no copies (a wildcard, an MQTT filter, a pattern),
 `.out_retry(policy).to(name)` names where they go, or a transform on the position names one per
 delivery; a registration that names neither is a compile error on a `Router` chain and refuses to
@@ -54,19 +54,21 @@ declared without a cap takes over every copy. The count is the broker's own wher
 keeps one (`IncomingMessage::redelivery_count`) and the framework's `x-ruststream-retry-count`
 header otherwise, never both (the header alone in a mode whose `CountsDeliveries::uncounted`
 says it keeps no count), and an immediate `retry()` obeys the same cap. A broker with native
-delayed redelivery gets the delay only below the cap: the count is read first, and a delivery at
-the cap is carried away instead of coming back - on a transport that counts its own deliveries and
+delayed redelivery gets the delay only while a retry is left: the count is read first, and a delivery
+with none is carried away instead of coming back - on a transport that counts its own deliveries and
 on one whose crate honours the delay by publishing a copy that carries the header. The generated
 `AsyncAPI` document reports the dead-letter destination as a channel the registration publishes
 to.
 
-`max_attempts(1)`, a lone `dead_letter(..)` and both together allow one attempt: a message ends at
-its first failure, no retry copy exists, and the service starts on any subscription. Under a lone
-dead letter a `retry_after` on a broker that holds the delay itself still goes back to the broker.
-Where the types at the mount site say nothing counts, `max_attempts(..)` does not compile at any
-number: use the dead letter alone, or `HandlerOutcome::drop()`.
+`max_retries(n)` counts the retries on top of the first attempt, and with neither step a message
+is retried without a limit. `max_retries(0)`, a lone `dead_letter(..)` and both together allow no
+retry: a message ends at its first `retry()` or `retry_after(..)` on every broker, no retry copy
+exists, and the service starts on any subscription. An optional number from the configuration is
+`.dead_letter(..).max_retries(retries.unwrap_or(0))`. Where the types at the mount site say nothing
+counts, `max_retries(..)` does not compile at any number: use the dead letter alone, or
+`HandlerOutcome::drop()`.
 
-A cap above one needs a source of the count. Either the broker counts the deliveries of the
+A cap above zero needs a source of the count. Either the broker counts the deliveries of the
 subscription and the subscription declares it, or the retry copy carries the count in a header that
 the subscription reads back. A broker that moves a spent delivery itself needs neither. Where the
 types at the mount site say that nothing counts, the registration does not compile. Where only a
@@ -79,7 +81,7 @@ otherwise. The remedies:
 - subscribe in a mode in which the broker counts the deliveries itself, if there is one;
 - on a subscription that reads the payload alone, read it in a format with headers, if the broker
   offers one (no publisher helps there);
-- declare `max_attempts(1)`, or remove `.max_attempts(..)`.
+- declare `max_retries(0)`, or remove `.max_retries(..)`.
 
 A function generic over its descriptor that declares a cap or a dead letter states the `Copies` the
 descriptor declares in its bounds: `S: SubscriptionSource<C, Copies = AddressedCopies>` where the

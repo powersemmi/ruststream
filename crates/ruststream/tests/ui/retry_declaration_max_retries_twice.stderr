@@ -1,0 +1,17 @@
+error[E0277]: `max_retries(..)` has nothing to declare here
+  --> tests/ui/retry_declaration_max_retries_twice.rs:22:14
+   |
+22 |             .max_retries(4)
+   |              ^^^^^^^^^^^ `ruststream::runtime::StepTaken`: the cap was declared already, or the chain has moved past the declaration
+   |
+   = help: the trait `ruststream::runtime::CapOpen` is not implemented for `ruststream::runtime::StepTaken`
+   = note: a registration declares `max_retries(n)` once, right after `include(..)` and before `out_retry(policy)`: `b.include(reconcile).max_retries(4).dead_letter("orders.dead")`
+note: required by a bound in `RouterWith::<Mount, R, Def, Attach, Last>::max_retries`
+  --> $WORKSPACE/crates/runtime/src/router/builders.rs
+   |
+   | impl<Mount, R, Def, Attach, Last> RouterWith<Mount, R, Def, Attach, Last> {
+...
+   |     pub fn max_retries(
+...
+   |         Attach: DeclareCap<Step: CapOpen>,
+   |                                  ^^^^^^^ required by this bound in `RouterWith::<Mount, R, Def, Attach, Last>::max_retries`

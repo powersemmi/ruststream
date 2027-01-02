@@ -66,7 +66,7 @@ use crate::{
 /// republished. Every delivery carries the count of what the broker has handed that subscriber,
 /// the first delivery included, which [`MemoryMessage`] reports through
 /// [`IncomingMessage::redelivery_count`]. A
-/// registration's `max_attempts(..)` is therefore spent on these redeliveries, and the delivery
+/// registration's `max_retries(..)` is therefore spent on these redeliveries, and the delivery
 /// that spends it goes to the `dead_letter(..)` destination, or is terminated where the
 /// registration named none. Its descriptors and subscription names declare
 /// `Copies = Counted<AddressedCopies>`, so the cap holds whichever publisher the dead letter

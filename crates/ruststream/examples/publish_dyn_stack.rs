@@ -117,7 +117,7 @@ mod service {
         let app = RustStream::new(AppInfo::new("billing", "0.1.0"))
             .publish_layer(PublishDynStack::new([stamp]))
             .with_broker(MemoryBroker::new(), |b| {
-                b.include(reject).max_attempts(1).dead_letter("orders.dead")
+                b.include(reject).dead_letter("orders.dead")
             });
         let tb = TestApp::start(app).await?;
         let broker = tb.broker::<MemoryBroker>();

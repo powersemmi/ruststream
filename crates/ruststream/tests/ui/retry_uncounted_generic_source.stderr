@@ -1,4 +1,4 @@
-error[E0277]: `max_attempts(..)` cannot be applied to `S`: how its deliveries are counted is not known here
+error[E0277]: `max_retries(..)` cannot be applied to `S`: how its deliveries are counted is not known here
   --> tests/ui/retry_uncounted_generic_source.rs:41:51
    |
 41 |     RustStream::new(AppInfo::new("app", "0.1.0")).with_broker(MemoryBroker::new(), |b| {

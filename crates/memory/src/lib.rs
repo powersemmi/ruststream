@@ -173,7 +173,7 @@ struct MemoryDelivery {
     /// How many times this copy has been handed to its subscriber, counting the delivery it is
     /// about to make. One at fanout, one more on every requeue and every delayed redelivery,
     /// which is what [`IncomingMessage::redelivery_count`] reports and what a registration's
-    /// `max_attempts(..)` is spent against.
+    /// `max_retries(..)` is spent against.
     ///
     /// Per copy, not per published message: fanout hands every subscriber its own delivery, and
     /// a replay after a seek is a fresh one, so neither inherits another subscription's count.

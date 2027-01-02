@@ -21,6 +21,6 @@ async fn work(order: &Order) -> HandlerOutcome {
 // The entries of this list carry no headers, whatever the broker's default publisher writes.
 fn main() {
     RustStream::new(AppInfo::new("app", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
-        b.include(work).max_attempts(3)
+        b.include(work).max_retries(2)
     });
 }

@@ -211,19 +211,12 @@ pub(crate) async fn settle_reacting<M, C, Host>(
 /// count the delivery carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Redelivery<'a> {
-    /// Back to the subscription itself: the attempts are not spent and no destination has taken
-    /// the copies over.
+    /// Back to the subscription itself: retries are left.
     Subscription,
-    /// To the declared destination.
-    DeadLetter {
-        /// Where the copy is published.
-        destination: &'a str,
-        /// Whether it goes there because the attempts are spent, rather than because the
-        /// registration named a destination and no cap.
-        at_cap: bool,
-    },
-    /// Rejected without a copy: the attempts are spent and the registration named nowhere to send
-    /// it. A rejection keeps the broker's own dead-letter policy in play where one is configured.
+    /// To the declared destination: no retry is left.
+    DeadLetter(&'a str),
+    /// Rejected without a copy: no retry is left and the registration named nowhere to send it. A
+    /// rejection keeps the broker's own dead-letter policy in play where one is configured.
     Reject,
 }
 
@@ -243,29 +236,27 @@ fn attempt_of<M: Settle>(msg: &M, attempts: AttemptCount) -> u64 {
 /// Reads the registration's declaration against this delivery.
 fn redelivery_of<'d, M: Settle, C>(msg: &M, delivery: &'d Delivery<C>) -> Redelivery<'d> {
     let declaration = &delivery.declaration;
-    match (declaration.max_attempts(), declaration.dead_letter()) {
-        (Some(cap), destination) if attempt_of(msg, delivery.attempts) >= u64::from(cap) => {
-            destination.map_or(Redelivery::Reject, |destination| Redelivery::DeadLetter {
-                destination,
-                at_cap: true,
-            })
-        }
-        (None, Some(destination)) => Redelivery::DeadLetter {
-            destination,
-            at_cap: false,
-        },
-        _ => Redelivery::Subscription,
+    let Some(retries) = declaration.max_retries() else {
+        return Redelivery::Subscription;
+    };
+    // With no retry the count is not read: every failed delivery is the last one.
+    if retries > 0 && attempt_of(msg, delivery.attempts) <= u64::from(retries) {
+        return Redelivery::Subscription;
     }
+    declaration
+        .dead_letter()
+        .map_or(Redelivery::Reject, Redelivery::DeadLetter)
 }
 
 /// Settles an immediate retry ([`Nack { requeue: true }`](HandlerResult::Nack)).
 ///
 /// A registration that declared neither a cap nor a destination gets the broker's own requeue,
 /// which is what an immediate retry has always been. Under a declaration the outcome obeys it:
-/// where the transport counts its own redeliveries the requeue stays the broker's and the count
-/// is read from the delivery, and where it counts none (or the subscription's mode keeps none) the runtime publishes the copy itself so
-/// that the framework's header carries the count forward and the cap applies to an immediate
-/// retry as it does to a delayed one.
+/// where the transport counts its own redeliveries the requeue stays the broker's and the count is
+/// read from the delivery, and where it counts none (or the subscription's mode keeps none) the
+/// runtime publishes the copy itself so that the framework's header carries the count forward and
+/// the cap applies to an immediate retry as it does to a delayed one. With no retry nothing is
+/// requeued at all.
 ///
 /// A registration whose copies the broker moves itself is never capped here, exactly as on the
 /// native delayed path: the broker's requeue is the immediate retry, and the declaration reached
@@ -320,15 +311,11 @@ where
             )
             .await
         }
-        Redelivery::DeadLetter {
-            destination,
-            at_cap,
-        } => {
+        Redelivery::DeadLetter(destination) => {
             dead_letter(
                 slot,
                 name,
                 destination,
-                at_cap,
                 reaction,
                 path,
                 delivery,
@@ -337,7 +324,7 @@ where
             )
             .await
         }
-        Redelivery::Reject => reject_spent(slot, name, delivery.attempts).await,
+        Redelivery::Reject => reject_spent(slot, name, delivery).await,
     }
 }
 
@@ -435,11 +422,11 @@ where
 /// or the copy the runtime publishes.
 ///
 /// When the broker reports native support (`supports_nack_after`), this defers to
-/// [`Settle::nack_after`] and nothing is published - unless the delivery is already at
-/// the registration's cap. The cap is read first, from the one count the transport has (see
-/// [`attempt_of`]): the broker's own where it keeps one, the framework's header otherwise, never
-/// both. A delivery at the cap goes to the declared dead-letter destination or is rejected,
-/// exactly as on the copy path.
+/// [`Settle::nack_after`] and nothing is published - unless the registration has no retry left for
+/// the delivery. The declaration is read first; with a cap above zero it counts from the one count
+/// the transport has (see [`attempt_of`]): the broker's own where it keeps one, the framework's
+/// header otherwise, never both. A delivery with no retry left goes to the declared dead-letter
+/// destination or is rejected, exactly as on the copy path.
 /// Where the broker moves a spent delivery itself the cap is not read on this path: the
 /// declaration is the subscription descriptor's to map onto the broker's own mechanism.
 ///
@@ -452,8 +439,8 @@ where
 /// slot publish; it carries bytes already, so no codec encodes it and the call adjusts no
 /// per-message settings.
 ///
-/// Once the registration's attempts are spent the copy goes to the declared dead-letter
-/// destination instead, immediately, and with no destination declared the delivery is rejected.
+/// Once no retry is left the copy goes to the declared dead-letter destination instead,
+/// immediately, and with no destination declared the delivery is rejected.
 ///
 /// A transport with no settlement at all ([`AckError::Unsupported`] from `nack`, as on MQTT at
 /// `QoS` 0, `ZeroMQ`, or Redis pub/sub) still gets the copy: there is no original to drop and no
@@ -462,8 +449,8 @@ where
 ///
 /// Where the broker moves the subscription's deliveries itself and cannot hold one back, the
 /// delivery is requeued at once, and a warning says the delay is dropped. A delivery the
-/// declaration sends elsewhere (its attempts are spent, or a destination takes every copy) gets
-/// the same requeue without the warning: the broker moves it on that requeue, so no delay was due.
+/// declaration sends elsewhere (no retry is left) gets the same requeue without the warning: the
+/// broker moves it on that requeue, so no delay was due.
 ///
 /// # Errors
 ///
@@ -502,17 +489,15 @@ where
         // republishing the delivery increments the header the cap counts with where the transport
         // counts nothing; a broker that moves a spent delivery itself applies the declaration
         // itself.
-        if delivery.declaration.max_attempts().is_some()
+        if delivery.declaration.max_retries().is_some()
             && let Some(path) = copy_path(host)
         {
             match redelivery_of(slot.get(), delivery) {
-                // Under a cap a destination takes only the spent deliveries.
-                Redelivery::DeadLetter { destination, .. } => {
+                Redelivery::DeadLetter(destination) => {
                     return dead_letter(
                         slot,
                         name,
                         destination,
-                        true,
                         reaction,
                         path,
                         delivery,
@@ -521,7 +506,7 @@ where
                     )
                     .await;
                 }
-                Redelivery::Reject => return reject_spent(slot, name, delivery.attempts).await,
+                Redelivery::Reject => return reject_spent(slot, name, delivery).await,
                 Redelivery::Subscription => {}
             }
         }
@@ -556,17 +541,13 @@ where
             )
             .await
         }
-        // A delivery that has run out of attempts is not retried, so the delay it asked for does
+        // A delivery with no retry left is not retried, so the delay it asked for does
         // not apply to the copy that carries it away.
-        Redelivery::DeadLetter {
-            destination,
-            at_cap,
-        } => {
+        Redelivery::DeadLetter(destination) => {
             dead_letter(
                 slot,
                 name,
                 destination,
-                at_cap,
                 reaction,
                 path,
                 delivery,
@@ -575,7 +556,7 @@ where
             )
             .await
         }
-        Redelivery::Reject => reject_spent(slot, name, delivery.attempts).await,
+        Redelivery::Reject => reject_spent(slot, name, delivery).await,
     }
 }
 
@@ -617,8 +598,7 @@ async fn requeue_now<M: Settle, C, Host: HostDetach>(
     requeue(slot, delivery).await
 }
 
-/// Sends the delivery to the declared dead-letter `destination` at once, saying so where it goes
-/// there because its attempts are spent (`at_cap`).
+/// Sends a delivery with no retry left to the declared dead-letter `destination` at once.
 ///
 /// # Errors
 ///
@@ -631,7 +611,6 @@ async fn dead_letter<M, C, Host>(
     slot: &mut Slot<M>,
     name: &str,
     destination: &str,
-    at_cap: bool,
     reaction: &mut Option<Reaction>,
     path: HostPath<'_, Host>,
     delivery: &Delivery<C>,
@@ -643,13 +622,7 @@ where
     C: MaybeSendSync + 'static,
     Host: HostDetach<Kept: PrepareKept<C>, Retry: RetryCopies<C>>,
 {
-    if at_cap {
-        warn_at_cap(
-            name,
-            attempt_of(slot.get(), delivery.attempts),
-            Some(destination),
-        );
-    }
+    warn_last_delivery(name, slot.get(), delivery, Some(destination));
     send_copy(
         slot,
         name,
@@ -664,40 +637,58 @@ where
     .await
 }
 
-/// Rejects a delivery whose attempts are spent and which has nowhere declared to go.
+/// Rejects a delivery with no retry left and nowhere declared to go.
 ///
 /// # Errors
 ///
 /// Returns the [`AckError`] from the rejection.
 // Not an `async fn`: a frame of its own would sit between the caller and the nack for nothing.
-fn reject_spent<M: Settle>(
+fn reject_spent<M: Settle, C>(
     slot: &mut Slot<M>,
     name: &str,
-    attempts: AttemptCount,
+    delivery: &Delivery<C>,
 ) -> impl Future<Output = Result<(), AckError>> {
-    warn_at_cap(name, attempt_of(slot.get(), attempts), None);
+    warn_last_delivery(name, slot.get(), delivery, None);
     slot.take().nack(false)
 }
 
-/// Says once per exhausted delivery where it went, because that is the point at which a message
-/// stops coming back and an operator has to know.
-fn warn_at_cap(name: &str, attempt: u64, destination: Option<&str>) {
-    if let Some(destination) = destination {
-        warn!(
+/// Says once per delivery that stops coming back where it went, because an operator has to know.
+/// A registration that declared no retry ran out of nothing, and its delivery has no count to read.
+fn warn_last_delivery<M: Settle, C>(
+    name: &str,
+    msg: &M,
+    delivery: &Delivery<C>,
+    destination: Option<&str>,
+) {
+    let retried = delivery.declaration.max_retries() != Some(0);
+    match destination {
+        Some(destination) if retried => warn!(
             target: "ruststream::dispatch",
             subscription = %name,
-            attempt,
+            attempt = attempt_of(msg, delivery.attempts),
             dead_letter = %destination,
             "retry attempts exhausted; publishing the delivery to the dead-letter destination",
-        );
-    } else {
-        warn!(
+        ),
+        Some(destination) => warn!(
             target: "ruststream::dispatch",
             subscription = %name,
-            attempt,
+            dead_letter = %destination,
+            "the delivery failed and no retry is declared; publishing it to the dead-letter \
+             destination",
+        ),
+        None if retried => warn!(
+            target: "ruststream::dispatch",
+            subscription = %name,
+            attempt = attempt_of(msg, delivery.attempts),
             "retry attempts exhausted and no dead-letter destination is declared; rejecting the \
              delivery",
-        );
+        ),
+        None => warn!(
+            target: "ruststream::dispatch",
+            subscription = %name,
+            "the delivery failed and no retry is declared; rejecting it, no dead-letter \
+             destination is declared",
+        ),
     }
 }
 
@@ -1312,7 +1303,7 @@ mod tests {
     /// declaration on it is the broker's to apply: an immediate retry stays the broker's requeue.
     #[tokio::test]
     async fn a_broker_moved_subscription_keeps_its_own_requeue_under_a_cap() {
-        let delivery = Delivery::empty().declaring(RetryDeclaration::new().with_max_attempts(3));
+        let delivery = Delivery::empty().declaring(RetryDeclaration::new().with_max_retries(2));
         let host = Tracked(TaskTracker::new());
         let settled = Arc::new(AtomicU8::new(0));
         settle_outcome(
@@ -1334,7 +1325,7 @@ mod tests {
     async fn a_broker_moved_spent_delivery_stays_the_brokers_requeue() {
         let delivery = Delivery::empty().declaring(
             RetryDeclaration::new()
-                .with_max_attempts(1)
+                .with_max_retries(0)
                 .with_dead_letter("orders.dead"),
         );
         let host = Tracked(TaskTracker::new());

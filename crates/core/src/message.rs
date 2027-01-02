@@ -670,7 +670,7 @@ impl<Payload: AsRef<[u8]>> OutgoingMessage<'_, Payload> {
 /// The three defaulted methods are optional, and a broker that overrides none of them still
 /// works with every runtime feature:
 ///
-/// - without [`redelivery_count`](Self::redelivery_count), a `max_attempts(..)` cap reads
+/// - without [`redelivery_count`](Self::redelivery_count), a `max_retries(..)` cap reads
 ///   the `RETRY_COUNT_HEADER` header;
 /// - without [`partition_key`](Self::partition_key), keyed workers hand messages out
 ///   round-robin;
@@ -704,7 +704,7 @@ pub trait IncomingMessage {
     /// alone. A broker whose deliveries carry a count reports it here - `JetStream`'s
     /// `num_delivered`, a claimed Redis stream entry's delivery count, Pulsar's
     /// `redelivery_count`, SQS's `ApproximateReceiveCount`, Pub/Sub's `delivery_attempt`, AMQP
-    /// 1.0's `delivery-count` - so that a registration's `max_attempts(..)` cap counts the
+    /// 1.0's `delivery-count` - so that a registration's `max_retries(..)` cap counts the
     /// broker's own redeliveries rather than only the copies this process published. The first
     /// delivery of a message answers `1`.
     ///

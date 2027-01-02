@@ -96,7 +96,7 @@ fn app() -> impl App {
         .on_startup(async move |()| Ok::<_, Infallible>(AppState { db: Db }))
         .with_broker(MemoryBroker::new(), |b| {
             b.include(place)
-                .max_attempts(5)
+                .max_retries(4)
                 .dead_letter("orders.dead")
                 .out(Audit, Publish)
         })
@@ -174,7 +174,7 @@ returns the reply, or `Result<Reply, HandlerOutcome>` to choose the settlement. 
 
 `b.include(handler)` is the one mounting call, and the `with_broker` closure returns the chain it
 opens: `|b| b.include(a).include(b)`. The cap and the dead letter follow `include`:
-`.max_attempts(5).dead_letter("orders.dead")`. Publish policies are named after it:
+`.max_retries(4).dead_letter("orders.dead")`. Publish policies are named after it:
 `.out_reply(policy)`, `.out(Marker, policy)`, `.out_retry(policy)`, and the next `.include(..)`
 follows directly. Chain nothing and the broker's default policy is used. A broker the service only
 publishes to returns the scope as it is, `|b| b`. `b.after_startup(..)` and

@@ -1,6 +1,6 @@
 ---
 title: AsyncAPI-документ
-description: "asyncapi gen печатает AsyncAPI-документ магазина: все темы, кто их читает и пишет, схемы, ограничение попыток и описание приложения."
+description: "asyncapi gen печатает AsyncAPI-документ магазина: все темы, кто их читает и пишет, схемы, ограничение повторов и описание приложения."
 ---
 
 import Tabs from '@theme/Tabs';
@@ -8,12 +8,12 @@ import TabItem from '@theme/TabItem';
 
 # AsyncAPI-документ
 
-`asyncapi gen` печатает AsyncAPI-документ магазина: все темы, кто их читает и пишет, схемы, ограничение попыток и описание, которое приложение даёт себе.
+`asyncapi gen` печатает AsyncAPI-документ магазина: все темы, кто их читает и пишет, схемы, ограничение повторов и описание, которое приложение даёт себе.
 
 Документ строится по самому приложению, поэтому он не может описать тему, которую код не использует.
 Каждая подписка - это операция `receive`, каждый ответ и каждый слот - операция `send`.
 Схема полезной нагрузки берётся из её derive-макроса [`JsonSchema`](../../components/asyncapi/index.md), а doc-комментарий становится описанием.
-`max_attempts` и `dead_letter` указываются на операции, поэтому читатель видит, куда попадает сообщение, обработка которого не удаётся.
+`max_retries` и `dead_letter` указываются на операции, поэтому читатель видит, куда попадает сообщение, обработка которого не удаётся.
 Раздел [AsyncAPI](../../components/asyncapi/index.md) описывает серверы, схемы безопасности и раздачу документа по HTTP.
 Для документа нужна фича `asyncapi` крейта.
 
@@ -62,7 +62,7 @@ import TabItem from '@theme/TabItem';
 cargo run --example guide --features testing,macros,memory,json,cbor,asyncapi -- asyncapi gen --yaml
 ```
 
-Операция подписчика `charge` читает тему, отвечает в `payments.settled` и объявляет ограничение попыток:
+Операция подписчика `charge` читает тему, отвечает в `payments.settled` и объявляет ограничение повторов:
 
 ```yaml
 receive_payments_requested:
@@ -78,7 +78,7 @@ receive_payments_requested:
     messages:
     - $ref: '#/channels/payments.settled/messages/Paid'
   x-ruststream-retry:
-    maxAttempts: 5
+    maxRetries: 4
     deadLetter: payments.dead
 ```
 

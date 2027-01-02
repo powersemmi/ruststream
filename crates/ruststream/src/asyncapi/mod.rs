@@ -37,7 +37,7 @@
 //! - [Message sets][message-sets]: a subscription over an
 //!   [`InMessages`](crate::runtime::InMessages) set lists one message per variant, each with
 //!   its own format, and the header rule as a `const` in its headers schema.
-//! - [Retry][retry]: the attempt cap and the retry destinations as `x-ruststream-retry`.
+//! - [Retry][retry]: the retry cap and the retry destinations as `x-ruststream-retry`.
 //!
 //! # Servers
 //!

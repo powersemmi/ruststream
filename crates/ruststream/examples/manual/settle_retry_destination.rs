@@ -76,7 +76,7 @@ mod mount {
     fn app() -> impl App {
         RustStream::new(AppInfo::new("payments", "0.1.0")).with_broker(MemoryBroker::new(), |b| {
             b.include(subscriber("payments", Charge).build())
-                .max_attempts(2)
+                .max_retries(1)
                 .dead_letter("payments.dead")
                 // Replaces the broker's default publisher for the copies of this registration.
                 .out_retry(Publish)

@@ -255,7 +255,7 @@ fn uncounted_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
         b.with_codec(PostcardCodec)
             .include(on_uncounted)
-            .max_attempts(3)
+            .max_retries(2)
             .out_retry(ByNamePublish)
             .retry_capacity::<1>()
     })
@@ -314,7 +314,7 @@ fn layered_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
             .out_retry(ByNamePublish)
             .retry_capacity::<1>()
             .include(on_layered_capped)
-            .max_attempts(2)
+            .max_retries(1)
             .dead_letter("bare.layered.dead")
             .out_retry(ByNamePublish)
             .retry_capacity::<1>()
@@ -579,7 +579,7 @@ impl Subscriber for RawSubscriber {
 static ONCE_BUS: LocalMemoryBus<4> = LocalMemoryBus::new();
 static TWICE_BUS: LocalMemoryBus<4> = LocalMemoryBus::new();
 
-/// Deliveries under each declaration of one attempt, and the dead letters.
+/// Deliveries under each declaration of no retry, and the dead letters.
 static ONCE_SEEN: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
 static ONCE_DEAD: AtomicU32 = AtomicU32::new(0);
 
@@ -620,11 +620,11 @@ fn once_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
             .out_retry(BarePublish)
             .retry_capacity::<1>()
             .include(on_once_cap)
-            .max_attempts(1)
+            .max_retries(0)
             .out_retry(ByNamePublish)
             .retry_capacity::<1>()
             .include(on_once_both)
-            .max_attempts(1)
+            .max_retries(0)
             .dead_letter("bare.once.dead")
             .out_retry(ByNamePublish)
             .retry_capacity::<1>()
@@ -643,15 +643,15 @@ fn twice_app(bus: Bus) -> EmbeddedApp<impl Mounts> {
     EmbeddedApp::new().with_broker(bus, |b| {
         b.with_codec(PostcardCodec)
             .include(on_twice)
-            .max_attempts(2)
+            .max_retries(1)
             .retry_capacity::<1>()
     })
 }
 
-// Each declaration allows one attempt: the message is handed over once, and the dead letter
+// Each declaration allows no retry: the message is handed over once, and the dead letter
 // arrives through publishers that refuse a header.
 #[test]
-fn one_attempt_needs_no_count() -> Result<(), Box<dyn Error>> {
+fn no_retry_needs_no_count() -> Result<(), Box<dyn Error>> {
     block_on(async {
         let tb = TestApp::start(once_app(Bus::new(&ONCE_BUS))).await?;
         for to in ["once-lone", "once-cap", "once-both"] {
@@ -676,7 +676,7 @@ fn one_attempt_needs_no_count() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn a_second_attempt_needs_a_count_the_subscription_reads() {
+fn a_retry_needs_a_count_the_subscription_reads() {
     block_on(async {
         let started = TestApp::start(twice_app(Bus::new(&TWICE_BUS))).await;
         let Err(refused) = started else {

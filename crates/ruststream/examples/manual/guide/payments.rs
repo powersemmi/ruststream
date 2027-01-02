@@ -165,7 +165,7 @@ impl<G: PaymentProvider> Handle<PaymentRequest, Paid, (), (), Shop<G>> for Charg
             }),
             // Past the rate limit: a redelivery right now would be refused again.
             Err(Refusal::Busy) => Err(HandlerOutcome::retry_after(BACKOFF)),
-            // No answer: try again at once, up to the attempt cap.
+            // No answer: try again at once, up to the retry cap.
             Err(Refusal::Unavailable) => Err(HandlerOutcome::retry()),
             // A refused card stays refused.
             Err(Refusal::Declined) => {
@@ -188,7 +188,7 @@ pub(crate) fn routes<G: PaymentProvider>() -> impl RouterDef<MemoryBroker, Shop<
                 .reply()
                 .build(),
         )
-        .max_attempts(5)
+        .max_retries(4)
         .dead_letter("payments.dead")
         .out_reply(Publish)
         .codec(INTERNAL)

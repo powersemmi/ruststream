@@ -36,7 +36,7 @@ The continuations of the elements run one after another, in the order of the bat
 ```rust reference="crates/ruststream/tests/doc_device.rs#batch-retry"
 ```
 
-A batch mount takes `.retry_capacity::<CAP>()`, `.max_attempts(n).dead_letter(..)` and `.out_retry(..)`.
+A batch mount takes `.retry_capacity::<CAP>()`, `.max_retries(n).dead_letter(..)` and `.out_retry(..)`.
 The retry store keeps one record for each element a batch retries at once, so `CAP` is at least `N`.
 
 With an `.error` on the outcome for the whole batch, a second such batch waits until the first has run its closure.

@@ -392,7 +392,7 @@ async fn a_retry_under_the_harness_does_not_come_back<Log: LogMode>(
     let app = RustStream::new(AppInfo::new("svc", "0.1.0"))
         .on_startup(async move |()| Ok::<_, Infallible>(state))
         .with_broker(bus.clone(), |b| {
-            b.include(retries).max_attempts(2).include(retries_later)
+            b.include(retries).max_retries(1).include(retries_later)
         });
     let tb = TestApp::start(app).await?;
     let broker = tb.broker::<MemoryBroker<Log>>();

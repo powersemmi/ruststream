@@ -1,4 +1,4 @@
-//! Whether a registration that declares `max_attempts(..)` above one has something that counts
+//! Whether a registration that declares `max_retries(..)` above zero has something that counts
 //! its deliveries. The types the mount site names decide it at compile time: the
 //! envelope of the publisher its retry copies leave through, and the subscription's copy path.
 //! What only a value knows, the publisher's envelope by name and the subscription's mode, is
@@ -58,16 +58,16 @@ where
 /// A publisher envelope the framework's retry count can ride on. Machinery; never named directly.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "`max_attempts(..)` cannot be applied to `{Source}`: nothing counts the attempts",
+    message = "`max_retries(..)` cannot be applied to `{Source}`: nothing counts the attempts",
     label = "the publisher of its retry copies writes no headers, so the retry count has nowhere \
              to travel",
     note = "name a publisher that writes headers with `.out_retry(policy)` after the declaration, \
             or remove the `.out_retry(..)` that names one without them",
     note = "or subscribe in a mode in which the broker counts the deliveries itself, if the \
             subscription has one",
-    note = "or, for a single attempt, which needs no count, remove `.max_attempts(..)` and \
-            return `HandlerOutcome::drop()` on a failure; `.dead_letter(..)` alone takes the \
-            first failure"
+    note = "or, for no retry, leave `.max_retries(..)` out, as there is nothing to count: a \
+            `.dead_letter(..)` alone does the same (without one, return `HandlerOutcome::drop()` \
+            on a failure)"
 )]
 pub trait KeepsCount<Source> {}
 
@@ -78,16 +78,16 @@ impl<Source> KeepsCount<Source> for Headered {}
 // A second trait beside `KeepsCount`: here no publisher helps, and the text has to say so.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "`max_attempts(..)` cannot be applied to `{Source}`: nothing counts the attempts",
+    message = "`max_retries(..)` cannot be applied to `{Source}`: nothing counts the attempts",
     label = "this subscription reads the payload alone, so a retry count in a header never comes \
              back to it",
     note = "subscribe in a mode in which the broker counts the deliveries itself, if the \
             subscription has one",
     note = "or read it in a format with headers, if the broker offers one; no publisher named \
             with `.out_retry(..)` helps here",
-    note = "or, for a single attempt, which needs no count, remove `.max_attempts(..)` and \
-            return `HandlerOutcome::drop()` on a failure; `.dead_letter(..)` alone takes the \
-            first failure"
+    note = "or, for no retry, leave `.max_retries(..)` out, as there is nothing to count: a \
+            `.dead_letter(..)` alone does the same (without one, return `HandlerOutcome::drop()` \
+            on a failure)"
 )]
 pub trait ReadsCount<Source> {}
 
@@ -100,7 +100,7 @@ impl<Source> ReadsCount<Source> for Headered {}
 // `KeepsCount` or `ReadsCount`. What is left is a path nobody named: a service generic over its descriptor.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "`max_attempts(..)` cannot be applied to `{Source}`: how its deliveries are \
+    message = "`max_retries(..)` cannot be applied to `{Source}`: how its deliveries are \
                counted is not known here",
     label = "the bounds here do not say how `{Source}` sends its retry copies",
     note = "add it to the `where` clause, with the connected type of your broker for `C`: \
@@ -237,19 +237,19 @@ impl fmt::Display for Why {
     }
 }
 
-/// A registration allows a second attempt, and nothing counts its deliveries.
+/// A registration allows a retry, and nothing counts its deliveries.
 ///
 /// Raised at startup: the publisher's envelope by name and the subscription's mode are values,
 /// which the compile-time check cannot read.
 #[derive(Debug, Error)]
 #[error(
-    "subscription `{subscription}`: `max_attempts({attempts})` cannot be applied: nothing counts \
-     the attempts. {why}Or declare `max_attempts(1)`, which ends a message at its first failure \
-     and needs no count, or remove `.max_attempts(..)`"
+    "subscription `{subscription}`: `max_retries({retries})` cannot be applied: nothing counts \
+     the attempts. {why}Or declare `max_retries(0)`, which ends a message at its first failure \
+     and needs no count, or remove `.max_retries(..)`"
 )]
 pub(crate) struct UncountedRetryError {
     subscription: CopiedName,
-    attempts: u32,
+    retries: u32,
     why: Why,
 }
 
@@ -259,10 +259,10 @@ pub(crate) fn counted_by_broker<Path: CopyPath>(uncounted: Option<&'static str>)
     Path::COUNTS && uncounted.is_none()
 }
 
-/// Checks that the deliveries of a subscription are counted, where its registration allows more
-/// than one attempt and publishes retry copies.
+/// Checks that the deliveries of a subscription are counted, where its registration allows a
+/// retry and publishes retry copies.
 ///
-/// One attempt (`max_attempts(1)`, a lone `dead_letter(..)`) ends a message at its first failure:
+/// No retry (`max_retries(0)`, a lone `dead_letter(..)`) ends a message at its first failure:
 /// no copy goes back to the subscription, so there is nothing to count. `uncounted` is the
 /// descriptor's answer, `destination` the name the copies go to (`None` where a transform names it
 /// per delivery) and `keeps_headers` whether a copy sent there does.
@@ -278,7 +278,7 @@ pub(crate) fn require_count<Path: CopyPath, Sub: Subscriber>(
     destination: Option<&str>,
     keeps_headers: bool,
 ) -> Result<(), UncountedRetryError> {
-    let Some(attempts) = declaration.max_attempts().filter(|cap| *cap > 1) else {
+    let Some(retries) = declaration.max_retries().filter(|retries| *retries > 0) else {
         return Ok(());
     };
     let counted_by_header = Path::READS_HEADERS && Sub::READS_HEADERS && keeps_headers;
@@ -294,7 +294,7 @@ pub(crate) fn require_count<Path: CopyPath, Sub: Subscriber>(
     };
     Err(UncountedRetryError {
         subscription: diagnostic_name(subscription),
-        attempts,
+        retries,
         why,
     })
 }

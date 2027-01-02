@@ -18,8 +18,8 @@ use super::{RedeliveryAddressed, SubscriptionSource};
 /// [`Counted`] over any of these four where the broker also counts the deliveries, and
 /// [`BrokerMoves`] where the server or the client library moves the delivery itself. A count
 /// written on a copy is never read back through [`Bare`], so no publisher, the one
-/// `.out_retry(policy)` names included, gives such a subscription a count: `max_attempts(..)` needs
-/// [`Counted`] there. A lone `dead_letter(..)` allows one attempt and needs no count.
+/// `.out_retry(policy)` names included, gives such a subscription a count: `max_retries(..)` needs
+/// [`Counted`] there. A lone `dead_letter(..)` allows no retry and needs no count.
 /// It decides three things at the mount site - whether `.out_retry(policy)` has a publisher to
 /// customise, whether the runtime pairs one of its own, and whether the registration owes a
 /// destination.
@@ -269,7 +269,9 @@ impl CopyPath for NamedCopies {
 ///     }
 ///
 ///     fn declare_retry(mut self, declaration: &RetryDeclaration) -> Self {
-///         self.delivery_limit = declaration.max_attempts();
+///         // The queue's limit counts deliveries, the first one included.
+///         self.delivery_limit =
+///             declaration.max_retries().map(|retries| retries.saturating_add(1));
 ///         self.dead_letter = declaration.dead_letter().map(str::to_owned);
 ///         self
 ///     }
@@ -284,10 +286,10 @@ impl CopyPath for BrokerMoves {
     const READS_HEADERS: bool = true;
 }
 
-/// What one registration declared about its retries: how many attempts a delivery gets, and
-/// where it goes when they run out.
+/// What one registration declared about its retries: how many a failed delivery gets, and
+/// where it goes when none is left.
 ///
-/// Built by the mount site's `max_attempts(..)` and `dead_letter(..)` steps and handed to the
+/// Built by the mount site's `max_retries(..)` and `dead_letter(..)` steps and handed to the
 /// subscription descriptor through
 /// [`declare_retry`](SubscriptionSource::declare_retry) before the subscription opens. A
 /// descriptor whose broker moves the message itself reads it here and configures the queue, the
@@ -334,7 +336,7 @@ impl CopyPath for BrokerMoves {
 ///
 ///     fn declare_retry(mut self, declaration: &RetryDeclaration) -> Self {
 ///         // The queue's own arguments carry what the mount site declared.
-///         if let Some(limit) = declaration.max_attempts() {
+///         if let Some(limit) = declaration.max_retries() {
 ///             self.arguments.push(("x-delivery-limit", limit.to_string()));
 ///         }
 ///         if let Some(exchange) = declaration.dead_letter() {
@@ -347,7 +349,7 @@ impl CopyPath for BrokerMoves {
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct RetryDeclaration {
-    max_attempts: Option<u32>,
+    max_retries: Option<u32>,
     dead_letter: Option<NameText>,
 }
 
@@ -360,10 +362,10 @@ impl RetryDeclaration {
     /// use ruststream::{DeclareRetryError, RetryDeclaration, Subscribe};
     ///
     /// /// What the runtime declares for
-    /// /// `b.include(reconcile).max_attempts(5).dead_letter("orders.dead")`.
+    /// /// `b.include(reconcile).max_retries(4).dead_letter("orders.dead")`.
     /// fn declare<C: Subscribe>(connected: &C) -> Result<(), DeclareRetryError> {
     ///     let declared = RetryDeclaration::new()
-    ///         .with_max_attempts(5)
+    ///         .with_max_retries(4)
     ///         .with_dead_letter("orders.dead");
     ///     connected.declare_retry("orders", &declared)
     /// }
@@ -371,31 +373,33 @@ impl RetryDeclaration {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            max_attempts: None,
+            max_retries: None,
             dead_letter: None,
         }
     }
 
-    /// Caps the deliveries one message of this registration gets.
+    /// Caps how many times a failed delivery of this registration is tried again, on top of the
+    /// first attempt.
     ///
     /// # Examples
     ///
     /// ```
     /// use ruststream::{DeclareRetryError, RetryDeclaration, Subscribe};
     ///
-    /// /// What the runtime declares for `b.include(reconcile).max_attempts(5)`.
+    /// /// What the runtime declares for `b.include(reconcile).max_retries(4)`.
     /// fn declare<C: Subscribe>(connected: &C) -> Result<(), DeclareRetryError> {
-    ///     let declared = RetryDeclaration::new().with_max_attempts(5);
+    ///     let declared = RetryDeclaration::new().with_max_retries(4);
     ///     connected.declare_retry("orders", &declared)
     /// }
     /// ```
     #[must_use]
-    pub fn with_max_attempts(mut self, attempts: u32) -> Self {
-        self.max_attempts = Some(attempts);
+    pub fn with_max_retries(mut self, retries: u32) -> Self {
+        self.max_retries = Some(retries);
         self
     }
 
-    /// Names where a delivery goes once the cap is reached.
+    /// Names where a delivery goes once no retry is left. Without a cap of its own the
+    /// declaration allows none.
     ///
     /// # Examples
     ///
@@ -411,11 +415,25 @@ impl RetryDeclaration {
     #[must_use]
     pub fn with_dead_letter(mut self, destination: impl Into<NameText>) -> Self {
         self.dead_letter = Some(destination.into());
+        // A destination with no count is no retry, and a broker reads it in that one form.
+        self.max_retries.get_or_insert(0);
         self
     }
 
-    /// How many deliveries one message gets, counting the first. `None` when the registration
-    /// declared no cap.
+    /// How many times a failed delivery is tried again, on top of the first attempt. `None` when
+    /// the registration declared neither a cap nor a dead letter, so a message is retried without
+    /// a limit.
+    ///
+    /// A broker crate that reads this answers for these cases.
+    ///
+    /// - A lone [`dead_letter`](Self::dead_letter) reads as zero, the same as a declared
+    ///   `max_retries(0)` with a dead letter.
+    /// - A crate that refuses any cap, because its server has no delivery limit, must let zero
+    ///   with a dead letter through where its server can send a failed delivery away by itself.
+    /// - A server that counts deliveries with the first one in them (`maxReceiveCount`,
+    ///   `maxDeliveryAttempts`) takes `max_retries.saturating_add(1)`.
+    /// - A server that counts redeliveries (`x-delivery-limit`) takes the number as it is.
+    /// - A limit below the server's minimum is refused at startup.
     ///
     /// # Examples
     ///
@@ -434,8 +452,8 @@ impl RetryDeclaration {
     ///     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
     /// }
     ///
-    /// /// A broker crate's queue: the server enforces the delivery limit and dead-letters the
-    /// /// delivery that exhausts it.
+    /// /// A broker crate's queue: the server enforces the delivery limit, which counts
+    /// /// redeliveries, and dead-letters the delivery that exhausts it.
     /// #[derive(Debug, Clone)]
     /// struct Queue {
     ///     name: Cow<'static, str>,
@@ -456,7 +474,7 @@ impl RetryDeclaration {
     ///     }
     ///
     ///     fn declare_retry(mut self, declaration: &RetryDeclaration) -> Self {
-    ///         if let Some(limit) = declaration.max_attempts() {
+    ///         if let Some(limit) = declaration.max_retries() {
     ///             self.arguments.push(("x-delivery-limit", limit.to_string()));
     ///         }
     ///         self
@@ -464,12 +482,12 @@ impl RetryDeclaration {
     /// }
     /// ```
     #[must_use]
-    pub const fn max_attempts(&self) -> Option<u32> {
-        self.max_attempts
+    pub const fn max_retries(&self) -> Option<u32> {
+        self.max_retries
     }
 
-    /// Where a delivery goes when the cap is reached. `None` when the registration named none,
-    /// in which case the delivery at the cap is rejected instead.
+    /// Where a delivery goes once no retry is left. `None` when the registration named none, in
+    /// which case that delivery is rejected instead.
     ///
     /// # Examples
     ///
@@ -488,8 +506,8 @@ impl RetryDeclaration {
     ///     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
     /// }
     ///
-    /// /// A broker crate's queue: the server enforces the delivery limit and dead-letters the
-    /// /// delivery that exhausts it.
+    /// /// A broker crate's queue: the server enforces the delivery limit, which counts
+    /// /// redeliveries, and dead-letters the delivery that exhausts it.
     /// #[derive(Debug, Clone)]
     /// struct Queue {
     ///     name: Cow<'static, str>,
@@ -550,8 +568,8 @@ impl RetryDeclaration {
     ///     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
     /// }
     ///
-    /// /// A broker crate's queue: the server enforces the delivery limit and dead-letters the
-    /// /// delivery that exhausts it.
+    /// /// A broker crate's queue: the server enforces the delivery limit, which counts
+    /// /// redeliveries, and dead-letters the delivery that exhausts it.
     /// #[derive(Debug, Clone)]
     /// struct Queue {
     ///     name: Cow<'static, str>,
@@ -576,7 +594,7 @@ impl RetryDeclaration {
     ///         if declaration.declares_nothing() {
     ///             return self;
     ///         }
-    ///         if let Some(limit) = declaration.max_attempts() {
+    ///         if let Some(limit) = declaration.max_retries() {
     ///             self.arguments.push(("x-delivery-limit", limit.to_string()));
     ///         }
     ///         if let Some(exchange) = declaration.dead_letter() {
@@ -589,7 +607,7 @@ impl RetryDeclaration {
     /// ```
     #[must_use]
     pub const fn declares_nothing(&self) -> bool {
-        self.max_attempts.is_none() && self.dead_letter.is_none()
+        self.max_retries.is_none() && self.dead_letter.is_none()
     }
 }
 
@@ -627,7 +645,7 @@ impl<Path: PlainCopies> Countable for Bare<Path> {}
 /// publishes the retry copies and the dead letter the way that path says. The promise is on top of
 /// it: the broker redelivers and reports the count through
 /// [`redelivery_count`](crate::IncomingMessage::redelivery_count), after an immediate retry and
-/// after a delayed one, so a `max_attempts(..)` cap holds with nothing on the message. The
+/// after a delayed one, so a `max_retries(..)` cap holds with nothing on the message. The
 /// delivery therefore holds a delay itself
 /// ([`supports_nack_after`](crate::Settle::supports_nack_after)): a copy the runtime published
 /// would be counted from one. The conformance suite's `retry::counted` holds a broker to the
@@ -863,8 +881,37 @@ impl<Path: Countable> CountedPath for Counted<Path> {}
 #[cfg(test)]
 mod tests {
     use super::copy_path::Sealed;
-    use super::{AddressedCopies, BrokerMoves, CopyPath, Counted, NamedCopies};
+    use super::{AddressedCopies, BrokerMoves, CopyPath, Counted, NamedCopies, RetryDeclaration};
     use crate::Bare;
+
+    #[test]
+    fn a_lone_dead_letter_reads_as_no_retry() {
+        let lone = RetryDeclaration::new().with_dead_letter("dead");
+        assert_eq!(lone.max_retries(), Some(0));
+        assert_eq!(
+            lone,
+            RetryDeclaration::new()
+                .with_max_retries(0)
+                .with_dead_letter("dead")
+        );
+    }
+
+    #[test]
+    fn a_declared_count_wins_over_a_dead_letter_in_either_order() {
+        let before = RetryDeclaration::new()
+            .with_max_retries(3)
+            .with_dead_letter("dead");
+        let after = RetryDeclaration::new()
+            .with_dead_letter("dead")
+            .with_max_retries(3);
+        assert_eq!(before.max_retries(), Some(3));
+        assert_eq!(before, after);
+    }
+
+    #[test]
+    fn a_declaration_without_a_dead_letter_has_no_count_of_its_own() {
+        assert_eq!(RetryDeclaration::new().max_retries(), None);
+    }
 
     #[test]
     fn a_bare_path_reads_no_headers_and_is_declared_by_name_as_its_path_is() {

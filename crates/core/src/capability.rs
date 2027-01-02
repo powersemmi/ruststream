@@ -893,14 +893,15 @@ pub trait Subscribe: ConnectedBroker {
     /// Takes what a registration mounted by a bare name declared about its retries, before the
     /// subscription opens.
     ///
-    /// Called once per registration whose source is the [`Name`](crate::Name) one, with what
-    /// the mount site declared with `max_attempts(..)` and `dead_letter(..)`, at the point a
-    /// descriptor is handed the same through
-    /// [`SubscriptionSource::declare_retry`](crate::SubscriptionSource::declare_retry). A
-    /// broker that applies a delivery limit and a dead-letter destination itself maps them onto
-    /// the subscription `name` opens - a Pub/Sub dead-letter policy, an SQS redrive policy, a
-    /// Pulsar `DeadLetterPolicy` - and only when both are declared, because a native
-    /// dead-letter policy needs the limit and the address together.
+    /// Called once per registration whose source is the [`Name`](crate::Name) one, with what the
+    /// mount site declared with `max_retries(..)` and `dead_letter(..)`, at the point a descriptor
+    /// is handed the same through
+    /// [`SubscriptionSource::declare_retry`](crate::SubscriptionSource::declare_retry). A broker
+    /// that applies a delivery limit and a dead-letter destination itself maps them onto the
+    /// subscription `name` opens - a Pub/Sub dead-letter policy, an SQS redrive policy, a Pulsar
+    /// `DeadLetterPolicy` - and only when both are declared, because a native dead-letter policy
+    /// needs the limit and the address together (a dead letter declared alone reads as a cap of
+    /// zero).
     ///
     /// The default accepts a registration that declared nothing, and accepts any declaration
     /// where [`Copies`](Self::Copies) says this process publishes the copies: the runtime
@@ -922,7 +923,7 @@ pub trait Subscribe: ConnectedBroker {
     ///
     /// fn cap<C: Subscribe>(connected: &C) -> Result<(), DeclareRetryError> {
     ///     let declared = RetryDeclaration::new()
-    ///         .with_max_attempts(5)
+    ///         .with_max_retries(4)
     ///         .with_dead_letter("orders.dead");
     ///     connected.declare_retry("orders", &declared)?;
     ///     Ok(())

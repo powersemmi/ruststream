@@ -136,7 +136,7 @@
         ]
       },
       "x-ruststream-retry": {
-        "maxAttempts": 5,
+        "maxRetries": 4,
         "deadLetter": "payments.dead"
       }
     },

@@ -80,7 +80,7 @@ use crate::bindable::Bindable;
 /// A subscription that reads the payload alone declares [`Bare`](crate::Bare) over the first two.
 /// One whose deliveries the broker counts itself declares [`Counted`](crate::Counted), and its
 /// descriptor implements [`CountsDeliveries`](crate::CountsDeliveries): a
-/// `max_attempts(..)` above one needs that or a header the subscription reads back.
+/// `max_retries(..)` above zero needs that or a header the subscription reads back.
 ///
 /// Example: `CoreSubject` and `JetStreamSubject` in [`subject.rs`][nats-subject];
 /// `MemorySource` in [`subscriber.rs`][memory-subscriber].
