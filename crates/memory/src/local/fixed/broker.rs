@@ -295,7 +295,8 @@ impl<const MESSAGES: usize, const PAYLOAD: usize, const SUBSCRIPTIONS: usize> Su
 {
     type Subscriber = LocalMemorySubscriber<MESSAGES, PAYLOAD, SUBSCRIPTIONS>;
     // One name is both ends of the bus, so a publish under the name a subscription reads reaches
-    // it, and the name is the address of its retry copies.
+    // it, and the name is the address of its retry copies. Not `Counted`: this bus holds no delay
+    // of its own, so a delayed retry is a copy the runtime publishes, and the header counts it.
     type Copies = AddressedCopies;
 
     fn subscribe(&self, name: &str) -> impl Future<Output = Result<Self::Subscriber, Self::Error>> {

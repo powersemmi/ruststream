@@ -15,8 +15,9 @@ use std::{
 use futures::{Stream, stream};
 use ruststream_core::__alloc::bytes::Bytes;
 use ruststream_core::{
-    AckError, AddressedCopies, FromName, HeaderMap, IncomingMessage, MaybeSend, RawMessage,
-    RedeliveryAddress, RedeliveryAddressed, Settle, Subscribe, Subscriber, SubscriptionSource,
+    AckError, AddressedCopies, Counted, CountsDeliveries, FromName, HeaderMap, IncomingMessage,
+    MaybeSend, RawMessage, RedeliveryAddress, RedeliveryAddressed, Settle, Subscribe, Subscriber,
+    SubscriptionSource,
 };
 use ruststream_runtime::IntoSource;
 #[cfg(feature = "testing")]
@@ -69,8 +70,9 @@ impl FromName for MemorySource {
 impl<Log: LogMode> SubscriptionSource<ConnectedMemoryBroker<Log>> for MemorySource {
     type Subscriber = MemorySubscriber<Log>;
     // The bus moves nothing on its own, and one subject is both ends of it, so a copy goes back
-    // to the subject the subscription reads.
-    type Copies = AddressedCopies;
+    // to the subject the subscription reads. The bus counts every delivery it hands out, through
+    // an immediate requeue and through its own delay alike.
+    type Copies = Counted<AddressedCopies>;
 
     fn name(&self) -> &str {
         &self.name
@@ -88,6 +90,13 @@ impl<Log: LogMode> SubscriptionSource<ConnectedMemoryBroker<Log>> for MemorySour
         connected: &ConnectedMemoryBroker<Log>,
     ) -> Result<Self::Subscriber, MemoryError> {
         Subscribe::subscribe(connected, &self.name).await
+    }
+}
+
+impl<Log: LogMode> CountsDeliveries<ConnectedMemoryBroker<Log>> for MemorySource {
+    // A source has no mode: every one of its subscriptions is counted.
+    fn uncounted(&self) -> Option<&'static str> {
+        None
     }
 }
 

@@ -424,6 +424,9 @@ impl WireForm for Take {}
 
 /// The declaration that an envelope has no headers: nothing travels beside the payload.
 ///
+/// A publish layer that writes headers is left out for a publisher that declares it. One that
+/// writes none (a `BarePublishLayer`) runs over it.
+///
 /// It has two uses. A publisher names it as its [`Publisher::Payload`], over the form the payload
 /// travels in ([`Lend`] or [`Take`]). A subscription names it as its
 /// [`SubscriptionSource::Copies`](crate::SubscriptionSource::Copies), over
@@ -561,6 +564,10 @@ pub struct Bare<Wire>(PhantomData<fn() -> Wire>);
 ///
 ///     fn base_headers(&self) -> Option<&Headers> {
 ///         Some(&self.1)
+///     }
+///
+///     fn carries_headers(&self, destination: &str) -> bool {
+///         self.0.carries_headers(destination)
 ///     }
 /// }
 /// ```
@@ -980,38 +987,6 @@ pub trait Publisher: MaybeSendSync + Clone {
     /// ```
     type Options: Clone + Send + Sync + 'static;
 
-    /// Publishes a message to the broker, past the message builder.
-    ///
-    /// A service publishes with [`message(..).publish()`](https://docs.rs/ruststream/latest/ruststream/runtime/trait.PublishExt.html#method.message):
-    /// the builder resolves the destination, the codec and the headers, and the publish goes
-    /// through the transforms of the mount site and is seen by the test harness. A broker
-    /// implements [`send`](Self::send). A publisher that implements this method instead of `send`
-    /// works the same: each of the two calls the other by default.
-    ///
-    /// # Cancel safety
-    ///
-    /// As [`send`](Self::send).
-    ///
-    /// # Errors
-    ///
-    /// As [`send`](Self::send).
-    #[deprecated(
-        since = "0.8.1",
-        note = "publish through the message builder: `publisher.message(&value).publish()`; a \
-                broker implements `send`"
-    )]
-    fn publish<'msg>(
-        &self,
-        msg: OutgoingFor<'msg, Self::Payload>,
-        options: Option<&Self::Options>,
-    ) -> impl Future<Output = PublishOutcome<'msg, Self::Error, Self::Payload>> + MaybeSend {
-        // An async block, so that a publisher with neither method is refused by the build at this
-        // line, instead of a call that never ends.
-        async move {
-            self.send(msg, options, FromFramework::__VALUE).await // implement `send`: this publisher has neither `send` nor `publish`
-        }
-    }
-
     /// Sends a message to the broker, with the per-message settings the call site adjusted: the
     /// method a broker implements.
     ///
@@ -1035,33 +1010,6 @@ pub trait Publisher: MaybeSendSync + Clone {
     /// as it was written, so `Vec::from(payload)` and [`BytesMut::freeze`](crate::BytesMut::freeze) turn it into what
     /// the client speaks with no copy of the body; only a publish lending bytes the framework
     /// does not own is copied into that buffer.
-    ///
-    /// Every broker implements this method. It has a default only for the crates written before
-    /// it, which implement [`publish`](Self::publish): the two call each other, so a publisher
-    /// with neither does not build where it is used. The error is a recursion at the default of
-    /// `publish`, on a line that says which method to write.
-    ///
-    /// ```compile_fail
-    /// use ruststream::runtime::PublishExt;
-    /// use ruststream::{Lend, Outgoing, Publisher, Serialized};
-    ///
-    /// #[derive(Clone)]
-    /// struct Neither;
-    ///
-    /// impl Publisher for Neither {
-    ///     type Payload = Lend;
-    ///     type Error = std::io::Error;
-    ///     type Options = ();
-    /// }
-    ///
-    /// #[derive(Outgoing, Serialized)]
-    /// struct Order(Vec<u8>);
-    ///
-    /// # fn main() {
-    /// let order = Order(b"{}".to_vec());
-    /// drop(Neither.message(&order).to("orders").publish());
-    /// # }
-    /// ```
     ///
     /// # Cancel safety
     ///
@@ -1131,12 +1079,7 @@ pub trait Publisher: MaybeSendSync + Clone {
         msg: OutgoingFor<'msg, Self::Payload>,
         options: Option<&Self::Options>,
         by: FromFramework,
-    ) -> impl Future<Output = PublishOutcome<'msg, Self::Error, Self::Payload>> + MaybeSend {
-        let _ = by;
-        // The crates that implement `publish` are the subject of this default.
-        #[allow(deprecated)]
-        self.publish(msg, options)
-    }
+    ) -> impl Future<Output = PublishOutcome<'msg, Self::Error, Self::Payload>> + MaybeSend;
 
     /// [`send`](Self::send) with the refused message returned owned: moved into a box with
     /// `alloc`, and without it into one of `places`, which the side that publishes keeps.
@@ -1175,13 +1118,12 @@ pub trait Publisher: MaybeSendSync + Clone {
     /// it as a field of [`Options`](Self::Options) that the policy defaults and the call site
     /// adjusts.
     ///
-    /// What the runtime sends through this publisher starts from that base: a publish through the
-    /// builder, and the encoded reply a `reply("dest")` handler returns (whose
-    /// [`PublishTransform`](https://docs.rs/ruststream/latest/ruststream/runtime/trait.PublishTransform.html)
-    /// stack then writes over it, like any other call site). A [`Serialized`] reply is the
-    /// exception: it goes to the broker as it is, without the base. A publish a handler body
-    /// issues on a value it obtained outside the framework is that body's own call and reaches
-    /// nothing here.
+    /// The base goes on a message only where its destination keeps headers
+    /// ([`carries_headers`](Self::carries_headers), asked for the name the message leaves for), for
+    /// every publish of the framework: a reply, an `Out` slot, a request, a transaction and a
+    /// publish through the builder. A header the call site, a transform or a publish layer wrote
+    /// stays on the message. A publish a handler body issues on a value it obtained outside the
+    /// framework is that body's own call and reaches nothing here.
     ///
     /// The map is borrowed, never rebuilt per publish, so a handle that has one keeps it in its
     /// own state.
@@ -1216,6 +1158,10 @@ pub trait Publisher: MaybeSendSync + Clone {
     ///     fn base_headers(&self) -> Option<&Headers> {
     ///         Some(&self.1)
     ///     }
+    ///
+    ///     fn carries_headers(&self, destination: &str) -> bool {
+    ///         self.0.carries_headers(destination)
+    ///     }
     /// }
     ///
     /// // Bytes that are already the payload, so this example needs no codec feature.
@@ -1239,8 +1185,11 @@ pub trait Publisher: MaybeSendSync + Clone {
     /// the envelope by the destination's name declares [`Lend`] or [`Take`] and overrides this to
     /// answer per name; a policy fixed to one envelope without headers declares [`Bare`].
     /// A retry copy or a dead letter sent where this answers `false` is the payload alone.
-    /// The runtime asks when a subscription opens and for each retry copy or dead letter it
-    /// publishes, so the answer is one the publisher already holds.
+    /// The runtime asks when a subscription opens, for each reply a transform reads the answer
+    /// for, for each retry copy or dead letter it publishes, and for each message of a publisher
+    /// with [`base_headers`](Self::base_headers). A publish layer may ask for each publish, so the
+    /// answer is one the publisher already holds. Where the answer is `false`, a publish layer that
+    /// writes headers is left out of the publish.
     fn carries_headers(&self, destination: &str) -> bool {
         let _ = destination;
         <<Self::Payload as PayloadForm>::Envelope as EnvelopeKind>::CARRIES_HEADERS

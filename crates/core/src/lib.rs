@@ -97,9 +97,6 @@ pub use capability::{
     Mounted, NoResponse, OwnedTransactions, Partitioned, PendingResponse, Positioned, Requester,
     Seekable, Seeker, Subscribe, Transaction, TransactionalPublisher,
 };
-// The deprecated trait stays reachable for the crates written before `Requester`.
-#[allow(deprecated)]
-pub use capability::RequestReply;
 #[cfg(feature = "alloc")]
 pub use describe::{AppId, AppIdError, Contact, ExternalDocs, License, Tag};
 #[cfg(not(feature = "alloc"))]

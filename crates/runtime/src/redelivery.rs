@@ -42,11 +42,15 @@ use crate::lifecycle::BoxError;
 use crate::metadata::PublishDescription;
 #[cfg(feature = "poll-diagnostics")]
 use crate::poll_diagnostics::PollDiagnostics;
+use crate::publish::LeftOut;
 #[cfg(test)]
 #[cfg(ruststream_alloc)]
 use crate::publish::PublishIdentity;
+#[cfg(ruststream_alloc)]
+use crate::publish::Publishes;
 use crate::publish::{
     ForReply, PublishContext, PublishPipeline, PublishTransform, PublishTransformIdentity,
+    keeps_headers,
 };
 use crate::publish_failure::Refusal;
 #[cfg(all(test, ruststream_alloc))]
@@ -54,9 +58,8 @@ use crate::shared::subscription_name;
 use crate::shared::{SubscriptionName, subscription_name_of};
 use crate::{
     AddressedCopies, Broker, BrokerMoves, Connected, ConnectedBroker, DeclareRetryError,
-    DefaultPublish, EnvelopeKind, NamedCopies, OutgoingMessage, PairError, PayloadForm,
-    PublishPolicy, Publisher, RedeliveryAddress, RedeliveryAddressed, RetryDeclaration,
-    SubscriptionSource,
+    DefaultPublish, NamedCopies, OutgoingMessage, PairError, PayloadForm, PublishPolicy, Publisher,
+    RedeliveryAddress, RedeliveryAddressed, RetryDeclaration, SubscriptionSource,
 };
 
 #[cfg(feature = "testing")]
@@ -152,6 +155,9 @@ pub trait RetryCopies<Cx>: MaybeSendSync + 'static {
     /// Whether a copy sent to `destination` keeps its headers. `None` is a destination a
     /// transform names per delivery, so only the publisher's payload form can answer.
     fn keeps_headers(&self, destination: Option<&str>) -> bool;
+
+    /// Warns of the publish layers the copies `left` names leave without.
+    fn warn_left_out(&self, left: LeftOut<'_>);
 }
 
 /// Who chooses the name one copy leaves under. Machinery; never named directly.
@@ -188,6 +194,10 @@ impl<Cx> RetryCopies<Cx> for NoRetry {
     }
 
     fn keeps_headers(&self, _destination: Option<&str>) -> bool {
+        match *self {}
+    }
+
+    fn warn_left_out(&self, _left: LeftOut<'_>) {
         match *self {}
     }
 }
@@ -265,8 +275,10 @@ where
         // Asked here because only now are the name and the headers final. Taken out and put
         // back: the name is borrowed from the same message.
         let mut written = mem::take(out.headers_mut());
-        headers_of_copy(&self.live, &mut written, cx.name(), out.name());
+        let keeps = headers_of_copy(&self.live, &mut written, cx.name(), out.name());
         *out.headers_mut() = written;
+        // What the constants did for this name, so that a layer that renames can settle them.
+        out.seed_base(self.live.base_headers().map(|_| keeps));
         // A layer may still write a header, so the last step of the pipeline asks again.
         out.mark_copy();
         let publish = self.pipeline.run(&mut out, &self.live, options.as_ref());
@@ -282,10 +294,11 @@ where
     }
 
     fn keeps_headers(&self, destination: Option<&str>) -> bool {
-        destination.map_or(
-            <<Live::Payload as PayloadForm>::Envelope as EnvelopeKind>::CARRIES_HEADERS,
-            |destination| self.live.carries_headers(destination),
-        )
+        keeps_headers(&self.live, destination)
+    }
+
+    fn warn_left_out(&self, left: LeftOut<'_>) {
+        self.pipeline.warn_left_out(&self.live, left);
     }
 }
 
@@ -1021,6 +1034,18 @@ where
             destination,
             route.publisher.keeps_headers(destination),
         )?;
+        route.publisher.warn_left_out(LeftOut::new(
+            subscription,
+            Publishes::RetryCopies,
+            destination,
+        ));
+        if let Some(dead_letter) = declaration.dead_letter() {
+            route.publisher.warn_left_out(LeftOut::new(
+                subscription,
+                Publishes::DeadLetters,
+                Some(dead_letter),
+            ));
+        }
     }
     let mut delivery = Delivery::for_subscription(scope, subscription, declaration);
     delivery.answered(uncounted);

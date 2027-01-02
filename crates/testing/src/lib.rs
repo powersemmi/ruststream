@@ -24,8 +24,6 @@ mod stand_ins;
 #[cfg(feature = "tokio")]
 pub use handle::{BrokerHandle, InjectSink};
 #[cfg(feature = "tokio")]
-// Re-exported while `TestBrokers` stays public, until 0.9.
-#[allow(deprecated)]
-pub use harness::{TestApp, TestBrokers};
+pub use harness::TestApp;
 #[cfg(any(feature = "tokio", feature = "compio"))]
 pub use stand_ins::{BrokerStandIns, StandIns};

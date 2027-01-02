@@ -276,6 +276,10 @@ impl<'a, Payload> OutgoingMessage<'a, Payload> {
     ///     fn base_headers(&self) -> Option<&Headers> {
     ///         self.inner.base_headers()
     ///     }
+    ///
+    ///     fn carries_headers(&self, destination: &str) -> bool {
+    ///         self.inner.carries_headers(&format!("{}.{destination}", self.tenant))
+    ///     }
     /// }
     /// ```
     #[inline]
@@ -382,6 +386,10 @@ impl<'a, Payload> OutgoingMessage<'a, Payload> {
     ///
     ///     fn base_headers(&self) -> Option<&Headers> {
     ///         self.0.base_headers()
+    ///     }
+    ///
+    ///     fn carries_headers(&self, destination: &str) -> bool {
+    ///         self.0.carries_headers(destination)
     ///     }
     /// }
     /// ```
@@ -620,6 +628,10 @@ impl<'a> OutgoingMessage<'a, BytesMut> {
     ///
     ///     fn base_headers(&self) -> Option<&Headers> {
     ///         self.0.base_headers()
+    ///     }
+    ///
+    ///     fn carries_headers(&self, destination: &str) -> bool {
+    ///         self.0.carries_headers(destination)
     ///     }
     /// }
     /// ```

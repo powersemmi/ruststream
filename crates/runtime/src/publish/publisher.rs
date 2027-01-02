@@ -7,6 +7,8 @@ use ruststream_core::MaybeSync;
 use futures::lock::Mutex;
 use serde::Serialize;
 
+use super::base::{settle_base, sink_base};
+use super::pipeline::takes_headers;
 use super::{
     BatchPublishTransform, BatchTransformIdentity, ForReply, Outgoing, PublishContext,
     PublishTransform, PublishTransformIdentity, SendThrough,
@@ -82,12 +84,31 @@ impl<P: Publisher, C: Codec, PL, BL> TypedPublisher<P, C, PL, BL> {
         name: &'n str,
         payload: <P::Payload as PayloadForm>::Form<'n>,
     ) -> Outgoing<'n> {
-        let headers = self
-            .publisher
-            .base_headers()
-            .cloned()
-            .unwrap_or_else(HeaderSet::new);
-        <P::Payload as PayloadForm>::rebuilt(name.into(), payload, headers)
+        let publisher = &self.publisher;
+        let (base, laid) = sink_base(&publisher, name);
+        let headers = base.cloned().unwrap_or_else(HeaderSet::new);
+        let mut out = <P::Payload as PayloadForm>::rebuilt(name.into(), payload, headers);
+        out.seed_base(laid);
+        out
+    }
+
+    /// Runs the transforms of a reply over `out`, then settles the publisher's constants on the
+    /// destination they left. The context states the envelope only where a transform reads it: a
+    /// publisher that picks by name looks it up.
+    fn transform<Cx>(
+        &self,
+        reads_envelope: bool,
+        out: &mut Outgoing<'_>,
+        cx: &PublishContext<'_, Cx>,
+        apply: impl FnOnce(&mut Outgoing<'_>, &PublishContext<'_, Cx>),
+    ) {
+        if reads_envelope {
+            let keeps = takes_headers(out, &self.publisher);
+            apply(out, &cx.answering(keeps));
+        } else {
+            apply(out, cx);
+        }
+        settle_base(out, &self.publisher);
     }
 
     /// Encodes `value`, applies the static transforms (reading the originating delivery through
@@ -115,7 +136,9 @@ impl<P: Publisher, C: Codec, PL, BL> TypedPublisher<P, C, PL, BL> {
         // A reply has no call site to adjust the broker's per-message settings, so the position
         // starts at the publish policy's own and only a transform fills it.
         let mut options = None;
-        self.layers.apply(&mut out, &mut options, cx);
+        self.transform(self.layers.reads_envelope(), &mut out, cx, |out, cx| {
+            self.layers.apply(out, &mut options, cx);
+        });
         let sent = pipeline
             .send_through(&mut out, &self.publisher, options.as_ref())
             .await;
@@ -158,7 +181,9 @@ impl<P: Publisher, C: Codec, PL, BL> TypedPublisher<P, C, PL, BL> {
             .insert_typed(headers)
             .map_err(|err| Refusal::new(BoxError::from(err)))?;
         let mut options = None;
-        self.layers.apply(&mut out, &mut options, cx);
+        self.transform(self.layers.reads_envelope(), &mut out, cx, |out, cx| {
+            self.layers.apply(out, &mut options, cx);
+        });
         let sent = pipeline
             .send_through(&mut out, &self.publisher, options.as_ref())
             .await;
@@ -190,7 +215,14 @@ impl<P: Publisher, C: Codec, PL, BL> TypedPublisher<P, C, PL, BL> {
                 .map_err(|err| Refusal::new(BoxError::from(err)))?;
         let mut out = self.outgoing(name, payload);
         let mut options = None;
-        self.batch_layers.apply(&mut out, &mut options, cx);
+        self.transform(
+            self.batch_layers.reads_envelope(),
+            &mut out,
+            cx,
+            |out, cx| {
+                self.batch_layers.apply(out, &mut options, cx);
+            },
+        );
         let sent = pipeline
             .send_through(&mut out, &self.publisher, options.as_ref())
             .await;

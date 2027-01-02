@@ -39,10 +39,13 @@ mod sealed {
     impl<P, C, PL, BL> Sealed for super::Transactional<P, C, PL, BL> {}
 }
 
+mod bare;
+mod base;
 mod builder;
 #[cfg(ruststream_alloc)]
 mod dynamic;
 mod ext;
+mod left_out;
 mod out;
 mod pipeline;
 mod placed;
@@ -57,6 +60,10 @@ mod transaction;
 mod transform;
 mod wiring;
 
+#[doc(hidden)]
+pub use bare::ReplyLeaf;
+pub(crate) use bare::keeps_headers;
+pub use bare::{BareOutgoing, BarePublishLayer, BarePublishNext};
 pub use builder::message_of;
 #[cfg(test)]
 #[cfg(ruststream_alloc)]
@@ -71,14 +78,17 @@ pub use builder::{EncodeOutcome, SerializePayloadError};
 #[cfg(ruststream_alloc)]
 pub use dynamic::{PublishDynLayer, PublishDynNext, PublishDynStack};
 pub use ext::PublishExt;
+#[doc(hidden)]
+pub use left_out::{LeftOut, Publishes, Told};
 pub use out::{
     LowerOutTransforms, NamedDestinationSend, NarrowToUse, OutPipeline, PipelinePublishError,
     SendOnlyPolicy, SlotStackUse, SlotTransforms,
 };
-pub(crate) use pipeline::SendThrough;
 pub use pipeline::{
-    OverPipeline, PublishIdentity, PublishLayer, PublishNext, PublishPipeline, PublishStack,
+    MountPath, OverPipeline, PublishIdentity, PublishLayer, PublishNext, PublishPipeline,
+    PublishStack,
 };
+pub(crate) use pipeline::{SendThrough, for_mount};
 pub use placed::{SharedPlaces, WithPlaces};
 pub use publisher::{Transactional, TypedPublisher};
 pub use reply::{BatchRefusal, ReplyPublisher};

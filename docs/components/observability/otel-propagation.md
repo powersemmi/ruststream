@@ -19,7 +19,8 @@ The handler runs inside an `INFO` span named `ruststream.consume`, which records
 With the `tracing-opentelemetry` bridge installed, this is the span exported to the collector, so every hop of a relayed message lands in one trace.
 The layer writes the consumer's context into the delivery's working headers, where a handler reads it: `ctx.headers().get_str("traceparent")`.
 [`propagation`](api:ruststream::otel::propagation::OpenTelemetry::propagation) is a [publish transform](../subscribers/publishing/transforms/publish-transform.md) for a reply position.
-It copies `traceparent` and `tracestate` from the working headers onto every reply, so the next service continues the same trace with the consumer span as the parent.
+It copies `traceparent` and `tracestate` from the working headers onto every reply whose envelope has headers, so the next service continues the same trace with the consumer span as the parent.
+A publisher that picks the envelope by name is asked about the reply's declared name.
 `for_batch(otel.propagation())` puts it on a [batch reply](../subscribers/publishing/transforms/batch-transform.md).
 The headers are parsed and written by the OpenTelemetry SDK's W3C propagator, which follows the specification strictly.
 Propagation works with any `tracing` subscriber, or none; [Export](./otel-export/index.md) sends the spans to a collector.

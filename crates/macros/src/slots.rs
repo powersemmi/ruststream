@@ -30,6 +30,7 @@ pub(crate) fn expand_out_slot(input: &DeriveInput) -> syn::Result<TokenStream2> 
     let name_str = name.to_string();
 
     let outgoing = slot_outgoing_metadata(name, &dictionary);
+    let declared_names = declared_names(name, &dictionary);
     // The list is the whole membership: what the document reports as leaving the slot is exactly
     // what the publish builder admits.
     let memberships = dictionary.iter().map(|ty| {
@@ -46,6 +47,7 @@ pub(crate) fn expand_out_slot(input: &DeriveInput) -> syn::Result<TokenStream2> 
             type Destination = #destination;
 
             #outgoing
+            #declared_names
         }
 
         #(#memberships)*
@@ -86,6 +88,19 @@ fn slot_outgoing_metadata(name: &Ident, dictionary: &[Type]) -> TokenStream2 {
             let mut __rs_entries = ::ruststream::__private::Vec::new();
             #(#entries)*
             __rs_entries
+        }
+    }
+}
+
+/// The `declared_names()` of a set of message types, on the build without `alloc`, where no
+/// metadata lists the destinations: each type passes on the ones it fixes.
+fn declared_names<T: ToTokens>(marker: &T, models: &[Type]) -> TokenStream2 {
+    if models.is_empty() || cfg!(feature = "alloc") {
+        return quote!();
+    }
+    quote! {
+        fn declared_names(tell: &mut impl ::core::ops::FnMut(&'static str)) {
+            #(<#models as ::ruststream::runtime::OutMessages<#marker>>::declared_names(tell);)*
         }
     }
 }
@@ -137,6 +152,8 @@ pub(crate) fn expand_out_messages(input: &DeriveInput) -> syn::Result<TokenStrea
     } else {
         quote!()
     };
+    let owned: Vec<Type> = models.iter().map(|model| (*model).clone()).collect();
+    let declared_names = declared_names(&quote!(__RsM), &owned);
     Ok(quote! {
         #(#memberships)*
 
@@ -146,6 +163,7 @@ pub(crate) fn expand_out_messages(input: &DeriveInput) -> syn::Result<TokenStrea
             #(#models: ::ruststream::runtime::OutMessages<__RsM>,)*
         {
             #outgoing_method
+            #declared_names
         }
     })
 }

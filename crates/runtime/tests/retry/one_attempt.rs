@@ -23,9 +23,10 @@ use ruststream::{
     register_testable_broker,
 };
 
+use crate::bare_queue::BarePublish;
 use crate::common::Order;
 use crate::retry::declaration_bare_name::{Bus, ConnectedBus, Declared};
-use crate::retry::envelope::{BarePublish, ByNamePublish, ToBare};
+use crate::retry::envelope::{ByNamePublish, ToBare};
 
 const DELAY: Duration = Duration::from_secs(5);
 

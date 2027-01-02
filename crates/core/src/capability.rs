@@ -11,8 +11,8 @@ use thiserror::Error;
 
 use crate::subscription::copy_path::Sealed as CopyPathDeclares;
 use crate::{
-    ConnectedBroker, CopyPath, DeclareRetryError, FromFramework, Headers, IncomingMessage,
-    MaybeSend, MaybeSendSync, OutgoingFor, PayloadForm, PublishOutcome, Publisher,
+    ConnectedBroker, CopyPath, DeclareRetryError, EnvelopeKind, FromFramework, Headers,
+    IncomingMessage, MaybeSend, MaybeSendSync, OutgoingFor, PayloadForm, PublishOutcome, Publisher,
     RetryDeclaration, Settle, Subscriber,
 };
 
@@ -371,32 +371,6 @@ pub trait Transaction: MaybeSend {
     /// [`Publisher::Options`]: crate::Publisher::Options
     type Options: Clone + Send + Sync + 'static;
 
-    /// Publishes `msg` into the transaction, past the message builder.
-    ///
-    /// A service publishes with `transaction.message(&value).publish()`. A broker implements
-    /// [`send`](Self::send); each of the two calls the other by default, so a transaction written
-    /// with this method works the same.
-    ///
-    /// # Errors
-    ///
-    /// As [`send`](Self::send).
-    #[deprecated(
-        since = "0.8.1",
-        note = "publish through the message builder: `transaction.message(&value).publish()`; a \
-                broker implements `send`"
-    )]
-    fn publish<'msg>(
-        &mut self,
-        msg: OutgoingFor<'msg, Self::Payload>,
-        options: Option<&Self::Options>,
-    ) -> impl Future<Output = PublishOutcome<'msg, Self::Error, Self::Payload>> + MaybeSend {
-        // An async block, so that a transaction with neither method is refused by the build at
-        // this line, instead of a call that never ends.
-        async move {
-            self.send(msg, options, FromFramework::__VALUE).await // implement `send`: this transaction has neither `send` nor `publish`
-        }
-    }
-
     /// Sends `msg` into the transaction, buffered and not visible before
     /// [`commit`](Self::commit): the method a broker implements.
     ///
@@ -419,12 +393,7 @@ pub trait Transaction: MaybeSend {
         msg: OutgoingFor<'msg, Self::Payload>,
         options: Option<&Self::Options>,
         by: FromFramework,
-    ) -> impl Future<Output = PublishOutcome<'msg, Self::Error, Self::Payload>> + MaybeSend {
-        let _ = by;
-        // The crates that implement `publish` are the subject of this default.
-        #[allow(deprecated)]
-        self.publish(msg, options)
-    }
+    ) -> impl Future<Output = PublishOutcome<'msg, Self::Error, Self::Payload>> + MaybeSend;
 
     /// Commits the transaction: the whole buffer becomes visible atomically, in publish order.
     ///
@@ -450,6 +419,9 @@ pub trait Transaction: MaybeSend {
     /// and the same precedence: the call site wins over the transaction, the transaction wins
     /// over nothing. A transaction opened from a handle that carries an argument passes that
     /// argument on here, so a publish behaves the same inside a transaction as outside one.
+    ///
+    /// The base goes on a message only where its destination keeps headers, as
+    /// [`carries_headers`](Self::carries_headers) answers.
     ///
     /// # Examples
     ///
@@ -483,6 +455,10 @@ pub trait Transaction: MaybeSend {
     ///     fn base_headers(&self) -> Option<&Headers> {
     ///         Some(&self.1)
     ///     }
+    ///
+    ///     fn carries_headers(&self, destination: &str) -> bool {
+    ///         self.0.carries_headers(destination)
+    ///     }
     /// }
     ///
     /// async fn settle<T: Transaction>(txn: T) -> Result<(), T::Error> {
@@ -494,6 +470,54 @@ pub trait Transaction: MaybeSend {
     /// [`Publisher::base_headers`]: crate::Publisher::base_headers
     fn base_headers(&self) -> Option<&Headers> {
         None
+    }
+
+    /// Whether what this transaction sends to `destination` keeps headers.
+    ///
+    /// The transaction-side twin of [`Publisher::carries_headers`], with the same default: the
+    /// answer of the [`Payload`](Self::Payload) form. A transaction of a publisher that picks the
+    /// envelope by the destination's name answers as that publisher does.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ruststream::{FromFramework, OutgoingFor, PublishOutcome, Transaction};
+    ///
+    /// /// A transaction of a publisher whose `bare.` names have no headers.
+    /// struct ByName<T>(T);
+    ///
+    /// impl<T: Transaction> Transaction for ByName<T> {
+    ///     type Payload = T::Payload;
+    ///     type Error = T::Error;
+    ///     type Options = T::Options;
+    ///
+    ///     async fn send<'msg>(
+    ///         &mut self,
+    ///         msg: OutgoingFor<'msg, Self::Payload>,
+    ///         options: Option<&Self::Options>,
+    ///         by: FromFramework,
+    ///     ) -> PublishOutcome<'msg, Self::Error, Self::Payload> {
+    ///         self.0.send(msg, options, by).await
+    ///     }
+    ///
+    ///     async fn commit(self) -> Result<(), Self::Error> {
+    ///         self.0.commit().await
+    ///     }
+    ///
+    ///     async fn abort(self) -> Result<(), Self::Error> {
+    ///         self.0.abort().await
+    ///     }
+    ///
+    ///     fn carries_headers(&self, destination: &str) -> bool {
+    ///         !destination.starts_with("bare.")
+    ///     }
+    /// }
+    /// ```
+    ///
+    /// [`Publisher::carries_headers`]: crate::Publisher::carries_headers
+    fn carries_headers(&self, destination: &str) -> bool {
+        let _ = destination;
+        <<Self::Payload as PayloadForm>::Envelope as EnvelopeKind>::CARRIES_HEADERS
     }
 }
 
@@ -796,37 +820,6 @@ pub enum NoResponse<E> {
     /// The broker failed while the request waited for its response.
     #[error("the broker failed before a response came: {0}")]
     Failed(#[source] E),
-}
-
-/// A publisher that sends a request and waits for its response in one call.
-///
-/// [`Requester`] takes its place: it separates the sending from the waiting, and a service
-/// reaches it through the message builder.
-#[deprecated(
-    since = "0.8.1",
-    note = "a service sends a request with `publisher.message(&request).request()`, on a slot \
-            bounded `Out<impl Requester, _>`; a broker implements `Requester`"
-)]
-#[diagnostic::on_unimplemented(
-    message = "`{Self}` does not support request / reply messaging",
-    note = "for an `Out<impl RequestReply, _>` slot, attach a policy whose live publisher \
-                    correlates replies natively (NATS-style); Kafka and classic queues do not"
-)]
-pub trait RequestReply: Publisher {
-    /// The reply message type.
-    type Reply: Settle;
-
-    /// Publishes `msg` and awaits a single correlated reply, or fails after `timeout`.
-    ///
-    /// # Errors
-    ///
-    /// Returns `Self::Error` when the broker rejects the publish, the reply times out, or
-    /// the underlying transport fails before a reply arrives.
-    fn request(
-        &self,
-        msg: OutgoingFor<'_, Self::Payload>,
-        timeout: Duration,
-    ) -> impl Future<Output = Result<Self::Reply, Self::Error>> + MaybeSend;
 }
 
 /// Messages or publishers that carry a routing key for broker-side partitioning.

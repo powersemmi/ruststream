@@ -186,7 +186,7 @@ fn positional_entry(out: &OutParam<'_>) -> TokenStream2 {
 }
 
 /// Whether the slot's bound names a capability that publishes.
-fn publishes(out: &OutParam<'_>) -> bool {
+pub(super) fn publishes(out: &OutParam<'_>) -> bool {
     out.bounds.iter().any(|bound| {
         capability_named(
             bound,
@@ -195,7 +195,6 @@ fn publishes(out: &OutParam<'_>) -> bool {
                 "TransactionalPublisher",
                 "OwnedTransactions",
                 "Requester",
-                "RequestReply",
             ],
         )
     })

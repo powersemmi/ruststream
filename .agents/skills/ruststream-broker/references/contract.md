@@ -26,7 +26,7 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
 - A task the broker starts on its own behalf (a delayed-redelivery timer, a reply dispatcher, a
   commit window) runs on the runtime `connect` ran on: keep `Handle::current()` from `connect` in
   the connected form and spawn through it, never `tokio::spawn` from a publish, settle or request
-  path. `harness::lifecycle` and the `request_reply`, `batches`, `transactions`,
+  path. `harness::lifecycle` and the `requester`, `batches`, `transactions`,
   `owned_transactions` and `seeking` suites call from a runtime that stops.
 - What stays a runtime rule is aliasing: publishers handed out earlier and clones of a shareable
   broker must surface an error when used after shutdown, never a silent success against a dead
@@ -114,10 +114,12 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
   growing, and declare the mode counted; or name the mode in `uncounted` and bring the message back
   with the header advanced. `retry::counted` holds a crate to either.
 - What a publisher writes is its `Payload`: `Bare<Take>` or `Bare<Lend>` where the envelope has no
-  headers. Its `send` refuses a message that has headers, which `harness::lifecycle` checks.
+  headers. Its `send` refuses a message that has headers, which `harness::lifecycle` checks. A
+  service's publish layers that write headers are left out of its publishes.
   A publisher that finds the envelope by name declares `Take` or `Lend` and overrides
   `carries_headers(destination)`, with an answer it already holds: the runtime asks when a
-  subscription opens and for each retry copy and dead letter. A policy fixed to one envelope
+  subscription opens, for each retry copy and dead letter, and may ask per publish under a header
+  publish layer, which is left out where the answer is no. A policy fixed to one envelope
   declares `Bare<..>`. Where the answer is no, the copy is the payload alone, and a warning says which
   headers stayed behind: the delivery's, where it had any beyond the retry count, and those a
   publish layer wrote.
@@ -147,9 +149,7 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
   directly clones the handle or wraps it in an `Arc`.
 - Implement `Publisher::send` and `Transaction::send`. Their last argument is a `FromFramework`,
   which only the framework makes: ignore it, and in a layer over another publisher pass on the one
-  you were given. `publish` on both traits is deprecated; it and `send` call each other by default,
-  and a publisher with neither does not build. A service publishes with
-  `.message(&value).publish()` and never calls these.
+  you were given. A service publishes with `.message(&value).publish()` and never calls these.
 - `Publisher::send` returns `PublishOutcome<'msg, Self::Error, Self::Payload>`: a refused
   publish hands the unsent message back, with `PublishMessageError::with_message(error, msg)`, or
   converts the bare error with `.into()` or `?` where the client consumed the buffer. The returned
@@ -209,7 +209,7 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
   of the policy with the call's over it. Put the address of the response in the `reply-to` header
   and, where you match responses by it, the identity in `correlation-id`: the core's `ToRequester` reads both. Run
   `capabilities::requester`, and `requests::in_process` / `requests::live`, which drive two
-  handlers of one app through `TestApp`. `RequestReply` is deprecated.
+  handlers of one app through `TestApp`.
 - A delivery that already holds a decoded value (a row a database driver read) implements
   `Carries<T>`, answering `None` where the value is gone so the runtime settles it by the decode
   policy; a batch that keeps its values in one buffer implements `CarriesBatch<T>`, value `i`
@@ -252,9 +252,11 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
   one that cannot hold a message back, and the conformance suite passes on it. A handle that
   carries a constant for a run of messages (a tenant, a producer name, a schema id) returns it from
   `base_headers` rather than writing it inside `publish`; the builder writes the call site's
-  headers over that base key by key. A delivery setting is not one of those - it belongs to the
-  message, as a field of `Options`. Errors and logs are self-explanatory: name the subscription and
-  the type involved, not just the raw error.
+  headers over that base key by key. The base goes on a message only where
+  `carries_headers(destination)` answers yes, and a `Transaction` of a publisher that picks by name
+  answers it, and returns `base_headers`, as that publisher does. A delivery setting is not one of
+  those - it belongs to the message, as a field of `Options`. Errors and logs are self-explanatory:
+  name the subscription and the type involved, not just the raw error.
 - Ship a `cargo generate` template per transport or topology (`templates/nats`, `templates/nats-js`)
   and render plus `cargo check` it in your own CI, so an API change breaks your build rather than a
   user's first one. Template blocks are additive only, and the package manifest is
@@ -262,11 +264,15 @@ Each rule names the trait it concerns; the rustdoc of that trait is the referenc
   package name breaks every dependent.
 - Integrations that need async I/O around encode/decode (schema registries, wire-format envelopes)
   are middleware on the async edges: transcode on the subscription's delivery path for consuming,
-  and a core `PublishLayer` (`RustStream::publish_layer`, `Router::publish_layer`) for
-  publishing. Never a custom sync `Codec` and never hooks threaded through the publisher - handlers
-  stay on the default codec. Tell the user where the layer goes: on the app it does not reach the
-  `Out` slots of a mounted router, and on both the app and a router it wraps that router's replies
-  twice. To run a publish layer once on every publish:
+  and a core publish layer (`RustStream::publish_layer`, `Router::publish_layer`) for publishing: a
+  `BarePublishLayer` where it writes no header, so it runs over publishers with headers and without,
+  and a `PublishLayer` where it writes one. Never a custom sync `Codec` and never hooks threaded
+  through the publisher - handlers stay on the default codec. A framing layer also runs on retry
+  copies and dead letters, which carry the delivery's payload, and it is right there because the
+  delivery path undoes the frame before the handler: the delivery's `payload()` is the plain bytes,
+  so a copy is framed once. Tell the user where the layer goes: on
+  the app it does not reach the `Out` slots of a mounted router, and on both the app and a router it
+  wraps that router's replies twice. To run a publish layer once on every publish:
   - where no router has an `Out` slot, add it to the app alone;
   - otherwise add it to every router, mount each with its own `include_router` and every handler
     through a router, and leave it off the app.

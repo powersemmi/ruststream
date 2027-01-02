@@ -12,13 +12,19 @@ import TabItem from '@theme/TabItem';
 A `PublishDynStack` is a publish middleware chain assembled when the app starts and added as one publish layer.
 
 A [`PublishDynStack`](api:ruststream::runtime::PublishDynStack) holds a list chosen when the app is built: from configuration, a loop or a feature flag.
-Each element implements [`PublishDynLayer`](api:ruststream::runtime::PublishDynLayer).
-It gets the outgoing message and a [`PublishDynNext`](api:ruststream::runtime::PublishDynNext); `next.run(out)` runs the rest of the list and then the static chain around the stack.
+A layer that writes no header is a [`BarePublishLayer`](api:ruststream::runtime::BarePublishLayer), and it goes into the list as it is.
+A listed layer that writes headers implements [`PublishDynLayer`](api:ruststream::runtime::PublishDynLayer).
+It gets the outgoing message and a [`PublishDynNext`](api:ruststream::runtime::PublishDynNext).
+`next.run(out)` runs the rest of the list, then the layers added before the stack, then the send.
 `PublishDynStack::new(list)` freezes the list, and the first element runs outermost.
-The stack is a [`PublishLayer`](./publish-layer.md) itself, added with `RustStream::publish_layer` or `Router::publish_layer`, so it wraps the same publishes as any other.
-Each element costs one boxed future and one dynamic call per publish, and the stack two boxes more: its continuation and the future of the chain after it.
+The stack is a [`PublishLayer`](./publish-layer/index.md) itself, added with `RustStream::publish_layer` or `Router::publish_layer`, so it wraps the same publishes as any other.
+Each element costs one boxed future and one dynamic call per publish, and the stack one box more: the future of the static layers and the send after the list.
 The static layers around it stay free.
 The layer has no macro form: the same impl serves both forms, and only the handler differs.
+
+A `BarePublishLayer` in a list runs over every publisher.
+A layer that implements `PublishDynLayer` itself is a header layer: it is [left out](./publish-layer/index.md#publishers-without-headers) where the messages have no headers, and the rest of the list runs.
+The app warns of each layer left out.
 
 ## Example
 

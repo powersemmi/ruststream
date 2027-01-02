@@ -22,9 +22,6 @@ use ruststream_core::{
     BytesMut, FromFramework, NoResponse, OutgoingMessage, PendingResponse, PublishOutcome,
     Publisher, Requester, Str, Take,
 };
-// The one-call round trip stays implemented for the services that use it.
-#[allow(deprecated)]
-use ruststream_core::RequestReply;
 
 /// The name of the inbox of request `id`, built in place: written on the stack and copied once
 /// into the `Arc` the registry and the `reply-to` header share.
@@ -54,14 +51,6 @@ impl AsRef<[u8]> for InboxName {
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum RequestError {
-    /// No reply arrived in the request inbox before the timeout elapsed.
-    #[error("no reply to \"{subject}\" within {timeout:?}")]
-    Timeout {
-        /// The subject the request was published to.
-        subject: String,
-        /// How long the requester waited for a reply.
-        timeout: Duration,
-    },
     /// The operation ran through a handle aliasing a bus that was shut down
     /// ([`ConnectedBroker::shutdown`](ruststream_core::ConnectedBroker::shutdown)) and not revived by a
     /// sibling clone's [`Broker::connect`](ruststream_core::Broker::connect).
@@ -275,29 +264,6 @@ impl MemoryRequester {
             // A time too long for the clock to hold is no limit at all.
             until: Instant::now().checked_add(timeout),
             _inbox: inbox,
-        })
-    }
-}
-
-// The one-call round trip of the services written before the builder's `.request()`.
-#[allow(deprecated)]
-impl RequestReply for MemoryRequester {
-    type Reply = MemoryMessage<Discarding>;
-
-    async fn request(
-        &self,
-        msg: OutgoingMessage<'_, BytesMut>,
-        wait: Duration,
-    ) -> Result<Self::Reply, Self::Error> {
-        // The name is the caller's buffer, so it outlives the message consumed here.
-        let subject = msg.name();
-        let response = self.open(msg, wait)?.wait().await;
-        response.map_err(|err| match err {
-            NoResponse::Failed(source) => source,
-            _ => RequestError::Timeout {
-                subject: subject.to_owned(),
-                timeout: wait,
-            },
         })
     }
 }
@@ -552,34 +518,5 @@ mod tests {
         let broker = MemoryBroker::new();
         let requester = broker.requester();
         assert_eq!(format!("{requester:?}"), "MemoryRequester { .. }");
-    }
-
-    /// The one-call round trip of the deprecated trait.
-    // The deprecated trait is the subject.
-    #[allow(deprecated)]
-    #[tokio::test(start_paused = true)]
-    async fn the_one_call_round_trip_resolves_or_times_out() {
-        let broker = MemoryBroker::new();
-        let mut service = broker.subscribe("svc.echo");
-        let requester = broker.requester();
-
-        let request = OutgoingMessage::new("svc.echo", b"ping".as_slice());
-        let respond = async {
-            let inbox = responder_inbox(&mut service).await;
-            publish(&requester, &inbox, b"pong").await.unwrap();
-        };
-        let (reply, ()) =
-            futures::join!(requester.request(request, Duration::from_secs(1)), respond);
-        assert_eq!(reply.unwrap().payload(), b"pong");
-
-        let request = OutgoingMessage::new("svc.echo", b"ping".as_slice());
-        match requester.request(request, Duration::from_secs(5)).await {
-            Err(RequestError::Timeout { subject, timeout }) => {
-                assert_eq!(subject, "svc.echo");
-                assert_eq!(timeout, Duration::from_secs(5));
-            }
-            other => panic!("expected a timeout naming the subject, got {other:?}"),
-        }
-        assert_eq!(open_inboxes(&broker), 0);
     }
 }

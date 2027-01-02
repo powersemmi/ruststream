@@ -104,24 +104,15 @@ async fn the_memory_types_render_their_debug_forms() {
 }
 
 /// The testing module: the harness shows its mode and how many brokers and subscribers it
-/// drives, the brokers handed to a mirror state show their count, and a broker handle shows the
-/// label it addresses; none prints the transports behind them.
+/// drives, and a broker handle shows the label it addresses; none prints the transports behind them.
 #[tokio::test]
-#[allow(
-    deprecated,
-    reason = "the subject includes the view of the deprecated `with_state`"
-)]
 async fn the_testing_types_render_their_debug_forms() {
     let app = RustStream::new(AppInfo::new("debug", "0.1.0")).with_broker_labeled(
         "east",
         MemoryBroker::new(),
         |b| b.include(slot).out(DefaultSlot, Publish),
     );
-    let tb = TestApp::with_state(app, |brokers| {
-        assert_eq!(format!("{brokers:?}"), "TestBrokers { brokers: 1, .. }");
-    })
-    .await
-    .expect("startup failed");
+    let tb = TestApp::start(app).await.expect("startup failed");
     assert_eq!(
         format!("{tb:?}"),
         "TestApp { mode: InProcess, brokers: 1, subscribers: 1, .. }",

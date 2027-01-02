@@ -37,7 +37,7 @@ A publish layer of the app refused it.
 ## What `error()` holds
 
 - The publisher's own error. Downcast it to the broker's error type to tell a transient failure, such as a refused connection, from a permanent one, such as a rejected message.
-- A [`PipelinePublishError`](api:ruststream::runtime::PipelinePublishError), for a retry or dead-letter copy that went through [publish layers](../middleware/publish-layer.md), the app's or a router's. The cause is its `source()`: the publisher's error, or that of a layer that refused the message. A reply hands the cause over as it is.
+- A [`PipelinePublishError`](api:ruststream::runtime::PipelinePublishError), for a retry or dead-letter copy that went through [publish layers](../middleware/publish-layer/index.md), the app's or a router's. The cause is its `source()`: the publisher's error, or that of a layer that refused the message. A reply hands the cause over as it is.
 - The encode error, such as the codec's [`CodecError`](api:ruststream::codec::CodecError), for a reply that did not encode.
 
 ## Sending the message again

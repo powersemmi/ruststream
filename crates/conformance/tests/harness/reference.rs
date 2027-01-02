@@ -4,9 +4,12 @@
 //! inconsistent.
 
 use ruststream::conformance::requests::{self, Requests, Responds, SendsRequests, SuiteNames};
-use ruststream::conformance::{capabilities, harness, lifecycle};
+use ruststream::conformance::{capabilities, harness, lifecycle, retry};
 use ruststream::memory::prelude::*;
 use ruststream::testing::Backlog;
+use ruststream::{Buffered, StartAt};
+
+use crate::one_at_a_time::OneAtATime;
 
 /// The suites that read a broker's publish log back - the routing contract's log check and the
 /// seeking capability - need a broker that keeps one.
@@ -55,18 +58,6 @@ async fn memory_broker_clones_close_with_the_original() {
     lifecycle::shared_handle_closes(
         MemoryBroker::new,
         |name| MemorySource::new(name),
-        |broker| broker.publisher(),
-    )
-    .await;
-}
-
-#[allow(clippy::redundant_closure, clippy::redundant_closure_for_method_calls)]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn memory_broker_passes_request_reply_suite() {
-    capabilities::request_reply(
-        MemoryBroker::new,
-        |name| MemorySource::new(name),
-        |broker| broker.requester(),
         |broker| broker.publisher(),
     )
     .await;
@@ -177,4 +168,62 @@ fn memory_broker_describes_without_credentials() {
         &MemorySource::new("orders"),
         "hunter2",
     );
+}
+
+// Every descriptor of the broker declares that it counts its deliveries, so each is held to it.
+#[allow(clippy::redundant_closure, clippy::redundant_closure_for_method_calls)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn memory_source_counts_its_deliveries() {
+    retry::counted(
+        MemoryBroker::new,
+        |name| MemorySource::new(name),
+        |broker| broker.publisher(),
+    )
+    .await;
+}
+
+#[allow(clippy::redundant_closure_for_method_calls)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn memory_pattern_counts_its_deliveries() {
+    // The suite's name is one token, which `*` reads.
+    retry::counted(
+        MemoryBroker::new,
+        |_| MemoryPattern::new("*"),
+        |broker| broker.publisher(),
+    )
+    .await;
+}
+
+#[allow(clippy::redundant_closure, clippy::redundant_closure_for_method_calls)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bare_name_counts_its_deliveries() {
+    retry::counted(
+        MemoryBroker::new,
+        |name| Name::new(name.to_owned()),
+        |broker| broker.publisher(),
+    )
+    .await;
+}
+
+#[allow(clippy::redundant_closure, clippy::redundant_closure_for_method_calls)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+// `Buffered` wraps a subscriber without batches of its own.
+async fn a_buffered_source_counts_its_deliveries() {
+    retry::counted(
+        MemoryBroker::new,
+        |name| Buffered::new(OneAtATime(MemorySource::new(name))),
+        |broker| broker.publisher(),
+    )
+    .await;
+}
+
+#[allow(clippy::redundant_closure_for_method_calls)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_source_opened_at_a_position_counts_its_deliveries() {
+    retry::counted(
+        replaying,
+        |name| StartAt::new(MemorySource::new(name), MemoryPosition::start()),
+        |broker| broker.publisher(),
+    )
+    .await;
 }

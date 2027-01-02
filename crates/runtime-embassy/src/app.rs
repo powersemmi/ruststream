@@ -592,29 +592,24 @@ impl<M: Mounts> EmbeddedApp<M> {
     }
 
     /// Runs the app with every broker connected in process and noted in `run`: the test
-    /// harness's run of the production app. Once every broker is connected, `state` turns the
-    /// app's state into the one its handlers read: the app's own, or a state the test builds. The
-    /// `stand_ins` open before the app's own routes and run beside them.
+    /// harness's run of the production app. The `stand_ins` open before the app's own routes and
+    /// run beside them.
     ///
     /// # Errors
     ///
     /// As [`run`](Self::run).
     #[cfg(feature = "testing")]
     #[doc(hidden)]
-    pub fn run_in_process<Swap>(
+    pub fn run_in_process(
         self,
         control: &Control,
         run: &InProcessRun,
-        state: Swap,
         stand_ins: StandInList<M::State>,
-    ) -> impl Future<Output = Result<(), RunError>>
-    where
-        Swap: FnOnce(M::State) -> M::State,
-    {
+    ) -> impl Future<Output = Result<(), RunError>> {
         if let Some(select) = self.logger {
             select();
         }
-        self.mounts.run_in_process(control, run, state, stand_ins)
+        self.mounts.run_in_process(control, run, stand_ins)
     }
 }
 
@@ -634,13 +629,13 @@ impl<M: Mounts> EmbeddedApp<M> {
 pub trait Mounts {
     /// The state the app's handlers read: the one [`EmbeddedApp::with_state`] set, `()` without
     /// one. A function that builds the app names it as `EmbeddedApp<impl Mounts<State = ..>>`
-    /// for a test that hands the app a state of its own.
+    /// for a caller that needs the type, such as a test whose stand-in reads the state.
     #[cfg(not(feature = "testing"))]
     type State;
 
     /// The state the app's handlers read: the one [`EmbeddedApp::with_state`] set, `()` without
     /// one. A function that builds the app names it as `EmbeddedApp<impl Mounts<State = ..>>`
-    /// for a test that hands the app a state of its own.
+    /// for a caller that needs the type, such as a test whose stand-in reads the state.
     // Why the bound under `testing` alone: a test mounts stand-ins on an app whose state type it
     // cannot see, and a stand-in's handler reads that state.
     #[cfg(feature = "testing")]
@@ -654,15 +649,12 @@ pub trait Mounts {
     /// run of the production app.
     #[cfg(feature = "testing")]
     #[doc(hidden)]
-    fn run_in_process<Swap>(
+    fn run_in_process(
         self,
         control: &Control,
         run: &InProcessRun,
-        state: Swap,
         stand_ins: StandInList<Self::State>,
-    ) -> impl Future<Output = Result<(), RunError>>
-    where
-        Swap: FnOnce(Self::State) -> Self::State;
+    ) -> impl Future<Output = Result<(), RunError>>;
 }
 
 /// What the state of an app is: any type in production, and one a test's stand-ins can read under
@@ -725,23 +717,19 @@ where
     }
 
     #[cfg(feature = "testing")]
-    fn run_in_process<Swap>(
+    fn run_in_process(
         self,
         control: &Control,
         run: &InProcessRun,
-        swap: Swap,
         stand_ins: StandInList<State>,
-    ) -> impl Future<Output = Result<(), RunError>>
-    where
-        Swap: FnOnce(State) -> State,
-    {
+    ) -> impl Future<Output = Result<(), RunError>> {
         let Self {
             state,
             brokers,
             hooks,
         } = self;
         serve(
-            move || swap(state),
+            move || state,
             hooks,
             control,
             start_with_stand_ins(brokers.balance(), run, stand_ins, control),

@@ -21,7 +21,7 @@ A router with `layer` or `publish_layer` has another type: its function returns 
 A router's layer must be a [`BlanketLayer`](api:ruststream::runtime::BlanketLayer), because the router hides its handlers' types.
 The app's own layers wrap outside the router's layers.
 Router layers wrap single-message handlers; batch handlers are not wrapped.
-[`publish_layer`](api:ruststream::runtime::Router::publish_layer) adds a [publish layer](./middleware/publish-layer.md#a-layer-of-one-router) around what the router publishes, and is also called before the first `include`.
+[`publish_layer`](api:ruststream::runtime::Router::publish_layer) adds a [publish layer](./middleware/publish-layer/router.md) around what the router publishes, and is also called before the first `include`.
 [`with_codec`](api:ruststream::runtime::Router::with_codec) switches the [codec](./codecs/index.md) mid-chain: registrations already added keep the codec they were added with.
 Without it, a router decodes with the default codec, JSON when the `json` feature is on.
 

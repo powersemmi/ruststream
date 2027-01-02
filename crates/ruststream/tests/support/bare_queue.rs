@@ -1,18 +1,21 @@
-//! A broker whose envelope has no headers, and the two publish policies the retry snapshots mount.
+//! A broker whose envelope has no headers, and what the snapshots mount beside it.
 
 // Each case includes the whole file and names only its part of it.
 #![allow(dead_code)]
 
+use std::error::Error;
 use std::io;
 
 use ruststream::memory::{
     ConnectedMemoryBroker, MemoryBroker, MemoryError, MemoryPublish, MemoryPublisher,
     MemorySubscriber,
 };
+use ruststream::runtime::{IntoSource, Outgoing, PublishLayer, PublishNext, PublishPipeline};
 use ruststream::{
-    AddressedCopies, Bare, Broker, BytesMut, ConnectedBroker, DefaultPublish, FromFramework,
-    OutgoingMessage, PairError, PublishMessageError, PublishOutcome, PublishPolicy, Publisher,
-    RedeliveryAddress, RedeliveryAddressed, Subscribe, SubscriptionSource, Take,
+    AddressedCopies, Bare, Broker, BytesMut, ConnectedBroker, Counted, CountsDeliveries,
+    DefaultPublish, FromFramework, Lend, OutgoingMessage, PairError, PublishMessageError,
+    PublishOutcome, PublishPolicy, Publisher, RedeliveryAddress, RedeliveryAddressed, Subscribe,
+    SubscriptionSource, Take,
 };
 
 /// A publisher whose envelope is the payload alone.
@@ -106,6 +109,76 @@ impl Subscribe for ConnectedBare {
     }
 }
 
+/// A publisher that only reads the payload, under headers. No test sends through it.
+#[derive(Clone)]
+pub struct LendQueue;
+
+impl Publisher for LendQueue {
+    type Payload = Lend;
+    type Error = io::Error;
+    type Options = ();
+
+    async fn send<'msg>(
+        &self,
+        _msg: OutgoingMessage<'msg, &'msg [u8]>,
+        _options: Option<&Self::Options>,
+        _by: FromFramework,
+    ) -> PublishOutcome<'msg, io::Error, Lend> {
+        Err(PublishMessageError::new(io::Error::other(
+            "nothing is sent",
+        )))
+    }
+}
+
+/// The policy of [`LendQueue`].
+#[derive(Clone, Copy, Default)]
+pub struct LendPublish;
+
+impl PublishPolicy<ConnectedLend> for LendPublish {
+    type Live = LendQueue;
+
+    async fn pair(self, _: &ConnectedLend) -> Result<LendQueue, PairError> {
+        Ok(LendQueue)
+    }
+}
+
+/// A broker whose default publisher declares [`Lend`].
+#[derive(Clone, Default)]
+pub struct LendBroker(MemoryBroker);
+
+pub struct ConnectedLend(ConnectedMemoryBroker);
+
+impl Broker for LendBroker {
+    type Error = MemoryError;
+    type Connected = ConnectedLend;
+
+    async fn connect(self) -> Result<ConnectedLend, MemoryError> {
+        self.0.connect().await.map(ConnectedLend)
+    }
+}
+
+impl ConnectedBroker for ConnectedLend {
+    type Error = MemoryError;
+    type Closed = <ConnectedMemoryBroker as ConnectedBroker>::Closed;
+
+    async fn shutdown(self) -> Result<Self::Closed, MemoryError> {
+        self.0.shutdown().await
+    }
+}
+
+impl DefaultPublish for ConnectedLend {
+    type Policy = LendPublish;
+}
+
+impl Subscribe for ConnectedLend {
+    type Subscriber = MemorySubscriber;
+    type Copies = AddressedCopies;
+
+    async fn subscribe(&self, name: &str) -> Result<MemorySubscriber, MemoryError> {
+        self.0.subscribe(name).await
+    }
+}
+
 /// A queue of [`BareBroker`], whose retries this process publishes back to it.
 #[derive(Clone)]
 pub struct Jobs;
@@ -159,5 +232,90 @@ impl RedeliveryAddressed<ConnectedMemoryBroker> for PlainList {
         _connected: &ConnectedMemoryBroker,
     ) -> Result<RedeliveryAddress, MemoryError> {
         Ok(RedeliveryAddress::new("plain"))
+    }
+}
+
+/// A queue of [`MemoryBroker`] that keeps no count of its deliveries, under a default publisher
+/// that writes headers.
+#[derive(Clone)]
+pub struct Orders;
+
+impl IntoSource for Orders {
+    type Source = Self;
+
+    fn into_source(self) -> Self {
+        self
+    }
+}
+
+impl SubscriptionSource<ConnectedMemoryBroker> for Orders {
+    type Subscriber = MemorySubscriber;
+    type Copies = AddressedCopies;
+
+    fn name(&self) -> &str {
+        "orders"
+    }
+
+    async fn subscribe(
+        self,
+        connected: &ConnectedMemoryBroker,
+    ) -> Result<MemorySubscriber, MemoryError> {
+        Subscribe::subscribe(connected, "orders").await
+    }
+}
+
+impl RedeliveryAddressed<ConnectedMemoryBroker> for Orders {
+    async fn redelivery_address(
+        &self,
+        _connected: &ConnectedMemoryBroker,
+    ) -> Result<RedeliveryAddress, MemoryError> {
+        Ok(RedeliveryAddress::new("orders"))
+    }
+}
+
+/// A queue of [`BareBroker`] whose broker counts the deliveries itself.
+#[derive(Clone)]
+pub struct CountedJobs;
+
+impl SubscriptionSource<ConnectedBare> for CountedJobs {
+    type Subscriber = MemorySubscriber;
+    type Copies = Counted<AddressedCopies>;
+
+    fn name(&self) -> &str {
+        "counted"
+    }
+
+    async fn subscribe(self, connected: &ConnectedBare) -> Result<MemorySubscriber, MemoryError> {
+        Subscribe::subscribe(connected, "counted").await
+    }
+}
+
+impl CountsDeliveries<ConnectedBare> for CountedJobs {
+    fn uncounted(&self) -> Option<&'static str> {
+        None
+    }
+}
+
+impl RedeliveryAddressed<ConnectedBare> for CountedJobs {
+    async fn redelivery_address(
+        &self,
+        _connected: &ConnectedBare,
+    ) -> Result<RedeliveryAddress, MemoryError> {
+        Ok(RedeliveryAddress::new("counted"))
+    }
+}
+
+/// A publish layer that writes a header.
+#[derive(Clone)]
+pub struct Trace;
+
+impl PublishLayer for Trace {
+    async fn on_publish<'a, N: PublishPipeline, P: Publisher>(
+        &'a self,
+        out: &'a mut Outgoing<'_>,
+        next: PublishNext<'a, N, P>,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
+        out.headers_mut().insert("trace", "on");
+        next.run(out).await
     }
 }

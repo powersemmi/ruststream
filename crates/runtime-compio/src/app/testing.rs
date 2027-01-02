@@ -1,6 +1,5 @@
 //! The in-process start a test harness drives: the brokers connect through their registered
-//! in-process transitions, the mounts record into the harness's hooks, and the state may be the
-//! one the test builds.
+//! in-process transitions, and the mounts record into the harness's hooks.
 
 // The start path runs on the task that awaits it and is never spawned.
 #![allow(clippy::future_not_send)]
@@ -15,7 +14,7 @@ use ruststream_runtime::{Placement, Workers};
 use thiserror::Error;
 
 use crate::dispatch::Fabric;
-use crate::{BoxError, ConnectedLifecycle, Stop};
+use crate::{BoxError, Stop};
 
 use super::run::StartFailure;
 use super::run::Wiring;
@@ -52,52 +51,36 @@ impl fmt::Debug for Harness {
     }
 }
 
-/// Builds the state of a test run from the connected brokers, in registration order.
-type BuildState<State> = Box<dyn FnOnce(&[&(dyn ConnectedLifecycle + 'static)]) -> State + Send>;
-
-/// Where the state of a test run comes from.
-#[doc(hidden)]
-#[allow(missing_debug_implementations)] // holds a closure
-pub enum StateSource<State> {
-    /// The app's own `on_startup` producer, before any broker connects.
-    App,
-    /// A state the test builds from the connected brokers, in registration order.
-    Built(BuildState<State>),
-}
-
 /// What the harness hands the app to start it in process.
 #[doc(hidden)]
-pub struct InProcessStart<State> {
+pub struct InProcessStart {
     coordinator: Coordinator,
     registration_of: fn(TypeId) -> Option<&'static TestableRegistration>,
-    state: StateSource<State>,
 }
 
-impl<State> fmt::Debug for InProcessStart<State> {
+impl fmt::Debug for InProcessStart {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("InProcessStart").finish_non_exhaustive()
     }
 }
 
-impl<State> InProcessStart<State> {
+impl InProcessStart {
     /// A start that records into `coordinator` and finds each broker's transition with
     /// `registration_of`.
     #[must_use]
     pub fn new(
         coordinator: Coordinator,
         registration_of: fn(TypeId) -> Option<&'static TestableRegistration>,
-        state: StateSource<State>,
     ) -> Self {
         Self {
             coordinator,
             registration_of,
-            state,
         }
     }
 
     /// Makes the state and connects every broker in process; a broker that fails shuts down the
     /// ones connected before it.
-    pub(super) async fn connect(
+    pub(super) async fn connect<State>(
         self,
         state_init: StateInit<State>,
         brokers: Vec<RegisteredBroker>,
@@ -105,7 +88,6 @@ impl<State> InProcessStart<State> {
         let Self {
             coordinator,
             registration_of,
-            state,
         } = self;
         let hooks = Arc::new(TestHooks::detached());
         hooks.install(coordinator.clone());
@@ -123,10 +105,7 @@ impl<State> InProcessStart<State> {
             registered.push((broker, registration));
         }
 
-        let produced = match state {
-            StateSource::App => Some(state_init().await.map_err(RustStreamError::Startup)?),
-            StateSource::Built(_) => None,
-        };
+        let state = state_init().await.map_err(RustStreamError::Startup)?;
         let mut connected: Vec<ConnectedEntry> = Vec::with_capacity(registered.len());
         for (RegisteredBroker { lifecycle, label }, registration) in registered {
             let name = label
@@ -160,14 +139,6 @@ impl<State> InProcessStart<State> {
             connected.push(ConnectedEntry { lifecycle, label });
         }
         coordinator.locate(connected.iter().map(|entry| entry.lifecycle.as_any()));
-        let state = match state {
-            StateSource::App => produced.expect("the app's state was produced"),
-            StateSource::Built(build) => {
-                let views: Vec<&(dyn ConnectedLifecycle + 'static)> =
-                    connected.iter().map(|entry| &*entry.lifecycle).collect();
-                build(&views)
-            }
-        };
         Ok((Arc::new(state), connected, Harness(hooks)))
     }
 }
@@ -193,10 +164,7 @@ impl<Layers: Send, State: Send + Sync + 'static, Pipeline, Phase>
     /// connect in process, is a [`RustStreamError::Connect`] carrying an [`InProcessError`]. The
     /// failure carries the unwind of what the startup had begun, which the caller drives.
     #[doc(hidden)]
-    pub async fn start_in_process(
-        self,
-        start: InProcessStart<State>,
-    ) -> Result<RunningApp, StartFailure> {
+    pub async fn start_in_process(self, start: InProcessStart) -> Result<RunningApp, StartFailure> {
         // The harness runs every subscription on the test's own runtime, so a `threads(n)` mount
         // is placed as `n` workers of it, as the dispatch will run it.
         let layout = self

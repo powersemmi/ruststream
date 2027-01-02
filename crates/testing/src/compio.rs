@@ -22,7 +22,7 @@ use ruststream_runtime_compio::testing::{
     Quiescence, Runnable, VirtualClock, armed_timers, require_io_uring,
 };
 use ruststream_runtime_compio::{
-    App, InProcessError, InProcessStart, RunningApp, RustStreamError, StateSource, yield_now,
+    App, InProcessError, InProcessStart, RunningApp, RustStreamError, yield_now,
 };
 
 mod brokers;
@@ -30,9 +30,6 @@ mod handle;
 mod hooks;
 mod staged;
 
-// Re-exported while `TestBrokers` stays public, until 0.9.
-#[allow(deprecated)]
-pub use brokers::TestBrokers;
 use brokers::registration_of;
 pub use handle::{BrokerHandle, InjectSink};
 use hooks::HookTasks;
@@ -163,7 +160,7 @@ impl TestApp {
     ///
     /// See [`TestApp`].
     pub async fn start<A: App>(app: A) -> Result<Self, TestError> {
-        Self::run(app, StateSource::App).await
+        Self::run(app).await
     }
 
     /// [`start`](Self::start) with [stand-ins](StandIns): subscriptions the test mounts on the
@@ -286,41 +283,10 @@ impl TestApp {
         let mut collected = StandIns::new(Staged(app.stand_in_parts()));
         stand_ins(&mut collected);
         app.put_stand_ins(collected.finish()?.0);
-        Self::run(app, StateSource::App).await
+        Self::run(app).await
     }
 
-    /// Starts the service's `app` in process with a state the test builds in place of the one
-    /// the app's `on_startup` produces.
-    ///
-    /// `build` runs once every broker is connected, before any subscription delivers, and
-    /// receives the brokers so the state can hold what it needs of them
-    /// ([`TestBrokers::broker`]).
-    ///
-    /// # Errors
-    ///
-    /// As [`start`](Self::start), except that the app's `on_startup` does not run.
-    ///
-    /// # Panics
-    ///
-    /// As [`start`](Self::start).
-    // The deprecated method hands out the deprecated `TestBrokers`.
-    #[allow(deprecated)]
-    #[deprecated(
-        since = "0.8.2",
-        note = "give the app function its dependencies as a parameter and start it with the test's own: `TestApp::start(app(deps))`"
-    )]
-    pub async fn with_state<A, Build>(app: A, build: Build) -> Result<Self, TestError>
-    where
-        A: App,
-        Build: FnOnce(&TestBrokers<'_>) -> A::State + Send + 'static,
-    {
-        let build = Box::new(move |connected: &[&(dyn ConnectedLifecycle + 'static)]| {
-            build(&TestBrokers { connected })
-        });
-        Self::run(app, StateSource::Built(build)).await
-    }
-
-    async fn run<A: App>(app: A, state: StateSource<A::State>) -> Result<Self, TestError> {
+    async fn run<A: App>(app: A) -> Result<Self, TestError> {
         // The test built this runtime itself, so a fallback to polling is caught here.
         require_io_uring();
         // Taken before the app starts, so every task of its startup is followed.
@@ -328,7 +294,7 @@ impl TestApp {
         let clock = VirtualClock::take();
         let coordinator = Coordinator::in_place(MAX_STEPS);
         let hooks = HookTasks::new(coordinator.clone());
-        let start = InProcessStart::new(coordinator.clone(), registration_of, state);
+        let start = InProcessStart::new(coordinator.clone(), registration_of);
         // A hook of the startup that sleeps on the app's clock, or the unwind of a failed startup,
         // is released by the clock the way the shutdown's work is.
         let started = driven(app.start_in_process(start), &hooks, &quiescence, &clock).await;

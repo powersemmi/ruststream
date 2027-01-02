@@ -23,14 +23,16 @@
 // The shared body serves the local contract, whose futures carry no Send.
 #![allow(clippy::future_not_send)]
 
+use super::base::{settle_base, sink_base};
+use super::left_out::LeftOut;
 use core::error::Error as StdError;
 
 use thiserror::Error;
 
 use super::{
-    DestinationUse, ForSlot, Names, PublishIdentity, PublishLayer, PublishPipeline, PublishStack,
-    PublishTransform, PublishTransformIdentity, PublishTransformStack, Reads, SinkOutcome,
-    SinkRefusal, SlotContext, Withheld,
+    DestinationUse, ForSlot, MountPath, Names, NamesDestination, PublishIdentity, PublishLayer,
+    PublishPipeline, PublishStack, PublishTransform, PublishTransformIdentity,
+    PublishTransformStack, Reads, SinkOutcome, SinkRefusal, SlotContext, Withheld,
 };
 #[cfg(feature = "asyncapi")]
 use crate::bindings::Bindings;
@@ -72,18 +74,22 @@ pub trait LowerOutTransforms<Pipeline> {
     fn lower(self, slot: &'static str, pipeline: Pipeline) -> Self::Out;
 }
 
-impl<Pipeline> LowerOutTransforms<Pipeline> for PublishTransformIdentity {
+impl<Pipeline: MountPath> LowerOutTransforms<Pipeline> for PublishTransformIdentity {
     type Out = Pipeline;
 
-    fn lower(self, _slot: &'static str, pipeline: Pipeline) -> Pipeline {
+    fn lower(self, _slot: &'static str, mut pipeline: Pipeline) -> Pipeline {
+        pipeline.take_own_told();
         pipeline
     }
 }
 
-impl<Pipeline, Inner, Outer> LowerOutTransforms<Pipeline> for PublishTransformStack<Inner, Outer> {
+impl<Pipeline: MountPath, Inner, Outer> LowerOutTransforms<Pipeline>
+    for PublishTransformStack<Inner, Outer>
+{
     type Out = SlotTransforms<Self, Pipeline>;
 
-    fn lower(self, slot: &'static str, pipeline: Pipeline) -> Self::Out {
+    fn lower(self, slot: &'static str, mut pipeline: Pipeline) -> Self::Out {
+        pipeline.take_own_told();
         SlotTransforms {
             slot,
             stack: self,
@@ -257,6 +263,20 @@ pub trait OutPipeline<W>: MaybeSendSync + Clone {
     /// request round trip) in the entry's error type.
     fn from_publish_error<E: StdError + Send + Sync + 'static>(err: E) -> Self::Error<E>;
 
+    /// Warns of the publish layers on this path that `leaf` and the destination leave out of
+    /// what `left` names.
+    #[doc(hidden)]
+    fn warn_slot_left_out<P: Publisher>(&self, leaf: &P, left: LeftOut<'_>) {
+        let _ = (leaf, left);
+    }
+
+    /// Whether a transform on this path names the destination itself.
+    #[doc(hidden)]
+    #[must_use]
+    fn names_destination(&self) -> bool {
+        false
+    }
+
     /// The error of a request this path took and did not pass on to its leaf, or `None` for a
     /// path that always reaches it.
     #[doc(hidden)]
@@ -328,6 +348,10 @@ impl<W, Head: PublishLayer + Clone, Tail: PublishPipeline + Clone> OutPipeline<W
         Some(PipelinePublishError(BoxError::from(Withheld)))
     }
 
+    fn warn_slot_left_out<P: Publisher>(&self, leaf: &P, left: LeftOut<'_>) {
+        self.warn_left_out(leaf, left);
+    }
+
     async fn send<'p, P>(
         &self,
         leaf: &P,
@@ -341,8 +365,11 @@ impl<W, Head: PublishLayer + Clone, Tail: PublishPipeline + Clone> OutPipeline<W
     {
         // The pipeline mutates the message, so the borrowed publish takes ownership of its parts
         // here; only a slot that actually has middleware pays for that.
+        // What the constants did for this name, so that a stage that renames can undo it.
+        let (_, laid) = sink_base(&leaf, msg.name());
         let (name, payload, headers) = msg.into_owned_parts();
         let mut out = <W::Payload as PayloadForm>::rebuilt(name.into(), payload, headers);
+        out.seed_base(laid);
         // The middleware rewrites the message in place, so a refusal reports the message as the
         // stages left it, which is the one that was sent.
         self.run(&mut out, leaf, options).await.map_err(|error| {
@@ -370,6 +397,14 @@ where
         Pipeline::withheld()
     }
 
+    fn warn_slot_left_out<P: Publisher>(&self, leaf: &P, left: LeftOut<'_>) {
+        self.pipeline.warn_slot_left_out(leaf, left);
+    }
+
+    fn names_destination(&self) -> bool {
+        <<Stack as PublishTransform<ForSlot, W::Options>>::Destination as NamesDestination>::NAMES
+    }
+
     async fn send<'p, P>(
         &self,
         leaf: &P,
@@ -383,11 +418,16 @@ where
     {
         // The transforms mutate the message and the call's settings, so both are taken by value
         // here; only a slot that actually mounts one pays for that.
+        // What the constants did for this name, so that a stage that renames can undo it.
+        let (_, laid) = sink_base(&leaf, msg.name());
         let (name, payload, headers) = msg.into_owned_parts();
         let mut out = <W::Payload as PayloadForm>::rebuilt(name.into(), payload, headers);
+        out.seed_base(laid);
         let mut resolved = options.cloned();
         self.stack
             .apply(&mut out, &mut resolved, &SlotContext::new(self.slot));
+        // A layer below sees the constants of the destination the transforms left.
+        settle_base(&mut out, leaf);
         // The rebuilt message is spent here, so what the transforms wrote moves on rather than
         // being copied on, and only what the transport needs alive travels with the send.
         let mut kept = <W::Payload as PayloadForm>::Spent::default();

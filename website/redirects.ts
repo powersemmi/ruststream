@@ -37,7 +37,7 @@ const pages: Record<string, string> = {
   // A page that covered two topics became one page per topic.
   'components/subscribers/start-at': '/components/subscribers/replay/start-at/',
   'components/subscribers/context/context-and-ctx': '/components/subscribers/context/delivery-context/',
-  // The page of the deprecated `with_state` became the page of the app function's parameter.
+  // The `with_state` page's address leads to the page of the app function's parameter.
   'components/application/testing/starting-and-stopping/with-state':
     '/components/application/testing/starting-and-stopping/other-dependencies/',
 };

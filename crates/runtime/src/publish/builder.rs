@@ -33,6 +33,7 @@ use ruststream_core::codec::CodecFailure;
 #[cfg(not(ruststream_alloc))]
 use ruststream_core::wire::WireFailure;
 
+use super::base::sink_base;
 use super::request::{
     CarriedCodec, MessageResponse, Patience, Request, RequestError, RequestOutcome, RequestSink,
     SentRequest, WaitsForNothing, Within,
@@ -881,10 +882,12 @@ async fn deliver<'v, 'p, Sink: PublishSink, Hdrs: PublishHeaders>(
     headers: Hdrs,
     options: Option<&Sink::Options>,
 ) -> Result<(), Refused<'p, Sink::Error>> {
-    // The one place the outgoing map is built: the sink's base first, the publish's own headers
-    // over it. A sink without a base yields the empty map this always started from, so nothing is
-    // cloned and nothing is allocated on the path every publisher takes today.
-    let mut map = sink.base_headers().cloned().unwrap_or_default();
+    // The one place the outgoing map is built: the sink's base first, where the destination keeps
+    // headers, the publish's own headers over it. A sink without a base yields the empty map this
+    // always started from, so nothing is cloned and nothing is allocated on the path every
+    // publisher takes today.
+    let (base, _) = sink_base(&*sink, name);
+    let mut map = base.cloned().unwrap_or_default();
     headers
         .write(&mut map)
         .map_err(|err| Refused::Other(PublishError::Headers(err)))?;
@@ -1200,7 +1203,8 @@ where
     let payload =
         <T::Wire as WirePayload<T, Enc>>::payload::<Sink::Payload>(body.value, &codec, &mut buf)
             .map_err(|err| RequestError::NotSent(err.into()))?;
-    let mut map = sink.base_headers().cloned().unwrap_or_default();
+    let (base, _) = sink_base(&sink, name);
+    let mut map = base.cloned().unwrap_or_default();
     headers
         .write(&mut map)
         .map_err(|err| RequestError::NotSent(PublishError::Headers(err)))?;

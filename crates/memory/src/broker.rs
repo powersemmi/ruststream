@@ -16,7 +16,7 @@ use ruststream_core::IncomingMessage;
 #[cfg(feature = "testing")]
 use ruststream_core::RawMessage;
 use ruststream_core::{
-    AddressedCopies, Broker, BytesMut, ConnectedBroker, DefaultPublish, DescribeServer,
+    AddressedCopies, Broker, BytesMut, ConnectedBroker, Counted, DefaultPublish, DescribeServer,
     FromFramework, OutgoingMessage, PairError, PublishOutcome, PublishPolicy, Publisher,
     ServerSpec, Subscribe, Take,
 };
@@ -68,7 +68,9 @@ use crate::{
 /// [`IncomingMessage::redelivery_count`]. A
 /// registration's `max_attempts(..)` is therefore spent on these redeliveries, and the delivery
 /// that spends it goes to the `dead_letter(..)` destination, or is terminated where the
-/// registration named none.
+/// registration named none. Its descriptors and subscription names declare
+/// `Copies = Counted<AddressedCopies>`, so the cap holds whichever publisher the dead letter
+/// leaves through, one without headers included.
 ///
 /// # Examples
 ///
@@ -701,8 +703,8 @@ ruststream_runtime::register_testable_broker!(MemoryBroker<Retaining>);
 impl<Log: LogMode> Subscribe for ConnectedMemoryBroker<Log> {
     type Subscriber = MemorySubscriber<Log>;
     // One subject is both ends of the bus here, so a publish under the name a subscription reads
-    // reaches that subscription, and the name is the address.
-    type Copies = AddressedCopies;
+    // reaches that subscription, and the name is the address. Every delivery is counted.
+    type Copies = Counted<AddressedCopies>;
 
     /// A name with a wildcard token is refused with [`MemoryError::WildcardName`]: this form
     /// reads one name, and [`MemoryPattern`] is the one that reads a pattern.

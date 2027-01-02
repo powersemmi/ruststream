@@ -8,7 +8,7 @@
 
 use core::error::Error as StdError;
 use core::marker::PhantomData;
-use ruststream_core::{FromFramework, MaybeSend, MaybeSendSync, Places};
+use ruststream_core::{FromFramework, MaybeSend, MaybeSendSync, MaybeSync, Places};
 
 use crate::batch::BatchDef;
 use crate::handle::{AsBodyFn, AsDeclared, BodyTag};
@@ -16,16 +16,17 @@ use crate::input::{Materialize, Provided};
 use crate::lifecycle::BoxError;
 use crate::middleware::BlanketLayer;
 use crate::middleware::Identity;
+use crate::publish::MountPath;
 use crate::publish::{
-    OutPipeline, Outgoing, OverPipeline, PublishIdentity, PublishLayer, PublishPipeline,
+    LeftOut, OutPipeline, Outgoing, OverPipeline, PublishIdentity, PublishLayer, PublishPipeline,
     PublishStack, SendThrough, SinkOutcome,
 };
-use crate::publish_failure::Returned;
+use crate::publish_failure::{Refusal, Returned};
 use crate::settings::{BatchSized, Declared, DefMountCodec, MountsWith, Sequential};
 use crate::subscriber_def::SubscriberDef;
 use crate::{
     BatchSubscriber, Broker, Connected, LocalSourceMessage, OutgoingFor, PayloadForm, Publisher,
-    SourceSubscriber, SubscriptionSource,
+    Serialized, SourceSubscriber, SubscriptionSource,
 };
 
 use super::builder::Router;
@@ -260,6 +261,12 @@ impl<Layer, Pipe: PublishPipeline> LayerFits<Pipe> for Layer {}
 #[diagnostic::do_not_recommend]
 impl<Layer: BlanketLayer, Pipe> LayerFits<LocalPipeline<Pipe>> for Layer {}
 
+impl<Pipe: PublishPipeline> MountPath for LocalPipeline<Pipe> {
+    fn take_own_told(&mut self) {
+        self.0.separate_told();
+    }
+}
+
 // A local chain's replies travel the pipeline it was built with, over the one it is mounted
 // under, the way any router's do.
 impl<Pipe: OverPipeline> OverPipeline for LocalPipeline<Pipe> {
@@ -276,6 +283,8 @@ impl<Pipe: OverPipeline> OverPipeline for LocalPipeline<Pipe> {
 // A local chain's replies and slot publishes go straight to the broker: the publish layers of
 // the multi-thread runner's app do not reach it.
 impl<P: Publisher> SendThrough<P> for LocalPipeline<PublishIdentity> {
+    fn tell_left_out<Q: Publisher>(&self, _send: &Q, _left: LeftOut<'_>) {}
+
     // The publisher's own future, which is `Send` exactly where the publisher's is.
     #[allow(clippy::future_not_send)]
     async fn send_through<'a>(
@@ -291,6 +300,17 @@ impl<P: Publisher> SendThrough<P> for LocalPipeline<PublishIdentity> {
         outcome
             .map_err(Returned::of::<P::Payload>)
             .map_err(|returned| returned.restore::<P::Payload>(out))
+    }
+
+    fn send_ready<'a, 'p: 'a, Reply: Serialized + MaybeSync>(
+        &'a self,
+        send: &'a P,
+        destination: &'a str,
+        reply: &'a Reply,
+        encode: <P::Payload as PayloadForm>::Encode<'a>,
+        places: Places<'p>,
+    ) -> impl Future<Output = Result<(), Refusal<'p>>> + MaybeSend + 'a {
+        PublishPipeline::send_ready(&PublishIdentity, send, destination, reply, encode, places)
     }
 }
 
@@ -325,6 +345,10 @@ impl<W> OutPipeline<W> for LocalPipeline<PublishIdentity> {
 impl<P: Publisher, H: PublishLayer, T: PublishPipeline> SendThrough<P>
     for LocalPipeline<PublishStack<H, T>>
 {
+    fn tell_left_out<Q: Publisher>(&self, send: &Q, left: LeftOut<'_>) {
+        SendThrough::<P>::tell_left_out(&self.0, send, left);
+    }
+
     fn send_through<'a>(
         &'a self,
         out: &'a mut Outgoing<'_>,
@@ -332,6 +356,17 @@ impl<P: Publisher, H: PublishLayer, T: PublishPipeline> SendThrough<P>
         options: Option<&'a P::Options>,
     ) -> impl Future<Output = Result<(), BoxError>> + MaybeSend + 'a {
         self.0.send_through(out, send, options)
+    }
+
+    fn send_ready<'a, 'p: 'a, Reply: Serialized + MaybeSync>(
+        &'a self,
+        send: &'a P,
+        destination: &'a str,
+        reply: &'a Reply,
+        encode: <P::Payload as PayloadForm>::Encode<'a>,
+        places: Places<'p>,
+    ) -> impl Future<Output = Result<(), Refusal<'p>>> + MaybeSend + 'a {
+        SendThrough::send_ready(&self.0, send, destination, reply, encode, places)
     }
 }
 
@@ -348,6 +383,10 @@ where
 
     fn withheld<E: StdError + Send + Sync + 'static>() -> Option<Self::Error<E>> {
         <PublishStack<H, T> as OutPipeline<W>>::withheld()
+    }
+
+    fn warn_slot_left_out<P: Publisher>(&self, leaf: &P, left: LeftOut<'_>) {
+        <PublishStack<H, T> as OutPipeline<W>>::warn_slot_left_out(&self.0, leaf, left);
     }
 
     fn send<'p, P>(

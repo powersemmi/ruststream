@@ -26,15 +26,12 @@ use core::time::Duration;
 use crate::metadata::OutgoingMessageMetadata;
 use crate::publish::{DestinationUse, Names, Reads};
 #[cfg(feature = "testing")]
-use crate::testing::coordinator::{PipelinePublish, record_slot_publish};
+use crate::testing::coordinator::record_slot_publish;
 use crate::{
     CallerName, ConnectedBroker, FixedName, FromFramework, HeaderSet, NameTemplate,
     OutgoingDestination, OutgoingFor, OwnedTransactions, PublishOutcome, Publisher, Requester,
     TransactionalPublisher,
 };
-// The slot forwards the deprecated trait too.
-#[allow(deprecated)]
-use crate::RequestReply;
 
 mod position;
 
@@ -205,6 +202,14 @@ pub trait OutSlot: 'static {
     #[cfg(ruststream_alloc)]
     fn outgoing() -> Vec<OutgoingMessageMetadata> {
         Vec::new()
+    }
+
+    /// The destinations the dictionary fixes by name, for the build that lists no
+    /// [`outgoing`](Self::outgoing) messages. Machinery.
+    #[doc(hidden)]
+    #[cfg(not(ruststream_alloc))]
+    fn declared_names(tell: &mut impl FnMut(&'static str)) {
+        let _ = tell;
     }
 }
 
@@ -666,34 +671,6 @@ impl<P: Requester, M: OutSlot> SlotPublisher<P, M> {
     }
 }
 
-// The deprecated round trip, for the services written before the builder's `.request()`.
-#[allow(deprecated)]
-impl<P: RequestReply, M: OutSlot> RequestReply for SlotPublisher<P, M> {
-    type Reply = P::Reply;
-
-    async fn request(
-        &self,
-        msg: OutgoingFor<'_, Self::Payload>,
-        timeout: Duration,
-    ) -> Result<Self::Reply, Self::Error> {
-        // A request takes no call-site options, so what it carried is the policy's defaults.
-        #[cfg(feature = "testing")]
-        let hooks = record_slot_publish::<P::Options, _>(M::NAME, &msg, None);
-        // A request reaches the broker directly rather than through the publish pipeline, so it
-        // is recorded here for the channel view as well.
-        #[cfg(feature = "testing")]
-        let recorded = PipelinePublish::capture::<_, P::Options>(&msg, None);
-        let reply = self.inner.request(msg, timeout).await;
-        #[cfg(feature = "testing")]
-        if reply.is_ok() {
-            recorded.sent().await;
-        }
-        #[cfg(feature = "testing")]
-        hooks.run().await;
-        reply
-    }
-}
-
 /// Membership of a message type in an `Out` parameter's declared message list.
 ///
 /// The declaration is a tuple listing types, a set-defining type (a `#[derive(MessageInfo)]` type
@@ -825,6 +802,14 @@ pub trait OutMessages<M: OutSlot> {
     #[must_use]
     #[cfg(ruststream_alloc)]
     fn outgoing() -> Vec<OutgoingMessageMetadata>;
+
+    /// The destinations the set fixes by name, for the build without `alloc`, where the startup
+    /// warnings name them. Machinery.
+    #[doc(hidden)]
+    #[cfg(not(ruststream_alloc))]
+    fn declared_names(tell: &mut impl FnMut(&'static str)) {
+        let _ = tell;
+    }
 }
 
 // The unrestricted declaration documents the whole dictionary.
@@ -832,6 +817,11 @@ impl<M: OutSlot> OutMessages<M> for () {
     #[cfg(ruststream_alloc)]
     fn outgoing() -> Vec<OutgoingMessageMetadata> {
         M::outgoing()
+    }
+
+    #[cfg(not(ruststream_alloc))]
+    fn declared_names(tell: &mut impl FnMut(&'static str)) {
+        M::declared_names(tell);
     }
 }
 

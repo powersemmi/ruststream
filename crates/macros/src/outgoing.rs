@@ -89,6 +89,12 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         quote!()
     };
 
+    // Only a whole name: a template is bound at the publish.
+    let fixed = template
+        .as_ref()
+        .is_some_and(|template| template.placeholders.is_empty());
+    let declared_names = fixed_declared_name(fixed, name, &ty_generics);
+
     let response_impl = args.response.as_ref().map(|response| {
         quote! {
             impl #impl_generics ::ruststream::runtime::MessageResponse for #name #ty_generics
@@ -138,10 +144,28 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         #set_where_clause
         {
             #outgoing_method
+            #declared_names
         }
 
         #template_items
     })
+}
+
+/// The `declared_names()` of a type with a fixed destination, on the build without `alloc`, where
+/// no metadata lists it.
+fn fixed_declared_name(
+    fixed: bool,
+    name: &Ident,
+    ty_generics: &syn::TypeGenerics<'_>,
+) -> TokenStream2 {
+    if !fixed || cfg!(feature = "alloc") {
+        return quote!();
+    }
+    quote! {
+        fn declared_names(tell: &mut impl ::core::ops::FnMut(&'static str)) {
+            tell(<#name #ty_generics as ::ruststream::OutgoingDestination>::DESTINATION);
+        }
+    }
 }
 
 /// The type's own contribution to the generated document.

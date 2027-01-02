@@ -260,8 +260,9 @@ out.message(&Export(bytes)).to("egress").publish().await?;
 A message declaring `headers = Meta` publishes only with `.with_headers(&meta)` - forgetting it,
 or passing another type, does not compile. `with_headers` also takes an already-built `HeaderMap`
 by value. A `Serialize` type owned by another crate cannot derive `Outgoing`: wrap it in a newtype
-that does. The publisher may add a base of its own (`base_headers`, a tenant or a producer name);
-the builder lays that base down first and writes the call site's headers over it, key by key.
+that does. The publisher may add a base of its own (`base_headers`, a tenant or a producer name),
+which goes on a message only where its destination keeps headers; the builder lays that base down
+first and writes the call site's headers over it, key by key.
 
 ## Broker settings per message
 
@@ -307,15 +308,33 @@ would lose the mount site's codec).
 A published message passes two levels. A `PublishTransform` sits on one position, chained with
 `.transform(..)` after the `.out(..)` that named it; a `PublishLayer` sits on the application,
 added with `.publish_layer(..)` before `with_broker`, or on one router, added with
-`Router::publish_layer` before its first `include`. The app's layers wrap replies, batch replies,
-retry copies, dead letters and the `Out` slots of handlers included in a broker scope. A
-`Serialized` reply goes to the broker as it is and runs no publish layer, neither the app's nor a
-router's. A router's
-layers wrap what the router publishes, slots included. A position's transforms run first,
-then the router's layers, then those of the router it is merged into, then the app's, then the
-send. The `Out` slots of a router mounted with `include_router` run that router's layers alone,
-because a slot is typed at `include`. The same layer on the app and on a router runs twice on that
-router's replies and copies. To run a publish layer once on every publish:
+`Router::publish_layer` before its first `include`. A layer that writes no header implements
+`BarePublishLayer` (it sees the destination and the payload) and runs over publishers with headers
+and without; that is the one to write unless the layer needs a header (a layer that counts, refuses
+or changes the payload). A layer that writes headers implements `PublishLayer`: it runs where the
+messages of a publisher have headers, and is left out where they have none (`Bare<..>`, or
+`carries_headers(destination)` answers no). A left-out layer does not run at all, and the other
+layers run. The choice is made for each publisher, not for each subscription, by the destination the
+message has when it reaches the layer. A publisher's `base_headers` go on a message only where the
+destination it leaves for keeps headers, whichever stage named it. The app warns of each layer and
+destination left out, at startup or at the first such publish. A service generic over its broker
+adds a publish layer with no extra bound. A header the call site or a transform set is refused by a
+publisher that writes none to the destination; a retry copy or a dead letter leaves there as the
+payload alone, with a warning.
+
+A retry copy or a dead letter passes the publish layers with the payload and the headers of the
+delivery, so a layer that rewrites every payload is right only where the reading side undoes it in
+the delivery, before the handler and its codec. A header layer sets its header only where it is
+absent, so that a copy keeps the one it came with.
+
+The app's layers wrap replies, batch replies, retry copies, dead letters and the `Out` slots of
+handlers included in a broker scope. A `Serialized` reply runs them as an encoded one does, though
+its bytes meet no codec and no transform. A router's layers wrap what the router publishes,
+slots included. A position's transforms run first, then the router's layers, then those of the
+router it is merged into, then the app's, then the send. The `Out` slots of a router mounted with
+`include_router` run that router's layers alone, because a slot is typed at `include`. The same
+layer on the app and on a router runs twice on that router's replies and copies. To run a publish
+layer once on every publish:
 
 - where no router has an `Out` slot, add it to the app alone;
 - otherwise add it to every router, mount each with its own `include_router` and every handler
@@ -323,10 +342,6 @@ router's replies and copies. To run a publish layer once on every publish:
 
 A router merged into one that has the layer runs it twice on its replies and copies.
 
-A publish layer sets a header only where the message has none, so that a retry copy or a dead
-letter keeps the one it came with. A publisher that writes no headers at the destination refuses
-a message a layer gave one, so a layer that writes headers goes on the routers whose publishers
-take them. A retry copy or a dead letter leaves there as the payload alone, with a warning.
 
 Every impl of `PublishTransform<K, Options>` declares three things. What it **reads** is the
 position's kind: `ForReply<C>` hands it `PublishContext<'_, C>` (the delivery being answered - its

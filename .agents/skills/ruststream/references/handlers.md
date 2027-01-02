@@ -81,11 +81,13 @@ otherwise. The remedies:
   offers one (no publisher helps there);
 - declare `max_attempts(1)`, or remove `.max_attempts(..)`.
 
-A function generic over its descriptor that declares a cap or a dead letter states how the
-descriptor sends retry copies in its bounds: `S: SubscriptionSource<C, Copies = AddressedCopies>`,
-where `C` is the broker's connected type. A retry copy sent where no headers are written is the
-payload alone, and on a broker that keeps no count, a naming transform under a cap above one has to
-choose names that take headers; a copy sent elsewhere loses its count and only a warning says so.
+A function generic over its descriptor that declares a cap or a dead letter states the `Copies` the
+descriptor declares in its bounds: `S: SubscriptionSource<C, Copies = AddressedCopies>` where the
+retry header counts, `S: SubscriptionSource<C, Copies = Counted<AddressedCopies>> +
+CountsDeliveries<C>` where the broker counts, as the in-memory broker does. `C` is the broker's
+connected type. A retry copy sent where no headers are written is the payload alone, and on a
+broker that keeps no count, a naming transform under a cap above one has to choose names that take
+headers; a copy sent elsewhere loses its count and only a warning says so.
 
 ## Post-settle work (`and_after`)
 
@@ -272,7 +274,7 @@ a codec decode failure lands on. Extractors, `&mut Context`, `workers(..)`,
 shapes: a batch of frames takes `Out` slots and returns one reply per frame like a decoded batch.
 
 There is one `reply("dest")` clause, and the reply *type* picks the wire: a `serde::Serialize`
-reply encodes through the reply codec, a `#[derive(Serialized)]` newtype leaves byte-for-byte. The
+reply encodes through the reply codec, a `#[derive(Serialized)]` newtype meets no codec. The
 two lanes are independent, so raw in / encoded out and decoded in / raw out (the gateway shape)
 both compile. A `Vec<u8>` reply encodes like any `Serialize` value, and a byte reply is a single
 reply: a batch's replies always go through the reply codec.
@@ -289,7 +291,8 @@ async fn relay(frame: &Frame<'_>) -> Export {
 
 A `Serialized` reply names its publish policy at the include site the same way an encoded one does
 (`b.include(relay).out_reply(Publish)`, or nothing for the broker's default); what it does not take
-is the wiring steps after it, since its bytes leave with no codec and no transform stack.
+is the wiring steps after it, since its bytes leave with no codec and no transform stack. The
+publish layers of the app and the router run over it.
 
 A binary protocol (Protobuf, Cap'n Proto, FlatBuffers) is not a codec: the generated message *is*
 its encoding, so it rides the same lanes and the model type stays visible at the mount site, in a

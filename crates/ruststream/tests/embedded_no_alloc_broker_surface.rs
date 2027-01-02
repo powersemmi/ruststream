@@ -16,11 +16,6 @@ use ruststream::runtime::{
     BatchSize, BindCell, EmbeddedBindable, EmbeddedBound, IfSend, OwnedName, Registration,
     RegistrationsFull,
 };
-#[allow(
-    deprecated,
-    reason = "the facade keeps naming the deprecated type until it is removed"
-)]
-use ruststream::testing::embedded::TestBrokers;
 use ruststream::{
     AckError, BATCH_CAPACITY, BatchVec, BufferFull, Cause, FixedBuf, FixedBufOf, FixedBufView,
     FixedHeaders, HEADER_BYTES, HEADER_ENTRIES, Headers, HeadersFull, NameText, PAYLOAD_CAPACITY,
@@ -119,17 +114,12 @@ fn the_names_and_errors_of_the_device_build_are_named_through_the_facade() {
 
 /// The items the embedded runner's signatures name, nameable where a service writes them.
 #[allow(dead_code, clippy::type_complexity)]
-#[allow(
-    deprecated,
-    reason = "the facade keeps naming the deprecated type until it is removed"
-)]
 fn named<Reg: Registration>(
     _: Option<(
         BatchSize<1>,
         &BindCell<Reg::Broker>,
         EmbeddedBindable<Reg::Broker>,
         EmbeddedBound<Reg::Broker, ()>,
-        TestBrokers<'_>,
     )>,
 ) {
 }

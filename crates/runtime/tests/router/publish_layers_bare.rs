@@ -1,5 +1,5 @@
-//! A header layer over publishers without headers: the service builds and starts, a retry copy and
-//! a dead letter leave without what the layer wrote, and ready bytes pass no layer.
+//! A header layer over publishers without headers: the service builds and starts, startup warns,
+//! and a retry copy, a dead letter and ready bytes leave without the layer.
 
 // A test drives the app on its own task; the app's cold path carries no Send.
 #![allow(clippy::future_not_send)]
@@ -17,20 +17,21 @@ use ruststream::runtime::{
 };
 use ruststream::testing::{Coordinator, InProcess, TestApp, TestableBroker};
 use ruststream::{
-    AddressedCopies, Connected, ConnectedBroker, DefaultPublish, OutgoingMessage, PairError,
-    RawMessage, SendBroker, Subscribe, register_testable_broker,
+    AddressedCopies, AddressesCopies, Connected, ConnectedBroker, DefaultPublish, OutgoingMessage,
+    PairError, RawMessage, SendBroker, Subscribe, register_testable_broker,
 };
 
+use crate::bare_queue::{BarePublish, BareQueue};
 use crate::common::{Order, Receipt};
 use crate::copied_queue::Queue;
 use crate::log_capture::Captured;
-use crate::retry::envelope::{BarePublish, BareQueue, ByNamePublish};
+use crate::retry::envelope::ByNamePublish;
 use crate::router::publish_layers::{Tag, drive};
 
 const DELAY: Duration = Duration::from_secs(5);
 
-/// What the runtime warns when a copy is sent without what a publish layer wrote.
-const LAYER_LEFT_BEHIND: &str = "without the headers a publish layer left on it";
+/// What the startup says of a layer it leaves out.
+const LEFT_OUT: &str = "should be a `BarePublishLayer`";
 
 /// Writes a header, and counts the publishes it saw.
 #[derive(Clone, Default)]
@@ -74,7 +75,7 @@ async fn assert_dead_letter_leaves_bare(app: impl App) {
         .assert_called_once()
         .with(&Order { id: 1 });
     assert!(dead.messages()[0].headers().is_empty(), "no header");
-    let lines = captured.lines_with(LAYER_LEFT_BEHIND);
+    let lines = captured.lines_with(LEFT_OUT);
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(
         lines[0].contains("destination=bare.layers.dead"),
@@ -146,7 +147,7 @@ async fn a_retry_copy_leaves_without_the_header_of_a_router_layer() {
         .published::<Order>("layers.bare.routed")
         .assert_called(2);
     assert!(published.messages()[1].headers().is_empty(), "no header");
-    let lines = captured.lines_with(LAYER_LEFT_BEHIND);
+    let lines = captured.lines_with(LEFT_OUT);
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(
         lines[0].contains("destination=layers.bare.routed"),
@@ -289,7 +290,7 @@ async fn audit(_order: &Order) -> HandlerOutcome {
 fn under_a_header_layer<B>(broker: B) -> impl App
 where
     B: SendBroker + 'static,
-    Connected<B>: DefaultPublish + Subscribe<Copies = AddressedCopies> + Send + Sync + 'static,
+    Connected<B>: DefaultPublish + Subscribe<Copies: AddressesCopies> + Send + Sync + 'static,
     <Connected<B> as Subscribe>::Subscriber: Send + Sync + 'static,
     <Connected<B> as DefaultPublish>::Policy: Send + Sync + 'static,
     <<Connected<B> as DefaultPublish>::Policy as PublishPolicy<Connected<B>>>::Live:

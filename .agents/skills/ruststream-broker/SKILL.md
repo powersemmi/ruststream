@@ -61,7 +61,7 @@ Depth:
    async `pair` builds the live `Publisher`; `Publisher: Clone`. `Publisher::Payload` is `Lend`
    (the client only reads the bytes) or `Take` (the client keeps a `BytesMut`), inside `Bare<..>`
    where the publisher writes no headers.
-   `Publisher::Options` holds the per-message settings, every field optional. `publish` returns
+   `Publisher::Options` holds the per-message settings, every field optional. `send` returns
    `PublishOutcome<'msg, Self::Error, Self::Payload>`: a refusal hands the unsent message back
    with `PublishMessageError::with_message(error, msg)`, or a bare error converts with `.into()` or
    `?`. `DefaultPublish` on the connected form names the policy replies and retry copies use.
@@ -120,7 +120,9 @@ subscription reads back. Say which your crate gives:
 
 - A publisher without headers declares `type Payload = Bare<Take>` or `Bare<Lend>`. One that picks
   the envelope by the destination's name declares `Take` or `Lend` and answers
-  `carries_headers(destination)`.
+  `carries_headers(destination)`. A service's `PublishLayer` is left out over `Bare<..>` and where
+  `carries_headers` answers no, with a warning. A layer your crate ships that writes no header is a
+  `BarePublishLayer`.
 - A subscription that reads the payload alone declares `Copies = Bare<AddressedCopies>` or
   `Bare<NamedCopies>`; where its format is chosen per instance, its `Subscriber` declares
   `READS_HEADERS`.
