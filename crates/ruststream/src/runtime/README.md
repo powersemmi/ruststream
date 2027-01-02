@@ -244,7 +244,7 @@ and clock; an app picks it with `#[ruststream::app(runtime = embassy)]`, and the
 same for every runner. [Choosing a runtime](https://powersemmi.github.io/ruststream/latest/components/runtimes/) sets the three side by side, and the compio
 pages cover [the start of a service](https://powersemmi.github.io/ruststream/latest/components/runtimes/compio/),
 [running it](https://powersemmi.github.io/ruststream/latest/components/runtimes/compio/application/running/) and
-[placement](https://powersemmi.github.io/ruststream/latest/components/runtimes/compio/subscribers/dispatch/threads/).
+[threads on compio](https://powersemmi.github.io/ruststream/latest/components/runtimes/compio/subscribers/dispatch/threads/).
 The embedded runner's items: its application object, `EmbeddedApp`, with the mount steps `MountSteps`, its
 shutdown and health, `Control`, `Health` and `Stopping`, and its clock, `EmbassyClock`, are
 re-exported in this module. A delayed retry waits in a store the mount sizes with

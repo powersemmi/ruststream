@@ -1,12 +1,12 @@
 ---
 sidebar_position: 1
 title: Running a device app
-description: "A device app runs as one task until its Control is asked to stop or a subscription fails it, and device code reads its health."
+description: "A device app runs as one task until its Control is asked to stop, a subscription fails it or every stream ends, and device code reads its health."
 ---
 
 # Running a device app
 
-A device app runs as one task until device code asks its `Control` to stop, or a subscription fails it.
+A device app runs as one task until device code asks its `Control` to stop, a subscription fails it, or every subscription's stream ends.
 
 [Running a service](../../../application/running/run.md) describes the run on tokio.
 
@@ -19,11 +19,15 @@ The attribute on a builder named `board` adds `board::task` and `board::CONTROL`
 
 ## Running
 
-`run(&control)` serves until `stop()` or a fail-fast failure.
+`run(&control)` serves until `stop()`, a fail-fast failure or the end of every subscription's stream.
 The task the attribute adds runs the app on its `CONTROL`, and hands an error of the run to the [logger](../../../observability/logging/index.md).
 The error is a [`RunError`](api:ruststream::runtime::RunError): `Connect`, `Subscribe`, `Startup` or `Failed`.
 
+A subscription's stream can end while the app runs, as after a lost connection: the others go on, the health stays `Running` and `control.stream_ended()` turns `true`.
+Once every stream has ended, the app goes through [the order of a stop](#the-order-of-a-stop) by itself: `run` returns `Ok(())` and the health is `Stopped`.
+To reconnect after such an end, build the app again and call `run` with a new `Control`.
 A `Control` serves one run.
+The attribute's task always runs on `CONTROL`, so a firmware that runs the app again calls `run` itself.
 
 ## The order of a stop
 
